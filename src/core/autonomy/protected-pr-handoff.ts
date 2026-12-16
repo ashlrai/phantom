@@ -15,8 +15,16 @@ export function configuredAutoMergeMaxRisk(cfg: AshlrConfig): 'low' | 'medium' |
   return value === 'medium' || value === 'high' ? value : 'low';
 }
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function enumLookup<T extends string>(values: readonly T[]): ReadonlyMap<unknown, T> {
+  return new Map<unknown, T>(values.map((value) => [value, value]));
+}
+
 export function strictPlainRecord(value: unknown): Record<string, unknown> | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   try {
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) return null;
@@ -25,7 +33,7 @@ export function strictPlainRecord(value: unknown): Record<string, unknown> | nul
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       return descriptor?.enumerable === true && Object.hasOwn(descriptor, 'value');
     })) return null;
-    return value as Record<string, unknown>;
+    return value;
   } catch {
     return null;
   }
@@ -36,11 +44,10 @@ export function hasExactKeys(
   expected: readonly string[] | ReadonlySet<string>,
 ): boolean {
   const keys = Object.keys(value);
-  if (expected instanceof Set) {
+  if ('has' in expected && 'size' in expected) {
     return keys.length === expected.size && keys.every((key) => expected.has(key));
   }
-  const expectedList = expected as readonly string[];
-  return keys.length === expectedList.length && expectedList.every((key) => Object.hasOwn(value, key));
+  return keys.length === expected.length && expected.every((key) => Object.hasOwn(value, key));
 }
 
 export function isCanonicalIsoTimestamp(value: unknown, maxLength?: number): value is string {
@@ -85,13 +92,15 @@ export function normalizeProtectedPrObservedBypass(value: unknown): ProtectedPrO
   const output: ProtectedPrObservedBypass[] = [];
   for (const item of rows) {
     const actor = strictPlainRecord(item);
+    const sourceType = actor?.['sourceType'];
+    const bypassMode = actor?.['bypassMode'];
     if (!actor || !hasExactKeys(actor, ['rulesetId', 'sourceType', 'source', 'actorType', 'actorId', 'bypassMode']) ||
       !id(actor['rulesetId']) || !text(actor['source'], 512) || !id(actor['actorId']) ||
-      (actor['sourceType'] !== 'Repository' && actor['sourceType'] !== 'Organization' && actor['sourceType'] !== 'Enterprise') ||
+      (sourceType !== 'Repository' && sourceType !== 'Organization' && sourceType !== 'Enterprise') ||
       actor['actorType'] !== 'RepositoryRole' ||
-      (actor['bypassMode'] !== 'always' && actor['bypassMode'] !== 'pull_request')) return null;
-    const row: ProtectedPrObservedBypass = { rulesetId: actor['rulesetId'], sourceType: actor['sourceType'] as ProtectedPrObservedBypass['sourceType'],
-      source: actor['source'], actorType: 'RepositoryRole', actorId: actor['actorId'], bypassMode: actor['bypassMode'] };
+      (bypassMode !== 'always' && bypassMode !== 'pull_request')) return null;
+    const row: ProtectedPrObservedBypass = { rulesetId: actor['rulesetId'], sourceType,
+      source: actor['source'], actorType: 'RepositoryRole', actorId: actor['actorId'], bypassMode };
     const key = JSON.stringify([row.sourceType, row.source, row.rulesetId, row.actorType, row.actorId]);
     if (seen.has(key)) return null;
     seen.add(key); output.push(row);
@@ -149,9 +158,11 @@ export function protectedPrOperationShape(value: unknown): 'legacy' | 'handoff' 
 export function protectedPrEvidenceMatchesRegistry(value: unknown, configured: unknown): boolean {
   const evidence = strictPlainRecord(value);
   const registry = normalizeProtectedRemoteRegistry(configured);
+  const nameWithOwner = evidence?.['nameWithOwner'];
   if (!evidence || !registry || protectedPrOperationShape(evidence) !== 'handoff' ||
-      typeof evidence['nameWithOwner'] !== 'string') return false;
-  const selected = registry.find((entry) => entry.nameWithOwner === (evidence['nameWithOwner'] as string).toLowerCase());
+      typeof nameWithOwner !== 'string') return false;
+  const normalizedName = nameWithOwner.toLowerCase();
+  const selected = registry.find((entry) => entry.nameWithOwner === normalizedName);
   if (!selected || selected.branchProtection !== true || selected.repositoryId !== evidence['repositoryId'] ||
       selected.defaultBranch !== evidence['branch'] || JSON.stringify(selected.observedRulesetBypassActors) !==
       JSON.stringify(normalizeProtectedPrObservedBypass(evidence['observedRulesetBypassActors'])) ||
