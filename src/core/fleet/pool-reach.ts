@@ -16,7 +16,7 @@ import { sanitizeIdentityText, UNKNOWN } from './runtime-identity.js';
 import {
   defaultTailnetPeersDeps,
   readTailnetPeers,
-  type TailnetPeer,
+  UNIDENTIFIED_PEER,
   type TailnetPeers,
   type TailnetPeersDeps,
 } from './tailnet-peers.js';
@@ -70,84 +70,44 @@ function reachForSlot(
   home: string,
 ): { host: PoolReachHost; reason: string | null } {
   const alias = sanitizeIdentityText(rawAlias, home);
-  // Peers named "unknown" are sanitization placeholders, not identities;
-  // they can never confirm an alias.
-  const matches = peers.peers.filter(peer => peer.name !== UNKNOWN && aliasMatches(alias, peer.name));
-  const isSelf = peers.self !== UNKNOWN && aliasMatches(alias, peers.self);
-  // Only a peer whose name is this computer is the self row. A different host
-  // that merely shares the first DNS label is still a competing claimant.
-  const competitors = matches.filter(peer =>
-    peers.self === UNKNOWN || peer.name.toLowerCase() !== peers.self.toLowerCase());
-  // tailnet-peers caps the peer list and records the truncation in reasons[];
-  // a truncated set cannot prove an alias names exactly one host.
-  const truncated = peers.reasons.some(reason => reason.startsWith('peers: truncated to '));
-  // An absent, null, or array Peer value is not an empty complete set: the
-  // shared reader already says so with this exact reason, and uniqueness is
-  // unproven even when the self identity itself is certain.
-  const incompletePeerSet = peers.reasons.includes('peers: status has no Peer map');
-  const uniquenessUnproven = truncated || incompletePeerSet;
-  const uniquenessExplanation = truncated ? 'the peer list is truncated' : 'the peer list is incomplete';
-  // The shared reader reports an explicitly non-running backend as a reason
-  // and drops retained online peers; self identity stays certain, but it must
-  // not be promoted to online on stale backend evidence.
-  const backendNotRunning = peers.reasons.some(reason => reason.startsWith('tailscale backend not running:'));
-
   const host: PoolReachHost = {
-    slot,
-    alias,
-    matched: UNKNOWN,
-    online: 'unknown',
-    lastSeen: UNKNOWN,
-    ageSeconds: UNKNOWN,
-    isSelf,
+    slot, alias, matched: UNKNOWN, online: UNKNOWN, lastSeen: UNKNOWN, ageSeconds: UNKNOWN, isSelf: false,
   };
+  if (alias !== rawAlias) return { host, reason: `${slot}: redacted alias cannot confirm a tailnet host` };
+
+  // Self is separate from the peer map. Hostnames are not unique, even
+  // when another node reports exactly the same spelling as this computer.
+  const matches = (name: string) => name !== UNKNOWN && aliasMatches(alias, name);
+  host.isSelf = matches(peers.self);
+  const candidates = peers.peers.filter(peer => matches(peer.name));
+  const count = candidates.length + (host.isSelf ? 1 : 0);
+  let gap: 'truncated' | 'incomplete' | null = null;
+  if (peers.reasons.some(reason => reason.startsWith('peers: truncated to '))) gap = 'truncated';
+  else if (peers.reasons.includes('peers: status has no Peer map') || peers.reasons.includes(UNIDENTIFIED_PEER)) gap = 'incomplete';
+
   let reason: string | null = null;
-  if (isSelf && competitors.length > 0) {
-    // The alias names this computer but other peers also claim it; which identity
-    // the alias reaches is uncertain, so online stays unknown.
-    reason = `${slot}: ${alias} matches this computer and ${competitors.length} tailnet peers`;
-    if (truncated) reason += '; peer list truncated, more matches may be hidden';
-    else if (incompletePeerSet) reason += '; peer list incomplete, more matches may be hidden';
-  } else if (competitors.length > 1) {
-    // Two peers claim the alias; naming one would be a guess.
-    reason = `${slot}: ${alias} matches ${competitors.length} tailnet peers`;
-    if (truncated) reason += '; peer list truncated, more matches may be hidden';
-    else if (incompletePeerSet) reason += '; peer list incomplete, more matches may be hidden';
-  } else if (competitors.length === 1) {
-    if (uniquenessUnproven) {
-      // A retained match cannot prove uniqueness when the set is incomplete:
-      // omitted peers may claim the same alias, so the identity stays unknown.
-      reason = `${slot}: ${alias} matches a tailnet peer but ${uniquenessExplanation}; identity not proven unique`;
+  if (count > 1) {
+    reason = `${slot}: ${alias} matches ${host.isSelf ? 'this computer and ' : ''}${candidates.length} tailnet peers`;
+    if (gap) reason += `; peer list ${gap}, more matches may be hidden`;
+  } else if (count === 0) {
+    reason = gap ? `${slot}: peer list ${gap}; cannot confirm ${alias}` : `${slot}: no tailnet peer named ${alias}`;
+  } else if (gap) {
+    const match = host.isSelf ? 'names this computer' : 'matches a tailnet peer';
+    reason = `${slot}: ${alias} ${match} but the peer list is ${gap}; identity not proven unique`;
+  } else if (host.isSelf) {
+    host.matched = peers.self;
+    if (peers.reasons.some(reason => reason.startsWith('tailscale backend not running:'))) {
+      reason = `${slot}: ${alias} names this computer but the tailscale backend is not running; connectivity unknown`;
     } else {
-      const peer = competitors[0] as TailnetPeer;
-      host.matched = peer.name;
-      host.online = peer.online;
-      host.lastSeen = peer.lastSeen;
-      host.ageSeconds = peer.ageSeconds;
-    }
-  } else if (isSelf) {
-    if (uniquenessUnproven) {
-      // No retained peer claims the alias, but an incomplete set cannot prove
-      // that omitted peers do not; the self match stays evidence only, so
-      // matched and online remain unknown until a complete read.
-      reason = `${slot}: ${alias} names this computer but ${uniquenessExplanation}; identity not proven unique`;
-    } else {
-      host.matched = peers.self;
-      if (backendNotRunning) {
-        reason = `${slot}: ${alias} names this computer but the tailscale backend is not running; connectivity unknown`;
-      }
+      host.online = true;
     }
   } else {
-    reason = truncated
-      ? `${slot}: peer list truncated; cannot confirm ${alias}`
-      : incompletePeerSet
-        ? `${slot}: peer list incomplete; cannot confirm ${alias}`
-        : `${slot}: no tailnet peer named ${alias}`;
+    const peer = candidates[0]!;
+    host.matched = peer.name;
+    host.online = peer.online;
+    host.lastSeen = peer.lastSeen;
+    host.ageSeconds = peer.ageSeconds;
   }
-  // Self is certain only when no peer competes for the alias and the peer
-  // list is complete; online is certain only while the backend does not
-  // report a non-running state.
-  if (isSelf && competitors.length === 0 && !uniquenessUnproven && !backendNotRunning) host.online = true;
   return { host, reason };
 }
 
