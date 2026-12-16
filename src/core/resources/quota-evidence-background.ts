@@ -128,9 +128,10 @@ export function createQuotaEvidencePublisher(input: {
     const row = value as Record<string, unknown>;
     if (row.type === 'ready' && Object.keys(row).length === 1 && !ready && !closing && !faulted) { ready = true; clearTimeout(startup); pump(); return; }
     if (row.type !== 'result' || Object.keys(row).sort().join(',') !== 'id,ok,type' || row.id !== active?.id || typeof row.ok !== 'boolean') { fault(); return; }
-    if (!row.ok && !active.committed && active.clockJumped) {
+    const settled = active;
+    if (settled && !row.ok && !settled.committed && settled.clockJumped) {
       // Resolve false (superseded/not published) rather than reject: a rejection is a publication fault.
-      const stale = active; active = null; finish(stale); pump(); return;
+      const stale = settled; active = null; finish(stale); pump(); return;
     }
     if (!row.ok || !active?.committed) { fault(); return; }
     const done = active; active = null; finish(done); pump();
