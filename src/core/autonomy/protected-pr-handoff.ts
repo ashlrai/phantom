@@ -1,5 +1,7 @@
 /** Pure operation contract and shared autonomy validation helpers. No transport, config writes or merge authority. */
 import type { AshlrConfig, ProtectedPrObservedBypass, ProtectedRemoteRepositoryExpectation } from '../types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 
 export const PROTECTED_PR_HANDOFF_OPERATION = 'protected-pr-handoff-v1' as const;
 const MAX_ENTRIES = 100;
@@ -13,10 +15,6 @@ export const AUTONOMY_RISK_ORDER: Readonly<Record<'low' | 'medium' | 'high', num
 export function configuredAutoMergeMaxRisk(cfg: AshlrConfig): 'low' | 'medium' | 'high' {
   const value = cfg.foundry?.autoMerge?.maxRisk;
   return value === 'medium' || value === 'high' ? value : 'low';
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function enumLookup<T extends string>(values: readonly T[]): ReadonlyMap<unknown, T> {
@@ -55,10 +53,6 @@ export function isCanonicalIsoTimestamp(value: unknown, maxLength?: number): val
   if (maxLength !== undefined && value.length > maxLength) return false;
   const ms = Date.parse(value);
   return Number.isFinite(ms) && new Date(ms).toISOString() === value;
-}
-
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }
 
 export function finiteNumberOrNull(value: unknown): number | null {

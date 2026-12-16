@@ -3,6 +3,8 @@
  * coding-CLI modules. No I/O, clock, environment, network, or process access.
  */
 
+import { isFiniteNumber } from '../../util/is-finite-number.js';
+
 /** Billing classes shared across recorded catalog and runtime-pool schemas. */
 export const CODING_CLI_BILLING_CLASSES = ['subscription', 'metered', 'local', 'loopback'] as const;
 export type CodingCliBillingClass = (typeof CODING_CLI_BILLING_CLASSES)[number];
@@ -29,18 +31,6 @@ export interface PosteriorArmFields {
 }
 
 const rangeError = (message: string): Error => new RangeError(message);
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-export function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
 
 export function isExitCode(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_EXIT_CODE;

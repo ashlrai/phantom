@@ -16,9 +16,9 @@ import {
   enumLookup,
   hasExactKeys as exactKeys,
   isCanonicalIsoTimestamp,
-  isRecord,
   strictPlainRecord as plainRecord,
 } from './protected-pr-handoff.js';
+import { isRecord } from '../util/is-record.js';
 
 export const STANDING_PERMIT_SHADOW_PROTOCOL = 'ashlr.standing-permit-shadow.v1' as const;
 export const STANDING_PERMIT_EVIDENCE_PROTOCOL = 'ashlr.standing-permit-evidence.v1' as const;

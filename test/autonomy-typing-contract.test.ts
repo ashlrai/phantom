@@ -14,7 +14,6 @@ import {
 import {
   enumLookup,
   hasExactKeys,
-  isRecord,
   normalizeProtectedPrObservedBypass,
   strictPlainRecord,
 } from '../src/core/autonomy/protected-pr-handoff.js';
@@ -130,11 +129,6 @@ describe('src/core/autonomy typing contract', () => {
 
 describe('autonomy typed boundary validation', () => {
   it('validates records, enum lookups, and non-Set ReadonlySet exact keys without prototype leaks', () => {
-    expect(isRecord({ a: 1 })).toBe(true);
-    expect(isRecord(null)).toBe(false);
-    expect(isRecord([])).toBe(false);
-    expect(isRecord('text')).toBe(false);
-
     const lookup = enumLookup(['alpha', 'beta'] as const);
     expect(lookup.get('alpha')).toBe('alpha');
     expect(lookup.get('toString')).toBeUndefined();
