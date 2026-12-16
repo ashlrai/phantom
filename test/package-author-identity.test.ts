@@ -40,4 +40,16 @@ describe('published author identity and license consistency', () => {
     expect(appMenu).toContain('Copyright © 2026 AshlrAI, Inc.');
     expect(appMenu).not.toContain('Evero Consulting');
   });
+
+  it('ships the root MIT notice with first-party Phantom artwork', () => {
+    const license = readFileSync('LICENSE', 'utf8');
+    for (const path of ['desktop/PHANTOM-ICON-LICENSE.txt', 'site/assets/phantom-mark.LICENSE.txt']) {
+      expect(readFileSync(path, 'utf8'), path).toBe(license);
+    }
+
+    const webNotice = readFileSync('src/web-ui/public/phantom-mark.LICENSE.txt', 'utf8');
+    const companionNotice = 'Copyright (c) 2026 AshlrAI, Inc. (Ashlr Plugin and Ashlr Stack marks)\n';
+    expect(webNotice).toContain(companionNotice);
+    expect(webNotice.replace(companionNotice, '')).toBe(license);
+  });
 });

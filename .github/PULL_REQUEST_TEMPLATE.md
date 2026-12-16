@@ -17,10 +17,10 @@
      the scheduled master run. See "What CI requires" in the contribute guide:
      https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires -->
 
-- [ ] `node scripts/verify-changed.mjs` clean (lint of changed files, one type check, plus the docs and quarantine checks when the diff selects them; run once, in the foreground)
+- [ ] `node scripts/verify-changed.mjs` passes. Run it once in the foreground for changed-file lint and the checks selected by the diff.
 - [ ] Affected backend tests pass hermetically: `npm run test:ci -- test/<file>.test.ts` (new behavior has tests; no test was weakened or removed)
 - [ ] `npm run test:web` if `src/web-ui/` or `desktop/` changed
-- [ ] `npm run check:docs` if docs changed; `npx vitest run test/doc-facts.test.ts` if a documented command, flag or script changed
+- [ ] `npm run check:docs` passes if the changed files check skipped docs validation. Run `npm run test:ci -- test/doc-facts.test.ts` if the diff can affect documented commands and the changed files check skipped that suite.
 - [ ] `node scripts/generate-docs-llms.mjs --check` passes if a `docs/` page was added, renamed, deleted, or its title or opening line changed (Merge Gate checks this)
 - [ ] Any added `.skip`/`.todo` has a live row in `queue/quarantine.tsv` and `npm run check:quarantine -- --base origin/master` passes (Merge Gate does not run this)
 - [ ] `npm run build` succeeds if build, packaging or CLI wiring changed

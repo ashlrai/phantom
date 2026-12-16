@@ -68,6 +68,15 @@ describe('issue template chooser config', () => {
     }
   });
 
+  it('routes bug reports to private security reporting and asks for redacted evidence', () => {
+    const bugReport = readFileSync(`${TEMPLATE_DIR}/bug_report.md`, 'utf8');
+    expect(bugReport).toContain('Report vulnerabilities privately');
+    expect(bugReport).toContain('https://github.com/ashlrai/phantom/blob/master/SECURITY.md');
+    expect(bugReport).toContain('short redacted excerpt');
+    expect(bugReport).toContain('`phm fleet status`');
+    expect(bugReport).not.toContain('`phm enroll list`');
+  });
+
   it('ships a valid feedback issue form YAML', () => {
     const feedback = parse(readFileSync(`${TEMPLATE_DIR}/feedback.yml`, 'utf8')) as {
       name?: unknown;
@@ -91,6 +100,7 @@ describe('issue template chooser config', () => {
     expect(prTemplate).toContain('npm run test:ci');
     expect(prTemplate).toContain('`npm run test:web` if `src/web-ui/` or `desktop/` changed');
     expect(prTemplate).toContain('npm run check:docs');
+    expect(prTemplate).toContain('npm run test:ci -- test/doc-facts.test.ts');
     expect(prTemplate).toContain('node scripts/generate-docs-llms.mjs --check');
     expect(prTemplate).toContain('npm run dev -- verify-safety');
   });
