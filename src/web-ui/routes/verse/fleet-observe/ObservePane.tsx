@@ -29,6 +29,7 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
+import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
@@ -61,6 +62,8 @@ export function ObservePane({ visible, host }: PaneProps) {
   const sessions = useMemo(() => readSessions(snapshot), [snapshot]);
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
+  const marked = useMemo(() => markReverts(merges), [merges]);
+  const revertText = revertCountText(marked);
   const gauges = useMemo(() => {
     const read = accounts.data;
     return readGauges(rowsFromAccounts(read?.available ? projectAccountsSnapshot(read.raw) : null));
@@ -138,11 +141,13 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Merge ticker">
       <h3 className={styles.title}>Merges</h3>
-      {merges.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{merges.slice(0, 8).map((m) =>
-        <li key={m.id} className={styles.row}>
+      {revertText ? <span className={styles.meta}>{revertText}</span> : null}
+      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, 8).map((m) =>
+        <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
           <span className={styles.meta}>{m.mergedAt ? formatRelative(m.mergedAt, nowMs) : '—'}</span>
           {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{m.repo} #{m.number}</a> : <span>{m.repo} #{m.number}</span>}
-          <span className={styles.text}>{m.title}</span>
+          {m.revert === 'revert' ? <Tag>Revert</Tag> : m.revert === 'reverted' ? <Tag>Reverted</Tag> : null}
+          <span className={styles.text}>{m.revert === 'reverted' ? <s>{m.title}</s> : m.title}</span>
         </li>)}</ul>}
     </section>
 

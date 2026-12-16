@@ -6,9 +6,6 @@ labels: enhancement, needs-triage
 assignees: ''
 ---
 
-<!-- Do not include secret values, tokens, or personal absolute paths.
-     Report security vulnerabilities privately using SECURITY.md. -->
-
 ## Problem
 
 What problem are you trying to solve? What's frustrating or missing today?

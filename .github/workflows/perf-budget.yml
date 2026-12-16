@@ -47,13 +47,23 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install hyperfine
         run: sudo apt-get update -qq && sudo apt-get install -y -qq hyperfine
 
       - name: Install and build
-        run: npm ci && npm run build
+        run: |
+          if [ "${{ steps.modules.outputs.cache-hit }}" != "true" ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          fi
+          npm run build
 
       # Every phm target requires dist/cli/index.js, so a missing build is an
       # environment error (exit 2), never a fast pass. The phantom wrapper

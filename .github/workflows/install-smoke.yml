@@ -51,10 +51,19 @@ jobs:
           systemctl --user is-system-running --wait || true
           systemctl --user status --no-pager
 
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
       - name: Install dependencies and build
         run: |
           set -euo pipefail
-          npm ci
+          if [ "${{ steps.modules.outputs.cache-hit }}" != "true" ]; then
+            npm ci
+          fi
           npm run build
 
       - name: Run the source installer
@@ -87,9 +96,20 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
       - name: Install dependencies and build
+        shell: bash
         run: |
-          npm ci
+          set -euo pipefail
+          if [ "${{ steps.modules.outputs.cache-hit }}" != "true" ]; then
+            npm ci
+          fi
           npm run build
 
       - name: Run the PowerShell installer
