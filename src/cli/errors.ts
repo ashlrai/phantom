@@ -91,10 +91,42 @@ export function cliErrorMessage(error: unknown): string {
   return scrubSecrets(hint ? `${base}\nWhy: ${hint.why}\nFix: ${hint.fix}` : base);
 }
 
+export function isCliDebug(): boolean {
+  return process.argv[2] === '--debug';
+}
+
+function debugStackFrames(error: unknown): string | null {
+  if (!isCliDebug() || !(error instanceof Error)) return null;
+  const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
+  return frames?.length ? scrubSecrets(frames.join('\n')) : null;
+}
+
+export function writeDebugStack(error: unknown): void {
+  const frames = debugStackFrames(error);
+  if (frames) process.stderr.write(frames + '\n');
+}
+
+export function writeCliError(message: string, error?: unknown): void {
+  process.stderr.write(makeColors(isTty()).red('error: ') + message + '\n');
+  writeDebugStack(error);
+}
+
 export function reportCliError(message: string, error: unknown): void {
   console.error(makeColors(isTty()).red('error: ') + message);
-  if (process.argv[2] === '--debug' && error instanceof Error) {
-    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
-    if (frames?.length) console.error(scrubSecrets(frames.join('\n')));
-  }
+  const frames = debugStackFrames(error);
+  if (frames) console.error(frames);
+}
+
+export function configLoadErrorMessage(error: unknown): string {
+  return (
+    `Could not load Phantom configuration (${cliErrorMessage(error)}). ` +
+    'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then verify with `phm config list` or `phm doctor`.'
+  );
+}
+
+export function moduleUnavailableMessage(command: string, moduleLabel: string): string {
+  return (
+    `\`phm ${command}\` could not load ${moduleLabel}, so this Phantom install looks incomplete or out of date. ` +
+    `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`
+  );
 }

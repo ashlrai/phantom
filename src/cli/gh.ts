@@ -22,20 +22,9 @@
 
 import { createInterface } from 'node:readline';
 import { pad, makeColors, isTty } from './ui.js';
-import { cliErrorMessage } from './errors.js';
-import { scrubSecrets } from '../core/util/scrub-secrets.js';
+import { cliErrorMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 
 const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
-
-const STACK_FRAME = /^\s+at /;
-
-function writeCliError(message: string, error?: unknown): void {
-  process.stderr.write(red('error: ') + message + '\n');
-  if (process.argv[2] === '--debug' && error instanceof Error) {
-    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
-    if (frames?.length) process.stderr.write(scrubSecrets(frames.join('\n')) + '\n');
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Lazy import — degrade cleanly when the install is incomplete
@@ -53,11 +42,7 @@ async function loadGithubModule(
   try {
     return await importGithub();
   } catch (err) {
-    writeCliError(
-      `\`phm gh ${subcommand}\` could not load GitHub integration, so this Phantom install looks incomplete or out of date. ` +
-      `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug gh ${subcommand}\` for a stack trace.`,
-      err,
-    );
+    writeCliError(moduleUnavailableMessage(`gh ${subcommand}`, 'GitHub integration'), err);
     return null;
   }
 }
