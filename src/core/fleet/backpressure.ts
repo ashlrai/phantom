@@ -41,7 +41,7 @@ import { dirname, join } from 'node:path';
 import type { LedgerEntry } from '../authority/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
-import { routeKey, type RouteDemotion } from './dispatch-router.js';
+import { routeKey, type RouteDemotion } from './route-demotion.js';
 import type { GateId, RepoHold } from './fleet-types.js';
 import type { FleetMergeStateRead } from './fleet-merge-state.js';
 
