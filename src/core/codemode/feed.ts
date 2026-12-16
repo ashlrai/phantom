@@ -7,8 +7,6 @@ import { BUILTIN_TEMPLATES } from './builtin.js';
 import { isDemoted, readCompiled, readLedger, runsRoot, savings, type FamilySavings } from './store.js';
 import type { FamilyBaseline } from './types.js';
 
-export const CODEMODE_FEED_PATH = '/api/app/codemode';
-
 export interface CodemodeFamilyRow {
   family: string;
   title: string;
