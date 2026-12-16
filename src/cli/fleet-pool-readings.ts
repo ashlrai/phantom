@@ -38,7 +38,14 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return 2;
   };
   for (const arg of args) {
-    if (arg === '--help' || arg === '-h') { console.log(HELP); return 0; }
+    // Help answers only a standalone invocation; beside a status probe, pool
+    // or another flag it is the same usage refusal as any bad argv, so a
+    // failed probe can never hide behind a successful help exit.
+    if (arg === '--help' || arg === '-h') {
+      if (args.length === 1) { console.log(HELP); return 0; }
+      const reason = 'help must be the only argument';
+      return usageFail(reason, `error: ${reason}\n${usage}`);
+    }
     if (arg === '--json') { if (json) return usageFail('duplicate --json', usage); json = true; continue; }
     if (arg.startsWith('-')) { const reason = `unknown option ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
     if (pool !== undefined) { const reason = `expected at most one pool, got ${oneLine(pool)} and ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
