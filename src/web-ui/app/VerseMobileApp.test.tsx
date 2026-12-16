@@ -5,8 +5,8 @@
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearMutationToken, markCheckComplete } from '../data/auth-store.js';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearMutationToken, forgetRememberedTokens, markCheckComplete } from '../data/auth-store.js';
 import { evictAll } from '../data/cache.js';
 import { bootstrap } from '../routes/verse/fixtures.test-support.js';
 import { activityResponse, stubFetch } from '../routes/verse/mobile/mobile.test-support.js';
@@ -15,10 +15,24 @@ import { ApiError } from '../data/client.js';
 import { clearRemoteSessionForTest } from '../data/remote-session.js';
 import { canonicalizeMobilePath, coverViewport, probeOutcome, PhantomMobileApp } from './VerseMobileApp.js';
 
+// Preload lazy mobile bootstrap and shell chunks once so cold Vite transforms
+// under parallel worker load never eat findByRole's 1 s timeout while stuck on
+// the Suspense "Connecting to your Mac…" fallback.
+beforeAll(async () => {
+  await Promise.all([
+    import('../components/auth/SessionGate.js'),
+    import('../routes/verse/mobile/RemoteMobileApp.js'),
+    import('../routes/verse/mobile/pwa.js'),
+    import('../routes/verse/mobile/MobileRuntime.js'),
+    import('../routes/verse/mobile/ScreenHost.js'),
+  ]);
+}, 30_000);
+
 beforeEach(() => {
   evictAll();
   resetActivityForTest();
   clearMutationToken();
+  forgetRememberedTokens();
   localStorage.clear();
   sessionStorage.clear();
   clearRemoteSessionForTest();
