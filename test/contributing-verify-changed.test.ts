@@ -17,6 +17,13 @@ describe('contributing verify-changed row', () => {
     expect(existsSync(scriptPath)).toBe(true);
   });
 
+  it('gives a fresh checkout a local source smoke before the fork workflow', () => {
+    const content = readFileSync(contributingPath, 'utf8');
+    const sourceStep = content.split('2. **Install.**')[1]?.split('3. **')[0];
+    expect(sourceStep).toContain('\n   npm ci\n   npm run dev -- --help\n');
+    expect(content).toContain('npm run test:ci -- test/contributing-verify-changed.test.ts');
+  });
+
   it('table row sits inside the Everyday commands section', () => {
     const content = readFileSync(contributingPath, 'utf-8');
     const sectionStart = content.indexOf('## Everyday commands');

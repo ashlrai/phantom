@@ -6,9 +6,10 @@ labels: bug, needs-triage
 assignees: ''
 ---
 
-<!-- Security vulnerability? Do not file it here. Use private vulnerability
-     reporting as described in SECURITY.md. Before pasting any output below,
-     remove secret values, tokens and personal absolute paths. -->
+<!-- Report vulnerabilities privately using
+     https://github.com/ashlrai/phantom/blob/master/SECURITY.md.
+     Share only the relevant output. Remove credentials, private URLs and
+     personal paths from logs, config snippets and screenshots. -->
 
 ## Describe the bug
 
@@ -18,9 +19,9 @@ A clear and concise description of what the bug is.
 
 Steps to reproduce the behavior:
 
-1. Run `...`
-2. With config `...`
-3. See error
+1. Starting from…
+2. Run…
+3. Observe…
 
 ## Expected behavior
 
@@ -36,23 +37,9 @@ What actually happened. Include any error output.
 
 ## Fleet / autonomous loop context
 
-If the bug involves the autonomous operator, please fill in:
-
-- **Kill-switch state** (`phm enroll list` — is the kill switch on?): 
-- **Engine / model in use** (from `phm doctor` or `~/.ashlr/config.json`; never paste keys): 
-- **Relevant log entries** (`phm audit 50`, or the tail of `~/.ashlr/logs/`):
-
-```
-<paste relevant log lines here>
-```
-
-- **`phm doctor` output**:
-
-```
-<paste phm doctor output here>
-```
-
-`ashlr` is a compatible alias for `phm`; either name works in the commands above.
+If the bug involves the autonomous operator, include the engine and model,
+the kill-switch state shown by `phm fleet status`, and a short redacted excerpt
+around the failure.
 
 ## Environment
 

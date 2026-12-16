@@ -41,17 +41,21 @@ full walkthrough and recovery steps.
    checks have a merge base:
 
    ```sh
-   git clone https://github.com/ashlrai/phantom.git && cd phantom
-   git remote add fork https://github.com/<you>/phantom.git
-   git switch -c <topic-branch>
+   git clone https://github.com/ashlrai/phantom.git
+   cd phantom
+   git switch -c my-change
    ```
 
-2. **Install.** Node 22.15+, git 2.23+ (`git switch`; on older git
-   `git checkout -b` does the same), and the GitHub CLI (`gh`, installed from
-   [cli.github.com](https://cli.github.com)) signed in to your
-   account (`gh auth login`; the pull-request step runs `gh pr create`).
-   Use `npm ci`
-   for one checkout. For several trusted local worktrees, use
+2. **Install.** With Node.js 22.15 or newer, run these commands from the checkout
+   to install dependencies and confirm the source CLI works.
+
+   ```sh
+   npm ci
+   npm run dev -- --help
+   ```
+
+   For a compiled CLI or web console, see [Setup](#setup).
+   For several trusted local worktrees, use
    `npm run install:worktree` instead; it requires pnpm
    10.28.2 (see [Shared installs](#shared-installs-for-trusted-local-worktrees)).
 
@@ -67,17 +71,23 @@ full walkthrough and recovery steps.
 4. **Verify locally**, once, in the foreground:
 
    ```sh
-   node scripts/verify-changed.mjs                # changed-file lint, one typecheck, docs links
-   npm run test:ci -- test/<affected>.test.ts     # affected backend suites, isolated HOME
-   npm run test:web                               # when src/web-ui or desktop changed
-   npm run check:docs                             # if verify-changed skipped it
-   npx vitest run test/doc-facts.test.ts          # when docs name commands, flags or scripts
+   node scripts/verify-changed.mjs
+   npm run test:ci -- test/contributing-verify-changed.test.ts
    ```
+
+   Replace the example test path with the suites for your change
+   (`npm run test:ci -- test/<affected>.test.ts`). Run `npm run test:web` for
+   console or desktop component changes and `npm run check:docs` if the changed
+   files check skipped documentation validation. The changed files check also
+   runs the doc-facts suite when the diff can change a documented command, flag
+   or script.
 
    `npm run gate` runs build, static checks and related tests together if you
    prefer one command. Never weaken a test to make a check pass.
 
-5. **Commit and open the pull request.** Push the branch to `fork` and open
+5. **Commit and open the pull request.** Sign in to the [GitHub CLI](https://cli.github.com)
+   with `gh auth login`, then create and [configure your fork](#setup).
+   Push the branch to `fork` and open
    the pull request against `master`
    (`gh pr create --repo ashlrai/phantom --base master --head <you>:<topic-branch>`).
    Pull requests land as squash commits, so the pull request title becomes the
@@ -173,7 +183,7 @@ checks and any remaining limitations in the pull request description current.
 ## Prerequisites
 
 - **Node.js 22.15+** for the package runtime. A release gate can require stricter, exact tool versions; use the [release policy](docs/RELEASING.md#qualified-ci-build-handoff) for release verification.
-- **git** on `PATH`
+- **Git 2.23+** for `git switch`. On older Git use `git checkout -b`.
 - `~/.local/bin` on your `PATH` if you want to install the CLI locally
 - Optional (only exercised at runtime by specific commands): `phantom`, `ollama`, LM Studio, `gh`, `vercel`, `claude`, `codex`. None are required to build or test.
 
@@ -186,17 +196,15 @@ list in a guide.
 
 ## Setup
 
-On a clean macOS or Linux checkout, one command installs dependencies, builds,
-and smokes the in-repo CLI (`node bin/ashlr --version` and `--help`). It does
-not write to your PATH; use `./install.sh` if you want `phm` and `ashlr` in
-`~/.local/bin`.
+From the checkout root on macOS or Linux, use the setup script for a clean
+install, a build and a smoke test of the compiled CLI.
 
 ```sh
-git clone https://github.com/ashlrai/phantom.git
-cd phantom
-npm run setup             # runs scripts/dev-setup.sh: npm ci, build, CLI smoke
+npm run setup
 ```
 
+If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
 
@@ -204,7 +212,13 @@ Keep the upstream repository as `origin`: `node scripts/verify-changed.mjs`
 diffs against `origin/master`. Fork the repository on GitHub if you have not
 (`gh repo fork ashlrai/phantom --clone=false`), sign in once with
 `gh auth login` and `gh auth setup-git` so `git push` uses the same
-credentials, then add your fork as a second remote to push to. The
+credentials, then add your fork as a second remote to push to.
+
+```sh
+git remote add fork https://github.com/YOUR-LOGIN/phantom.git
+```
+
+Replace `YOUR-LOGIN` with your GitHub username. The
 step-by-step version, including the SSH alternative:
 [Contribute with an agent](docs/CONTRIBUTE-WITH-AN-AGENT.md#2-clone-and-install).
 If you run several agents in trusted local worktrees on one machine, use

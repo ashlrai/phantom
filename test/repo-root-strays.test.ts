@@ -12,6 +12,11 @@ const STRAYS = [
   { name: 'debug-31b3.mjs', expect: 'absent' },
   { name: 'notes.md', expect: 'absent' },
   { name: 'task_plan.md', expect: 'absent' },
+  { name: '.pr3510', expect: 'absent' },
+  { name: 'GROWTH-AUDIT.md', expect: 'absent' },
+  { name: 'HANDOFF-README.md', expect: 'absent' },
+  { name: 'OPENDOT-STATUS.md', expect: 'absent' },
+  { name: 'SLACK_SYNC_MASON_ONLY.md', expect: 'absent' },
   { name: 'RQ-REALPRTITLES2Q7', expect: 'absent' },
   // Fleet job evidence and scratch removed in the 4.0.1 cleanup; .gitignore keeps them out.
   { name: '.bridge-evidence', expect: 'absent' },
