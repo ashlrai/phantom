@@ -29,6 +29,7 @@ describe('commsRows', () => {
     expect(rows).toHaveLength(12);
     expect(hidden).toBe(1);
     expect(rows.map((r) => r.id)).toEqual(items.slice(0, 12).map((i) => i.id));
+    expect(rows.map((r) => r.at)).toEqual(items.slice(0, 12).map((i) => i.at));
     expect(commsRows(items.slice(0, 3), NOW)).toMatchObject({ hidden: 0, rows: [{ id: 'bus:0' }, { id: 'bus:1' }, { id: 'bus:2' }] });
     expect(commsRows(items, NOW, 5).hidden).toBe(8);
   });

@@ -31,12 +31,11 @@ import {
   lstatSync,
   openSync,
   readFileSync,
-  realpathSync,
   type Stats,
 } from 'node:fs';
 import { get } from 'node:http';
 import { cpus, homedir, totalmem } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import type { AshlrConfig } from './types.js';
@@ -54,7 +53,7 @@ import {
   daemonStatePath,
 } from './daemon/state.js';
 import { listSandboxes, ORPHAN_STALE_MS, resolveSandboxCap } from './sandbox/worktree.js';
-import { findStaleGitLocksInCommonDir, gitCommonDir, type StaleGitLock } from './sandbox/stale-git-locks.js';
+import { findStaleGitLocks, type StaleGitLock } from './sandbox/stale-git-locks.js';
 import { getPhantomStatus } from './phantom.js';
 import { discoverMcpServers } from './mcp-registry.js';
 import type { PhantomStatus } from './types.js';
@@ -478,49 +477,9 @@ export function readGitLockHealth(): { repos: number; locks: StaleGitLock[] } {
     for (const sb of listSandboxes()) {
       if (typeof sb.sourceRepo === 'string' && sb.sourceRepo) repos.add(sb.sourceRepo);
     }
-    const seen = new Set<string>();
-    const locks: StaleGitLock[] = [];
-    for (const repo of repos) {
-      const commonDir = fastGitCommonDir(repo);
-      if (commonDir === undefined) continue;
-      const dir = commonDir ?? gitCommonDir(repo);
-      if (!dir || seen.has(dir)) continue;
-      seen.add(dir);
-      try {
-        locks.push(...findStaleGitLocksInCommonDir(dir, repo));
-      } catch {
-        // Best-effort report: an unreadable repo contributes nothing.
-      }
-    }
-    return { repos: repos.size, locks };
+    return { repos: repos.size, locks: findStaleGitLocks([...repos]) };
   } catch {
     return { repos: 0, locks: [] };
-  }
-}
-
-/**
- * Common git dir of `repo` read straight from `.git` (no `git` process: one
- * spawn per enrolled repo made `doctor` and the daemon tick cost ~1s on a large
- * fleet). Returns the canonical dir, `undefined` when `repo` is not a
- * repository checkout (skip it), or `null` when the layout is not a plain
- * checkout (bare repo, odd `.git`), so the caller asks git.
- */
-function fastGitCommonDir(repo: string): string | null | undefined {
-  try {
-    const dotGit = join(repo, '.git');
-    const st = lstatSync(dotGit, { throwIfNoEntry: false });
-    if (!st) return existsSync(repo) ? null : undefined;
-    if (st.isDirectory()) return realpathSync.native(dotGit);
-    if (!st.isFile()) return null;
-    const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
-    if (!m) return null;
-    const gitDir = resolve(repo, m[1]!);
-    const commonFile = join(gitDir, 'commondir');
-    // A linked worktree names its common dir; a submodule's gitdir is its own.
-    const common = existsSync(commonFile) ? resolve(gitDir, readFileSync(commonFile, 'utf8').trim()) : gitDir;
-    return realpathSync.native(common);
-  } catch {
-    return null;
   }
 }
 

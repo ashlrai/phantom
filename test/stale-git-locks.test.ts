@@ -117,6 +117,17 @@ describe('findStaleGitLocks', () => {
     expect(fs.existsSync(target)).toBe(true);
   });
 
+  it('asks git for a path with no .git of its own, so a nested checkout path still resolves', () => {
+    fx = makeFixture();
+    const repo = fx.makeRepo();
+    const lock = path.join(gitCommonDir(repo.dir)!, 'packed-refs.lock');
+    plantLock(lock, OLD);
+    const nested = path.join(repo.dir, 'pkg', 'sub');
+    fs.mkdirSync(nested, { recursive: true });
+    // The nested path and the checkout share one common dir: one scan, one report.
+    expect(findStaleGitLocks([nested, repo.dir]).map((l) => [l.path, l.repo])).toEqual([[lock, nested]]);
+  });
+
   it('summarises for doctor and audit rows', () => {
     expect(describeStaleGitLocks([])).toBe('no stale git lock files');
     const s = describeStaleGitLocks([
