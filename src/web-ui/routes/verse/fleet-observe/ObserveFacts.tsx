@@ -7,6 +7,7 @@ import { apiGet } from '../../../data/client.js';
 import { getQuerySnapshot, subscribeQuery } from '../../../data/cache.js';
 import { useQuery } from '../../../data/hooks.js';
 import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/types.js';
+import { bottleneckChange, bottleneckRowText } from './bottleneck-rows.js';
 import { humanStepRows } from './human-steps-model.js';
 import { mergeBarHeights } from './merge-bars.js';
 import { observeQuery } from './observe-queries.js';
@@ -115,7 +116,7 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
     <section className={styles.region} aria-label="Top 3 measured bottlenecks">
       <h3 className={styles.title}>Top 3 measured bottlenecks</h3>
       {snapshot.bottlenecks.top.length === 0 ? <p className={styles.quiet}>Unknown. Eng Ops has not published bottlenecks.v1.</p> : <ol className={styles.list}>{snapshot.bottlenecks.top.map((item) =>
-        <li key={item.id}>{item.metric}: {item.value} {item.unit}. Owner {item.owner}. Before {item.before === null ? 'unknown' : item.before}, after {item.after === null ? 'unknown' : item.after}{item.verifiedAt ? `, verified ${item.verifiedAt}` : ''}.</li>)}</ol>}
+        <li key={item.id} data-direction={bottleneckChange(item).direction}>{bottleneckRowText(item, Date.now())}</li>)}</ol>}
     </section>
     <section className={styles.region} aria-label="Human steps">
       <h3 className={styles.title}>Human steps</h3>
