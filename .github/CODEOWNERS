@@ -1856,6 +1856,7 @@
 /test/teammate-reply-age-router-s161.test.ts @masonwyatt23
 /test/telegram-readable-dates.test.ts @masonwyatt23
 /test/test-sleep-budget.test.ts @masonwyatt23
+/test/testgap-memory-scope-queue-replay-prompt-budget.test.ts @masonwyatt23
 /test/throughput-310b.test.ts @masonwyatt23
 /test/tick-hooks-defaults-310b.test.ts @masonwyatt23
 /test/tick-hooks-live-310b.test.ts @masonwyatt23
