@@ -34,8 +34,8 @@ import { projectRecordedSolution, type SolutionVariableRow } from './solution-pr
 import {
   isFiniteNumber,
   isNonEmptyString as isNonEmpty,
-  isRecord as isPlainObject,
 } from './validation.js';
+import { isRecord as isPlainObject } from '../../util/json-read.js';
 
 /** Pinned provenance. Describes a recording, never a live schedule. */
 export const RECORDED_SCHEDULE_RESULT_PROVENANCE = Object.freeze({

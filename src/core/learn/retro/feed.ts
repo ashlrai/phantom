@@ -113,7 +113,6 @@ import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
 import {
   inspectNightlyDirectory,
-  isRecord,
   learnHome,
   NIGHTLY_MAX_BYTES,
   NIGHTLY_MAX_RECORDS,
@@ -121,6 +120,7 @@ import {
   RETRO_ID_PATTERN,
   RETRO_REPO_PATTERN,
 } from './store.js';
+import { isRecord } from '../../util/json-read.js';
 
 const JOB_ID_KEYS = ['job', 'job_id', 'jobId', 'id'] as const;
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;

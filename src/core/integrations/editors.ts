@@ -36,9 +36,10 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 
 import { fsyncDirectory } from '../util/durability.js';
-import { isIntegrationRecord as isRecord } from './dep-parser.js';
+
 import { GATEWAY_MCP_SERVER, isOwnGatewayEntry, legacyGatewayKeys } from './gateway-entry.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { isRecord } from '../util/json-read.js';
 
 /** Targets `wire` can write. */
 export type WritableEditorTarget = 'claude' | 'codex' | 'cursor' | 'gemini';

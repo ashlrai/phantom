@@ -19,7 +19,7 @@
  * better. Teaching engines about it would be noise; the retro still records it
  * (the chart shows it) so Mason can fix the setup.
  */
-import { cleanText, isRecord, RETRO_ID_PATTERN, RETRO_REPO_PATTERN, retroIdFor } from './store.js';
+import { cleanText, RETRO_ID_PATTERN, RETRO_REPO_PATTERN, retroIdFor } from './store.js';
 import { KNOWLEDGE_EVIDENCE_MAX } from './types.js';
 import type {
   KnowledgeCandidate,
@@ -36,6 +36,7 @@ import type { ExecutionFeedbackCase } from '../../fleet/execution-feedback-types
 import type { OutsidePrStandingVerdict } from '../../fleet/outside-pr-outcome-ledger.js';
 import type { OutsidePrCiVerdict, OutsidePrReviewEvidence } from '../../fleet/outside-pr-outcomes.js';
 import type { NightlyCause, NightlyJob, NightlyReview } from './nightly-types.js';
+import { isRecord } from '../../util/json-read.js';
 
 function nightlyRecord(raw: unknown): Record<string, unknown> {
   if (!isRecord(raw)) throw new Error('Invalid nightly record');

@@ -86,7 +86,7 @@ import {
 } from './verse-mcp-types.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
 import type { VerseSession } from './types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 const MCP_BODY_BYTES = 256 * 1024;

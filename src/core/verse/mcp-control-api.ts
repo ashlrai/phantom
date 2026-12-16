@@ -57,7 +57,7 @@ import {
 } from './mcp-mutation.js';
 
 import { listConnectors, setConnectorEnabled } from './connector-manager.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const MCP_PREFIX = '/api/verse/mcp';
 

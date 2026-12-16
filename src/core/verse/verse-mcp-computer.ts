@@ -62,7 +62,7 @@ import {
   type VerseComputerChatGrant,
   type VerseComputerConfirmRequest,
 } from './computer-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // The registry type — structurally compatible with verse-mcp.ts `VerseMcpTool`

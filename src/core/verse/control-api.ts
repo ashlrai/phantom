@@ -153,7 +153,7 @@ import {
   type VerseScope,
   type VerseScopeResult,
 } from './control-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Route matching

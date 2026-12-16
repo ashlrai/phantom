@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { isLoopbackEndpoint } from '../policy/local-only.js';
 import { estCostUsd } from '../run/budget.js';
 import { DEFAULT_LOCAL_MODEL_TAG } from '../run/model-catalog.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Constants

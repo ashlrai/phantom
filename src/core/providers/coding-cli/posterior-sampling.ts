@@ -41,9 +41,9 @@ import type { PosteriorUpdateArm } from './posterior-update.js';
 import {
   assertFiniteNumber,
   clamp01,
-  isRecord,
   validatePosteriorArmState,
 } from './validation.js';
+import { isRecord } from '../../util/json-read.js';
 
 /** Caller-supplied numeric formula inputs. There are no defaults. */
 export interface PosteriorSamplingParams {

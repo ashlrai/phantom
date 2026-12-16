@@ -61,7 +61,7 @@ import {
 } from './browser-act-policy.js';
 import type { BrowserConfirmOutcome, BrowserOutcome } from './browser-bridge.js';
 import { agentUrlVerdict, type VerseBrowserAgentOp, type VerseBrowserConfirmRequest } from './browser-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // The registry shape (structurally identical to verse-mcp.ts's; see the header)

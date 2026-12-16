@@ -59,6 +59,7 @@ import {
   type LeaderMemoSummary,
   type LeaderOutcomeRecord,
 } from './leader-types.js';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Limits and vocabulary
@@ -134,10 +135,6 @@ const FLEET_ENGINE_KEYS = ['local', 'grok-cli', 'claude-cli', 'codex'] as const;
 // ---------------------------------------------------------------------------
 // Small total helpers
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Exactly these keys (optional ones may be absent), nothing else. */
 function hasExactKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean {

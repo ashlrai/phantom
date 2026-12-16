@@ -54,7 +54,7 @@ import {
   type GoalConductorActivationPermitEnvelope,
 } from './activation-permit.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const REQUEST_POLICY = 'goal-conductor-permit-request-v1';
 const SHA40_RE = /^[a-f0-9]{40}$/u;

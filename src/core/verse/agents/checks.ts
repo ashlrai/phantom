@@ -49,7 +49,7 @@ import {
 } from '../git-ops.js';
 import type { VerseGitPr } from '../workbench-types.js';
 import type { AgentChecksDetail, AgentChecksSummary } from './types.js';
-import { isRecord } from '../../util/is-record.js';
+import { isRecord } from '../../util/json-read.js';
 
 const COMMENTS_MAX = 30;
 const COMMENT_CHARS = 1_200;

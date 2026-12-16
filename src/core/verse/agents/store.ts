@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type { AgentRecord } from './types.js';
-import { isRecord } from '../../util/is-record.js';
+import { isRecord } from '../../util/json-read.js';
 
 const FILE_VERSION = 1;
 /** Archived agents kept (for Restore) — the oldest beyond this are dropped from the file. */

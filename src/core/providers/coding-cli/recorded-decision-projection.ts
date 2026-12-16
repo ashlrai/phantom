@@ -32,9 +32,9 @@
 import {
   isFiniteNumber,
   isNonEmptyString as isNonEmpty,
-  isRecord as isPlainObject,
   round6,
 } from './validation.js';
+import { isRecord as isPlainObject } from '../../util/json-read.js';
 
 /** Pinned provenance. Every projection carries it; it describes a recording, never a live decision. */
 export const RECORDED_DECISION_PROVENANCE = Object.freeze({

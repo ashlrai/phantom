@@ -9,7 +9,7 @@
  * tools/list does not load the ledger.
  */
 import { assertMetadata } from '../connectors/profile.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const STALE_KEYS = ['apply'];
 

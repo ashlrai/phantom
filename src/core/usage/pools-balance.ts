@@ -12,6 +12,7 @@
  */
 import { parseCodexUsage } from '../fabric/readers/codex-usage.js';
 import { parseClaudeUsage } from '../fabric/status-readings.js';
+import { isRecord } from '../util/json-read.js';
 
 export const POOLS_BALANCE_SCHEMA = 'pools-balance.v1' as const;
 /** Created before the first pools-balance.json write. Core's interim writer exits within 5 minutes of seeing it. */
@@ -139,10 +140,6 @@ export function isoInstant(ms: number): string | null {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return null;
   return date.toISOString();
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function futureInstant(ms: number, nowMs: number): string | null {

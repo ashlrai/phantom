@@ -3,7 +3,7 @@ import { type MergedPullNote } from '../core/intent/evidence.js';
 import { linkMergedPulls, noteMergedPulls } from '../core/intent/merge.js';
 import { validRepo } from '../core/intent/schema.js';
 import { readLedger } from '../core/intent/store.js';
-import { isRecord } from '../core/util/is-record.js';
+import { isRecord } from '../core/util/json-read.js';
 
 const usage = 'Usage: ashlr fleet intent-merge-batch --input file [--apply] [--json]';
 const MAX_INPUT = 1024 * 1024;

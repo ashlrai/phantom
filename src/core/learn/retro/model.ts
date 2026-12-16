@@ -16,8 +16,9 @@
  * Everything sent is already scrubbed retro text — never a diff, never raw
  * logs.
  */
-import { cleanText, isRecord, normalizeScope } from './store.js';
+import { cleanText, normalizeScope } from './store.js';
 import { KNOWLEDGE_NOTE_MAX_CHARS, RETRO_FAILURE_KINDS, TASK_KINDS, type KnowledgeCandidate, type RetroV1, type TaskKind } from './types.js';
+import { isRecord } from '../../util/json-read.js';
 
 export type RetroComplete = (system: string, user: string) => Promise<string>;
 

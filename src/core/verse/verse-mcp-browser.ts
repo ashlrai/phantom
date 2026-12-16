@@ -29,7 +29,7 @@ import {
   isLoopbackHost,
 } from './browser-types.js';
 import { textContent as text, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 /** A screenshot larger than this (base64 chars) is refused rather than forwarded. */
 const MAX_IMAGE_BASE64 = 12 * 1024 * 1024;

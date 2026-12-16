@@ -13,8 +13,9 @@ import {
   parseModelParamSizeB,
   pickBestLocalModel,
 } from '../src/core/run/model-profile.js';
-import { isRecord } from '../src/core/run/tool-calls.js';
+
 import type { AshlrConfig } from '../src/core/types.js';
+import { isRecord } from '../src/core/util/json-read.js';
 
 describe('M41 resolveModelProfile', () => {
   it('returns the default profile for undefined/empty names', () => {

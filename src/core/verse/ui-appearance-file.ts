@@ -25,7 +25,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BRAND_ASSET_ID, type BrandMark } from '../brand/sidebar-upload.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 export const UI_THEMES = ['system', 'light', 'dark', 'high-contrast'] as const;
 export const UI_DENSITIES = ['comfortable', 'compact'] as const;

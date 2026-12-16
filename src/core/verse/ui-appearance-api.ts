@@ -24,7 +24,7 @@ import type { VerseApiContext } from './verse-api.js';
 import { readUiAppearanceFile, updateUiAppearanceFile, type UiAppearanceFile } from './ui-appearance-file.js';
 import { appearanceSettingsFrom, validateAppearanceSettings, type AppearanceSettings } from '../settings-appearance.js';
 import { BrandUploadError, MAX_BRAND_BYTES, readBrandImage, storeBrandImage } from '../brand/sidebar-upload.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 export const VERSE_UI_APPEARANCE_PATH = '/api/verse/appearance';
 export const VERSE_BRAND_IMAGE_PATH = '/api/verse/appearance/brand-image';

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readJsonOrNull, readJsonSyncOrNull } from '../src/core/util/json-read.js';
+import { isRecord, readJsonOrNull, readJsonSyncOrNull } from '../src/core/util/json-read.js';
 
 let dir: string;
 
@@ -42,5 +42,19 @@ describe('readJsonSyncOrNull', () => {
     const path = join(dir, 'bad.json');
     writeFileSync(path, 'nope');
     expect(readJsonSyncOrNull(path)).toBeNull();
+  });
+});
+
+describe('isRecord', () => {
+  it('accepts plain and null-prototype objects', () => {
+    expect(isRecord({})).toBe(true);
+    expect(isRecord({ a: 1 })).toBe(true);
+    expect(isRecord(Object.create(null))).toBe(true);
+  });
+
+  it('rejects null, arrays and primitives', () => {
+    for (const value of [null, undefined, [], [1], 'x', 0, 1, true, false, Symbol('s'), () => {}]) {
+      expect(isRecord(value)).toBe(false);
+    }
   });
 });

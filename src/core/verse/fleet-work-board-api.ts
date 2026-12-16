@@ -83,7 +83,7 @@ import { postBusReply, replyResult, type ReplyResult } from '../fleet/bus-reply-
 import { sanitizePublicJson } from '../util/public-json.js';
 import { VERSE_FLEET_ORDER_STATE_PATH, handleFleetOrderStateApi } from './fleet-order-state-api.js';
 import { VERSE_FLEET_REVIEW_PICK_PATH, handleFleetReviewPickApi } from './fleet-review-pick-api.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 export const VERSE_FLEET_WORK_BOARD_PATH = '/api/verse/fleet/work-board';
 export const VERSE_FLEET_WORK_RESULT_PATH = `${VERSE_FLEET_WORK_BOARD_PATH}/result`;

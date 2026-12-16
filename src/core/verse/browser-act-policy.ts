@@ -27,6 +27,8 @@
  * for the chat, in memory only; a restart forgets it like every grant.
  */
 
+import { isRecord } from '../util/json-read.js';
+
 // ---------------------------------------------------------------------------
 // Sensitive fields (browser_tap.js carries the same pattern; a test keeps them equal)
 // ---------------------------------------------------------------------------
@@ -142,10 +144,6 @@ export interface BrowserResolvedTarget {
 
 export const BROWSER_REF_RE = /^e[1-9][0-9]{0,6}$/;
 const SIG_RE = /^[a-z0-9]{1,16}$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function s(value: unknown, max: number): string {
   return typeof value === 'string' ? value.slice(0, max) : '';

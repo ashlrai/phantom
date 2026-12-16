@@ -40,7 +40,7 @@ import {
   type VerseTerminalLaunchPane,
   type VerseTerminalLaunchTab,
 } from './workbench-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 export const LAUNCH_FILE_MAX_BYTES = 64 * 1024;
 export const LAUNCH_NAME_MAX_CHARS = 60;

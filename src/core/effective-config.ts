@@ -22,7 +22,7 @@ import { normalizeProtectedRemoteRegistry } from './autonomy/protected-pr-handof
 import { defaultConfig, loadConfig } from './config.js';
 import { resolveAutonomyControlMode } from './fleet/status.js';
 import { resolveEngineRegistry } from './run/engine-registry.js';
-import { isRecord } from './util/is-record.js';
+import { isRecord } from './util/json-read.js';
 
 export type EffectiveConfigSource = 'configured' | 'default' | 'derived';
 

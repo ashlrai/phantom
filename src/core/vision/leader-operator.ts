@@ -36,6 +36,7 @@ import { leaderRoot, normalizeLeaderQuestionForms } from './leader-memo.js';
 import type { LeaderMemoQuestionForm } from './leader-types.js';
 import { LEADER_QUESTION_FORM_LIMITS, parseLeaderQuestionSubmission, type LeaderQuestionAcceptance, type LeaderQuestionForm, type LeaderQuestionProjection, type LeaderQuestionSubmission } from './leader-thread-types.js';
 import { OPERATOR_DIRECTIVE_MAX, type OperatorChannel, type OperatorDirective, type OperatorDirectiveKind } from './leader-thread-types.js';
+import { isRecord } from '../util/json-read.js';
 
 export type { OperatorChannel, OperatorDirective, OperatorDirectiveKind } from './leader-thread-types.js';
 
@@ -203,10 +204,6 @@ function withOperatorLock<T>(fn: () => T): T {
   } finally {
     releaseLocalStoreLock(lock);
   }
-}
-
-function isRecord(x: unknown): x is Record<string, unknown> {
-  return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
 function isDirective(x: unknown): x is OperatorDirective {

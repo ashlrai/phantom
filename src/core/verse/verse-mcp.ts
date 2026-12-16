@@ -53,7 +53,7 @@ import { randomBytes } from 'node:crypto';
 import type { BrowserMcpDeps } from './browser-mcp.js';
 import type { VerseMcpConfirmOutcome, VerseMcpConfirmRequest } from './verse-mcp-grants.js';
 import { VERSE_MCP_PROTOCOL_VERSIONS, VERSE_MCP_SERVER_INFO, type VerseAgentAction, type VerseMcpScope } from './verse-mcp-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 export type { VerseMcpScope } from './verse-mcp-types.js';
 

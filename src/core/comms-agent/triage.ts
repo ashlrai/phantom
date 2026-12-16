@@ -4,6 +4,7 @@
  */
 import { scrubSecrets } from '../util/scrub.js';
 import { isCommsTransport, type CommsTransport } from './policy.js';
+import { isRecord } from '../util/json-read.js';
 
 export const MAIL_CLASSES = ['owner', 'person', 'bulk', 'bot', 'unknown'] as const;
 export type MailClass = (typeof MAIL_CLASSES)[number];
@@ -117,10 +118,6 @@ export function triageInbox(messages: readonly InboxMessage[], ownerIds: readonl
     }
   }
   return { kept, archived, drafts, summaries, deleted: 0 };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function bounded(value: unknown, max: number): value is string {

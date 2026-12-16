@@ -54,7 +54,7 @@ import {
   type VerseAttachmentUpload,
   type VerseFilesResponse,
 } from './workbench-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 /** A session id as the store accepts it (session-store SESSION_ID_RE). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;

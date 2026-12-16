@@ -2,8 +2,9 @@
 import { deriveNightlyImprovements } from '../../fleet/self-improve.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import { ensureNightlyInputs } from './feed.js';
-import { isRecord, NIGHTLY_MAX_RECORDS, readNightlyInputs, recordNightlyRetroRun, updateNightlyState } from './store.js';
+import { NIGHTLY_MAX_RECORDS, readNightlyInputs, recordNightlyRetroRun, updateNightlyState } from './store.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
+import { isRecord } from '../../util/json-read.js';
 
 export interface NightlyRetroResult {
   status: 'disabled' | 'not-due' | 'busy' | 'completed' | 'unavailable';

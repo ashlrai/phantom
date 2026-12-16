@@ -12,7 +12,6 @@ import {
   isExitCode,
   isFiniteNumber,
   isNonEmptyString,
-  isRecord,
   requireNullableNulFreeIdentifier,
   requireNulFreeIdentifier,
   round6,
@@ -40,12 +39,7 @@ describe('coding-cli shared validation primitives', () => {
     expect(CODING_CLI_ULTRA_CONSUMERS).toEqual(['orchestrator', 'cloud-agent']);
   });
 
-  it('classifies plain records, finite numbers, non-empty strings, and uint32 exit codes', () => {
-    expect(isRecord({})).toBe(true);
-    expect(isRecord(null)).toBe(false);
-    expect(isRecord([])).toBe(false);
-    expect(isRecord('x')).toBe(false);
-
+  it('classifies finite numbers, non-empty strings, and uint32 exit codes', () => {
     expect(isFiniteNumber(0)).toBe(true);
     expect(isFiniteNumber(-1.5)).toBe(true);
     expect(isFiniteNumber(Number.NaN)).toBe(false);

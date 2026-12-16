@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  asIntegrationRecord, isIntegrationRecord, parseJsonRecord, unwrapJsonArray,
+  asIntegrationRecord, parseJsonRecord, unwrapJsonArray,
 } from '../src/core/integrations/dep-parser.js';
 import { escapeAppleScript } from '../src/core/integrations/desktop-notify.js';
 import { ASHLR_HUB_MCP_SERVER } from '../src/core/integrations/editors.js';
@@ -33,10 +33,8 @@ afterEach(() => {
 describe('integrations shared helpers', () => {
   it('narrows plain records, parses JSON records, and unwraps array wrappers', () => {
     const obj = { ok: true };
-    expect(isIntegrationRecord(obj)).toBe(true);
     expect(asIntegrationRecord(obj)).toBe(obj);
     for (const bad of [null, undefined, 'x', 1, true, []]) {
-      expect(isIntegrationRecord(bad)).toBe(false);
       expect(asIntegrationRecord(bad)).toBeNull();
     }
     expect(parseJsonRecord('{"a":1}')).toEqual({ a: 1 });

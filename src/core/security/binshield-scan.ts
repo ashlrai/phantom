@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { isRecord } from '../util/json-read.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -44,10 +45,6 @@ const RISK_RANK: Record<BinshieldRiskLevel, number> = {
   high: 3,
   critical: 4,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function stringField(record: Record<string, unknown>, keys: string[]): string | undefined {
   for (const key of keys) {

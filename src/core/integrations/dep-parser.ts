@@ -44,6 +44,7 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -121,14 +122,9 @@ const UNSUPPORTED_MANIFESTS: ReadonlyArray<readonly [file: string, ecosystem: st
 // Shared JSON/record guards for integrations
 // ---------------------------------------------------------------------------
 
-/** Narrow an unknown value to a plain non-array JSON object record. */
-export function isIntegrationRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** Return `value` as a plain record, or null for primitives, null, or arrays. */
 export function asIntegrationRecord(value: unknown): Record<string, unknown> | null {
-  return isIntegrationRecord(value) ? value : null;
+  return isRecord(value) ? value : null;
 }
 
 /** Parse a JSON string as a plain object record, returning null on any failure. */

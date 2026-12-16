@@ -172,7 +172,7 @@ import {
   workbenchFamilyFor,
   type WorkbenchRouteFamilyId,
 } from './workbench-types.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Route matching

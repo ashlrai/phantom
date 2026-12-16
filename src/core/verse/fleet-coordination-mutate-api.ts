@@ -38,7 +38,7 @@ import { claimNoticeDir, claimNoticePaths } from '../fleet/claim-notice-send.js'
 import { appendClaimThreadBinding, validateClaimThreadKey, type ClaimThreadBindResult } from '../fleet/claim-thread-binding-write.js';
 import type { ClaimThreadBinding } from '../fleet/claim-thread-notice.js';
 import { returnFleetClaim, type FleetClaimReturnInput, type FleetClaimReturnResult } from '../fleet/coordination-return.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const BASE = '/api/verse/fleet/coordination-claims';
 export const VERSE_FLEET_COORDINATION_CLAIM_PATH = `${BASE}/claim`;

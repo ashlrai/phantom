@@ -8,7 +8,8 @@ import { assertPermitted, cloudSubjectPermitted } from '../policy/local-only.js'
 import { ENFORCED_PROVIDER_AUTHORITY, MAX_GOVERNED_OUTPUT_TOKENS } from './model-call-authority.js';
 import type { AshlrConfigWithGateways } from '../config.js';
 import { gatewayRequestUrl, gatewayViaMarker, resolveGatewayTarget } from './gateway-target.js';
-import { isRecord } from './tool-calls.js';
+import { isRecord } from '../util/json-read.js';
+
 
 /** Internal host binding, never an HTTP/CLI DTO or a serialized admission. */
 export interface ClaudeApiExecutionBinding {

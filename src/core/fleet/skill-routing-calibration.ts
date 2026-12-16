@@ -1,4 +1,4 @@
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const PROTOCOL = 'skill-routing-calibration-v1' as const;
 export const SKILL_ROUTING_CALIBRATION_POLICY_VERSION = 'm450-tfidf-v1';

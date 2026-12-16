@@ -7,7 +7,8 @@
  */
 
 import { scrubSecrets } from '../util/scrub.js';
-import { isRecord } from './tool-calls.js';
+import { isRecord } from '../util/json-read.js';
+
 
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 const BARE_SHA256_RE = /^[0-9a-f]{64}$/;

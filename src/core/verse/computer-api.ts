@@ -39,7 +39,7 @@ import {
   type VerseComputerCommandResult,
 } from './computer-types.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
-import { isRecord } from '../util/is-record.js';
+import { isRecord } from '../util/json-read.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 /** A screenshot answer: an image of a few MB as base64 plus the envelope. */
