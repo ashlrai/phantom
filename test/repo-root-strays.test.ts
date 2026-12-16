@@ -35,6 +35,11 @@ const STRAYS = [
   { name: 'pr-clear-1b-evidence', expect: 'absent' },
   { name: 'temp_patch.md', expect: 'absent' },
   { name: 'usage-reader-audit.md', expect: 'absent' },
+  // Stray generated fast-gate output and worker goal scratch removed from root/build.
+  { name: 'fast-gate-plan.json', expect: 'absent' },
+  { name: 'build/goal.json', expect: 'absent' },
+  { name: 'review-patches/7169.patch', expect: 'absent' },
+  { name: 'review-patches/7197.patch', expect: 'absent' },
   // Kept: scripts/ci-queue-report.mjs --help sends readers to RQ-QUEUE.md
   // for the capture envelope format.
   { name: 'RQ-QUEUE.md', expect: 'kept' },
