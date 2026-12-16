@@ -103,7 +103,6 @@ imports, individual files, semantics or contract coverage.
 - `src/core/context/`
 - `src/core/cos/`
 - `src/core/daemon/`
-- `src/core/dailyfix/`
 - `src/core/decide/`
 - `src/core/deepwiki/`
 - `src/core/desktop/`

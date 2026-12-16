@@ -188,10 +188,6 @@
         {
           "path": "src/core/vision/value-portfolio.ts",
           "line": 817
-        },
-        {
-          "path": "src/core/vision/strategic-investment-compiler.ts",
-          "line": 13
         }
       ],
       "verificationLayer": "source-inspected",
