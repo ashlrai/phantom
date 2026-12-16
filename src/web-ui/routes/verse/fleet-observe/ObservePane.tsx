@@ -31,6 +31,7 @@ import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
+import { quotaEmptyText } from './quota-empty.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
 
@@ -128,7 +129,9 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Quota">
       <h3 className={styles.title}>Quota</h3>
-      {gauges.length === 0 ? <p className={styles.quiet}>No provider readings.</p> : <ul className={styles.list}>{gauges.map((g) =>
+      {gauges.length === 0 ? <p className={styles.quiet} role="status">
+        {quotaEmptyText({ status: accounts.status, data: accounts.data, gaugeCount: gauges.length })}
+      </p> : <ul className={styles.list}>{gauges.map((g) =>
         <li key={g.id} className={styles.gauge} data-tone={g.tone}>
           <span className={styles.label}>{g.account} · {g.window}</span>
           <span className={styles.track} role="meter" aria-label={`${g.account} ${g.window} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={g.usedPercent ?? undefined} aria-valuetext={usedPercentText(g.usedPercent)}>
