@@ -10,11 +10,9 @@
 
 ## How it was verified
 
-<!-- Tick what you ran; say what you skipped and why. Local checks do not
-     replace Merge Gate, the one required hosted check. On a pull request it
-     runs the secret scans, the generated-files check and the fast gate
-     (type check plus tests selected from your diff); the full suites run on
-     the scheduled master run. See "What CI requires" in the contribute guide:
+<!-- Record the exact commands, selected test files and results. Give a reason
+     for any applicable check you could not run. Local checks do not replace
+     Merge Gate, the required hosted check. See "What CI requires":
      https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires -->
 
 - [ ] `node scripts/verify-changed.mjs` passes. Run it once in the foreground for changed-file lint and the checks selected by the diff.

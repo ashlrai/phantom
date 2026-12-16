@@ -21,7 +21,7 @@ describe('contributing verify-changed row', () => {
     const content = readFileSync(contributingPath, 'utf8');
     const sourceStep = content.split('2. **Install.**')[1]?.split('3. **')[0];
     expect(sourceStep).toContain('\n   npm ci\n   npm run dev -- --help\n');
-    expect(content).toContain('npm run test:ci -- test/contributing-verify-changed.test.ts');
+    expect(content).toContain('HOME="$(mktemp -d)" npm run test:ci -- test/contributing-verify-changed.test.ts');
   });
 
   it('table row sits inside the Everyday commands section', () => {
@@ -53,7 +53,11 @@ describe('contributing verify-changed row', () => {
     }
     expect(jobs['install-smoke-macos'].if).not.toContain("github.event_name == 'pull_request'");
     expect(jobs['install-smoke-linux'].if).toContain("needs.classify.outputs.xplat_install == 'true'");
-    expect(content).toContain('for OS-sensitive changes and install smoke tests for cross-platform install');
+    const hosted = content.split('### What Merge Gate requires')[1]?.split('### Updating a pull request')[0];
+    expect(hosted).toContain('Runs on Ubuntu');
+    expect(hosted).toContain('Cross-platform installer changes also run Linux install smoke tests.');
+    expect(hosted).toMatch(/Release\s+pull requests run additional macOS and Windows checks/);
+    expect(hosted).toMatch(/Full suites run on\s+scheduled `master` jobs\./);
     expect(content).not.toMatch(/Merge Gate`? (still |stays |remains )?(runs )?the full (CI )?check/);
     expect(content).not.toMatch(/full CI check remains the merge gate/);
     expect(content).not.toContain('ci:full-mac');

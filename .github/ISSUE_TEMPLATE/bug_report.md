@@ -17,7 +17,8 @@ A clear and concise description of what the bug is.
 
 ## To reproduce
 
-Steps to reproduce the behavior:
+Start with the command or console page that fails. Include any setup needed
+to reproduce the behavior with sample data.
 
 1. Starting from…
 2. Run…
@@ -43,7 +44,8 @@ around the failure.
 
 ## Environment
 
-- Phantom version: <!-- output of `phm --version` -->
+- Phantom version: <!-- output of `phm --version` or `npm run dev -- --version` for a source checkout -->
+- Source revision, if applicable: <!-- output of `git rev-parse --short HEAD` -->
 - Node.js version: <!-- output of `node --version` -->
 - OS: <!-- e.g. macOS 15.5, Ubuntu 24.04 -->
 - Install method: <!-- install.sh / npm install -g @ashlr/phantom / source -->
