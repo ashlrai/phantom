@@ -36,7 +36,8 @@ it('scrubs public output and leaves the ledger untouched', async () => {
     expect(await cmdFleet(['spend-ledger', '--file', file], loaders)).toBe(0);
     const text = output.join('\n');
     expect(output).toHaveLength(4);
-    expect(text).not.toMatch(/[\u001b\r]/);
+    expect(text).not.toContain('\u001b');
+    expect(text).not.toContain('\r');
     expect(text).not.toContain('\nFORGED');
     expect(text).not.toContain('\nFAKE');
     expect(text).not.toContain(marker);
