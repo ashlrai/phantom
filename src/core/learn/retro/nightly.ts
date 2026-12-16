@@ -2,7 +2,8 @@
 import { deriveNightlyImprovements } from '../../fleet/self-improve.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import { ensureNightlyInputs } from './feed.js';
-import { isRecord, NIGHTLY_MAX_RECORDS, readNightlyInputs, recordNightlyRetroRun, updateNightlyState } from './store.js';
+import { NIGHTLY_MAX_RECORDS, readNightlyInputs, recordNightlyRetroRun, updateNightlyState } from './store.js';
+import { isRecord } from '../../util/is-record.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
 
 export interface NightlyRetroResult {

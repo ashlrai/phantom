@@ -64,9 +64,10 @@ import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 import {
   isCanonicalIsoTimestamp as canonicalTimestamp,
-  isFiniteNumber as finiteNumber,
   protectedPrOperationShape,
 } from './protected-pr-handoff.js';
+import { isFiniteNumber as finiteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 
 const READY_EVIDENCE_MAX_AGE_MS = 60 * 60 * 1000;
 const READY_EVIDENCE_MAX_FUTURE_SKEW_MS = 60 * 1000;
@@ -426,9 +427,11 @@ function copyVerificationEvidence(input: AutonomyVerificationEvidence): Autonomy
 type JsonRecord = Record<string, unknown>;
 
 function jsonRecord(value: unknown): JsonRecord | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as JsonRecord
-    : null;
+  return isRecord(value) ? value : null;
+}
+
+function hasErrnoCode(error: unknown, code: string): boolean {
+  return isRecord(error) && error['code'] === code;
 }
 
 function hasOnlyKeys(record: JsonRecord, allowed: readonly string[]): boolean {
@@ -437,7 +440,7 @@ function hasOnlyKeys(record: JsonRecord, allowed: readonly string[]): boolean {
 }
 
 function nonNegativeInteger(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 function optionalString(value: unknown): boolean {
@@ -496,8 +499,8 @@ function strictGateEvidence(value: unknown): value is AutonomyGateEvidence {
 }
 
 function strictRemoteProtectionEvidence(value: unknown): value is AutonomyRemoteProtectionEvidence {
-  if (!isLiveRemoteProtectionEvidence(value)) return false;
-  const record = value as unknown as JsonRecord;
+  const record = jsonRecord(value);
+  if (!record || !isLiveRemoteProtectionEvidence(value)) return false;
   if (!hasOnlyKeys(record, [
     'ok', 'detail', 'live', 'nameWithOwner', 'repositoryId', 'branch', 'baseHead',
     'observedAt', 'requirements', 'requiredChecks', 'requiredCheckBindings',
@@ -512,7 +515,7 @@ function strictRemoteProtectionEvidence(value: unknown): value is AutonomyRemote
     !uniqueBoundedStrings(record['requiredChecks'], 100, 256) ||
     !uniqueBoundedStrings(record['policySources'], 2, 16) ||
     typeof record['policyHash'] !== 'string' || !SHA256_RE.test(record['policyHash'])) return false;
-  const bindings = record['requiredCheckBindings'] as unknown[];
+  const bindings = value.requiredCheckBindings;
   const identities = new Set<string>();
   return bindings.length <= 100 && bindings.every((entry) => {
     const binding = jsonRecord(entry);
@@ -679,10 +682,12 @@ const EVIDENCE_PAYLOAD_KEYS = [
 function strictEvidencePackV3Payload(value: unknown): value is AutonomyEvidencePackV3Payload {
   if (canonicalEvidencePackJsonV3(value) === null) return false;
   const record = jsonRecord(value);
+  const generatedAt = record?.['generatedAt'];
   if (!record || !hasOnlyKeys(record, EVIDENCE_PAYLOAD_KEYS) || record['version'] !== 3 ||
-    !canonicalTimestamp(record['generatedAt'])) return false;
+    !canonicalTimestamp(generatedAt)) return false;
 
   const proposal = jsonRecord(record['proposal']);
+  const proposalCreatedAt = proposal?.['createdAt'];
   if (!proposal || !hasOnlyKeys(proposal, [
     'id', 'repo', 'kind', 'status', 'origin', 'title', 'createdAt',
   ]) || typeof proposal['id'] !== 'string' || !PROPOSAL_ID_RE.test(proposal['id']) ||
@@ -692,8 +697,8 @@ function strictEvidencePackV3Payload(value: unknown): value is AutonomyEvidenceP
     !enumString(proposal['status'], PROPOSAL_STATUSES) ||
     !enumString(proposal['origin'], PROPOSAL_ORIGINS) ||
     !boundedNonEmptyString(proposal['title'], 4_096) ||
-    !canonicalTimestamp(proposal['createdAt']) ||
-    Date.parse(proposal['createdAt']) > Date.parse(record['generatedAt'] as string)) return false;
+    !canonicalTimestamp(proposalCreatedAt) ||
+    Date.parse(proposalCreatedAt) > Date.parse(generatedAt)) return false;
 
   const producer = jsonRecord(record['producer']);
   if (!producer || !hasOnlyKeys(producer, ['engineModel', 'engineTier']) ||
@@ -701,84 +706,93 @@ function strictEvidencePackV3Payload(value: unknown): value is AutonomyEvidenceP
     (producer['engineTier'] !== undefined && !enumString(producer['engineTier'], ENGINE_TIERS))) return false;
 
   const diff = jsonRecord(record['diff']);
+  const diffFiles = diff?.['files'];
   if (!diff || !hasOnlyKeys(diff, ['hash', 'files', 'changedLines']) ||
     (diff['hash'] !== undefined && (typeof diff['hash'] !== 'string' || !SHA256_RE.test(diff['hash']))) ||
-    !uniqueBoundedStrings(diff['files'], 4_096, 4_096) ||
+    !uniqueBoundedStrings(diffFiles, 4_096, 4_096) ||
     !nonNegativeInteger(diff['changedLines'])) return false;
 
   const gates = jsonRecord(record['gates']);
+  const requiredGateKeys = ['authority', 'provenance', 'verification', 'risk', 'scope'] as const;
+  const remoteProtection = gates?.['remoteProtection'];
+  const verificationGate = gates?.['verification'];
   if (!gates || !hasOnlyKeys(gates, [
     'authority', 'provenance', 'verification', 'risk', 'scope', 'manager',
     'selfTarget', 'edv', 'remoteProtection',
-  ]) || !['authority', 'provenance', 'verification', 'risk', 'scope']
-    .every((key) => strictGateEvidence(gates[key])) ||
+  ]) || !requiredGateKeys.every((key) => strictGateEvidence(gates[key])) ||
+    !strictGateEvidence(verificationGate) ||
     !['manager', 'selfTarget', 'edv']
       .every((key) => gates[key] === undefined || strictGateEvidence(gates[key])) ||
-    (gates['remoteProtection'] !== undefined && !strictRemoteProtectionEvidence(gates['remoteProtection']))) return false;
+    (remoteProtection !== undefined && !strictRemoteProtectionEvidence(remoteProtection))) return false;
 
   const verification = jsonRecord(record['verification']);
+  const commandKinds = verification?.['commandKinds'];
+  const requiredCommandCount = verification?.['requiredCommandCount'];
+  const verifiedAt = verification?.['verifiedAt'];
   if (!verification || !hasOnlyKeys(verification, [
     'passed', 'detail', 'commandKinds', 'requiredManifestDigest', 'requiredCommandCount',
     'baseBranch', 'baseHead', 'diffHash', 'verifiedAt', 'source', 'browser',
   ]) || typeof verification['passed'] !== 'boolean' ||
     !boundedNonEmptyString(verification['detail'], 16 * 1024) ||
-    !Array.isArray(verification['commandKinds']) || verification['commandKinds'].length > 100 ||
-    !(verification['commandKinds'] as unknown[]).every((kind) =>
-      typeof kind === 'string' && VERIFY_COMMAND_KINDS.has(kind)) ||
+    !Array.isArray(commandKinds) || commandKinds.length > 100 ||
+    !commandKinds.every((kind) => typeof kind === 'string' && VERIFY_COMMAND_KINDS.has(kind)) ||
     (verification['requiredManifestDigest'] !== undefined &&
       (typeof verification['requiredManifestDigest'] !== 'string' ||
         !SHA256_RE.test(verification['requiredManifestDigest']))) ||
-    (verification['requiredCommandCount'] !== undefined &&
-      (!Number.isSafeInteger(verification['requiredCommandCount']) ||
-        (verification['requiredCommandCount'] as number) <= 0 ||
-        (verification['requiredCommandCount'] as number) > 100)) ||
+    (requiredCommandCount !== undefined &&
+      (typeof requiredCommandCount !== 'number' ||
+        !Number.isSafeInteger(requiredCommandCount) ||
+        requiredCommandCount <= 0 ||
+        requiredCommandCount > 100)) ||
     ((verification['requiredManifestDigest'] === undefined) !==
-      (verification['requiredCommandCount'] === undefined)) ||
+      (requiredCommandCount === undefined)) ||
     (verification['baseBranch'] !== undefined && !boundedTrimmedString(verification['baseBranch'], 256)) ||
     (verification['baseHead'] !== undefined && (typeof verification['baseHead'] !== 'string' ||
       !GIT_OID_RE.test(verification['baseHead'])) ) ||
     (verification['diffHash'] !== undefined && (typeof verification['diffHash'] !== 'string' ||
       !SHA256_RE.test(verification['diffHash']))) ||
-    (verification['verifiedAt'] !== undefined && !canonicalTimestamp(verification['verifiedAt'])) ||
+    (verifiedAt !== undefined && !canonicalTimestamp(verifiedAt)) ||
     (verification['source'] !== undefined && !enumString(verification['source'], VERIFY_SOURCES)) ||
     (verification['browser'] !== undefined && !strictBrowserEvidence(verification['browser']))) return false;
   if (diff['hash'] !== undefined && verification['diffHash'] !== undefined &&
     diff['hash'] !== verification['diffHash']) return false;
-  if (verification['verifiedAt'] !== undefined &&
-    Date.parse(verification['verifiedAt'] as string) > Date.parse(record['generatedAt'] as string)) return false;
-  if (gates['verification'] && (gates['verification'] as JsonRecord)['ok'] !== verification['passed']) {
+  if (verifiedAt !== undefined &&
+    Date.parse(verifiedAt) > Date.parse(generatedAt)) return false;
+  if (verificationGate.ok !== verification['passed']) {
     return false;
   }
   if (verification['passed'] === true && (
     verification['baseBranch'] === undefined || verification['baseHead'] === undefined ||
-    verification['diffHash'] === undefined || verification['verifiedAt'] === undefined ||
+    verification['diffHash'] === undefined || verifiedAt === undefined ||
     verification['source'] === undefined || diff['hash'] !== verification['diffHash'] ||
-    Date.parse(proposal['createdAt'] as string) > Date.parse(verification['verifiedAt'] as string)
+    Date.parse(proposalCreatedAt) > Date.parse(verifiedAt)
   )) return false;
 
-  const prOperation = protectedPrOperationShape(gates['remoteProtection']);
+  const prOperation = protectedPrOperationShape(remoteProtection);
   const handoff = prOperation === 'handoff';
   if (handoff && (record['target'] !== 'main' || record['remotePreferred'] !== true)) return false;
   const policy = record['policy'];
+  let policyRecord: JsonRecord | undefined;
   if (policy !== undefined) {
-    const p = jsonRecord(policy);
-    if (!p || !hasOnlyKeys(p, ['tier', 'action', 'allowed', 'reason']) ||
-      !enumString(p['tier'], POLICY_TIERS) || !enumString(p['action'], POLICY_ACTIONS) ||
-      typeof p['allowed'] !== 'boolean' || !boundedNonEmptyString(p['reason'], 16 * 1024)) return false;
-    if (p['allowed'] === false && (p['tier'] !== 'T0' || p['action'] !== 'escalate-human')) return false;
-    if (p['allowed'] === true) {
+    const parsedPolicy = jsonRecord(policy);
+    if (!parsedPolicy || !hasOnlyKeys(parsedPolicy, ['tier', 'action', 'allowed', 'reason']) ||
+      !enumString(parsedPolicy['tier'], POLICY_TIERS) || !enumString(parsedPolicy['action'], POLICY_ACTIONS) ||
+      typeof parsedPolicy['allowed'] !== 'boolean' || !boundedNonEmptyString(parsedPolicy['reason'], 16 * 1024)) return false;
+    if (parsedPolicy['allowed'] === false && (parsedPolicy['tier'] !== 'T0' || parsedPolicy['action'] !== 'escalate-human')) return false;
+    if (parsedPolicy['allowed'] === true) {
       const allowedTuple =
-        (record['target'] === 'proposal' && p['tier'] === 'T1' && p['action'] === 'propose-only') ||
+        (record['target'] === 'proposal' && parsedPolicy['tier'] === 'T1' && parsedPolicy['action'] === 'propose-only') ||
         (record['target'] === 'branch' && !handoff && record['remotePreferred'] === false &&
-          p['tier'] === 'T2' && p['action'] === 'apply-local-branch') ||
+          parsedPolicy['tier'] === 'T2' && parsedPolicy['action'] === 'apply-local-branch') ||
         (record['target'] === 'branch' && !handoff && record['remotePreferred'] === true &&
-          p['tier'] === 'T3' && p['action'] === 'open-ready-pr') ||
-        (record['target'] === 'main' && !handoff && p['tier'] === 'T4' && p['action'] === 'merge-main') ||
-        (record['target'] === 'main' && handoff && record['remotePreferred'] === true && p['tier'] === 'T3' && p['action'] === 'open-ready-pr') ||
-        (record['target'] === 'preview' && p['tier'] === 'T5' && p['action'] === 'deploy-preview');
+          parsedPolicy['tier'] === 'T3' && parsedPolicy['action'] === 'open-ready-pr') ||
+        (record['target'] === 'main' && !handoff && parsedPolicy['tier'] === 'T4' && parsedPolicy['action'] === 'merge-main') ||
+        (record['target'] === 'main' && handoff && record['remotePreferred'] === true && parsedPolicy['tier'] === 'T3' && parsedPolicy['action'] === 'open-ready-pr') ||
+        (record['target'] === 'preview' && parsedPolicy['tier'] === 'T5' && parsedPolicy['action'] === 'deploy-preview');
       if (!allowedTuple || verification['passed'] !== true ||
-        Object.values(gates).some((gate) => (gate as JsonRecord)['ok'] !== true)) return false;
+        Object.values(gates).some((gate) => !isRecord(gate) || gate['ok'] !== true)) return false;
     }
+    policyRecord = parsedPolicy;
   }
 
   if (!enumString(record['target'], AUTONOMY_TARGETS) ||
@@ -798,49 +812,49 @@ function strictEvidencePackV3Payload(value: unknown): value is AutonomyEvidenceP
   }
 
   if (record['evidenceOutcome'] !== undefined) {
-    const outcome = record['evidenceOutcome'] as JsonRecord;
+    const outcome = jsonRecord(record['evidenceOutcome']);
+    if (!outcome) return false;
     const presentGateCount = Object.values(gates).length;
     if (outcome['target'] !== record['target'] || outcome['trustBasis'] !== record['trustBasis'] ||
       outcome['riskClass'] !== record['riskClass'] ||
       outcome['verificationPassed'] !== verification['passed'] ||
       outcome['gateCount'] !== presentGateCount) return false;
-    if (policy !== undefined) {
-      const p = policy as JsonRecord;
-      if (outcome['policyAllowed'] !== p['allowed'] || outcome['policyAction'] !== p['action'] ||
-        outcome['policyTier'] !== p['tier']) return false;
+    if (policyRecord !== undefined) {
+      if (outcome['policyAllowed'] !== policyRecord['allowed'] || outcome['policyAction'] !== policyRecord['action'] ||
+        outcome['policyTier'] !== policyRecord['tier']) return false;
     } else if (outcome['policyAllowed'] !== undefined || outcome['policyAction'] !== undefined ||
       outcome['policyTier'] !== undefined) {
       return false;
     }
   }
 
-  if (policy !== undefined) {
-    const p = policy as JsonRecord;
-    if (p['allowed'] === true && (p['action'] === 'merge-main' || handoff)) {
-      const requiredGates = ['authority', 'provenance', 'verification', 'risk', 'scope'];
+  if (policyRecord !== undefined) {
+    if (policyRecord['allowed'] === true && (policyRecord['action'] === 'merge-main' || handoff)) {
       if (record['target'] !== 'main' ||
         (proposal['kind'] !== 'patch' && proposal['kind'] !== 'pr') ||
         (proposal['status'] !== 'pending' && proposal['status'] !== 'approved') ||
         diff['hash'] === undefined ||
-        (diff['files'] as string[]).length === 0 || diff['changedLines'] === 0 ||
+        diffFiles.length === 0 || diff['changedLines'] === 0 ||
         verification['passed'] !== true ||
-        ((record['trustBasis'] === 'evidence' || handoff) && (verification['commandKinds'] as string[]).length === 0) ||
+        ((record['trustBasis'] === 'evidence' || handoff) && commandKinds.length === 0) ||
         verification['baseBranch'] === undefined || verification['baseHead'] === undefined ||
-        verification['diffHash'] !== diff['hash'] || verification['verifiedAt'] === undefined ||
+        verification['diffHash'] !== diff['hash'] || verifiedAt === undefined ||
         verification['source'] === undefined ||
-        !requiredGates.every((key) => (gates[key] as JsonRecord)['ok'] === true)) return false;
+        !requiredGateKeys.every((key) => {
+          const gate = gates[key];
+          return isRecord(gate) && gate['ok'] === true;
+        })) return false;
       if (record['trustBasis'] === 'evidence' || handoff) {
-        const remote = jsonRecord(gates['remoteProtection']);
-        if (record['remotePreferred'] !== true || !remote ||
+        if (record['remotePreferred'] !== true || !remoteProtection ||
           (handoff && (typeof verification['requiredManifestDigest'] !== 'string' || !SHA256_RE.test(verification['requiredManifestDigest']) ||
-            !Number.isSafeInteger(verification['requiredCommandCount']) || (verification['requiredCommandCount'] as number) <= 0)) ||
-          remote['branch'] !== verification['baseBranch'] ||
-          remote['baseHead'] !== verification['baseHead'] ||
+            typeof requiredCommandCount !== 'number' || !Number.isSafeInteger(requiredCommandCount) || requiredCommandCount <= 0)) ||
+          remoteProtection.branch !== verification['baseBranch'] ||
+          remoteProtection.baseHead !== verification['baseHead'] ||
           (record['trustBasis'] === 'evidence' && verification['source'] === 'manual') ||
-          Date.parse(remote['observedAt'] as string) < Date.parse(verification['verifiedAt'] as string) ||
-          Date.parse(remote['observedAt'] as string) > Date.parse(record['generatedAt'] as string)) return false;
-        const checks = remote['requiredChecks'] as string[];
-        const bindings = remote['requiredCheckBindings'] as Array<{ context: string }>;
+          Date.parse(remoteProtection.observedAt) < Date.parse(verifiedAt) ||
+          Date.parse(remoteProtection.observedAt) > Date.parse(generatedAt)) return false;
+        const checks = remoteProtection.requiredChecks;
+        const bindings = remoteProtection.requiredCheckBindings;
         if (checks.length === 0 || bindings.length === 0 ||
           JSON.stringify([...checks].sort()) !==
             JSON.stringify([...bindings.map((binding) => binding.context)].sort())) return false;
@@ -897,14 +911,14 @@ export function sealAutonomyEvidencePackV3(
   try {
     if (!isAutonomyEvidencePackLegacy(pack)) return null;
     if (pack.trustBasis === 'evidence' && !hasRequiredVerifierManifestBinding(pack)) return null;
-    const payload = { ...pack, version: 3 } as AutonomyEvidencePackV3Payload;
+    const payload: AutonomyEvidencePackV3Payload = { ...pack, version: 3 };
     if (!strictEvidencePackV3Payload(payload)) return null;
     const signedPayload = signEvidencePackPayloadV3(payload);
     if (!signedPayload) return null;
     const signedPack = { ...payload, ...signedPayload };
     const sealedPackDigest = sealedEvidencePackDigestV3(signedPack);
     if (!sealedPackDigest) return null;
-    const sealed = { ...signedPack, sealedPackDigest } as SignedAutonomyEvidencePackV3;
+    const sealed: SignedAutonomyEvidencePackV3 = { ...signedPack, sealedPackDigest };
     return verifyAutonomyEvidencePackV3(sealed).ok ? sealed : null;
   } catch {
     return null;
@@ -1067,7 +1081,7 @@ function openEvidenceDirectoryAuthority(create: boolean): EvidenceDirectoryAutho
           mkdirSync(path, { mode: 0o700 });
           created = true;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          if (!hasErrnoCode(error, 'EEXIST')) throw error;
         }
         if (created && entries.length > 0) {
           refreshEvidenceDirectorySnapshot(entries, entries[entries.length - 1]!);
@@ -1159,7 +1173,11 @@ function scanJsonString(raw: string, cursor: { index: number }): string {
       continue;
     }
     cursor.index += 1;
-    if (char === '"') return JSON.parse(raw.slice(start, cursor.index)) as string;
+    if (char === '"') {
+      const parsed: unknown = JSON.parse(raw.slice(start, cursor.index));
+      if (typeof parsed !== 'string') throw new SyntaxError('JSON string expected');
+      return parsed;
+    }
   }
   throw new SyntaxError('unterminated JSON string');
 }
@@ -1365,14 +1383,14 @@ export function persistAutonomyEvidencePack(pack: AutonomyEvidencePack): boolean
 }
 
 function isGateEvidence(value: unknown): value is AutonomyGateEvidence {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const gate = value as Record<string, unknown>;
-  return typeof gate['ok'] === 'boolean' && typeof gate['detail'] === 'string';
+  return isRecord(value) && typeof value['ok'] === 'boolean' && typeof value['detail'] === 'string';
 }
 
 export function isLiveRemoteProtectionEvidence(value: unknown): value is AutonomyRemoteProtectionEvidence {
-  if (!isGateEvidence(value) || !value.ok) return false;
-  const record = value as unknown as Record<string, unknown>;
+  const record = jsonRecord(value);
+  if (!record || typeof record['ok'] !== 'boolean' || typeof record['detail'] !== 'string' || !record['ok']) {
+    return false;
+  }
   return record['live'] === true &&
     typeof record['nameWithOwner'] === 'string' && record['nameWithOwner'].length > 0 &&
     typeof record['repositoryId'] === 'string' && record['repositoryId'].length > 0 &&
@@ -1382,9 +1400,7 @@ export function isLiveRemoteProtectionEvidence(value: unknown): value is Autonom
     Array.isArray(record['requirements']) && record['requirements'].every((item) => typeof item === 'string') &&
     Array.isArray(record['requiredChecks']) && record['requiredChecks'].every((item) => typeof item === 'string') &&
     Array.isArray(record['requiredCheckBindings']) && record['requiredCheckBindings'].every((item) => {
-      const binding = item !== null && typeof item === 'object' && !Array.isArray(item)
-        ? item as Record<string, unknown>
-        : null;
+      const binding = jsonRecord(item);
       return binding !== null && typeof binding['context'] === 'string' &&
         (binding['appId'] === null || typeof binding['appId'] === 'string');
     }) &&
@@ -1394,57 +1410,44 @@ export function isLiveRemoteProtectionEvidence(value: unknown): value is Autonom
 }
 
 function isAutonomyEvidencePackLegacy(value: unknown): value is AutonomyEvidencePackLegacy {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const v = value as Record<string, unknown>;
-  const proposal = v['proposal'];
-  const diff = v['diff'];
-  const gates = v['gates'];
-  const verification = v['verification'];
-  const policy = v['policy'];
-  const proposalRecord = proposal as Record<string, unknown> | null;
-  const diffRecord = diff as Record<string, unknown> | null;
-  const gatesRecord = gates as Record<string, unknown> | null;
-  const verificationRecord = verification as Record<string, unknown> | null;
+  const v = jsonRecord(value);
+  if (!v) return false;
+  const proposal = jsonRecord(v['proposal']);
+  const diff = jsonRecord(v['diff']);
+  const gates = jsonRecord(v['gates']);
+  const verification = jsonRecord(v['verification']);
+  const policy = v['policy'] === undefined ? undefined : jsonRecord(v['policy']);
   return (
     (v['version'] === 1 || v['version'] === 2) &&
     typeof v['generatedAt'] === 'string' &&
     proposal !== null &&
-    typeof proposal === 'object' &&
-    !Array.isArray(proposal) &&
-    typeof proposalRecord?.['id'] === 'string' &&
-    typeof proposalRecord['status'] === 'string' &&
-    typeof proposalRecord['kind'] === 'string' &&
+    typeof proposal['id'] === 'string' &&
+    typeof proposal['status'] === 'string' &&
+    typeof proposal['kind'] === 'string' &&
     diff !== null &&
-    typeof diff === 'object' &&
-    !Array.isArray(diff) &&
-    Array.isArray(diffRecord?.['files']) &&
-    diffRecord['files'].every((file) => typeof file === 'string') &&
-    typeof diffRecord['changedLines'] === 'number' &&
+    Array.isArray(diff['files']) &&
+    diff['files'].every((file) => typeof file === 'string') &&
+    typeof diff['changedLines'] === 'number' &&
     gates !== null &&
-    typeof gates === 'object' &&
-    !Array.isArray(gates) &&
-    isGateEvidence(gatesRecord?.['authority']) &&
-    isGateEvidence(gatesRecord?.['provenance']) &&
-    isGateEvidence(gatesRecord?.['verification']) &&
-    isGateEvidence(gatesRecord?.['risk']) &&
-    isGateEvidence(gatesRecord?.['scope']) &&
-    (gatesRecord?.['remoteProtection'] === undefined ||
+    isGateEvidence(gates['authority']) &&
+    isGateEvidence(gates['provenance']) &&
+    isGateEvidence(gates['verification']) &&
+    isGateEvidence(gates['risk']) &&
+    isGateEvidence(gates['scope']) &&
+    (gates['remoteProtection'] === undefined ||
       (v['version'] === 1
-        ? isGateEvidence(gatesRecord['remoteProtection'])
-        : isLiveRemoteProtectionEvidence(gatesRecord['remoteProtection']))) &&
+        ? isGateEvidence(gates['remoteProtection'])
+        : isLiveRemoteProtectionEvidence(gates['remoteProtection']))) &&
     verification !== null &&
-    typeof verification === 'object' &&
-    !Array.isArray(verification) &&
-    typeof verificationRecord?.['passed'] === 'boolean' &&
-    typeof verificationRecord['detail'] === 'string' &&
-    Array.isArray(verificationRecord['commandKinds']) &&
-    verificationRecord['commandKinds'].every((kind) => typeof kind === 'string') &&
-    (policy === undefined || (
+    typeof verification['passed'] === 'boolean' &&
+    typeof verification['detail'] === 'string' &&
+    Array.isArray(verification['commandKinds']) &&
+    verification['commandKinds'].every((kind) => typeof kind === 'string') &&
+    (v['policy'] === undefined || (
+      policy !== undefined &&
       policy !== null &&
-      typeof policy === 'object' &&
-      !Array.isArray(policy) &&
-      typeof (policy as Record<string, unknown>)['allowed'] === 'boolean' &&
-      typeof (policy as Record<string, unknown>)['action'] === 'string'
+      typeof policy['allowed'] === 'boolean' &&
+      typeof policy['action'] === 'string'
     ))
   );
 }
@@ -1733,7 +1736,7 @@ export function readAutonomyEvidencePacksDetailed(limit = 50): AutonomyEvidenceP
 
 export function listAutonomyEvidencePacks(limit = 50): AutonomyEvidencePackList {
   const result = readAutonomyEvidencePacksDetailed(limit);
-  const packs = result.packs as AutonomyEvidencePackList;
+  const packs: AutonomyEvidencePackList = result.packs;
   Object.defineProperty(packs, 'sourceQuality', {
     value: {
       sourceState: result.sourceState,

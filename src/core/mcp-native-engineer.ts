@@ -71,6 +71,7 @@ import {
 } from './run/verify-commands.js';
 import { toPosixPath } from './util/posix-path.js';
 import { tryEnsureDir } from './util/ensure-dir.js';
+import { escapeRegExp } from './util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Constants — bounds keep a tool reply from blowing agent context.
@@ -754,7 +755,7 @@ async function handleGrep(
     re = new RegExp(pattern);
   } catch {
     // Treat an invalid regex as a literal substring search.
-    re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    re = new RegExp(escapeRegExp(pattern));
   }
   const globRe = globFilter ? globToRegExp(globFilter) : null;
 

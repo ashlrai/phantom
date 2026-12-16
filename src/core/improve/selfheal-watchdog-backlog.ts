@@ -112,6 +112,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 /** Items one call may emit; the closed cell set bounds the total well under this. */
 export const SELFHEAL_BACKLOG_MAX_ITEMS = 12;
@@ -147,7 +148,7 @@ const PROMPT_VALUES_MAX = 4;
 /** The launchd job label the KICK/STOPPED bodies pin. */
 const WATCH_LABEL = 'ai.ashlr.dispatchd';
 /** WATCH_LABEL with regex metacharacters escaped, for the pinned-body patterns. */
-const WATCH_LABEL_RE = WATCH_LABEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const WATCH_LABEL_RE = escapeRegExp(WATCH_LABEL);
 
 export interface SelfhealItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */

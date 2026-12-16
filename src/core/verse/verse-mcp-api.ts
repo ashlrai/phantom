@@ -37,7 +37,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { browserMcpDepsFor } from './browser-api.js';
 import { getTerminalManager, killSwitchEngagedAsync, TERMINAL_TAB_ID_RE, type TerminalManager } from './terminal.js';

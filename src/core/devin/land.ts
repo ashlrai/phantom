@@ -29,6 +29,7 @@ import { join } from 'node:path';
 import type { DevinClient, DevinSessionAttachment } from './client.js';
 import { devinHome, ensureDevinDirectory, listDevinTasks, writeDevinTask } from './store.js';
 import { DEVIN_SESSION_ID_PATTERN, type DevinTaskV1 } from './types.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 /** publish.sh's repo allowlist (`case "$NAME" in …`); also postrun_pr.py REPOS. */
 const DEVIN_LAND_REPOS = ['phantom', 'phantom-secrets', 'ashlr-plugin', 'locus', 'lexicon', 'ashlr-md', 'ashlr-stack'] as const;
@@ -123,7 +124,7 @@ export function parsePrMd(text: string): { title: string; body: string } | null 
 export function parsePublishResult(log: string, repo: string): { result: string; pr: string | null; sens: string; headSha: string | null } {
   const rows = log.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('RESULT'));
   const result = rows.at(-1) ?? '';
-  const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(repo);
   const match = new RegExp(`^RESULT PR (https://github\\.com/${DEVIN_LAND_UPSTREAM_OWNER}/${escaped}/pull/[1-9][0-9]*)(?:\\s+HEADSHA=([^\\s]+))?(?:\\s+SENS=\\[(.*)\\])?\\s*$`).exec(result);
   const headSha = match?.[2] && SHA.test(match[2]) ? match[2] : null;
   return { result: result.split(/\s+/).slice(0, 3).join(' '), pr: match ? match[1]! : null, sens: match ? (match[3] ?? '').trim() : '', headSha };

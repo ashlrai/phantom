@@ -16,24 +16,80 @@ function ledger(): { dir: string; file: string } {
   const file = join(dir, 'NEEDS-MASON.md'); writeFileSync(file, `- [ ] ${a}\n- [ ] ${b}\n`); return { dir, file };
 }
 const mark = (file: string, id: string): void => appendFileSync(file, `- [x] resolved ${id} stamp\n`);
+
+function makeVirtualClock() {
+  let current = 0;
+  const events: Array<{ at: number; run: () => void }> = [];
+  let scheduled = false;
+  const pump = (): void => {
+    if (scheduled) return;
+    scheduled = true;
+    setImmediate(() => {
+      scheduled = false;
+      if (events.length === 0) return;
+      events.sort((a, b) => a.at - b.at);
+      current = events[0]!.at;
+      while (events.length > 0 && events[0]!.at <= current) {
+        events.shift()!.run();
+      }
+      if (events.length > 0) pump();
+    });
+  };
+  return {
+    now: () => current,
+    at: (ms: number, fn: () => void): void => {
+      events.push({ at: current + ms, run: fn });
+      pump();
+    },
+    sleep: (ms: number, signal: AbortSignal): Promise<void> => {
+      if (signal.aborted) return Promise.reject(new Error('aborted'));
+      return new Promise((resolve, reject) => {
+        const onAbort = (): void => {
+          const idx = events.indexOf(entry);
+          if (idx >= 0) events.splice(idx, 1);
+          reject(new Error('aborted'));
+        };
+        const entry = {
+          at: current + ms,
+          run: () => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+          },
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        events.push(entry);
+        pump();
+      });
+    },
+  };
+}
+
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); });
 
 describe('fleet needs-wait-group', () => {
   it('resolves two items at separate times inside one shared budget', async () => {
     const { dir, file } = ledger();
-    setTimeout(() => mark(file, idA), 40); setTimeout(() => mark(file, idB), 90);
-    const started = Date.now();
-    const r = await waitNeedsMasonGroup({ ids: [idB, idA], timeoutMs: 2000, pollMs: 5, runsDir: dir });
+    const clock = makeVirtualClock();
+    clock.at(40, () => mark(file, idA));
+    clock.at(90, () => mark(file, idB));
+    const r = await waitNeedsMasonGroup({
+      ids: [idB, idA], timeoutMs: 2000, pollMs: 5, runsDir: dir,
+      now: clock.now, sleep: clock.sleep, budgetSleep: clock.sleep,
+    });
     expect(r).toEqual({ outcome: 'resolved', items: [{ id: idB, status: 'resolved' }, { id: idA, status: 'resolved' }] });
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(clock.now()).toBe(90);
   });
 
   it('spends only the one shared budget when an item never resolves', async () => {
-    const { dir, file } = ledger(); setTimeout(() => mark(file, idA), 30);
-    const started = Date.now();
-    const r = await waitNeedsMasonGroup({ ids: [idA, idB], timeoutMs: 150, pollMs: 5, runsDir: dir });
+    const { dir, file } = ledger();
+    const clock = makeVirtualClock();
+    clock.at(30, () => mark(file, idA));
+    const r = await waitNeedsMasonGroup({
+      ids: [idA, idB], timeoutMs: 150, pollMs: 5, runsDir: dir,
+      now: clock.now, sleep: clock.sleep, budgetSleep: clock.sleep,
+    });
     expect(r.items.map(i => i.status)).toEqual(['resolved', 'timeout']); expect(r.outcome).toBe('timeout');
-    expect(Date.now() - started).toBeLessThan(150 + 140); // not 2 x 150 serial
+    expect(clock.now()).toBe(150); // exactly one 150ms shared budget, not 2 x 150 serial
   });
 
   it('keeps unknown and unavailable distinct and never resolved', async () => {

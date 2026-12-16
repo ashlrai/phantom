@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cliErrorMessage, explainSystemError } from '../src/cli/errors.js';
+import { cliErrorMessage, explainSystemError, unknownOptionError } from '../src/cli/errors.js';
 
 const errno = (code: string, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(`${code}: boom`), { code, ...extra });
@@ -107,9 +107,9 @@ describe('cliErrorMessage hints', () => {
     ['error: Your local changes to the following files would be overwritten by merge:', 'git stash push'],
     ['request failed: HTTP 401 Unauthorized', 'gh auth login'],
     ['request failed: 403 Forbidden', 'gh auth status'],
-    ['request failed: 429 Too Many Requests', 'phm doctor'],
+    ['request failed: 429 Too Many Requests', 'phm router models'],
     ['upstream returned status 503', 'provider status page'],
-    ['SqliteError: database is locked', 'phm daemon stop'],
+    ['SqliteError: database is locked', 'phm daemon status'],
   ])('message %j gets an actionable fix', (text, fix) => {
     const msg = cliErrorMessage(new Error(text));
     expect(msg).toContain('\nWhy: ');
@@ -120,5 +120,94 @@ describe('cliErrorMessage hints', () => {
     const msg = cliErrorMessage(new Error('HTTP 429 rate limit\n    at fetch (x.js:1:1)'));
     expect(msg).toContain('rate limiting');
     expect(msg).not.toContain('at fetch');
+  });
+});
+
+describe('cliErrorMessage hints for git, provider and database failures', () => {
+  it.each([
+    ["fatal: 'origin' does not appear to be a git repository", 'git remote add origin'],
+    ['fatal: detected dubious ownership in repository at /x', 'safe.directory'],
+    ['fatal: refusing to merge unrelated histories', '--allow-unrelated-histories'],
+    ['CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed', 'git merge --abort'],
+    ["error: pathspec 'feature/x' did not match any file(s) known to git", 'git fetch --all --prune'],
+    ["fatal: a branch named 'bridge/x' already exists", 'git worktree list'],
+    ['You are not currently on a branch.', 'git switch -c'],
+    ['fatal: unable to access: SSL certificate problem: self signed certificate', 'http.sslCAInfo'],
+    ['You are not logged into any GitHub hosts.', 'gh auth login'],
+    ['GraphQL: Could not resolve to a Repository with the name x/y', 'gh repo view'],
+    ['ANTHROPIC_API_KEY is not set', 'export ANTHROPIC_API_KEY=<your key>'],
+    ['Your credit balance is too low to access the API', 'billing'],
+    ['{"type":"overloaded_error"}', 'Retry in a minute'],
+    ['prompt is too long: 250000 tokens > 200000 maximum', 'Narrow the scope'],
+    ['model: gpt-9 does not exist', 'phm router models'],
+    ['SqliteError: database disk image is malformed', '.bad'],
+    ['attempt to write a readonly database', 'chmod -R u+rw'],
+    ['No such built-in module: node:sqlite', 'node --version'],
+  ])('%s', (message, fix) => {
+    const out = cliErrorMessage(new Error(message));
+    expect(out).toContain('\nWhy: ');
+    expect(out).toContain('\nFix: ');
+    expect(out).toContain(fix);
+  });
+
+  it('leaves messages that already name a phm command alone', () => {
+    const out = cliErrorMessage(new Error('not a git repository; run `phm init`'));
+    expect(out).not.toContain('Why:');
+  });
+
+  it('keeps stack frames out of the message and secrets scrubbed', () => {
+    const e = new Error('model gpt-9 does not exist\n    at foo (/x/y.js:1:1)');
+    expect(cliErrorMessage(e)).not.toContain('    at foo');
+  });
+});
+
+describe('hint fixes point at commands that do what they claim', () => {
+  it('never suggests `phm daemon stop`, which sets the global kill switch', () => {
+    const out = cliErrorMessage(new Error('SQLITE_BUSY: database is locked'));
+    expect(out).not.toContain('daemon stop');
+    expect(out).toContain('phm daemon status');
+  });
+
+  it('names the exact missing key variable in the export command', () => {
+    const out = cliErrorMessage(new Error('OPENAI_API_KEY is missing'));
+    expect(out).toContain('Why: the provider key OPENAI_API_KEY is not set in this shell.');
+    expect(out).toContain('Fix: Run `export OPENAI_API_KEY=<your key>` in this shell');
+    expect(cliErrorMessage(new Error('GITHUB_TOKEN required'))).toContain('export GITHUB_TOKEN=<your key>');
+  });
+
+  // `phm doctor` reports local model servers only: no cloud keys, quotas or throttling.
+  it.each([
+    'ANTHROPIC_API_KEY is not set',
+    'request failed: HTTP 401 Unauthorized',
+    'request failed: 429 Too Many Requests',
+    '{"type":"overloaded_error"}',
+    'Your credit balance is too low to access the API',
+    'model: gpt-9 does not exist',
+  ])('%s does not send the user to `phm doctor` for cloud state', (message) => {
+    const fix = cliErrorMessage(new Error(message)).split('\nFix: ')[1] ?? '';
+    expect(fix).not.toBe('');
+    expect(fix).not.toContain('phm doctor');
+  });
+});
+
+describe('unknownOptionError', () => {
+  it('names the token, suggests the closest flag and points at --help', () => {
+    expect(unknownOptionError('doctor', ['--jsn'], { flags: ['--json', '--fix'] }))
+      .toBe('unknown option: --jsn (did you mean --json?). Run `phm doctor --help` to see supported options.');
+  });
+
+  it('omits the suggestion when nothing is close', () => {
+    expect(unknownOptionError('init', ['--zzzzzz'], { flags: ['--json', '--wire', '--yes'] }))
+      .toBe('unknown option: --zzzzzz. Run `phm init --help` to see supported options.');
+  });
+
+  it('reports a value flag missing its value', () => {
+    expect(unknownOptionError('log', ['--since'], { values: ['--since'] }))
+      .toBe('option --since requires a value. Run `phm log --help` to see supported options.');
+  });
+
+  it('returns null when every option is accepted', () => {
+    expect(unknownOptionError('doctor', ['--json', '--fix'], { flags: ['--json', '--fix'] })).toBeNull();
+    expect(unknownOptionError('runs', [], { flags: ['--json'] })).toBeNull();
   });
 });

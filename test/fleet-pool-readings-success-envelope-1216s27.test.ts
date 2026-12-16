@@ -41,13 +41,17 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('fleet pool-readings success envelope', () => {
   it('marks nonempty, empty, stale and unknown successes as the same receipt family as refusals', async () => {
     const { log, error } = capture();
-    const payloads: PoolReadingView[][] = [
-      [measured], [], [staleReading], [unknownReading], [measured, staleReading, unknownReading],
+    const payloads: Array<[PoolReadingView[], number]> = [
+      [[measured], 0],
+      [[], 0],
+      [[staleReading], 1],
+      [[unknownReading], 1],
+      [[measured, staleReading, unknownReading], 1],
     ];
-    for (const readings of payloads) {
+    for (const [readings, expectedExit] of payloads) {
       log.mockClear();
-      expect(await cmdFleetPoolReadings(['--json'], fakeReader(readings))).toBe(0);
-      // Exactly one parseable JSON document per successful probe.
+      expect(await cmdFleetPoolReadings(['--json'], fakeReader(readings))).toBe(expectedExit);
+      // Exactly one parseable JSON document per probe.
       expect(log).toHaveBeenCalledTimes(1);
       const body = JSON.parse(String(log.mock.calls[0]![0]));
       expect(body.schema).toBe('fleet.pool-readings.v1');
@@ -78,7 +82,7 @@ describe('fleet pool-readings success envelope', () => {
   it('forwards the selected pool to a reader it calls exactly once', async () => {
     const { log, error } = capture();
     const reader = vi.fn(fakeReader([staleReading]));
-    expect(await cmdFleetPoolReadings(['old', '--json'], reader)).toBe(0);
+    expect(await cmdFleetPoolReadings(['old', '--json'], reader)).toBe(1);
     expect(reader).toHaveBeenCalledTimes(1);
     expect(reader).toHaveBeenCalledWith('old');
     const body = JSON.parse(String(log.mock.calls[0]![0]));
@@ -107,7 +111,7 @@ describe('fleet pool-readings success envelope', () => {
 
   it('leaves standalone text output free of the JSON envelope markers', async () => {
     const { log, error } = capture();
-    expect(await cmdFleetPoolReadings([], fakeReader([measured, unknownReading]))).toBe(0);
+    expect(await cmdFleetPoolReadings([], fakeReader([measured, unknownReading]))).toBe(1);
     const text = String(log.mock.calls.at(-1)?.[0]);
     expect(text).toContain('alpha: 12% used · age 5s');
     expect(text).toContain('beta: Reading missing or invalid · age unknown');

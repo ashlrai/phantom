@@ -5,7 +5,7 @@
  * incidents out. Nothing is invented — a reading the snapshot does not carry
  * stays `null` and renders as "—".
  */
-import { busFeedItems } from '../fleet-events/bus-feed-items.js';
+import { busFeedItems, type BusFeedItem } from '../fleet-events/bus-feed-items.js';
 import { sortNewestFirst, type FeedItem } from '../fleet-events/fleet-events-model.js';
 import type { UsageRow } from '../fleet-usage/usage-pane-model.js';
 import { laneAvgJobMinutes } from '../fleet/runs-lanes-model.js';
@@ -95,7 +95,7 @@ export function readGauges(rows: readonly UsageRow[]): ObserveGauge[] {
 }
 
 /** Agent-to-agent traffic (bus rows) and CI incidents, both newest first. */
-export function readComms(busPage: unknown): { comms: FeedItem[]; incidents: FeedItem[] } {
+export function readComms(busPage: unknown): { comms: BusFeedItem[]; incidents: FeedItem[] } {
   const items = sortNewestFirst(busFeedItems(busPage));
   return { comms: items.filter((i) => i.kind === 'bus'), incidents: items.filter((i) => i.kind === 'ci') };
 }

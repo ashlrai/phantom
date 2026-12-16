@@ -25,6 +25,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { STRAY_ID_PATTERN, defaultStrayReaders, type StrayReaders } from './stray-slots.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const VERSE_FLEET_RUNS_STOP_PATH = '/api/verse/fleet/runs/stop';
 export const JOB_STOPS_FILE = 'queue/job-stops.jsonl';
@@ -67,7 +68,7 @@ const GREP_RE = /(?:^|\s)grep(?:\s|$)/;
 
 /** The job id on token boundaries — the jobIdInCommand rule live workers use. */
 function jobIdMatcher(id: string): RegExp {
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(id);
   return new RegExp(`(?<![\\w.-])${escaped}(?![\\w.-])`);
 }
 

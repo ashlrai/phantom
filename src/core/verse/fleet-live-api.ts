@@ -105,7 +105,7 @@ import { needsYouFrom } from '../fleet/fleet-needs-you.js';
 import { listPostMergeWatches, type PostMergeWatchView } from '../fleet/post-merge-watch.js';
 import { listTasks, type TaskQueueRead } from '../fleet/task-source.js';
 import { readJournalSince, readTickState, type FleetJournalRecord, type FleetTickStateV1 } from '../fleet/fleet-runtime-journal.js';
-import { fleetLaneOf } from '../fleet/dispatch-router.js';
+import { fleetLaneOf } from '../fleet/fleet-lane.js';
 import { openFleetPrsFromLedger } from '../fleet/backpressure.js';
 import { repoIdentityOfPath } from '../fleet/repo-identity.js';
 import {

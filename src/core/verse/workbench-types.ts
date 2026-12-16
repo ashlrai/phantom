@@ -761,11 +761,6 @@ export interface VerseFilesResponse {
  * the root itself). Both are privileged reads: the route is a POST, so the
  * mount's mutation gate applies before this module runs.
  */
-export interface VerseFileBrowseRequest {
-  sessionId: string;
-  root?: string;
-  path?: string;
-}
 export interface VerseFileBrowseEntry {
   name: string;
   /** `/`-joined, relative to `root`. */
@@ -789,11 +784,6 @@ export interface VerseFileBrowseResponse {
  * sanitizePublicJson and would leave as `[REDACTED]`; size + truncation is
  * the snapshot identity the pane shows.
  */
-export interface VerseFileReadRequest {
-  sessionId: string;
-  root?: string;
-  path: string;
-}
 export interface VerseFileReadResponse {
   sessionId: string;
   root: string;

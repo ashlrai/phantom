@@ -136,11 +136,15 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     // fleet-live-api needs only sendJson, readBody and passesMutationGate;
     // the web/api.ts barrel drags the whole HTTP server graph in with them.
     expect(files, 'src/core/web/api.ts is loaded by phm status --json again').not.toContain('src/core/web/api.ts');
+    // The pure lane and route-key helpers live in small modules; loading the
+    // Tier-1 planner for them used to add another ~450 source files.
+    expect(files, 'src/core/fleet/dispatch-router.ts is loaded by phm status --json again')
+      .not.toContain('src/core/fleet/dispatch-router.ts');
     expect([...packages]).not.toContain('tar');
     expect([...packages]).not.toContain('jose');
-    // 895 source files through the barrel, 474 after (the rest is the
-    // Tier-1 dispatch router, which fleet-live-api imports for fleetLaneOf).
-    expect(files.size).toBeLessThan(520);
+    // 895 source files through the router barrels before the read path was
+    // split into its own small helpers.
+    expect(files.size).toBeLessThan(250);
   });
 
   it('keeps zod off the lane console behind phm fleet reads', () => {
@@ -172,5 +176,36 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect([...packages]).not.toContain('tar');
     // 303 source modules while the world reader was a static import, 18 after.
     expect(files.size).toBeLessThan(30);
+  });
+
+  it('keeps the web API router off every API handler that only writes a response', () => {
+    // sendJson, readBody and passesMutationGate live in api-http-helpers.ts.
+    // Importing them from web/api.ts pulled the whole router (863 modules)
+    // into phm fleet map, fleet org and library, which only need a handler.
+    const sources = [
+      'src/cli/fleet-map.ts', 'src/cli/fleet-org.ts', 'src/cli/library.ts',
+      'src/core/verse/fleet-org-map-api.ts', 'src/core/verse/leader-attachment-list.ts',
+    ];
+    for (const source of sources) {
+      const { files } = startupClosure([source]);
+      expect(files, `${source} loads the web API router again`).not.toContain('src/core/web/api.ts');
+    }
+    // 899 source modules before, 552 after (the rest is fleet-live-api.ts).
+    expect(startupClosure(['src/cli/fleet-map.ts']).files.size).toBeLessThan(700);
+    expect(startupClosure(['src/cli/library.ts']).files.size).toBeLessThan(100);
+  });
+
+  it('keeps the bus router, chat and fleet readers off phm agents', () => {
+    // agents-bus-contract.ts is the `phm agents` dispatcher. It imported the
+    // 3,000-line unified bus router, chat and the edges reader statically, so
+    // `agents bus contract` and `agents list` loaded 851 modules for nothing.
+    const { files } = startupClosure(['src/cli/agents-bus-contract.ts']);
+    for (const lazy of [
+      'src/cli/agents-bus-unified.ts', 'src/cli/agents-chat.ts', 'src/cli/agents.ts',
+      'src/core/agents/bus-cli-adapters.ts', 'src/core/fleet/fleet-edges.ts', 'src/core/agents/channel-registry.ts',
+    ]) {
+      expect(files, `phm agents loads ${lazy} up front again`).not.toContain(lazy);
+    }
+    expect(files.size).toBeLessThan(60);
   });
 });
