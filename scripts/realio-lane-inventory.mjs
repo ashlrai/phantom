@@ -96,6 +96,12 @@ function resolveRepoSpecifier(fromFile, spec, files) {
   return candidates.find((candidate) => files.has(candidate)) ?? null;
 }
 
+function colocatedStem(file) {
+  const slash = file.lastIndexOf('/');
+  const name = slash === -1 ? file : file.slice(slash + 1);
+  return name.replace(/\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/, '');
+}
+
 /**
  * The registration index behind unregisteredColocatedSuites: colocated
  * suite path -> the test/ files whose imports register it. A suite is
@@ -107,8 +113,10 @@ export function colocatedSuiteImporters(colocatedFiles, testSources) {
   const targets = new Set(colocatedFiles.map(canonicalTestPath));
   const importers = new Map();
   if (targets.size === 0) return importers;
+  const candidateStems = targets.size <= 32 ? [...new Set([...targets].map(colocatedStem))] : null;
+  const stems = candidateStems && candidateStems.every((stem) => stem.includes('.test')) ? candidateStems : null;
   for (const source of testSources) {
-    if (!source.text.includes('.test')) continue;
+    if (stems ? !stems.some((stem) => source.text.includes(stem)) : !source.text.includes('.test')) continue;
     const importer = canonicalTestPath(source.path);
     for (const spec of relativeImportSpecifiers(source.text)) {
       if (!spec.startsWith('.')) continue;

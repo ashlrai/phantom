@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,4 +116,40 @@ test('authority and clean-tree hashes run from a .github-only sparse tree', (t) 
     assert.equal(result.status, 0, `${command}\n${result.stderr}`);
     assert.match(result.stdout, /^hash=[0-9a-f]{64}$/m);
   }
+});
+
+test('plan --tests emits the exact same outputs as separate plan and tests invocations', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-plan-tests-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, 'config', 'user.email', 'ci@example.invalid');
+  sh(dir, 'config', 'user.name', 'ci');
+  sh(dir, 'config', 'commit.gpgsign', 'false');
+  seed(dir);
+  const base = sh(dir, 'rev-parse', 'HEAD');
+  writeFileSync(join(dir, 'src/a.ts'), 'export const a = 2;\n');
+  sh(dir, 'add', 'src/a.ts');
+  sh(dir, 'commit', '-q', '-m', 'edit');
+  const head = sh(dir, 'rev-parse', 'HEAD');
+  const planFile = join(dir, 'plan.json');
+  writeFileSync(planFile, '{"tests":["test/a.test.ts"]}\n');
+  const script = join(repoRoot, '.github/scripts/ci-fast-inputs.mjs');
+  const baseEnv = { ...process.env, ASHLR_CI_BASE_SHA: base, ASHLR_CI_HEAD_SHA: head };
+  const parseKv = (text) => Object.fromEntries(text.trim().split('\n').filter(Boolean).map((line) => line.split('=')));
+
+  const planRes = spawnSync(process.execPath, [script, 'plan'], { cwd: dir, encoding: 'utf8', env: baseEnv });
+  assert.equal(planRes.status, 0, planRes.stderr);
+  const testsRes = spawnSync(process.execPath, [script, 'tests', planFile], { cwd: dir, encoding: 'utf8', env: baseEnv });
+  assert.equal(testsRes.status, 0, testsRes.stderr);
+  const separate = { ...parseKv(planRes.stdout), ...parseKv(testsRes.stdout) };
+
+  const ghOut = join(dir, 'gh.out');
+  const combinedRes = spawnSync(process.execPath, [script, 'plan', '--tests', planFile], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...baseEnv, GITHUB_OUTPUT: ghOut },
+  });
+  assert.equal(combinedRes.status, 0, combinedRes.stderr);
+  assert.deepEqual(parseKv(combinedRes.stdout), separate);
+  assert.deepEqual(parseKv(readFileSync(ghOut, 'utf8')), separate);
 });

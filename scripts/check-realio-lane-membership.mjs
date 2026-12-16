@@ -33,10 +33,11 @@
  *
  * Run via `npm run lint:realio-lane` (wired into `npm run lint`).
  */
-import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 // test/config/, not scripts/ — see the comment in vitest.config.ts: M457's
 // artifact-firewall guard scans every scripts/ and bin/ file's literal text
 // for certain test names, and this list's comments name several of them.
@@ -100,56 +101,58 @@ const SERVER_BIND_MARKER = /\bcreateServer\s*\([\s\S]{0,200}?\.listen\s*\(|\.lis
 // unrelated large constant).
 const LARGE_FIXTURE_MARKER = /Buffer\.alloc\(\s*\d{6,}\s*\)|\b\d+\s*(?:MiB|MB)\b/i;
 
-function findTestFiles(dir) {
-  const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      out.push(...findTestFiles(full));
-    } else if (entry.isFile() && entry.name.endsWith('.test.ts')) {
-      out.push(full);
-    }
-  }
-  return out;
-}
-
-// Orphan scan: every file under test/ whose name looks like a vitest or
-// node:test suite, so uncollectedTestFiles can keep only the ones no lane
-// claims. test/fixtures/ is skipped — fixture payloads are data (a fixture
-// repo may legitimately carry foreign test files), not suites.
-function findTestPatternFiles(dir) {
-  const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (dir === testDir && entry.name === 'fixtures') continue;
-      out.push(...findTestPatternFiles(full));
-    } else if (entry.isFile() && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
-      out.push(full);
-    }
-  }
-  return out;
-}
+const execFileAsync = promisify(execFile);
+const READ_CONCURRENCY = 64;
+const DIGIT_MB_FLAGS = Array.from({ length: 10 }, (_, digit) => ['-e', `${digit}mb`, '-e', `${digit}mib`]).flat();
 
 function relPath(absPath) {
   return canonicalTestPath(`test/${absPath.slice(testDir.length + 1)}`);
+}
+
+// Single walk of test/ collecting both vitest suites (*.test.ts) and every
+// test-pattern file outside test/fixtures/ for the orphan scan.
+async function walkTestTree(dir, inFixtures = false) {
+  const testFiles = [];
+  const testPatternPaths = [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  const subdirs = [];
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const childInFixtures = inFixtures || (dir === testDir && entry.name === 'fixtures');
+      subdirs.push(walkTestTree(full, childInFixtures));
+    } else if (entry.isFile()) {
+      if (entry.name.endsWith('.test.ts')) testFiles.push(full);
+      if (!inFixtures && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) {
+        testPatternPaths.push(relPath(full));
+      }
+    }
+  }
+  for (const child of await Promise.all(subdirs)) {
+    testFiles.push(...child.testFiles);
+    testPatternPaths.push(...child.testPatternPaths);
+  }
+  return { testFiles, testPatternPaths };
 }
 
 // Colocated candidates under src/: every *.test.{ts,tsx} file, pruning the
 // two top-level subtrees colocatedBackendTestFiles carves out anyway —
 // src/web-ui/ is the web lane's own collected tree and src/raycast/ is the
 // vendored extension package — so the walk never descends into them.
-function findColocatedFiles(dir) {
+async function findColocatedFiles(dir) {
   const out = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const subdirs = [];
+  for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (dir === srcDir && (entry.name === 'web-ui' || entry.name === 'raycast')) continue;
-      out.push(...findColocatedFiles(full));
+      subdirs.push(findColocatedFiles(full));
     } else if (entry.isFile() && /\.test\.tsx?$/.test(entry.name)) {
       out.push(full);
     }
   }
+  for (const child of await Promise.all(subdirs)) out.push(...child);
   return out;
 }
 
@@ -177,8 +180,51 @@ function readGitBlobs(cwd, oids) {
   return texts;
 }
 
-function loadFromGit(cwd, ref) {
-  const listed = execFileSync('git', ['ls-tree', '-r', '-z', ref, '--', 'test', 'src'], {
+async function gitGrepTestFiles(cwd, ref, grepArgs) {
+  try {
+    const { stdout } = await execFileAsync('git', ['grep', ...grepArgs, ref, '--', 'test'], {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const prefix = `${ref}:`;
+    const matched = new Set();
+    for (const record of stdout.split('\0')) {
+      if (!record) continue;
+      const raw = record.startsWith(prefix) ? record.slice(prefix.length) : record.slice(record.indexOf(':') + 1);
+      const rel = canonicalTestPath(raw);
+      if (rel.endsWith('.test.ts')) matched.add(rel);
+    }
+    return matched;
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 1) return new Set();
+    return null;
+  }
+}
+
+function colocatedGrepStems(colocatedCandidates) {
+  if (colocatedCandidates.length === 0) return [];
+  if (colocatedCandidates.length > 32) return ['.test'];
+  const stems = [...new Set(colocatedCandidates.map((file) => {
+    const slash = file.lastIndexOf('/');
+    const name = slash === -1 ? file : file.slice(slash + 1);
+    return name.replace(/\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/, '');
+  }))];
+  return stems.every((stem) => stem.includes('.test')) ? stems : ['.test'];
+}
+
+async function loadFromGit(cwd, ref) {
+  const markerPromise = gitGrepTestFiles(cwd, ref, [
+    '-a', '-l', '-z', '-F', '-i',
+    '-e', 'execFile',
+    '-e', 'execSync',
+    '-e', 'spawn',
+    '-e', '.listen',
+    '-e', 'Buffer.alloc(',
+    ...DIGIT_MB_FLAGS,
+  ]);
+  const wordMbPromise = gitGrepTestFiles(cwd, ref, ['-a', '-l', '-z', '-F', '-w', '-i', '-e', 'MB', '-e', 'MiB']);
+  const { stdout: listed } = await execFileAsync('git', ['ls-tree', '-r', '-z', ref, '--', 'test', 'src'], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -209,7 +255,22 @@ function loadFromGit(cwd, ref) {
       colocatedCandidates.push(rel);
     }
   }
-  const texts = readGitBlobs(cwd, testBlobs.map((entry) => entry.oid));
+  const colocatedStems = colocatedGrepStems(colocatedCandidates);
+  const colocatedPromise = colocatedStems.length > 0
+    ? gitGrepTestFiles(cwd, ref, ['-a', '-l', '-z', '-F', ...colocatedStems.flatMap((stem) => ['-e', stem])])
+    : Promise.resolve(new Set());
+  const [markerMatches, wordMbMatches, colocatedMatches] = await Promise.all([
+    markerPromise,
+    wordMbPromise,
+    colocatedPromise,
+  ]);
+  const canFilter = markerMatches !== null && wordMbMatches !== null && colocatedMatches !== null;
+  const oidsToRead = canFilter
+    ? testBlobs
+      .filter(({ rel }) => colocatedMatches.has(rel) || (!realIoSet.has(rel) && (markerMatches.has(rel) || wordMbMatches.has(rel))))
+      .map((entry) => entry.oid)
+    : testBlobs.map((entry) => entry.oid);
+  const texts = readGitBlobs(cwd, oidsToRead);
   return {
     testFiles: testBlobs.map(({ rel, oid }) => ({ rel, source: texts.get(oid) ?? '' })),
     testPatternPaths,
@@ -217,16 +278,34 @@ function loadFromGit(cwd, ref) {
   };
 }
 
-function loadFromDisk() {
-  const files = findTestFiles(testDir);
+async function loadFromDisk() {
+  const [{ testFiles: absFiles, testPatternPaths }, colocatedAbs] = await Promise.all([
+    walkTestTree(testDir),
+    findColocatedFiles(srcDir),
+  ]);
+  const colocatedCandidates = colocatedAbs.map((absPath) => canonicalTestPath(`src/${absPath.slice(srcDir.length + 1)}`));
+  const needRealIoSources = colocatedCandidates.length > 0;
+  const testFiles = new Array(absFiles.length);
+  let nextIndex = 0;
+  const workers = Math.min(READ_CONCURRENCY, absFiles.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (nextIndex < absFiles.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const absPath = absFiles[index];
+      const rel = relPath(absPath);
+      const source = !needRealIoSources && realIoSet.has(rel) ? '' : await readFile(absPath, 'utf8');
+      testFiles[index] = { rel, source };
+    }
+  }));
   return {
-    testFiles: files.map((absPath) => ({ rel: relPath(absPath), source: readFileSync(absPath, 'utf8') })),
-    testPatternPaths: findTestPatternFiles(testDir).map(relPath),
-    colocatedCandidates: findColocatedFiles(srcDir).map((absPath) => canonicalTestPath(`src/${absPath.slice(srcDir.length + 1)}`)),
+    testFiles,
+    testPatternPaths,
+    colocatedCandidates,
   };
 }
 
-const loaded = gitRef ? loadFromGit(repoDir, gitRef) : loadFromDisk();
+const loaded = gitRef ? await loadFromGit(repoDir, gitRef) : await loadFromDisk();
 const inventory = realIoLaneInventory(REAL_IO_TEST_FILES, loaded.testFiles.map((entry) => entry.rel), SERIAL_CPU_TEST_FILES);
 const orphans = uncollectedTestFiles(loaded.testPatternPaths);
 const missing = [];
@@ -240,12 +319,14 @@ const unrecognizedAllowlistEntries = new Set(knownFastSpawnSet);
 // whether it is dead coverage. Real-I/O members are read here too; their
 // spawn-marker verdict is skipped but a shim can live in any suite.
 const testSources = [];
+const hasColocated = loaded.colocatedCandidates.length > 0;
 
 for (const { rel, source } of loaded.testFiles) {
-  testSources.push({ path: rel, text: source });
+  if (!source) continue;
+  if (hasColocated) testSources.push({ path: rel, text: source });
   if (realIoSet.has(rel)) continue; // already a member — nothing to flag
   const hasSpawnMarker = SPAWN_MARKER.test(source) && !CHILD_PROCESS_MOCK.test(source) && !PLATFORM_GATED.test(source);
-  const hasServerBind = SERVER_BIND_MARKER.test(source);
+  const hasServerBind = source.includes('.listen') && SERVER_BIND_MARKER.test(source);
 
   if (hasSpawnMarker || hasServerBind) {
     if (knownFastSpawnSet.has(rel)) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -185,4 +185,45 @@ test('lexical scanner ignores comments, strings, regexes, and method names while
   assert.equal(affectedProjects(['src/clean.ts'], graph), 'backend');
   assert.equal(affectedProjects(['src/web-ui/app.ts'], graph), 'web');
   assert.equal(affectedProjects(['docs/README.md'], graph), 'none');
+});
+
+test('cold update on a non-promisor sparse checkout stays sparse and deduplicates identical blobs', (t) => {
+  const origin = mkdtempSync(join(tmpdir(), 'dep-graph-origin-'));
+  const clone = mkdtempSync(join(tmpdir(), 'dep-graph-sparse-'));
+  t.after(() => {
+    rmSync(origin, { recursive: true, force: true });
+    rmSync(clone, { recursive: true, force: true });
+  });
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git(origin, 'init', '-q', '-b', 'master');
+  git(origin, 'config', 'user.email', 'ci@example.invalid');
+  git(origin, 'config', 'user.name', 'ci');
+  git(origin, 'config', 'commit.gpgsign', 'false');
+  mkdirSync(join(origin, '.github'), { recursive: true });
+  mkdirSync(join(origin, 'src'), { recursive: true });
+  writeFileSync(join(origin, '.github', 'marker.txt'), 'ok\n');
+  writeFileSync(join(origin, 'src', 'leaf.ts'), 'export const leaf = 1;\n');
+  // Exceed the 32-file threshold in ensureLocalBlobs and share identical blob hashes across files.
+  for (let i = 0; i < 39; i += 1) {
+    writeFileSync(join(origin, 'src', `f${i}.ts`), "import { leaf } from './leaf.js';\nexport const v = leaf;\n");
+  }
+  git(origin, 'add', '-A');
+  git(origin, 'commit', '-q', '-m', 'seed');
+
+  execFileSync('git', ['clone', '-q', '--depth', '1', '--sparse', `file://${origin}`, clone]);
+  git(clone, 'sparse-checkout', 'set', '--no-cone', '.github');
+  assert.equal(git(clone, 'config', '--bool', '--get', 'core.sparseCheckout'), 'true');
+  assert.equal(existsSync(join(clone, 'src', 'f0.ts')), false);
+
+  const script = join(dirname(fileURLToPath(import.meta.url)), '../scripts/ci-dep-graph.mjs');
+  const out = join(clone, 'dep-graph.json');
+  const logged = execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: clone, encoding: 'utf8' });
+  assert.match(logged, /40 files, 40 reparsed/);
+  // Must remain sparse so sparse receipt reuse is never defeated on a cache miss.
+  assert.equal(git(clone, 'config', '--bool', '--get', 'core.sparseCheckout'), 'true');
+  assert.equal(existsSync(join(clone, 'src', 'f0.ts')), false);
+  const graph = JSON.parse(readFileSync(out, 'utf8'));
+  assert.equal(Object.keys(graph.files).length, 40);
+  assert.deepEqual(graph.files['src/f0.ts'].imports, ['src/leaf.ts']);
+  assert.deepEqual(graph.files['src/f38.ts'].imports, ['src/leaf.ts']);
 });

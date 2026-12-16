@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -170,4 +170,42 @@ test('range CLI reports warm parent work separately from explicit fetch, without
   assert.equal(scanBase.status, 0);
   assert.equal(scanBase.stdout.trim(), base);
   assert.equal(scanBase.stderr, '');
+});
+
+test('range CLI writes parent and merge_base to GITHUB_OUTPUT for ranged and dispatch runs', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-range-outputs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  sh(dir, 'init', '-q', '-b', 'master');
+  sh(dir, 'config', 'user.email', 'ci@example.invalid');
+  sh(dir, 'config', 'user.name', 'ci');
+  sh(dir, 'config', 'commit.gpgsign', 'false');
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const base = sh(dir, 'rev-parse', 'HEAD');
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', 'first');
+  const first = sh(dir, 'rev-parse', 'HEAD');
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', 'head');
+  const head = sh(dir, 'rev-parse', 'HEAD');
+  const script = fileURLToPath(new URL('../scripts/ci-fetch-range.mjs', import.meta.url));
+
+  const rangedOut = join(dir, 'ranged.out');
+  const ranged = spawnSync(process.execPath, [script], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, BASE_SHA: base, HEAD_SHA: head, BASE_REF: '', GITHUB_OUTPUT: rangedOut },
+  });
+  assert.equal(ranged.status, 0, ranged.stderr);
+  const rangedKv = Object.fromEntries(readFileSync(rangedOut, 'utf8').trim().split('\n').map((line) => line.split('=')));
+  assert.equal(rangedKv.parent, first);
+  assert.equal(rangedKv.merge_base, base);
+
+  const dispatchOut = join(dir, 'dispatch.out');
+  const dispatch = spawnSync(process.execPath, [script], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, BASE_SHA: '', HEAD_SHA: head, BASE_REF: '', GITHUB_OUTPUT: dispatchOut },
+  });
+  assert.equal(dispatch.status, 0, dispatch.stderr);
+  const dispatchKv = Object.fromEntries(readFileSync(dispatchOut, 'utf8').trim().split('\n').map((line) => line.split('=')));
+  assert.equal(dispatchKv.parent, first);
+  assert.equal(dispatchKv.merge_base, first);
 });

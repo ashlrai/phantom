@@ -18,13 +18,15 @@
  *   ASHLR_UPDATE_CODEOWNERS=1 npx vitest run test/authority-codeowners-310b.test.ts
  * CODEOWNERS is itself owner-lane, so only Mason's own change can land it.
  */
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
   PROTECTED_PATH_RULES,
+  type ProtectedPathHit,
   matchProtectedPath,
   renderCodeownersBlock,
   testContentImportsTier1,
@@ -35,24 +37,72 @@ const ROOT = join(import.meta.dirname, '..');
 const CODEOWNERS_PATH = join(ROOT, '.github', 'CODEOWNERS');
 const OWNER = '@masonwyatt23';
 const MARKER = '# Generated from src/core/authority/protected-paths.ts';
+const MAX_TEST_FILE_BYTES = 8 * 1024 * 1024;
+const READ_CONCURRENCY = 64;
 const script = (await import(pathToFileURL(join(ROOT, 'scripts', 'authority-surface.mjs')).href)) as { AUTHORITY_SURFACE_ROOTS: readonly string[] };
 
-/** Every file under test/ with its content (G1 scans any test/ file's content for Tier-1 imports). */
-function testTree(): { path: string; content: string | null }[] {
-  const out: { path: string; content: string | null }[] = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules') walk(full);
-      } else if (entry.isFile()) {
-        const path = relative(ROOT, full).split('\\').join('/');
-        out.push({ path, content: statSync(full).size <= 8 * 1024 * 1024 ? readFileSync(full, 'utf8') : null });
-      }
+interface ScannedTestFile {
+  path: string;
+  content: string | null;
+  pathHit: ProtectedPathHit | null;
+  importsTier1: boolean;
+}
+
+async function listTestFiles(dir: string): Promise<{ full: string; path: string }[]> {
+  const out: { full: string; path: string }[] = [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  const subdirs: Promise<{ full: string; path: string }[]>[] = [];
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules') subdirs.push(listTestFiles(full));
+    } else if (entry.isFile()) {
+      out.push({ full, path: relative(ROOT, full).split('\\').join('/') });
     }
-  };
-  walk(join(ROOT, 'test'));
-  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+  for (const child of await Promise.all(subdirs)) out.push(...child);
+  return out;
+}
+
+/**
+ * Every file under test/ classified against G1 once:
+ * - If matchProtectedPath(path, { selfRepo: true }) already hits (path rule,
+ *   safety suite or Tier-1 stem), testsImportingTier1 cannot change the G1
+ *   verdict, so disk read + import regex are skipped.
+ * - Otherwise read in parallel (bounded at 8 MiB) and scan for Tier-1 imports
+ *   once; resolveRelativeImport requires `./` or `../` (both contain `./`), so
+ *   files without `./` cannot match.
+ */
+async function scanTestTree(): Promise<ScannedTestFile[]> {
+  const entries = (await listTestFiles(join(ROOT, 'test'))).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const out: ScannedTestFile[] = new Array(entries.length);
+  const toRead: { index: number; full: string; path: string }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const pathHit = matchProtectedPath(entry.path, { selfRepo: true });
+    if (pathHit) {
+      out[i] = { path: entry.path, content: null, pathHit, importsTier1: false };
+    } else {
+      toRead.push({ index: i, full: entry.full, path: entry.path });
+    }
+  }
+  let next = 0;
+  const workers = Math.min(READ_CONCURRENCY, toRead.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (next < toRead.length) {
+      const item = toRead[next++]!;
+      const info = await stat(item.full);
+      const content = info.size <= MAX_TEST_FILE_BYTES ? await readFile(item.full, 'utf8') : null;
+      const importsTier1 = content !== null && content.includes('./') && testContentImportsTier1(item.path, [content]);
+      out[item.index] = {
+        path: item.path,
+        content: importsTier1 ? content : null,
+        pathHit: null,
+        importsTier1,
+      };
+    }
+  }));
+  return out;
 }
 
 /** GitHub CODEOWNERS pattern → RegExp (the subset this repo uses: leading `/`, `**`, `*`, `?`). Independent of the renderer. */
@@ -78,7 +128,7 @@ function codeownersRegExp(pattern: string): RegExp {
   return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${out}$`);
 }
 
-const tree = testTree();
+const tree = await scanTestTree();
 const tier1Tests = tier1TestPathsIn(tree);
 const block = renderCodeownersBlock(OWNER, { selfRepo: true, tier1TestPaths: tier1Tests });
 
@@ -128,9 +178,10 @@ describe('.github/CODEOWNERS', () => {
     const missing: string[] = [];
     for (const file of tree) {
       // matchProtectedPath checks path rules, safety suites and name stems before
-      // consulting testsImportingTier1; only scan imports when those miss.
-      let hit = matchProtectedPath(file.path, { selfRepo: true });
-      if (!hit && testContentImportsTier1(file.path, [file.content])) {
+      // consulting testsImportingTier1; reuse the precomputed G1 classification
+      // (independent of renderCodeownersBlock).
+      let hit = file.pathHit;
+      if (!hit && file.importsTier1) {
         hit = matchProtectedPath(file.path, { selfRepo: true, testsImportingTier1: new Set([file.path]) });
       }
       if (!hit) continue;

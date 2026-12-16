@@ -585,10 +585,23 @@ function listing(cwd) {
   return entries;
 }
 
+function isPartialClone(cwd) {
+  try {
+    const out = execFileSync('git', ['config', '--get-regexp', '^remote\\..*\\.promisor$'], {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return /\btrue$/im.test(out);
+  } catch {
+    return false;
+  }
+}
+
 function ensureLocalBlobs(cwd, count) {
-  // A partial clone fetches each missing blob on its own. A cold graph reads
-  // every source file, so expand the checkout once and then read locally.
-  if (count < 32) return;
+  // Only a partial (promisor) clone fetches missing blobs lazily on git cat-file.
+  // A non-promisor sparse checkout (such as fast-gate) already holds every blob
+  // locally in .git/objects, so expanding its working tree would only pay disk
+  // I/O and defeat sparse receipt reuse.
+  if (count < 32 || !isPartialClone(cwd)) return;
   try {
     const sparse = execFileSync('git', ['config', '--bool', '--get', 'core.sparseCheckout'], { cwd, encoding: 'utf8' }).trim();
     if (sparse === 'true') execFileSync('git', ['sparse-checkout', 'disable'], { cwd, stdio: 'ignore' });
@@ -598,20 +611,21 @@ function ensureLocalBlobs(cwd, count) {
 }
 
 function blobTexts(cwd, hashes) {
-  if (hashes.length === 0) return new Map();
+  const unique = [...new Set(hashes)];
+  if (unique.length === 0) return new Map();
   const out = execFileSync('git', ['cat-file', '--batch'], {
-    cwd, input: `${hashes.join('\n')}\n`, maxBuffer: 512 * 1024 * 1024,
+    cwd, input: `${unique.join('\n')}\n`, maxBuffer: 512 * 1024 * 1024,
   });
   const texts = new Map();
   let offset = 0;
-  for (const hash of hashes) {
+  for (const hash of unique) {
     const headerEnd = out.indexOf(0x0a, offset);
-    const header = out.slice(offset, headerEnd).toString('utf8');
+    const header = out.subarray(offset, headerEnd).toString('utf8');
     const match = /^[0-9a-f]{40} blob (\d+)$/.exec(header);
     if (!match) throw new Error(`unexpected git object header: ${header}`);
     const size = Number(match[1]);
     const start = headerEnd + 1;
-    texts.set(hash, out.slice(start, start + size).toString('utf8'));
+    texts.set(hash, out.subarray(start, start + size).toString('utf8'));
     offset = start + size + 1;
   }
   return texts;

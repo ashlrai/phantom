@@ -363,6 +363,13 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // triggers, permissions, release/full/PR Merge Gate paths and the job list
   // are unchanged. Exact bytes only.
   'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865',
+  // master ci.yml after the fast-gate / fast-macos cache-key and input-hashing
+  // speedup (Restore dependency graph tries parent then merge_base before the
+  // generic prefix; fast-gate combines plan + tests input hashing into one
+  // invocation; overlapped affected-test wait polls at 0.2s). Reviewed: Merge
+  // Gate, secret-shape, secret-scan, triggers, permissions, action pins and
+  // job list are unchanged. Exact bytes only.
+  'fc99325dc9b1c4dc8c5fd1578abd235ca017870c0d39ef5c8587bea483cb591f',
 ]);
 const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
   'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
@@ -393,6 +400,7 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
   // plus the two isolated shard jobs. Exact names only.
   ['7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
   ['e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['fc99325dc9b1c4dc8c5fd1578abd235ca017870c0d39ef5c8587bea483cb591f', ISOLATED_SPLIT_CI_JOB_INVENTORY],
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;

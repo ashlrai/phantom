@@ -526,6 +526,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
+        id: fetch_range
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -535,7 +536,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: echo "ASHLR_CI_BASE_SHA=$(git rev-parse 'HEAD^')" >> "$GITHUB_ENV"
       # Keyed by the checked-out head, not the run id: an exact hit skips the
-      # reparse, and restore-keys picks up the graph a master push published.
+      # reparse, and restore-keys try parent then merge-base before falling
+      # back to any cached graph so PRs reuse an ancestor graph incrementally.
       # Save is best-effort. Fork pull requests have a read-only cache token,
       # and a failed save must not fail the gate.
       - name: Restore dependency graph
@@ -545,7 +547,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/dep-graph.json
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          restore-keys: phantom-dep-graph-v2-
+          restore-keys: |
+            phantom-dep-graph-v2-${{ steps.fetch_range.outputs.parent || 'none' }}
+            phantom-dep-graph-v2-${{ steps.fetch_range.outputs.merge_base || 'none' }}
+            phantom-dep-graph-v2-
       - name: Update dependency graph
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
@@ -568,9 +573,7 @@ jobs:
         id: inputs
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
-        run: |
-          node .github/scripts/ci-fast-inputs.mjs plan
-          node .github/scripts/ci-fast-inputs.mjs tests "$RUNNER_TEMP/fast-gate-plan.json"
+        run: node .github/scripts/ci-fast-inputs.mjs plan --tests "$RUNNER_TEMP/fast-gate-plan.json"
       - name: Restore backend typecheck result
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -739,7 +742,7 @@ jobs:
             echo "reused a prior green affected-test result"
           else
             # The job timeout bounds this wait.
-            while [ ! -f "$dir/rc" ]; do sleep 1; done
+            while [ ! -f "$dir/rc" ]; do sleep 0.2; done
             cat "$dir/log"
             rc="$(cat "$dir/rc")"
             if [ "$rc" != 0 ]; then
@@ -1127,6 +1130,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
+        id: fetch_range
         if: github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -1141,7 +1145,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/dep-graph.json
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          restore-keys: phantom-dep-graph-v2-
+          restore-keys: |
+            phantom-dep-graph-v2-${{ steps.fetch_range.outputs.parent || 'none' }}
+            phantom-dep-graph-v2-${{ steps.fetch_range.outputs.merge_base || 'none' }}
+            phantom-dep-graph-v2-
       - name: Update dependency graph
         if: github.event_name != 'schedule'
         env:

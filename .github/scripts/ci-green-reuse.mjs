@@ -14,13 +14,26 @@ export const SCHEMA = 'phantom-ci-green.v1';
 
 export function hashParts(parts) {
   const hash = createHash('sha256');
+  let chunk = '';
   for (const part of parts) {
-    const buf = Buffer.isBuffer(part) ? part : Buffer.from(String(part));
-    hash.update(String(buf.length));
-    hash.update('\0');
-    hash.update(buf);
-    hash.update('\0');
+    if (Buffer.isBuffer(part)) {
+      if (chunk) {
+        hash.update(chunk);
+        chunk = '';
+      }
+      hash.update(`${part.length}\0`);
+      hash.update(part);
+      hash.update('\0');
+      continue;
+    }
+    const text = String(part);
+    chunk += `${Buffer.byteLength(text)}\0${text}\0`;
+    if (chunk.length >= 65536) {
+      hash.update(chunk);
+      chunk = '';
+    }
   }
+  if (chunk) hash.update(chunk);
   return hash.digest('hex');
 }
 

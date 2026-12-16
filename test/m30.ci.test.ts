@@ -1056,6 +1056,15 @@ echo pending=true; exit 2
     const graphRestore = job.steps.find((step) => step.name === 'Restore dependency graph');
     expect(graphRestore?.['continue-on-error']).toBe(true);
     expect(graphRestore?.with?.key).not.toContain('github.run_id');
+    expect(job.steps.find((step) => step.name === 'Fetch the candidate range')?.id).toBe('fetch_range');
+    const graphRestoreKeys = String(graphRestore?.with?.['restore-keys'] ?? '').trim().split('\n').map((line) => line.trim());
+    expect(graphRestoreKeys).toEqual([
+      "phantom-dep-graph-v2-${{ steps.fetch_range.outputs.parent || 'none' }}",
+      "phantom-dep-graph-v2-${{ steps.fetch_range.outputs.merge_base || 'none' }}",
+      'phantom-dep-graph-v2-',
+    ]);
+    const inputsStep = job.steps.find((step) => step.name === 'Hash typecheck and affected tests');
+    expect(inputsStep?.run).toContain('ci-fast-inputs.mjs plan --tests "$RUNNER_TEMP/fast-gate-plan.json"');
     const upload = job.steps.find((step) => step.name === 'Upload merge group attribution');
     expect(upload?.['continue-on-error']).toBe(true);
     const typecheck = job.steps.find((step) => step.name === 'Core no-emit type check');
@@ -2134,6 +2143,15 @@ echo pending=true; exit 2
       expect(found?.if, `fast-macos ${name}`).toContain("github.event_name != 'schedule'");
     }
     expect(fastMacSteps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
+    expect(fastMacSteps.find((step) => step.name === 'Fetch the candidate range')?.id).toBe('fetch_range');
+    expect(
+      String(fastMacSteps.find((step) => step.name === 'Restore dependency graph')?.with?.['restore-keys'] ?? '')
+        .trim().split('\n').map((line) => line.trim()),
+    ).toEqual([
+      "phantom-dep-graph-v2-${{ steps.fetch_range.outputs.parent || 'none' }}",
+      "phantom-dep-graph-v2-${{ steps.fetch_range.outputs.merge_base || 'none' }}",
+      'phantom-dep-graph-v2-',
+    ]);
     expect(workflow.jobs['authority-drift']!.steps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
     const ciSteps = workflow.jobs.ci!.steps;
     expect(ciSteps.find((step) => step.name === 'Restore web compiler state')?.if).toBe("matrix.label == 'ubuntu, authority 3/3'");
