@@ -119,7 +119,7 @@ describe.each(['darwin', 'linux'] as const)('steward schedule CLI (%s)', (platfo
   it('refuses root installation before writing', async () => {
     Object.defineProperty(process, 'getuid', { configurable: true, value: () => 0 });
     expect(await cmdSteward(['schedule', '--install'])).toBe(1);
-    expect(errors.join('\n')).toContain('not root');
+    expect(errors.join('\n')).toContain('without sudo');
     expect(existsSync(units()[0]!.path)).toBe(false);
     expect(activate).not.toHaveBeenCalled();
   });
@@ -127,6 +127,7 @@ describe.each(['darwin', 'linux'] as const)('steward schedule CLI (%s)', (platfo
     built.ready = false;
     expect(await cmdSteward(['schedule', '--install'])).toBe(1);
     expect(errors.join('\n')).toContain('Compiled CLI missing');
+    expect(errors.join('\n')).toContain('Run `npm run build` in the Phantom checkout, then re-run with --install.');
     expect(existsSync(units()[0]!.path)).toBe(false);
     expect(activate).not.toHaveBeenCalled();
   });
@@ -140,6 +141,9 @@ describe.each(['darwin', 'linux'] as const)('steward schedule CLI (%s)', (platfo
     const last = units().at(-1)!;
     mkdirSync(dirname(last.path), { recursive: true }); writeFileSync(last.path, 'existing job');
     expect(await cmdSteward(['schedule', '--install'])).toBe(1);
+    expect(errors.join('\n')).toContain(`A scheduled job already exists at ${last.path}, so it was left unchanged.`);
+    expect(errors.join('\n')).toContain(`\`rm ${last.path}\``);
+    expect(errors.join('\n')).not.toContain('EEXIST');
     expect(readFileSync(last.path, 'utf8')).toBe('existing job');
     if (units().length > 1) expect(existsSync(units()[0]!.path)).toBe(false);
     expect(activate).not.toHaveBeenCalled();
@@ -164,6 +168,10 @@ describe.each(['darwin', 'linux'] as const)('steward schedule CLI (%s)', (platfo
     activate.mockReturnValue(result);
     expect(await cmdSteward(['schedule', '--install'])).toBe(1);
     expect(errors.join('\n')).toContain('activation failed');
+    // The fix is printed as pasteable shell commands, not JSON arrays.
+    const pending = units().filter((unit) => unit.activate.length).map((unit) => unit.activate.join(' '));
+    for (const command of pending) expect(errors).toContain(`  ${command}`);
+    expect(errors.join('\n')).not.toContain('["');
     expect(output.join('\n')).not.toContain('Steward scheduled daily');
     expect(existsSync(units()[0]!.path)).toBe(true);
   });

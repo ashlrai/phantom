@@ -31,7 +31,6 @@
  */
 
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { AshlrConfig, LocalModelInfo } from '../core/types.js';
 import { ansi as C, pad, makeColors, isTty } from './ui.js';
@@ -723,11 +722,8 @@ async function cmdModelRadarSchedule(args: string[]): Promise<number> {
       for (const unit of units) console.log(`# ${unit.path}\n${unit.contents}`);
       return 0;
     }
-    if (process.getuid?.() === 0) throw new Error('Install the schedule as a regular user, not root.');
-    if (!existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url)))) {
-      throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
-    }
-    const { installScheduleUnits } = await import('./steward.js');
+    const { assertScheduleInstallable, installScheduleUnits } = await import('./steward.js');
+    assertScheduleInstallable();
     return installScheduleUnits(units, { logName: 'model-radar.jsonl' });
   } catch (error) {
     console.error(`Model radar schedule failed: ${(error as Error).message}`);
