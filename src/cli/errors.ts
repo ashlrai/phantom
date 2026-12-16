@@ -196,6 +196,76 @@ function explainMessage(message: string): Hint | null {
 }
 
 /**
+ * Verbs people type from other CLIs that Phantom spells differently. Checked
+ * before the edit-distance suggestion, which would otherwise answer `kill`
+ * with `phm skills`. Every target is a real command (test/cli-error-hints.test.ts
+ * keeps them in step with the completions list).
+ */
+const VERB_REDIRECTS: Record<string, string> = {
+  stop: 'To halt the loop use `phm daemon pause` (narrow, undo with `phm daemon resume`); to stop everything use `phm authority stop` (undo with `phm authority clear-stop`).',
+  kill: 'To halt the loop use `phm daemon pause` (narrow, undo with `phm daemon resume`); to stop everything use `phm authority stop` (undo with `phm authority clear-stop`).',
+  pause: 'Use `phm daemon pause` to halt autonomous dispatch; undo with `phm daemon resume`.',
+  resume: 'Use `phm daemon resume` to lift a pause, or `phm run --resume <id>` to continue a saved run (`phm runs` lists them).',
+  start: 'Use `phm daemon start --once --dry-run` to preview a tick, or `phm run "<goal>"` to start work.',
+  retry: 'Continue a saved run with `phm run --resume <id>`; `phm runs` lists them.',
+  rerun: 'Continue a saved run with `phm run --resume <id>`; `phm runs` lists them.',
+  history: 'Past runs: `phm runs`. What the fleet did: `phm log --since 6h`.',
+  logs: 'What the fleet did: `phm log --since 6h` (every event: `phm worklog`).',
+  tail: 'What the fleet did: `phm log --since 6h` (every event: `phm worklog`).',
+  cost: 'Spend and usage readings: `phm usage` or `phm spend`.',
+  costs: 'Spend and usage readings: `phm usage` or `phm spend`.',
+  model: 'List the model ids you can use with `phm router models`; local models are under `phm models`.',
+  chat: 'Ask a one-off question with `phm ask "<question>"`.',
+};
+
+/** What to run instead of an unknown top-level verb, or null when it is just a typo. */
+export function unknownCommandRedirect(cmd: string): string | null {
+  return Object.hasOwn(VERB_REDIRECTS, cmd) ? VERB_REDIRECTS[cmd]! : null;
+}
+
+/**
+ * `phm daemon start` refuses with a machine-readable code. Say what it means
+ * and the command that gets past it. Codes this table does not know still
+ * get the generic readiness check. Never loosens the refusal itself.
+ */
+export function explainDaemonRefusal(code: string): { why: string; fix: string } {
+  const doctor = 'Run `phm daemon doctor` to see what the daemon is waiting on.';
+  if (code === 'activation-permit-cannot-authorize-requested-start-shape') {
+    return { why: 'a live start is only authorised for a single plain tick; `--drain` and `--limit` cannot be authorised.',
+      fix: 'Preview with `phm daemon start --once --dry-run`, or drop `--drain`/`--limit` and use `phm daemon start --once`.' };
+  }
+  if (code === 'no-trusted-activation-roots' || code === 'permit-key-not-trusted' || code === 'invalid-trust-root-set') {
+    return { why: 'this build has no trusted key that can authorise a live daemon start.',
+      fix: 'Preview with `phm daemon start --once --dry-run`; for a resident daemon use `phm authority resident status`.' };
+  }
+  if (code === 'kill-switch-is-on') {
+    return { why: 'the global Stop (`~/.ashlr/KILL`) is engaged.', fix: 'Check why it was set, then clear it with `phm authority clear-stop`.' };
+  }
+  if (code === 'daemon-reentrancy-guard') {
+    return { why: 'this shell is already inside a daemon or swarm run (ASHLR_IN_DAEMON or ASHLR_IN_SWARM is set).', fix: 'Open a fresh terminal, or run `unset ASHLR_IN_DAEMON ASHLR_IN_SWARM`, then retry.' };
+  }
+  if (code === 'daemon-singleton-lock-busy' || code === 'persisted-resident-owner-not-stale') {
+    return { why: 'another daemon already holds the lock for this home folder.', fix: 'See who with `phm daemon status`; if it is dead, `phm daemon doctor --clear-stale`.' };
+  }
+  if (code === 'permit-expired') {
+    return { why: 'the activation permit has expired.', fix: `Ask the owner for a fresh permit. ${doctor}` };
+  }
+  if (code === 'activation-permit-v1-unsupported-on-windows') {
+    return { why: 'permit-based activation is not available on Windows.', fix: 'Preview with `phm daemon start --once --dry-run`, or run the daemon on macOS or Linux.' };
+  }
+  if (code === 'standing-runtime-unavailable' || code === 'standing-lane-unavailable') {
+    return { why: 'the standing grant could not be opened or its fleet mirrors installed.', fix: 'Check it with `phm authority resident status`, then retry.' };
+  }
+  if (code.startsWith('daemon-state-') || code === 'stale-resident-state-recovery-failed') {
+    return { why: 'the daemon state file is unreadable or stale.', fix: 'Run `phm daemon doctor --clear-stale`, then retry.' };
+  }
+  if (code === 'guard-health-degraded') {
+    return { why: 'a safety guard reports degraded health, so a live start is refused.', fix: doctor };
+  }
+  return { why: `the start was refused (${code}).`, fix: doctor };
+}
+
+/**
  * The one-line usage error for the first option `command` does not accept, or
  * `null` when every option is accepted. Names the token, suggests the closest
  * accepted option for a typo (`--jsn` -> `--json`) and points at `--help`, so
