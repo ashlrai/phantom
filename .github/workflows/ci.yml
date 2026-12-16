@@ -2110,18 +2110,134 @@ jobs:
         if: always()
         run: node scripts/cleanup-launchd-test.mjs
 
-  mac-isolated:
+  mac-isolated-shards:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
-    name: Mac exhaustive (isolated)
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-') && needs.classify.outputs.mac_slice == ''
+    name: Mac exhaustive (isolated shard ${{ matrix.shard }}/2)
     runs-on: macos-15
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # Full-audit FIFO pools are shared across runs; release jobs use other groups.
     # FIFO preserves up to 100 pending jobs per pool; GitHub cancels overflow.
     concurrency:
-      group: ci-full-mac-isolated
+      group: ci-full-mac-isolated-${{ matrix.shard }}
       queue: max
       cancel-in-progress: false
+    env:
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '5000'
+      ASHLR_RUN_NATIVE_LAUNCHD_TEST: '1'
+      ASHLR_TEST_CI_TIMEOUT_MS: '5400000'
+      # One case at a time per shard runner: the two shards run on
+      # separate runners, so no case shares a runner with another.
+      ASHLR_TEST_CI_ISOLATED_CONCURRENCY: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Bind candidate source
+        env:
+          ASHLR_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node .github/scripts/ci-source-binding.mjs
+      - name: Set up Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.22.3'
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ "${{ steps.modules.outputs.cache-hit }}" = "true" ]; then
+            echo "Reused cached node_modules"
+          else
+            npm ci
+          fi
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Restore macOS build
+        id: dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+      - name: Build
+        env:
+          DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
+          # tsc + vite exceed the default old-space ceiling on 7GB macOS runners (exit 134);
+          # a ceiling, not a reservation, so Linux/Windows are unaffected.
+          NODE_OPTIONS: --max-old-space-size=5120
+        run: |
+          if [ "$DIST_CACHE_HIT" = "true" ]; then
+            echo "Reused cached dist; verifying version and refreshing build identity"
+            npm run check:version
+            node scripts/build-identity.mjs
+          else
+            npm run build
+          fi
+      - name: Save macOS build
+        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+      - name: Test Mac isolated shard
+        id: lane
+        run: node .github/scripts/ci-qualification-lane.mjs mac-isolated-${{ matrix.shard }}
+      - name: Observe advisory Mac impact shadow
+        id: shadow
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          ASHLR_SHADOW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: node .github/scripts/ci-impact-shadow.mjs mac-isolated "${{ steps.lane.outputs.lane_dir }}"
+      - name: Upload advisory Mac impact shadow
+        if: success() && steps.shadow.outputs.shadow_dir != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantom-impact-shadow-mac-isolated-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.shadow.outputs.shadow_dir }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Mac qualification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ashlr-qualification-mac-isolated-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.lane.outputs.lane_dir }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Clean disposable native launchd fixture
+        if: always()
+        run: node scripts/cleanup-launchd-test.mjs
+
+
+  mac-isolated:
+    needs: [classify, mac-isolated-shards]
+    if: always() && needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    name: Mac exhaustive (isolated)
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     env:
       ASHLR_VITEST_TEST_TIMEOUT_MS: '5000'
       ASHLR_RUN_NATIVE_LAUNCHD_TEST: '1'
@@ -2192,10 +2308,29 @@ jobs:
         with:
           path: dist
           key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+      - name: Download isolated shard lanes
+        if: needs.classify.outputs.mac_slice == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: ashlr-qualification-mac-isolated-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-isolated-shards
+          github-token: ${{ github.token }}
       - name: Test complete Mac isolated suites
         if: needs.classify.outputs.mac_slice == ''
         id: lane
-        run: node .github/scripts/ci-qualification-lane.mjs mac-isolated
+        env:
+          SHARDS_RESULT: ${{ needs.mac-isolated-shards.result }}
+        run: |
+          set -euo pipefail
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "Mac isolated shards concluded $SHARDS_RESULT" >&2
+            exit 1
+          fi
+          base="$RUNNER_TEMP/mac-isolated-shards"
+          one="$base/ashlr-qualification-mac-isolated-shard-1-${{ github.run_id }}-${{ github.run_attempt }}"
+          two="$base/ashlr-qualification-mac-isolated-shard-2-${{ github.run_id }}-${{ github.run_attempt }}"
+          test -d "$one" && test -d "$two"
+          node .github/scripts/ci-qualification-combine-isolated.mjs "$one" "$two"
       - name: Observe advisory Mac impact shadow
         if: needs.classify.outputs.mac_slice == ''
         id: shadow
