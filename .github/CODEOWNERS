@@ -1621,6 +1621,7 @@
 /test/publish-fetch-retry.test.ts @masonwyatt23
 /test/publish-resume-sweep.test.ts @masonwyatt23
 /test/publish-resume.test.ts @masonwyatt23
+/test/publish-target-preflight.test.ts @masonwyatt23
 /test/quarantine-ledger.test.ts @masonwyatt23
 /test/queue-dupcheck-gate.test.ts @masonwyatt23
 /test/receipt-key.test.ts @masonwyatt23
