@@ -18,13 +18,13 @@ import {
   runtimePermitKeyId,
   sameStatIdentity,
   sameStatSnapshot,
-  sha256Hex,
   strictCanonicalJson,
   strictDataRecord,
   verifyEd25519RuntimePermit,
   type RuntimeEd25519TrustRoot,
   type RuntimeStatSnapshot,
 } from '../src/core/daemon/runtime-protocol-shared.js';
+import { sha256Hex } from '../src/core/util/sha256.js';
 
 describe('runtime-protocol-shared', () => {
   describe('digests and canonical JSON', () => {
