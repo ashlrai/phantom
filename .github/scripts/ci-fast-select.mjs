@@ -14,9 +14,11 @@
 // smoke (the fixed smoke set), fallback (a bounded broader set). Nothing
 // ever skips tests silently: a missing, stale, or unparsable graph, a global
 // input, or a dynamic import the graph cannot resolve resolves to fallback.
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { changedPaths } from './ci-changed-paths.mjs';
 import { RESOLVER, SCHEMA as GRAPH_SCHEMA } from './ci-dep-graph.mjs';
@@ -886,8 +888,48 @@ function withCodeownersCoverage(result, cwd, paths) {
   return { ...result, tests: [...result.tests, test] };
 }
 
+// Web sibling suites (MAS-31): a component change can alter rendered text that
+// a sibling suite in the same directory asserts on, and the related cap (25)
+// can drop that suite. #14303 changed ObserveFacts.tsx and 58 derived web
+// suites were capped away, including ObservePane.test.tsx, which then failed
+// on master. Pin every web test in the same directory as a changed src/web-ui
+// file, outside the cap, in every selection mode. The largest web directories
+// measured about 30 s locally.
+export function withWebSiblings(result, cwd, paths) {
+  if (!Array.isArray(paths) || !result || typeof result !== 'object') return result;
+  const changed = paths.filter((p) => /^src\/web-ui\/.+\.(?:ts|tsx)$/.test(p));
+  if (changed.length === 0) return result;
+  const dirs = new Set(changed.map((p) => p.slice(0, p.lastIndexOf('/'))));
+  let files;
+  try { files = webTests(cwd); } catch { return result; }
+  const web = Array.isArray(result.web) ? [...result.web] : [];
+  for (const file of [...files].sort()) {
+    if (dirs.has(file.slice(0, file.lastIndexOf('/'))) && !web.includes(file)) web.push(file);
+  }
+  return { ...result, web };
+}
+
 export function plan(args) {
-  return withCodeownersCoverage(pinScriptParseCheck(planUnpinned(args), args.cwd), args.cwd, args.paths);
+  return withWebSiblings(withCodeownersCoverage(pinScriptParseCheck(planUnpinned(args), args.cwd), args.cwd, args.paths), args.cwd, args.paths);
+}
+
+// Real-io lane membership (MAS-31): lint:realio-lane only ran in the full
+// suite, so new tests that spawn real processes (#14292, #14323) merged and
+// broke master lint. Run the same check here. The select step starts on a
+// sparse checkout, so read the head commit's test/, scripts/ and src/ trees
+// from git into a temp directory (about 1 s) and run the checker there.
+export function checkRealIoLane({ cwd, head = 'HEAD' }) {
+  const dir = mkdtempSync(join(tmpdir(), 'fast-gate-realio-'));
+  try {
+    const archive = execFileSync('git', ['archive', '--format=tar', head, 'test', 'scripts', 'src'], { cwd, maxBuffer: 1024 * 1024 * 1024 });
+    execFileSync('tar', ['-x', '-C', dir], { input: archive, maxBuffer: 1024 * 1024 * 1024 });
+    const run = spawnSync(process.execPath, [join(dir, 'scripts', 'check-realio-lane-membership.mjs')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return { ok: run.status === 0, output: ((run.stdout ?? '') + (run.stderr ?? '')).trimEnd() };
+  } catch (error) {
+    return { ok: false, output: 'real-io lane check could not run: ' + error.message };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -908,6 +950,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   if (process.env.ASHLR_CI_FAST_SCOPE === 'master-union') {
     result = { paths: result.paths ?? [], ...masterUnion(result, cwd) };
+  }
+  const lane = checkRealIoLane({ cwd, head: /^[0-9a-f]{40}$/.test(process.env.ASHLR_CI_HEAD_SHA ?? '') ? process.env.ASHLR_CI_HEAD_SHA : 'HEAD' });
+  if (!lane.ok) {
+    console.error('lint:realio-lane failed in the Fast gate:\n' + lane.output);
+    process.exitCode = 1;
+  } else {
+    console.log('lint:realio-lane ok');
   }
   const out = process.env.RUNNER_TEMP ?? '.';
   writeFileSync(resolve(out, 'fast-gate-plan.json'), JSON.stringify(result, null, 2));
