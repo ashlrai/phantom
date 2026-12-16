@@ -1,21 +1,24 @@
 /**
  * Shared --port validation and listen-error messages for the local web
- * commands (`phm serve`, `phm verse`). Pure helpers: callers keep their own
- * parsing loops and exit codes (2 for usage errors, 1 for runtime failures).
+ * commands (`phm serve`, `phm verse`). Callers keep their own parsing loops
+ * and exit codes (2 for usage errors, 1 for runtime failures).
  */
+import { cliErrorMessage, reportCliError } from './errors.js';
+
+type ServerCommand = 'serve' | 'verse' | 'console';
 
 /**
  * Validate a `--port` value as an integer in 1..65535.
  * Returns `{ n }` or `{ error }` with a user-facing message.
  */
-export function parsePortArg(raw: string | undefined): { n: number } | { error: string } {
-  const value = raw ?? '';
-  if (!/^\d+$/.test(value)) {
-    return { error: `Invalid --port "${raw ?? '(missing)'}": expected a number between 1 and 65535` };
+export function parsePortArg(raw: string | undefined, command: ServerCommand): { n: number } | { error: string } {
+  const example = `Run \`phm ${command} --port 7878\`.`;
+  if (raw === undefined) {
+    return { error: `The --port flag is missing its value. Use a port from 1 to 65535. ${example}` };
   }
-  const n = Number(value);
-  if (!Number.isSafeInteger(n) || n < 1 || n > 65535) {
-    return { error: `Invalid --port "${value}": expected a number between 1 and 65535` };
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < 1 || n > 65535) {
+    return { error: `Invalid --port value. Use a whole number from 1 to 65535. ${example}` };
   }
   return { n };
 }
@@ -25,13 +28,20 @@ export function parsePortArg(raw: string | undefined): { n: number } | { error: 
  * the error is not a known bind failure so callers fall back to their generic
  * message.
  */
-export function describeListenError(err: unknown, port: number): string | null {
+export function describeListenError(err: unknown, port: number, command: ServerCommand): string | null {
   const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+  const retry = `Run \`phm ${command} --port ${port === 7878 ? 7879 : 7878}\` to try another port.`;
   if (code === 'EADDRINUSE') {
-    return `Port ${port} is already in use. Pass --port <other> or stop the process using it.`;
+    return `Phantom could not start on port ${port} because another process is using it. ${retry}`;
   }
   if (code === 'EACCES') {
-    return `Permission denied binding port ${port}. Pass --port <other> (1024 or higher) or run with the needed privileges.`;
+    return `Phantom could not start on port ${port} because the operating system denied access. ${retry}`;
   }
   return null;
+}
+
+export function reportListenError(error: unknown, port: number, command: ServerCommand): void {
+  reportCliError(describeListenError(error, port, command) ??
+    `The ${command} server could not start on port ${port}. ${cliErrorMessage(error)}\n` +
+    `Run \`phm --debug ${command} --port ${port}\` to see where startup failed.`, error);
 }

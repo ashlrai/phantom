@@ -7,6 +7,7 @@ const USAGE = 'Usage: ashlr fleet email-outbox-await --name ARTIFACT.reply.eml -
 type Deps = Partial<Pick<AwaitOptions, 'now' | 'read' | 'sleep' | 'signal'>> & { runsDir?: string; readConfig?: typeof readEmailDropConfig };
 
 export async function cmdFleetEmailOutboxAwait(args: string[], deps: Deps = {}): Promise<number> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(USAGE); return 0; }
   const now = deps.now ?? Date.now;
   const started = now();
   const values = new Map<string, string>();

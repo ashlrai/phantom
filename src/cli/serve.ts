@@ -24,7 +24,7 @@
  *   2  bad usage
  */
 
-import { describeListenError, parsePortArg } from './port.js';
+import { parsePortArg, reportListenError } from './port.js';
 import { makeColors, isTty } from './ui.js';
 
 const { bold, dim, red, green, cyan, yellow, gray } = makeColors(isTty());
@@ -73,7 +73,7 @@ function parseArgs(args: string[]): ServeOptions | { error: string; code: number
     const arg = args[i];
 
     if (arg === '--port' || arg === '-p') {
-      const result = parsePortArg(args[++i]);
+      const result = parsePortArg(args[++i], 'serve');
       if ('error' in result) return { error: result.error, code: 2 };
       port = result.n;
 
@@ -173,7 +173,7 @@ export async function cmdServe(args: string[]): Promise<number> {
   try {
     handle = await startServer(cfg, { port, open, allowDispatch });
   } catch (err) {
-    console.error(red('error: ') + (describeListenError(err, port) ?? 'Failed to start server: ' + String(err)));
+    reportListenError(err, port, 'serve');
     return 1;
   }
 

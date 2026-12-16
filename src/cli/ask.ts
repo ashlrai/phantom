@@ -188,6 +188,10 @@ function defaultJobsPath(): string {
 
 const STATUS_USAGE = 'Usage: ashlr ask status [--jobs <path>] [--json]';
 
+function askStatusError(message: string, why: string, fix: string): string {
+  return `error: ${message}\nwhy: ${why}\nfix: ${fix}\n`;
+}
+
 function colorState(state: AskStatusEvent['state'], text: string, c: ReturnType<typeof makeColors>): string {
   if (state === 'merged') return c.green(text);
   if (state === 'failed' || state === 'reverted' || state === 'refused') return c.red(text);
@@ -243,12 +247,20 @@ async function cmdAskStatus(args: string[]): Promise<number> {
     } else if (a === '--jobs') {
       const next = args[++i];
       if (!next || next.startsWith('--')) {
-        process.stderr.write('error: --jobs requires a path argument\n' + STATUS_USAGE + '\n');
+        process.stderr.write(askStatusError(
+          '--jobs requires a path argument',
+          'The status command reads one jobs ledger file, so it needs the path after `--jobs`.',
+          `Run \`${STATUS_USAGE}\` or omit \`--jobs\` to use ${defaultJobsPath()}.`,
+        ));
         return 2;
       }
       jobsPath = next;
     } else {
-      process.stderr.write(`error: Unknown flag: ${a}\n` + STATUS_USAGE + '\n');
+      process.stderr.write(askStatusError(
+        `Unknown flag: ${a}`,
+        'The status subcommand accepts only `--jobs`, `--json`, and `--help`.',
+        `Run \`${STATUS_USAGE}\` to see the supported flags.`,
+      ));
       return 2;
     }
   }
@@ -258,11 +270,17 @@ async function cmdAskStatus(args: string[]): Promise<number> {
     events = deriveAskStatusEvents(await readFile(source, 'utf8'));
   } catch (err) {
     const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
-    process.stderr.write(
-      'error: ' + (missing
-        ? `no metrics jobs ledger at ${source}`
-        : `cannot derive ask status stream: ${err instanceof Error ? err.message : String(err)}`) + '\n',
-    );
+    process.stderr.write(missing
+      ? askStatusError(
+        `no metrics jobs ledger at ${source}`,
+        'The ask status stream is derived from the jobs ledger, and that file is missing.',
+        'Run `phm ask` first to create ask jobs, or point `--jobs` at an existing metrics/jobs.jsonl ledger.',
+      )
+      : askStatusError(
+        'cannot derive ask status stream',
+        'The jobs ledger exists, but Phantom could not parse or read it cleanly.',
+        'Run `phm doctor`, then retry `ashlr ask status --jobs <path> --json` once the ledger is readable.',
+      ));
     return 1;
   }
   if (json) {

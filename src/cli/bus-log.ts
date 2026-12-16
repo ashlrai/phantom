@@ -1,6 +1,6 @@
 /** Thin argv adapter for `phm bus post|tail|ack <id> --by`, the append-only agent log. Exit 0 ok, 1 error, 2 usage. */
-import { readFileSync } from 'node:fs';
-import { parseSince } from '../core/fleet/agent-messages.js';
+import * as fs from 'node:fs';
+import { parseSince } from '../core/fleet/bus-envelope.js';
 import {
   AGENT_LOG_KINDS, AGENT_LOG_POST_KINDS, ackAgentLog, agentLogFile, formatAgentLogLine, postAgentLog, tailAgentLog,
   type AgentLogKind,
@@ -15,56 +15,129 @@ post refuses secret-shaped bodies; --body - reads stdin. tail --pending hides re
 
 const VALUE_FLAGS = new Set(['--from', '--to', '--kind', '--ref', '--body', '--since', '--limit', '--by']);
 const BOOL_FLAGS = new Set(['--pending', '--json']);
+const POST_FLAGS = new Set(['--from', '--to', '--kind', '--ref', '--body', '--json']);
+const TAIL_FLAGS = new Set(['--to', '--from', '--kind', '--since', '--limit', '--pending', '--json']);
+const ACK_FLAGS = new Set(['--by', '--json']);
 
-export async function cmdBusLog(args: string[]): Promise<number> {
-  const [verb, ...rest] = args;
-  if (rest.includes('--help') || rest.includes('-h')) { console.log(BUS_LOG_USAGE); return 0; }
+class UsageError extends Error {}
+
+type Verb = 'post' | 'tail' | 'ack';
+type BusLogDeps = {
+  resolveFile?: () => string;
+  readStdin?: () => string;
+};
+
+function parseFlags(rest: string[]): { flags: Map<string, string | true>; positional: string[] } {
   const flags = new Map<string, string | true>();
   const positional: string[] = [];
-  try {
-    for (let i = 0; i < rest.length; i++) {
-      const arg = rest[i]!;
-      const [name, inline] = arg.startsWith('--') && arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
-      if (BOOL_FLAGS.has(name)) flags.set(name, true);
-      else if (VALUE_FLAGS.has(name)) {
-        const value = inline ?? rest[++i];
-        if (value === undefined) throw new Error(`${name} needs a value.`);
-        flags.set(name, value);
-      } else if (arg.startsWith('--') && arg !== '-') throw new Error(`Unknown option ${arg}.`);
-      else positional.push(arg);
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    const [name, inline] = arg.startsWith('--') && arg.includes('=')
+      ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
+      : [arg, undefined];
+    if (BOOL_FLAGS.has(name)) {
+      if (inline !== undefined) throw new UsageError(`${name} does not take a value.`);
+      flags.set(name, true);
+      continue;
     }
-    const str = (name: string): string | undefined => { const v = flags.get(name); return typeof v === 'string' ? v : undefined; };
-    const need = (name: string): string => { const v = str(name); if (!v) throw new Error(`${name} is required.`); return v; };
-    const file = agentLogFile();
-    const emit = (value: unknown, line: string): void => { console.log(flags.has('--json') ? JSON.stringify(value) : line); };
+    if (VALUE_FLAGS.has(name)) {
+      const value = inline ?? rest[i + 1];
+      if (value === undefined || (inline === undefined && value.startsWith('--') && value !== '-')) {
+        throw new UsageError(`${name} needs a value.`);
+      }
+      if (inline === undefined) i += 1;
+      flags.set(name, value);
+      continue;
+    }
+    if (arg.startsWith('--') && arg !== '-') throw new UsageError(`Unknown option ${arg}.`);
+    positional.push(arg);
+  }
+  return { flags, positional };
+}
+
+function requireVerb(verb: string | undefined): Verb {
+  if (verb === 'post' || verb === 'tail' || verb === 'ack') return verb;
+  throw new UsageError(`Unknown verb ${verb ?? '(missing)'}.`);
+}
+
+function ensureOnlyFlags(verb: Verb, flags: Map<string, string | true>, allowed: ReadonlySet<string>): void {
+  for (const name of flags.keys()) {
+    if (!allowed.has(name)) throw new UsageError(`${name} is not supported with ${verb}.`);
+  }
+}
+
+function str(flags: Map<string, string | true>, name: string): string | undefined {
+  const value = flags.get(name);
+  return typeof value === 'string' ? value : undefined;
+}
+
+function need(flags: Map<string, string | true>, name: string): string {
+  const value = str(flags, name);
+  if (!value) throw new UsageError(`${name} is required.`);
+  return value;
+}
+
+function parseTailLimit(limitRaw: string): number {
+  if (!/^[1-9][0-9]*$/.test(limitRaw)) throw new UsageError('--limit takes a positive integer.');
+  const limit = Number(limitRaw);
+  if (!Number.isSafeInteger(limit)) throw new UsageError('--limit takes a safe positive integer.');
+  return limit;
+}
+
+export async function cmdBusLog(args: string[], deps: BusLogDeps = {}): Promise<number> {
+  const [rawVerb, ...rest] = args;
+  if (rest.includes('--help') || rest.includes('-h')) { console.log(BUS_LOG_USAGE); return 0; }
+  const resolveFile = deps.resolveFile ?? (() => agentLogFile());
+  const readStdin = deps.readStdin ?? (() => fs.readFileSync(0, 'utf8'));
+  try {
+    const verb = requireVerb(rawVerb);
+    const { flags, positional } = parseFlags(rest);
 
     if (verb === 'post') {
-      const kind = (str('--kind') ?? 'msg') as AgentLogKind;
-      if (!(AGENT_LOG_POST_KINDS as readonly string[]).includes(kind)) throw new Error(`--kind takes one of ${AGENT_LOG_POST_KINDS.join(', ')}.`);
-      const raw = need('--body');
-      const rec = postAgentLog(file, { from: need('--from'), to: need('--to'), kind, ref: str('--ref'), body: raw === '-' ? readFileSync(0, 'utf8') : raw });
-      emit(rec, JSON.stringify(rec));
-    } else if (verb === 'ack') {
-      if (positional.length !== 1) throw new Error('ack takes exactly one <id>.');
-      const rec = ackAgentLog(file, positional[0]!, need('--by'));
-      emit(rec, JSON.stringify(rec));
-    } else {
-      if (positional.length) throw new Error(`Unexpected argument ${positional[0]}.`);
-      const kind = str('--kind') as AgentLogKind | undefined;
-      if (kind && !(AGENT_LOG_KINDS as readonly string[]).includes(kind)) throw new Error(`--kind takes one of ${AGENT_LOG_KINDS.join(', ')}.`);
-      const sinceRaw = str('--since');
-      const sinceMs = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
-      if (sinceMs === null) throw new Error('--since takes 15m, 2h, 1d or an ISO date.');
-      const limitRaw = str('--limit') ?? '50';
-      if (!/^[1-9][0-9]*$/.test(limitRaw)) throw new Error('--limit takes a positive integer.');
-      const rows = tailAgentLog(file, { to: str('--to'), from: str('--from'), kind, sinceMs, limit: Number(limitRaw), pending: flags.has('--pending') });
-      for (const r of rows) console.log(flags.has('--json') ? JSON.stringify(r) : formatAgentLogLine(r));
+      ensureOnlyFlags(verb, flags, POST_FLAGS);
+      if (positional.length) throw new UsageError(`Unexpected argument ${positional[0]}.`);
+      const kind = (str(flags, '--kind') ?? 'msg') as AgentLogKind;
+      if (!(AGENT_LOG_POST_KINDS as readonly string[]).includes(kind)) throw new UsageError(`--kind takes one of ${AGENT_LOG_POST_KINDS.join(', ')}.`);
+      const raw = need(flags, '--body');
+      const from = need(flags, '--from');
+      const to = need(flags, '--to');
+      const body = raw === '-' ? readStdin() : raw;
+      const rec = postAgentLog(resolveFile(), { from, to, kind, ref: str(flags, '--ref'), body });
+      console.log(JSON.stringify(rec));
+      return 0;
     }
+
+    if (verb === 'tail') {
+      ensureOnlyFlags(verb, flags, TAIL_FLAGS);
+      if (positional.length) throw new UsageError(`Unexpected argument ${positional[0]}.`);
+      const kind = str(flags, '--kind') as AgentLogKind | undefined;
+      if (kind && !(AGENT_LOG_KINDS as readonly string[]).includes(kind)) throw new UsageError(`--kind takes one of ${AGENT_LOG_KINDS.join(', ')}.`);
+      const sinceRaw = str(flags, '--since');
+      const sinceMs = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
+      if (sinceMs === null) throw new UsageError('--since takes 15m, 2h, 1d or an ISO date.');
+      const limit = parseTailLimit(str(flags, '--limit') ?? '50');
+      const rows = tailAgentLog(resolveFile(), {
+        to: str(flags, '--to'),
+        from: str(flags, '--from'),
+        kind,
+        sinceMs,
+        limit,
+        pending: flags.has('--pending'),
+      });
+      for (const row of rows) console.log(flags.has('--json') ? JSON.stringify(row) : formatAgentLogLine(row));
+      return 0;
+    }
+
+    ensureOnlyFlags(verb, flags, ACK_FLAGS);
+    if (positional.length !== 1) throw new UsageError('ack takes exactly one <id>.');
+    const by = need(flags, '--by');
+    const rec = ackAgentLog(resolveFile(), positional[0]!, by);
+    console.log(JSON.stringify(rec));
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(message);
-    if (/^(--|Unknown|Unexpected|ack takes)/.test(message) || message.includes('is required') || message.includes('takes ')) { console.error(BUS_LOG_USAGE); return 2; }
+    if (error instanceof UsageError) { console.error(BUS_LOG_USAGE); return 2; }
     return 1;
   }
 }

@@ -56,6 +56,14 @@ vi.mock('../src/core/goals/conductor-quota.js', () => ({
   reserveGoalConductorProviderQuota: (...args: unknown[]) => mockReserveQuota(...args),
 }));
 
+vi.mock('../src/core/fleet/status.js', () => ({
+  buildFleetStatus: vi.fn().mockRejectedValue(new Error('skipped in unit test')),
+}));
+
+vi.mock('../src/cli/fleet.js', () => ({
+  formatFleetStatus: vi.fn(() => ''),
+}));
+
 import { runAuthorizedConductorOnce } from '../src/core/goals/conductor.js';
 import { cmdLoop } from '../src/cli/loop.js';
 
@@ -72,6 +80,7 @@ const goal = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockGoalDigest.mockReset();
   mockKillSwitchOn.mockReturnValue(false);
   mockListEnrolled.mockReturnValue(['/tmp/enrolled-project']);
   mockListGoalsDetailed.mockReturnValue({

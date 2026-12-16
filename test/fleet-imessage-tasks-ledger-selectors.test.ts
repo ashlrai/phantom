@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 const send = vi.hoisted(() => vi.fn());
-vi.mock('../src/core/web/api.js', () => ({ sendJson: send }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
 
 import { cmdFleetImessageTasks } from '../src/cli/fleet-imessage-tasks.js';
 import { cmdFleetTeammateTasks } from '../src/cli/fleet-teammate-tasks.js';

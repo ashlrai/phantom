@@ -130,13 +130,6 @@ export function readJsonFile<T>(filePath: string): T | null {
   }
 }
 
-/**
- * Convenience: read ~/.ashlr/<name>.json.
- */
-export function readAshlrFile<T>(name: string): T | null {
-  return readJsonFile<T>(join(homedir(), ".ashlr", name));
-}
-
 // ---------------------------------------------------------------------------
 // Auto-revalidate hook
 // ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import { evictAll, refetchQuery } from '../../../data/cache.js';
 import { CLAUDE_SEAT, CODEX_SEAT, installFetch, json, TEST_TOKEN, type RecordedCall } from '../context/context-fixtures.test-support.js';
 import { resetVerseUi, getVerseUiState } from '../verse-ui-store.js';
 import { AgentsBoard } from './AgentsBoard.js';
-import { requestAgentsFocus } from './agents-focus.js';
+import { requestAgentsFocus } from '../section-focus.js';
 import {
   checkSpawnForm,
   DEFAULT_FILTER,

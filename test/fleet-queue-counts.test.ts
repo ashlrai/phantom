@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -168,6 +168,26 @@ it('counts a duplicated merge event once, by PR then by job', async () => {
   expect(devin!.merges).toBe(2);
 });
 
+it('counts one merged PR across receipt dialects and ignores merge requests and closed outcomes', async () => {
+  const pr = 'https://github.com/example/phantom/pull/42';
+  await mkdir(join(root, 'metrics'));
+  await writeFile(join(queueDir, 'jobs.jsonl'), [
+    { event: 'outcome', job: 'original', lane: 'devin', state: 'MERGED', url: pr, ts: minutesAgo(12) },
+    { event: 'auto-merge', job: 'requested', lane: 'devin', state: 'OPEN', ts: minutesAgo(5) },
+    { event: 'outcome', job: 'closed', lane: 'devin', state: 'CLOSED', ts: minutesAgo(6) },
+  ].map(receipt => JSON.stringify(receipt)).join('\n'));
+  await writeFile(join(root, 'metrics', 'jobs.jsonl'), [
+    { event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'reconciled', lane: 'codex',
+      status: 'MERGED', prUrl: pr, mergedAt: minutesAgo(12), ts: minutesAgo(12) },
+    { event: 'launch', job: 'future', lane: 'codex', ts: minutesAgo(-5) },
+  ].map(receipt => JSON.stringify(receipt)).join('\n'));
+
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.totals.merges).toBe(1);
+  expect(report.lanes.map(({ lane, merges }) => ({ lane, merges }))).toEqual([{ lane: 'codex', merges: 1 }]);
+  expect(report.freshness.ledgerLastEventAt).toBe(minutesAgo(5));
+});
+
 it('keeps late duplicate receipts out of the trailing-hour merge count', async () => {
   const url = (id: number) => `https://github.com/example/phantom/pull/${id}`;
   const receipts = [
@@ -227,16 +247,42 @@ it.each([
   { label: 'partial', tick: minutesAgo(1), otherRunning: null, source: 'degraded', running: 2, total: null },
   { label: 'stale', tick: minutesAgo(5), otherRunning: 0, source: 'degraded', running: null, total: null },
   { label: 'future', tick: minutesAgo(-1), otherRunning: 0, source: 'degraded', running: null, total: null },
-])('reports dispatcher-only running counts with a $label snapshot', async ({ tick, otherRunning, source, running, total }) => {
+])('reports dispatcher-only running counts with a $label snapshot', async ({ label, tick, otherRunning, source, running, total }) => {
   await writeFile(join(queueDir, 'status.json'), JSON.stringify({
     last_tick: tick,
     lanes: { devin: { running: 2 }, codex: { running: otherRunning } },
   }));
   const report = await getLaneQueueCounts({ runsDir: root, now });
   expect(report.sources.running).toBe(source);
+  expect(report.freshness.dispatcher).toEqual({ tickAt: tick, state: label === 'partial' ? 'fresh' : label });
   expect(report.totals.running).toBe(total);
   if (running === null) expect(report.lanes).toEqual([]);
-  else expect(report.lanes).toMatchObject([{ lane: 'devin', running }]);
+  else expect(report.lanes).toMatchObject([
+    ...(otherRunning === 0 ? [{ lane: 'codex', running: 0 }] : []),
+    { lane: 'devin', running },
+  ]);
+});
+
+it('distinguishes a measured idle lane from an empty ready file with no fresh worker counts', async () => {
+  const readyFile = join(queueDir, 'ready.tsv');
+  const readyUpdatedAt = minutesAgo(20);
+  await writeFile(readyFile, '');
+  await utimes(readyFile, new Date(readyUpdatedAt), new Date(readyUpdatedAt));
+  await writeFile(join(queueDir, 'jobs.jsonl'), '');
+  const statusPath = join(queueDir, 'status.json');
+  const status = (last_tick: string) => JSON.stringify({ last_tick, lanes: { devin: { running: 0 } } });
+  await writeFile(statusPath, status(minutesAgo(1)));
+
+  const fresh = await getLaneQueueCounts({ runsDir: root, now });
+  expect(fresh.lanes).toMatchObject([{ lane: 'devin', ready: 0, running: 0, merges: 0 }]);
+  expect(fresh.totals).toMatchObject({ ready: 0, running: 0, merges: 0 });
+
+  const staleTick = minutesAgo(5);
+  await writeFile(statusPath, status(staleTick));
+  const stale = await getLaneQueueCounts({ runsDir: root, now });
+  expect(stale.totals).toMatchObject({ ready: 0, running: null, merges: 0 });
+  expect(stale.freshness).toEqual({ readyUpdatedAt, dispatcher: { tickAt: staleTick, state: 'stale' }, ledgerLastEventAt: null });
+  expect(stale.notes.join(' ')).toContain(staleTick);
 });
 
 it('reports unknown (null), not zero, when sources are absent', async () => {
@@ -244,6 +290,7 @@ it('reports unknown (null), not zero, when sources are absent', async () => {
   expect(report.lanes).toEqual([]);
   expect(report.totals).toEqual({ ready: null, parked: null, running: null, merges: null, blockedReasons: [], stale: null });
   expect(report.sources).toEqual({ ready: 'missing', running: 'missing', ledger: 'missing' });
+  expect(report.freshness).toEqual({ readyUpdatedAt: null, dispatcher: { tickAt: null, state: 'unknown' }, ledgerLastEventAt: null });
   expect(report.notes.length).toBeGreaterThanOrEqual(3);
   expect(report.notes.join(' ')).toContain('queue/ready.tsv not found');
   await writeFile(join(queueDir, 'jobs.jsonl'), merge('m-1', 'devin', minutesAgo(3)));
@@ -426,11 +473,14 @@ it('prints text and JSON from the CLI and rejects bad arguments', async () => {
   expect(log.mock.calls.map(c => String(c[0]))).toEqual([
     'devin  ready 1  parked 0  running unknown  oldest wait unknown  merges in last hour unknown',
     'total  ready 1  parked 0  running unknown  merges in last hour unknown',
+    'note: dispatcher or queue state not found: complete running counts are unknown.',
     'note: merge ledger (jobs.jsonl) not found: merges are unknown.',
     'note: metrics/jobs.jsonl not found: oldest waits are unknown.',
   ]);
   expect(await cmdFleetQueueCounts(['--root', root, '--json'])).toBe(0);
-  expect(JSON.parse(String(log.mock.calls.at(-1)![0])).schema).toBe('fleet.queue-counts.v1');
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toMatchObject({
+    schema: 'fleet.queue-counts.v1', freshness: { dispatcher: { tickAt: null, state: 'unknown' } },
+  });
   expect(await cmdFleetQueueCounts(['--root', 'relative'])).toBe(2);
   expect(await cmdFleetQueueCounts(['--bogus'])).toBe(2);
   expect(err).toHaveBeenCalled();

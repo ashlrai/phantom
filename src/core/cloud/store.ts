@@ -26,7 +26,7 @@ import { isAbsolute, join } from 'node:path';
 import { stateHome } from '../real-home.js';
 
 import { isPlaybookRef } from '../playbooks/types.js';
-import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
+import { ensurePrivateDirectory, readPrivateJsonFile, writePrivateFileAtomic } from '../verse/preferences.js';
 import {
   CLOUD_BRANCH_PREFIX,
   CLOUD_BUDGET_SCHEMA_VERSION,
@@ -153,16 +153,6 @@ export function ensureCloudDirectory(...sub: string[]): string {
     ensurePrivateDirectory(dir);
   }
   return dir;
-}
-
-export function readCloudJsonFile(path: string, maxBytes: number): unknown {
-  const file = readPrivateFileCapped(path, maxBytes);
-  if (!file || file.truncated) return undefined;
-  try {
-    return JSON.parse(file.text) as unknown;
-  } catch {
-    return undefined;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -344,7 +334,7 @@ export function wikiCloudSliceStats() {
 
 export function readCloudTask(id: string): CloudTaskV1 | null {
   if (typeof id !== 'string' || !CLOUD_TASK_ID_PATTERN.test(id)) return null;
-  const value = readCloudJsonFile(taskPath(id), MAX_TASK_BYTES);
+  const value = readPrivateJsonFile(taskPath(id), MAX_TASK_BYTES);
   // A file whose id disagrees with its name was copied or hand-edited: trusting
   // it would let two files claim one task.
   return isCloudTask(value) && value.id === id ? value : null;
@@ -417,7 +407,7 @@ function mergeBudget(base: CloudBudgetV1, input: unknown): CloudBudgetV1 {
 }
 
 export function readCloudBudget(): CloudBudgetV1 {
-  const value = readCloudJsonFile(cloudBudgetPath(), MAX_BUDGET_BYTES);
+  const value = readPrivateJsonFile(cloudBudgetPath(), MAX_BUDGET_BYTES);
   // A file from a future schema is not ours to reinterpret: defaults, untouched on disk.
   if (!isCloudRecord(value) || value['v'] !== CLOUD_BUDGET_SCHEMA_VERSION) return defaultBudget();
   return mergeBudget(defaultBudget(), value);

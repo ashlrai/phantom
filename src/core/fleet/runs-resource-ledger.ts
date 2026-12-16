@@ -39,7 +39,9 @@ export interface ApiSpendSummary {
   modelUsageToday: ApiModelUsage[]; modelUsageTodayOmitted: number;
 }
 export interface ResourceLedgerV1 {
-  v: 1; generatedAt: string; sources: Record<'status' | 'apiSpend' | 'jobs', 'healthy' | 'missing' | 'degraded'>;
+  v: 1; generatedAt: string; sources: Record<'status' | 'apiSpend' | 'jobs', 'healthy' | 'missing' | 'degraded'> & {
+    usageHistory?: 'healthy' | 'degraded';
+  };
   asOf: string | null; lanes: ResourceLaneRow[]; apiSpend: ApiSpendSummary | null; jobsMalformedRows: number | null;
 }
 type Obj = Record<string, unknown>;
@@ -312,6 +314,9 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     const byLane = new Map((signals as ReturnType<typeof laneDeadSignals>).lanes.map(signal => [signal.lane, signal]));
     for (const lane of result.lanes) lane.deadSignal = byLane.get(lane.lane) ?? { lane: lane.lane, lastFinishes: 0, emptyFailures: 0, state: 'ok' };
   }
-  if (opts.recordHistory) await (await import('./usage-history.js')).recordLedgerUsage(root, result, now);
+  if (opts.recordHistory) {
+    const record = await (await import('./usage-history.js')).recordLedgerUsage(root, result, now);
+    if (record.status === 'failed') result.sources.usageHistory = 'degraded';
+  }
   return result;
 }

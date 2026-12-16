@@ -73,7 +73,7 @@ export async function withPhantomSecrets<T>(
  * Returns an empty array when phantom is absent, uninitialized, or the flag
  * is off. NEVER returns secret values — only identifier names.
  */
-export function listAvailableSecretKeys(cfg: AshlrConfig): string[] {
+export function listAvailableSecretKeys(cfg: Pick<AshlrConfig, 'foundry'>): string[] {
   // Flag gate.
   if (!cfg.foundry?.usePhantom) return [];
   if (!phantomAvailable()) return [];

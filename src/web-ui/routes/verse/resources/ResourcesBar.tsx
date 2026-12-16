@@ -53,7 +53,9 @@ import { devinConsumptionEvidence, devinUsageEvidence, formatAcu } from '../devi
 import { DEVIN_POLL_MS, devinQuery } from '../devin/devin-queries.js';
 import { closeResources, openResources, setResourcesCompact, useResourcesUi } from './resources-store.js';
 import { WorldLaneRows } from './WorldLaneRows.js';
+import { ProviderResourceRows } from './ProviderResourceRows.js';
 import { NodeProfileRows } from './NodeProfileRows.js';
+import { ModelPoolRows } from './ModelPoolRows.js';
 import { moveResource, orderedResources, useResourceOrder } from './resource-order.js';
 import { proactiveProfilesQuery } from '../proactive/proactive-queries.js';
 import { setVerseSection } from '../verse-ui-store.js';
@@ -326,6 +328,13 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
   const [worldLive, setWorldLive] = useState(false);
   const onWorldLive = useCallback((live: boolean) => {
     setWorldLive((prev) => (prev === live ? prev : live));
+  }, []);
+  // The provider-grouped glance (GET /api/verse/resources/providers). While it
+  // has rows it replaces the world-lane glance, whose resource-live source only
+  // refreshes while the daemon runs, and the account rows become evidence.
+  const [providersLive, setProvidersLive] = useState(false);
+  const onProvidersLive = useCallback((live: boolean) => {
+    setProvidersLive((prev) => (prev === live ? prev : live));
   }, []);
   const sectionVisible = useSectionVisible();
   const documentVisible = useDocumentVisible();
@@ -667,10 +676,11 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
   // without presenting them as additional accounts or merging their allowances.
   const primaryIds = new Set(rows.map(row => `account:${row.key}`));
   // Recorded API funding is a distinct resource, unlike a session-log view or estimate.
-  primaryIds.add('budget:claude-api-promotions');
+  // The provider glance already shows the org promo grant from its admin-API read.
+  if (!providersLive) primaryIds.add('budget:claude-api-promotions');
   // Once the world snapshot is in hand, subscription bars are evidence.
   // The glance is one world-model lane per row.
-  const demotedAccount = (key: string) => worldLive && key.startsWith('account:');
+  const demotedAccount = (key: string) => (worldLive || providersLive) && key.startsWith('account:');
   const evidenceCount = ordered.filter(entry => demotedAccount(entry.key) || !primaryIds.has(entry.key)).length;
   // In the collapsed rail (icons only), an account with no usage reading yet
   // folds behind one "+N" control, as the lane rows do, so a new install's rail
@@ -745,8 +755,10 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
       </button> : null}
       <span className={styles.visuallyHidden} role="status">{announcement}</span>
       {(observeRead.data !== undefined || observeRead.error) && !observationsAvailable ? <span role="status">Usage observations unavailable.</span> : null}
-      <WorldLaneRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onWorldLive} />
+      <ProviderResourceRows expanded={expanded} compact={resources.compact} enabled={resources.bar} now={fixedNow} onLive={onProvidersLive} />
+      {providersLive ? null : <WorldLaneRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onWorldLive} />}
       <NodeProfileRows enabled={resources.bar} expanded={expanded} />
+      <ModelPoolRows enabled={resources.bar} expanded={expanded} />
       {providerView && expanded ? <Suspense fallback={null}>
         <LazyProviderResourceGroups resources={descriptors} nowMs={now} maxAgeMs={data.budget?.readingMaxAgeMs} kind="bar" ready={providerView === 2} onReady={setProviderView}
           classes={{ group: styles.providerGroup, account: styles.accountGroup, note: styles.coverageNote }}

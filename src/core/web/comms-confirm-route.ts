@@ -19,7 +19,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { confirmCommsLimits, readCommsLimits, type CommsConfirmResult } from '../comms/comms-confirm.js';
 import { realHome } from '../real-home.js';
-import { passesMutationGate, readBody, sendJson } from './api.js';
+import { passesMutationGate, readBody, sendJson } from './api-http-helpers.js';
 import { headerValue } from './read-session.js';
 
 export const COMMS_CONFIRM_PATH = '/api/verse/comms/confirm';

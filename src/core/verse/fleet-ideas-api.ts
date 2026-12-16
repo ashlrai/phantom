@@ -10,7 +10,7 @@
  */
 import { QueueIdeaError, queueIdea, readIdeaList, type IdeaListReport, type QueueIdeaResult } from '../fleet/bottleneck-ideas.js';
 import { NEXT_BETS_UI_LIMIT, readNextBets, type NextBetsReport } from '../fleet/next-bets.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_IDEAS_PATH = '/api/verse/fleet/control/ideas';

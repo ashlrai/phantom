@@ -25,7 +25,7 @@ import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import {
   ARTIFACT_CSP,

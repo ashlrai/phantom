@@ -23,7 +23,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { makeConfig, nullSink } from './helpers/m17-lazyload-fixture.js';
 
-const mockRunGoal = vi.fn();
+const { mockRunGoal, mockPlanSwarm } = vi.hoisted(() => ({
+  mockRunGoal: vi.fn(),
+  mockPlanSwarm: vi.fn(),
+}));
 vi.mock('../src/core/run/orchestrator.js', () => ({
   runGoal: mockRunGoal,
   saveRun: vi.fn(),
@@ -32,7 +35,6 @@ vi.mock('../src/core/run/orchestrator.js', () => ({
   planGoal: vi.fn(),
 }));
 
-const mockPlanSwarm = vi.fn();
 vi.mock('../src/core/swarm/planner.js', () => ({
   planSwarm: mockPlanSwarm,
 }));
@@ -40,6 +42,10 @@ vi.mock('../src/core/swarm/planner.js', () => ({
 vi.mock('../src/core/swarm/gate.js', () => {
   throw new Error('simulated: gate module unavailable (bad build / import cycle / partial dist)');
 });
+
+// Static import (after hoisted vi.mock calls) keeps cold runner.js transforms
+// out of the 5s unit testTimeout under parallel worker load.
+import { runSwarm } from '../src/core/swarm/runner.js';
 
 const origHome = process.env['HOME'];
 const origAshlrInSwarm = process.env['ASHLR_IN_SWARM'];
@@ -66,8 +72,7 @@ afterEach(() => {
 describe('M17 lazy-load — gate.js throws on import', () => {
   it('runSwarm FAILS CLOSED: status "failed", ZERO tasks, planner/engine never invoked, loud [M17][SECURITY] error logged', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const mod = await import('../src/core/swarm/runner.js');
-    const run = await mod.runSwarm(
+    const run = await runSwarm(
       { goal: 'gate unavailable — must refuse' },
       makeConfig(),
       { budget: { maxTokens: 1_000_000, maxSteps: 1000 }, parallel: 1, noCapture: true },

@@ -29,12 +29,10 @@
  *  - Output objects are fresh; inputs are never mutated.
  */
 
-import {
-  isFiniteNumber,
-  isNonEmptyString as isNonEmpty,
-  isRecord as isPlainObject,
-  round6,
-} from './validation.js';
+import { round6 } from './validation.js';
+import { isFiniteNumber } from '../../util/is-finite-number.js';
+import { isNonEmptyString as isNonEmpty } from '../../util/is-non-empty-string.js';
+import { isRecord as isPlainObject } from '../../util/is-record.js';
 
 /** Pinned provenance. Every projection carries it; it describes a recording, never a live decision. */
 export const RECORDED_DECISION_PROVENANCE = Object.freeze({

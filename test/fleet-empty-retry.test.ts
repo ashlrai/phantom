@@ -87,6 +87,7 @@ describe('emptyRetryBlocks', () => {
       finish({ empty: 1 }),
       finish({ failure_reason: 'worker_crash' }),
       finish({ failure_reason: null, capability_failure: 'not_a_reason' }),
+      finish({ failure_reason: null, failure_class: 'failed_empty_unknown' }),
       finish({ ts: 'not-a-date' }),
       finish({ ts: '2026-11-26T12:00:00.000' }), // naive stamp: no zone, never counts
     ]) {
@@ -96,6 +97,15 @@ describe('emptyRetryBlocks', () => {
     const both = emptyRetryBlocks(identity,
       latestJobAttempts([claim(), finish({ capability_failure: 'sandbox_denied' })]).values(), NOW_S);
     expect(both.get('claude')).toBe('sandbox_denied');
+  });
+
+  it('maps Devin empty failure_class labels onto shared retry reasons', () => {
+    const auth = emptyRetryBlocks(identity,
+      latestJobAttempts([claim({ lane: 'devin' }), finish({ lane: 'devin', failure_reason: null, failure_class: 'authentication' })]).values(), NOW_S);
+    const quota = emptyRetryBlocks(identity,
+      latestJobAttempts([claim({ lane: 'devin' }), finish({ lane: 'devin', failure_reason: null, failure_class: 'quota' })]).values(), NOW_S);
+    expect(auth.get('devin')).toBe('provider_authentication');
+    expect(quota.get('devin')).toBe('provider_usage_limit');
   });
 
   it('expires evidence at 24h and rejects future or naive stamps', () => {
@@ -159,6 +169,23 @@ describe('readReadyRetryBlocks', () => {
       { home, now: NOW_MS, io: io() });
     expect(blocks?.get('RQ-T-1')?.get('claude')).toBe('provider_rate_limit');
     expect(blocks?.size).toBe(1);
+  });
+
+  it('replays the Devin retry limit across claims or re-cuts without counting duplicate finishes', async () => {
+    const start = claim({ lane: 'devin' });
+    const end = finish({ lane: 'devin', exit_code: 1, failure_reason: 'agent_exit_nonzero', failure_class: 'failed_empty_unknown' });
+    const retry = finish({ ...end, ts: iso(1000) });
+    const replay = async (rows: Record<string, unknown>[]) => {
+      const ledger = rows.map(row => JSON.stringify(row)).join('\n');
+      const blocks = await readReadyRetryBlocks('/runs', READY, null, ledger, { home, now: NOW_MS, io: io() });
+      return blocks?.get('RQ-T-1')?.get('devin');
+    };
+    for (const tail of [[end], [retry], [start, end], [start], [start, { ...retry, exit_code: 0 }]]) {
+      expect(await replay([start, end, ...tail])).toBeUndefined();
+    }
+    expect(await replay([start, end, start, retry])).toBe('devin_exit_1_empty_repeated');
+    expect(await replay([start, end, { ...start, job: 'recut' }, { ...retry, job: 'recut' }]))
+      .toBe('devin_exit_1_empty_repeated');
   });
 
   it('contributes no blocks when the repo origin/HEAD does not resolve', async () => {

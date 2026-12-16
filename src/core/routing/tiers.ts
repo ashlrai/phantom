@@ -155,15 +155,8 @@ export const LOCAL_LOOP_TASK_KINDS = Object.freeze(['edit', 'test', 'lint', 'dra
 /** Kinds the complexity policy understands. Any other kind fails closed to frontier. */
 export const COMPLEXITY_TASK_KINDS = Object.freeze(['edit', 'test', 'lint', 'draft', 'plan', 'architecture'] as const);
 
-export type ComplexityTaskKind = (typeof COMPLEXITY_TASK_KINDS)[number];
-
 /** Roles the complexity policy understands. Unknown roles fail closed to frontier. */
 export const COMPLEXITY_ROLES = Object.freeze(['implement', 'review', 'draft', 'merge', 'credential'] as const);
-
-export type ComplexityRole = (typeof COMPLEXITY_ROLES)[number];
-
-/** Local models never receive these roles. */
-export const FRONTIER_ONLY_ROLES = Object.freeze(['merge', 'credential'] as const);
 
 /**
  * Context tokens a local loop may hold. A record above this escalates.

@@ -46,6 +46,7 @@ import {
   isKeptWorktree, measureWorktreeBytes, readKeptWorktrees,
   type KeptWorktrees, type WorktreeMeasurement,
 } from '../worktree-retention.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const WT_AUDIT_MAX_JOBS_BYTES = 8 * 1024 * 1024;
 export const WT_AUDIT_MAX_FILE_BYTES = 256 * 1024;
@@ -266,9 +267,8 @@ export function classifyPublishText(text: string | null): { class: PublishClass;
 export function parsePsJobs(
   text: string, roots: { wtRoot: string; runsRoot: string },
 ): { alive: Set<string>; reaping: Set<string>; publishing: Set<string> } {
-  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const wt = new RegExp(`${escape(roots.wtRoot)}/([A-Za-z0-9._-]+)`);
-  const prompt = new RegExp(`${escape(roots.runsRoot)}/([A-Za-z0-9._-]+?)\\.prompt\\b`);
+  const wt = new RegExp(`${escapeRegExp(roots.wtRoot)}/([A-Za-z0-9._-]+)`);
+  const prompt = new RegExp(`${escapeRegExp(roots.runsRoot)}/([A-Za-z0-9._-]+?)\\.prompt\\b`);
   const launch = /launch\.sh ([A-Za-z0-9._-]+) /;
   const pub = /(?:^|\s)(?:\S*\/)?publish\.sh ([A-Za-z0-9._-]+)/;
   const reap = /(?:^|\s)(?:\S*\/)?reap-one\.sh ([A-Za-z0-9._-]+)/;

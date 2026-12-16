@@ -160,10 +160,11 @@ describe('phm sessions', () => {
     const out: string[] = [];
     let err = '';
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { out.push(String(line)); });
+    const errorLog = vi.spyOn(console, 'error').mockImplementation((line: unknown) => { err += `${line}\n`; });
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { err += String(chunk); return true; });
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; });
     try { return { status: await run(), out: out.join('\n'), err }; }
-    finally { log.mockRestore(); stderr.mockRestore(); stdout.mockRestore(); }
+    finally { log.mockRestore(); errorLog.mockRestore(); stderr.mockRestore(); stdout.mockRestore(); }
   };
 
   it('exposes reconciliation as versioned JSON and plain text, excluding waiting jobs and refusing mutations', async () => {
@@ -214,17 +215,43 @@ describe('phm sessions', () => {
     expect(fresh).not.toHaveBeenCalled();
   });
 
-  it('refuses bad flags with usage and exit 2, and keeps the existing verbs and help', async () => {
+  it.each([
+    { args: ['--bogus'], reason: "Unknown option '--bogus'", command: 'phm sessions --help' },
+    { args: ['--lane'], reason: "Option '--lane <value>' argument missing", command: 'phm sessions --help' },
+    { args: ['--lane', '../x'], reason: '--lane needs a name', command: 'phm sessions --lane claude' },
+    { args: ['--repo', '/phantom'], reason: '--repo needs a name', command: 'phm sessions --repo phantom' },
+    { args: ['--frame', 'gemini'], reason: 'Unsupported --frame value', command: 'phm sessions --frame codex' },
+    { args: ['--frame=claude', '--frame', 'grok'], reason: '--frame was passed more than once', command: 'phm sessions --frame codex' },
+  ])('explains $args before reading the session tree', async ({ args, reason, command }) => {
     const read = vi.fn();
-    expect((await capture(() => cmdLiveSessions(['--lane'], read))).status).toBe(2);
-    expect((await capture(() => cmdLiveSessions(['--lane', '../x'], read))).status).toBe(2);
-    expect((await capture(() => cmdLiveSessions(['--bogus'], read))).status).toBe(2);
+    const result = await capture(() => cmdLiveSessions(args, read));
+    expect(result).toMatchObject({ status: 2, out: '' });
+    expect(result.err).toContain(reason);
+    expect(result.err).toContain('\nFix: ');
+    expect(result.err).toContain(`\`${command}\``);
+    expect(result.err).not.toMatch(/^\s+at /m);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { args: ['nope'], reason: 'Unknown sessions command: "nope"', command: 'phm sessions --help' },
+    { args: ['list', 'extra'], reason: 'list verb accepts only the --json option', command: 'phm sessions list' },
+    { args: ['reconcile', 'JOB'], reason: "Unexpected argument 'JOB'", command: 'phm sessions reconcile --help' },
+    { args: ['thread', '../etc'], reason: 'needs one valid session ID', command: 'phm sessions thread leader' },
+    { args: ['revoke'], reason: 'needs exactly one gateway session ID', command: 'phm sessions list' },
+    { args: ['revoke', 'sesn_0000000000000000'], reason: 'needs a gs_ ID followed by 12 hexadecimal digits', command: 'phm sessions list' },
+  ])('suggests a recovery command for $args', async ({ args, reason, command }) => {
+    const result = await capture(() => cmdSessions(args));
+    expect(result).toMatchObject({ status: 2, out: '' });
+    expect(result.err).toContain(reason);
+    expect(result.err).toContain(`\`${command}\``);
+  });
+
+  it('prints help successfully', async () => {
     const help = await capture(() => cmdSessions(['--help']));
     expect(help.status).toBe(0);
     expect(help.out).toContain('phm sessions [--lane <lane>] [--repo <repo>] [--json]');
     expect((await capture(() => cmdSessions(['help']))).status).toBe(0);
-    expect((await capture(() => cmdSessions(['nope']))).status).toBe(2);
   });
 });
 

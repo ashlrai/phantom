@@ -21,9 +21,14 @@ const shards = [1, 2, 3, 4];
 const args = process.argv.slice(2);
 const generalSelector = args.length === 1 ? /^--general-shard=([1-4])\/4$/.exec(args[0]) : null;
 const isolatedOnly = args.length === 1 && args[0] === '--isolated-only';
+// MAC-ISO-SPLIT: --isolated-shard=N/2 runs one balanced half of the isolated
+// cases (complete Mac set split across two macOS runners). Report names keep
+// the full-set index, so the two shards together write isolated-01..14 once.
+const isolatedShardSelector = args.length === 1 ? /^--isolated-shard=([12])\/2$/.exec(args[0]) : null;
+const isolatedShard = isolatedShardSelector ? Number(isolatedShardSelector[1]) : null;
 const workersSelector = args.length === 1 ? /^--workers=([1-8])$/.exec(args[0]) : null;
-if (args.length > 0 && !generalSelector && !isolatedOnly && !workersSelector) {
-  console.error('Usage: test-ci-sharded.mjs [--general-shard=N/4 | --isolated-only | --workers=W] (N=1..4, W=1..8)');
+if (args.length > 0 && !generalSelector && !isolatedOnly && !isolatedShardSelector && !workersSelector) {
+  console.error('Usage: test-ci-sharded.mjs [--general-shard=N/4 | --isolated-only | --isolated-shard=N/2 | --workers=W] (N=1..4, W=1..8)');
   process.exit(2);
 }
 const selectedShard = generalSelector ? Number(generalSelector[1]) : null;
@@ -115,6 +120,43 @@ const isolatedCases = [
   { file: isolatedAcceptance, filter: 'automatic seed measurement: false', label: 'campaign false' },
   { file: isolatedAcceptance, filter: 'automatic seed measurement: true', label: 'campaign true' },
 ];
+// MAC-ISO-SPLIT: shard of each isolated case for --isolated-shard=N/2.
+// Balanced by mean wall seconds of each case in six complete Mac isolated jobs
+// (runs 49654857056, 49744853282, 49766895181, 49779399961, 49790528167,
+// 49800263332; start-to-exit log lines, two cases at a time):
+//   setup acceptance 514, successor 211, firm control 186, supervisor admission 170,
+//   campaign false 145, m342 ledger 130, supervisor 123, console 114,
+//   campaign true 83, handoff recovery 82, supervision 80, campaign integration 79,
+//   m446 69, m395 34 (total 2020 s).
+// Longest-first greedy: shard 1 = 1023 s, shard 2 = 997 s.
+const isolatedShardOf = {
+  'test/resource-engineering-setup-acceptance.test.ts': 1,
+  'campaign false': 1,
+  'test/m342.dispatch-production-ledger.test.ts': 1,
+  'campaign true': 1,
+  'test/universe-engineering-handoff-recovery.test.ts': 1,
+  'test/m446.external-skill-git-capture.test.ts': 1,
+  'test/resource-engineering-successor-acceptance.test.ts': 2,
+  'test/universe-firm-engineering-control.test.ts': 2,
+  'test/resource-engineering-supervisor-admission-acceptance.test.ts': 2,
+  'test/resource-engineering-supervisor-acceptance.test.ts': 2,
+  'test/resource-console-engineering-acceptance.test.ts': 2,
+  'test/universe-supervision-integration.test.ts': 2,
+  'test/universe-campaign-integration.test.ts': 2,
+  'test/m395.effect-terminal-retention.test.ts': 2,
+};
+function isolatedShardMembers(shard) {
+  const members = new Set();
+  const load = { 1: 0, 2: 0 };
+  isolatedCases.forEach(({ label }, index) => {
+    let target = isolatedShardOf[label];
+    if (target === undefined) target = load[1] <= load[2] ? 1 : 2;
+    load[target]++;
+    if (target === shard) members.add(index);
+  });
+  return members;
+}
+
 // Measured macOS seconds per isolated case (hosted run 39088914496, 10-18).
 // The paired acceptance pool starts longest first; the capacity ledger runs
 // afterward without a competing consumer.
@@ -235,7 +277,7 @@ if (balancedWorkers !== null) {
   // Four smaller deterministic partitions aim to reduce the indivisible final tail.
   // Keep exactly two single-worker wrappers active; every general file still runs
   // once and all isolated suites retain their separate serial homes.
-  generalLaunches = (isolatedOnly ? [] : selectedShard === null ? shards : [selectedShard])
+  generalLaunches = (isolatedOnly || isolatedShard !== null ? [] : selectedShard === null ? shards : [selectedShard])
     .map((shard) => ({ shard, files: null })).reverse();
 }
 
@@ -258,7 +300,7 @@ const runGeneral = async ({ shard, files }) => {
 };
 await runPool(generalLaunches, balancedWorkers ?? 2, runGeneral);
 const expectedShards = generalLaunches.map(({ shard }) => shard);
-if (stopping || (!isolatedOnly && !expectedShards.every((shard) => codes[shard - 1] !== undefined))) {
+if (stopping || (!isolatedOnly && isolatedShard === null && !expectedShards.every((shard) => codes[shard - 1] !== undefined))) {
   process.exitCode = failure || 1;
   console.error(`[test-ci:sharded] FAIL (${codes.join(', ')})`);
 } else if (selectedShard !== null) {
@@ -276,7 +318,8 @@ if (stopping || (!isolatedOnly && !expectedShards.every((shard) => codes[shard -
         ...reportArgs(`isolated-${String(index + 1).padStart(2, '0')}.json`)], isolatedEnvironment);
     if (isolatedCodes[index] !== 0) failedReports.push(`isolated-${String(index + 1).padStart(2, '0')}.json`);
   };
-  const order = isolatedCases.map((_, index) => index);
+  const shardMembers = isolatedShard === null ? null : isolatedShardMembers(isolatedShard);
+  const order = isolatedCases.map((_, index) => index).filter((index) => shardMembers === null || shardMembers.has(index));
   if (isolatedConcurrency > 1) {
     const seconds = ({ file, label }) => isolatedSeconds[label === file ? file : label] ?? 0;
     order.sort((a, b) => seconds(isolatedCases[b]) - seconds(isolatedCases[a]) || a - b);
@@ -287,10 +330,10 @@ if (stopping || (!isolatedOnly && !expectedShards.every((shard) => codes[shard -
   const capacityLedger = isolatedConcurrency > 1
     ? isolatedCases.findIndex(({ file }) => file === 'test/m342.dispatch-production-ledger.test.ts') : -1;
   await runPool(order.filter((index) => index !== capacityLedger), isolatedConcurrency, runIsolated);
-  if (capacityLedger !== -1 && !stopping) await runIsolated(capacityLedger);
+  if (capacityLedger !== -1 && !stopping && order.includes(capacityLedger)) await runIsolated(capacityLedger);
   const launched = isolatedCodes.filter((code) => code !== undefined);
-  process.exitCode = failure || (launched.length === isolatedCases.length ? 0 : 1);
-  const prefix = isolatedOnly ? '' : `${codes.join(', ')}, `;
+  process.exitCode = failure || (launched.length === order.length ? 0 : 1);
+  const prefix = isolatedOnly || isolatedShard !== null ? '' : `${codes.join(', ')}, `;
   console.error(`[test-ci:sharded] ${process.exitCode === 0 ? 'PASS' : 'FAIL'} (${prefix}isolated ${launched.join(', ')})`);
 }
 

@@ -193,9 +193,9 @@ export function executeCatalogCommand(id: string, invocation: CommandInvocation 
  * The GLOBAL commands the shell itself serves (every other id belongs to the
  * unit that owns the behaviour). Returns the unregister function.
  */
-/** The Agents board (3.16) takes New agent once its lazy chunk mounts (agents-focus.ts). */
+/** The Agents board (3.16) takes New agent once its lazy chunk mounts (section-focus.ts). */
 function agentsFocus(kind: 'new' | 'new-multi'): void {
-  void import('../agents/agents-focus.js').then((m) => m.requestAgentsFocus(kind));
+  void import('../section-focus.js').then((m) => m.requestAgentsFocus(kind));
 }
 
 async function copyFleetDigest(): Promise<void> {
@@ -269,26 +269,26 @@ export function registerShellCommandHandlers(): () => void {
     // The rollout ladder — on Fleet since 3.15; the status card carries the anchor.
     registerCommandHandler('autonomy.status', () => setVerseSection('fleet', 'autonomy')),
     // The clipboard code loads when asked for (copy-setup.ts), not at first paint.
-    // Mind's Leader panel takes these once it mounts (leader-focus.ts waits for it).
-    registerCommandHandler('leader.message', () => { void import('../leader/leader-focus.js').then((m) => m.requestLeaderFocus({ kind: 'composer' })); }),
+    // Mind's Leader panel takes these once it mounts (section-focus.ts waits for it).
+    registerCommandHandler('leader.message', () => { void import('../section-focus.js').then((m) => m.requestLeaderFocus({ kind: 'composer' })); }),
     registerCommandHandler('fleet.digest', () => { void copyFleetDigest(); }),
     registerCommandHandler('fleet.focus-steer', (inv) => requestSteerFocus(inv.via === 'palette', () => notify('Finish or clear this message first', 'neutral', 2000))),
     registerCommandHandler('fleet.interject', () => { void import('../fleet/interject-dialog-store.js').then((m) => m.openInterjectDialog()); }),
-    registerCommandHandler('leader.directive', () => { void import('../leader/leader-focus.js').then((m) => m.requestLeaderFocus({ kind: 'directive' })); }),
+    registerCommandHandler('leader.directive', () => { void import('../section-focus.js').then((m) => m.requestLeaderFocus({ kind: 'directive' })); }),
     registerCommandHandler('autonomy.copy-setup', () => { void import('./copy-setup.js').then((m) => m.copyAutonomySetupCommand()); }),
-    // The repo wiki (3.15): the section takes the request once its chunk mounts (wiki-focus.ts).
+    // The repo wiki (3.15): the section takes the request once its chunk mounts (section-focus.ts).
     registerCommandHandler('wiki.open', (inv) => {
       const projectPath = inv.argument?.kind === 'project' ? inv.argument.id : null;
-      void import('../wiki/wiki-focus.js').then((m) => m.requestWikiFocus({ kind: 'repo', projectPath }));
+      void import('../section-focus.js').then((m) => m.requestWikiFocus({ kind: 'repo', projectPath }));
     }),
-    registerCommandHandler('wiki.ask', () => { void import('../wiki/wiki-focus.js').then((m) => m.requestWikiFocus({ kind: 'ask', projectPath: null })); }),
-    // Playbooks (3.15): the section takes the request once its chunk mounts (playbook-focus.ts).
-    registerCommandHandler('playbook.run', () => { void import('../playbooks/playbook-focus.js').then((m) => m.requestPlaybookFocus({ kind: 'run' })); }),
+    registerCommandHandler('wiki.ask', () => { void import('../section-focus.js').then((m) => m.requestWikiFocus({ kind: 'ask', projectPath: null })); }),
+    // Playbooks (3.15): the section takes the request once its chunk mounts (section-focus.ts).
+    registerCommandHandler('playbook.run', () => { void import('../section-focus.js').then((m) => m.requestPlaybookFocus({ kind: 'run' })); }),
     // Command workflows: the FALLBACK. The terminal panel registers its own
     // handler (its picker) later, and the newest handler is asked first, so
     // this only runs when no terminal panel is mounted (or it declines):
     // Playbooks, narrowed to command workflows, pastes into the chat's terminal.
-    registerCommandHandler('terminal.workflows', () => { void import('../playbooks/playbook-focus.js').then((m) => m.requestPlaybookFocus({ kind: 'workflows' })); }),
+    registerCommandHandler('terminal.workflows', () => { void import('../section-focus.js').then((m) => m.requestPlaybookFocus({ kind: 'workflows' })); }),
     // Launch configurations: the FALLBACK, same pattern — the terminal panel's
     // own handler wins when it is mounted; otherwise open the Terminal pane
     // with its launch dialog requested (it lists; nothing is typed until Launch).
@@ -299,7 +299,7 @@ export function registerShellCommandHandlers(): () => void {
       });
     }),
     // Automations (3.15): the section opens the New form once its chunk mounts.
-    registerCommandHandler('automations.new', () => { void import('../automations/automations-focus.js').then((m) => m.requestAutomationsFocus('new')); }),
+    registerCommandHandler('automations.new', () => { void import('../section-focus.js').then((m) => m.requestAutomationsFocus('new')); }),
   ];
   return () => offs.forEach((off) => off());
 }

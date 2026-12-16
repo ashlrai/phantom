@@ -45,6 +45,8 @@ function failureExitCode(reason: PublishFailureReason): number {
   return reason === 'write-failed' ? 1 : 2;
 }
 
+const isValue = (next: string | undefined): next is string => next !== undefined && !next.startsWith('--');
+
 function cmdPagesPublish(args: string[]): number {
   const col = makeColors(isTty());
   let json = false;
@@ -54,8 +56,10 @@ function cmdPagesPublish(args: string[]): number {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json' && !json) json = true;
-    else if (arg === '--slug' && slug === undefined && args[i + 1] !== undefined) slug = args[++i];
-    else if (arg === '--title' && title === undefined && args[i + 1] !== undefined) title = args[++i];
+    // A value flag never swallows the next option: `--slug --json` used to
+    // publish /pages/json in text mode instead of refusing the missing slug.
+    else if (arg === '--slug' && slug === undefined && isValue(args[i + 1])) slug = args[++i];
+    else if (arg === '--title' && title === undefined && isValue(args[i + 1])) title = args[++i];
     else if (arg === '--help' || arg === '-h') { help(); return 0; }
     else if (!arg.startsWith('-')) positional.push(arg);
     else return invalidUsage(args.includes('--json'));

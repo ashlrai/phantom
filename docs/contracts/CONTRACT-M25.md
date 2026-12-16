@@ -18,8 +18,6 @@ export interface KnowledgeChunk {
   summary?: string;
 }
 
-export interface AskHit { chunk: KnowledgeChunk; score: number }
-
 export interface AskResult {
   question: string;
   answer: string;

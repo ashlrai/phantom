@@ -32,6 +32,7 @@ import {
   provenanceKeyPath,
 } from '../foundry/provenance.js';
 import { assurePrivateStoragePath, assurePrivateStoragePaths } from './private-storage.js';
+import { ownedByCurrentUser } from './stable-file-read.js';
 
 const SCHEMA_VERSION = 1 as const;
 const EFFECT_DOMAIN = 'ashlr:tool-effect:v1';
@@ -192,9 +193,6 @@ interface JournalDirectory {
   ino: number;
 }
 
-function owned(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function stateRoot(): string {
   return join(homedir(), '.ashlr');
@@ -591,14 +589,14 @@ function ensureDirectory(): JournalDirectory {
   const root = stateRoot();
   mkdirSync(root, { mode: 0o700, recursive: true });
   const rootStat = lstatSync(root);
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || !owned(rootStat.uid)) {
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || !ownedByCurrentUser(rootStat.uid)) {
     throw new Error('unsafe Ashlr state root for effect journal');
   }
   chmodSync(root, 0o700);
   const path = effectJournalDirectory();
   mkdirSync(path, { mode: 0o700, recursive: true });
   const before = lstatSync(path);
-  if (before.isSymbolicLink() || !before.isDirectory() || !owned(before.uid)) {
+  if (before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid)) {
     throw new Error('unsafe effect journal directory');
   }
   chmodSync(path, 0o700);
@@ -614,7 +612,7 @@ function ensureDirectory(): JournalDirectory {
 function sameDirectory(directory: JournalDirectory): boolean {
   try {
     const stat = lstatSync(directory.path);
-    return !stat.isSymbolicLink() && stat.isDirectory() && owned(stat.uid) &&
+    return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
       stat.dev === directory.dev && stat.ino === directory.ino;
   } catch {
     return false;
@@ -694,7 +692,7 @@ function readAuthorityBytes(
     if (!sameDirectory(directory)) return 'invalid';
     const before = lstatSync(path);
     if (
-      before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !owned(before.uid) ||
+      before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !ownedByCurrentUser(before.uid) ||
       before.size < 2 || before.size > maxBytes ||
       (process.platform !== 'win32' && (before.mode & 0o077) !== 0)
     ) return 'invalid';
@@ -771,17 +769,17 @@ function fsyncDirectory(path: string): boolean {
   let fd: number | undefined;
   try {
     const before = lstatSync(path);
-    if (before.isSymbolicLink() || !before.isDirectory() || !owned(before.uid)) return false;
+    if (before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid)) return false;
     fd = openSync(path, fsConstants.O_RDONLY | O_NOFOLLOW | O_DIRECTORY);
     const opened = fstatSync(fd);
     if (
       !opened.isDirectory() || opened.dev !== before.dev || opened.ino !== before.ino ||
-      !owned(opened.uid)
+      !ownedByCurrentUser(opened.uid)
     ) return false;
     fsyncSync(fd);
     const after = lstatSync(path);
     return !after.isSymbolicLink() && after.isDirectory() &&
-      after.dev === opened.dev && after.ino === opened.ino && owned(after.uid);
+      after.dev === opened.dev && after.ino === opened.ino && ownedByCurrentUser(after.uid);
   } catch {
     return false;
   } finally {
@@ -800,7 +798,7 @@ function writeRecord(path: string, record: EffectRecord, directory: JournalDirec
     fd = openSync(target, flags, 0o600);
     const opened = fstatSync(fd);
     if (
-      !opened.isFile() || opened.nlink !== 1 || !owned(opened.uid)
+      !opened.isFile() || opened.nlink !== 1 || !ownedByCurrentUser(opened.uid)
     ) return false;
     const assurance = assurePrivateStoragePath(target, 'file', 'secure-created', {
       anchorPath: stateRoot(),
@@ -855,7 +853,7 @@ function writeImmutableAuthorityBytes(
       0o600,
     );
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || !owned(opened.uid)) return false;
+    if (!opened.isFile() || opened.nlink !== 1 || !ownedByCurrentUser(opened.uid)) return false;
     let offset = 0;
     while (offset < bytes.length) {
       const written = writeSync(fd, bytes, offset, bytes.length - offset, offset);
@@ -871,7 +869,7 @@ function writeImmutableAuthorityBytes(
     const candidateStat = lstatSync(candidate);
     if (
       candidateStat.isSymbolicLink() || !candidateStat.isFile() || candidateStat.nlink !== 1 ||
-      !owned(candidateStat.uid) || candidateStat.dev !== opened.dev || candidateStat.ino !== opened.ino
+      !ownedByCurrentUser(candidateStat.uid) || candidateStat.dev !== opened.dev || candidateStat.ino !== opened.ino
     ) return false;
     linkSync(candidate, path);
     linked = true;
@@ -936,7 +934,7 @@ function recoverPackCandidatesUnlocked(directory: JournalDirectory): boolean {
       const assurance = assurePrivateStoragePath(path, 'file', 'inspect-existing', { anchorPath: stateRoot() });
       if (!assurance.ok) return false;
       const stat = lstatSync(path);
-      if (stat.isSymbolicLink() || !stat.isFile() || !owned(stat.uid) || stat.nlink < 1 || stat.nlink > 2) {
+      if (stat.isSymbolicLink() || !stat.isFile() || !ownedByCurrentUser(stat.uid) || stat.nlink < 1 || stat.nlink > 2) {
         return false;
       }
       if (stat.nlink === 2) {
@@ -973,7 +971,7 @@ function unlinkExactAuthorityFile(
     if (source === 'invalid' || !source.bytes.equals(expectedBytes)) return false;
     const current = lstatSync(path);
     if (
-      current.isSymbolicLink() || !current.isFile() || current.nlink !== 1 || !owned(current.uid) ||
+      current.isSymbolicLink() || !current.isFile() || current.nlink !== 1 || !ownedByCurrentUser(current.uid) ||
       current.dev !== source.dev || current.ino !== source.ino || !sameDirectory(directory)
     ) return false;
     // Pin the verified inode before unlinking its canonical name. Any crash

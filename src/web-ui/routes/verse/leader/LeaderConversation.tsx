@@ -49,7 +49,7 @@ import { LaneSupplyLine } from './LaneSupplyLine.js';
 import { PhoneUpdatesLine } from './PhoneUpdatesLine.js';
 import { LeaderBriefCard } from './LeaderBriefCard.js';
 import { useLeaderThreadPush } from './use-leader-thread-push.js';
-import { getLeaderFocus, isLeaderFocusLive, subscribeLeaderFocus, takeLeaderFocus } from './leader-focus.js';
+import { getLeaderFocus, isLeaderFocusLive, subscribeLeaderFocus, takeLeaderFocus } from '../section-focus.js';
 import { LeaderComposer, type LeaderComposerHandle } from './LeaderComposer.js';
 import { answerLeaderQuestion, fetchOlderThread, leaderDirectivesQuery, leaderThreadQuery, sendLeaderMessage, THREAD_PAGE_SIZE } from './thread-data.js';
 import {

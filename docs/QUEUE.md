@@ -348,6 +348,32 @@ phm route explain --json
 phm pool admission --json
 ```
 
+### Contextual lane routing
+
+The Mac work market runs the lane bandit in shadow mode by default. Its
+route decision receipt records the current router's pick, the bandit's pick,
+and the credit-safe lanes it could choose from. The bandit learns from settled
+launches using the task's declared line limit, repository, tier and preferred
+pool. Sparse contexts borrow evidence from broader groups.
+
+Set `PHM_ROUTER_BANDIT_MODE=enforce` in the reviewed dispatcher configuration
+to apply the sampled lane. Set it to `off` to turn off sampling. The existing
+market checks capabilities, repo and data access, local opt-in, lane health
+and capacity first. The bandit also requires quota pacing and residency to
+allow the claim. Enforce mode defers work with no credit-safe lane and starts
+jobs individually at the selected tier.
+
+Local and verified free execution need no credit reservation. Devin uses
+its verified whole-session ACU allowance and reserve. Other included lanes
+need a fresh `as_of`, a future `reset_at`, `credits_remaining` and a
+`session_cap` in `queue/budget-overrides.json`. Use the same units for both
+credit quantities and set the cap to the launcher-enforced maximum. The
+router reserves full caps for in-flight claims and claims made since the last
+reading. Unknown or stale headroom and metered execution cannot be sampled.
+
+Compare both policies on recorded outcomes in the
+[lane routing replay](observability/README.md#lane-routing-replay).
+
 ## Utilization and unfed capacity
 
 The Leader board's `queueDepthByTier` groups parsed ready rows under `frontier`,
@@ -2236,10 +2262,16 @@ Add `--json` for `{ v, failed, groups: [{ error, count, samples, jobs }] }`, or
 # Lane queue counts
 
 Run `phm fleet queue-counts --json` for ready, parked and running counts and
-the oldest wait per lane. A dispatcher snapshot with valid running counts for
+the oldest wait per lane, plus merges in the last hour. The `fleet.queue-counts.v1`
+report shows measured zeros as `0` and unavailable counts as `null`.
+`freshness` carries the dispatcher tick and its state, the modification time
+of the ready queue, and the latest dated ledger event at or before the report
+time. A timestamp is `null` when its source provides no usable reading.
+A dispatcher snapshot with valid running counts for
 every published lane can supply the fleet total even when the queue files are
 absent. Its tick must be at or before report time and less than five minutes
-old. A partial snapshot can still supply individual measured lane counts. The
+old. A partial snapshot can still supply individual measured lane counts.
+A ready queue with no running evidence leaves the running count unknown. The
 fleet-wide `totals.ready` includes lane-open (open-hint) READY jobs from the
 shared work market. Those jobs can go to any eligible lane and have no per-lane
 count. Each job counts once, and its first valid READY row determines whether
@@ -2268,7 +2300,9 @@ event falls between the windows counts as missing evidence, never as a
 shorter wait. Without `--json`, the same command prints a plain-language
 report. Use `--root /path` to inspect a different runs directory.
 
-Trailing-hour merge counts use a readable, timezone-qualified `mergedAt` on
+Trailing-hour merge counts require evidence of a completed merge.
+Duplicate receipts for the same PR count once across the queue and metrics ledgers.
+The report uses a readable, timezone-qualified `mergedAt` on
 merge ledger rows when available. Older rows and rows with an unreadable
 `mergedAt` use the existing ledger event timestamp unless a retained receipt
 records a readable `mergedAt` for the same PR, or the same job for a row without

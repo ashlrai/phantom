@@ -1,6 +1,6 @@
 /** GET /api/verse/fleet/comms-status — the Inbox pane's Comms card feed. */
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
@@ -17,7 +17,10 @@ const OLDEST = '2026-11-04T10:00:00.000Z';
 /** Counts and states only. No handles, message text or paths. */
 const absentImessage = {
   configuration: { state: 'disabled', reason: 'CONFIG_DISABLED_OR_INCOMPLETE' },
-  chatDb: { state: 'unknown', reason: 'DB_NOT_PROBED' },
+  // On macOS the Messages database is probed and reported missing; elsewhere it is not probed.
+  chatDb: platform() === 'darwin'
+    ? { state: 'unavailable', reason: 'DB_MISSING_OR_UNREADABLE' }
+    : { state: 'unknown', reason: 'DB_NOT_PROBED' },
   cursor: { state: 'unknown', reason: 'CURSOR_UNAVAILABLE' },
   ackSource: 'missing',
   lastAckAt: null,
@@ -61,7 +64,9 @@ const defaultStatusExtensions = {
       gmailInboxTriage: { nextStep: 'phm fleet gmail-triage', reason: 'gmail-triage-evidence-missing', state: 'unverified' },
       linkedin: { nextStep: 'phm comms diagnose --json', reason: 'no-local-evidence-for-linkedin', state: 'unverified' },
       ownerImessageDelivery: { nextStep: 'phm imessage doctor --json', reason: 'OWNER_DELIVERY_NOT_VERIFIED', state: 'unverified' },
-      ownerImessageIntake: { nextStep: 'phm imessage doctor --json', reason: 'PLATFORM_UNSUPPORTED', state: 'unsupported' },
+      ownerImessageIntake: platform() === 'darwin'
+        ? { nextStep: 'phm imessage doctor --json', reason: 'CONFIG_DISABLED_OR_INCOMPLETE', state: 'blocked' }
+        : { nextStep: 'phm imessage doctor --json', reason: 'PLATFORM_UNSUPPORTED', state: 'unsupported' },
       teammateImessageDelivery: { nextStep: 'phm comms diagnose --json', reason: 'SELF_ONLY_TRANSPORT', state: 'unsupported' },
       teammateImessageIntake: { nextStep: 'phm comms diagnose --json', reason: 'VERIFIED_OWNER_ONLY', state: 'unsupported' },
     },
