@@ -186,10 +186,10 @@ describe('incident usage surface', () => {
   });
 
   it.each([
-    ['report', '--wat'],
-    ['report', '--kind'],
-    ['receipts', '--dir'],
-  ])('rejects unparsable args %j with exit 2', async (...args) => {
+    [['report', '--wat']],
+    [['report', '--kind']],
+    [['receipts', '--dir']],
+  ])('rejects unparsable args %j with exit 2', async (args) => {
     const r = await run(args);
     expect(r.code).toBe(2);
   });

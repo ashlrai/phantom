@@ -325,6 +325,10 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   '5684422cae739f35ec171c3c2f43c06379dd4fe7106de4f1127ab126ec193761',
   // master ci.yml as of 2026-12-15 (after #14094 and later merges). Exact bytes only.
   '9590f0f18fd19da1ffa835a06595f37da1f124b4797cf2bec5c03a967c61b822',
+  // master ci.yml after #14120 and #14133 (CI fast-path caching and typecheck
+  // changes). Merge Gate, secret-shape, secret-scan, triggers and the job list
+  // match the entry above. Exact bytes only.
+  '8cb8b1acd41cb3d92c3019f64c6d775c29a788a4a50bd53063d166f8e18083b9',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
