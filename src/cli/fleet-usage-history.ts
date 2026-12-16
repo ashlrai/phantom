@@ -35,7 +35,16 @@ export async function cmdFleetUsageHistory(args: string[],
     else if (arg === '--pool' && pool === undefined && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(args[i + 1] ?? '')) pool = args[++i]!;
     else return usageFail();
   }
-  const snapshot = sanitizePublicJson(await read(pool)) as UsageHistoryV1;
+  let report: UsageHistoryV1;
+  try {
+    report = await read(pool);
+  } catch {
+    const error = 'Unable to read usage history.';
+    if (json) console.log(JSON.stringify({ schema: USAGE_HISTORY_SCHEMA, error }));
+    else console.error(error);
+    return 1;
+  }
+  const snapshot = sanitizePublicJson(report) as UsageHistoryV1;
   console.log(json ? JSON.stringify(snapshot, null, 2) : usageHistoryText(snapshot, Date.parse(snapshot.generated_at)).join('\n'));
   return snapshot.source_state === 'degraded' ? 1 : 0;
 }
