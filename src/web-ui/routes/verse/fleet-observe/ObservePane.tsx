@@ -31,6 +31,7 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
+import { commsReplyLabel, commsReplyPrefill } from './comms-reply.js';
 import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
 import { incidentTellPrefill } from './incident-tell.js';
@@ -204,11 +205,19 @@ export function ObservePane({ visible, host }: PaneProps) {
     </section>
 
     <section className={styles.region} aria-label="Agent comms">
-      <h3 className={styles.title}>Agent comms</h3>
-      {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{commsView.rows.map((c) => { const s = commsSender(c.text); return (
-        <li key={c.id} className={styles.row} data-mine={s.mine ? 'true' : undefined} data-tone={s.priority === 0 ? 'danger' : undefined}>
+      <div className={styles.row}>
+        <h3 className={styles.title}>Agent comms</h3>
+        <button type="button" className={styles.job} onClick={() => openInterjectDialog()}>Message the fleet</button>
+      </div>
+      {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{commsView.rows.map((c) => {
+        const s = commsSender(c.text);
+        const prefill = commsReplyPrefill(c.text);
+        return <li key={c.id} className={styles.row} data-mine={s.mine ? 'true' : undefined} data-tone={s.priority === 0 ? 'danger' : undefined}>
           {s.mine ? <Tag>You</Tag> : null}{s.priority === 0 ? <Tag>P0</Tag> : null}<span className={styles.text}>{c.text}</span>
-          {c.when !== null ? <time className={styles.meta} dateTime={c.at}>{c.when}</time> : null}</li>); })}
+          {c.when !== null ? <time className={styles.meta} dateTime={c.at}>{c.when}</time> : null}
+          {prefill !== null ? <button type="button" className={styles.job} aria-label={commsReplyLabel(c.text)} onClick={() => openInterjectDialog({ prefill })}>Reply</button> : null}
+        </li>;
+      })}
         {commsView.hidden > 0 ? <li className={styles.meta}>+{commsView.hidden} older not shown</li> : null}</ul>}
     </section>
 
