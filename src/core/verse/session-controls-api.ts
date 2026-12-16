@@ -54,6 +54,7 @@ import {
   type VerseAttachmentUpload,
   type VerseFilesResponse,
 } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 /** A session id as the store accepts it (session-store SESSION_ID_RE). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -109,10 +110,6 @@ async function engine(): Promise<VerseEngineHandle> {
 
 function sendError(res: ServerResponse, code: ErrorCode, message: string): void {
   sendJson(res, STATUS[code], { code, error: message });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 async function readJson(req: IncomingMessage, res: ServerResponse, maxBytes = SMALL_BODY_BYTES): Promise<Record<string, unknown> | null> {

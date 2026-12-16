@@ -90,6 +90,7 @@ import {
   type VerseSeatUsability,
   type VerseSeatWindow,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Model catalogue — built per seat by model-windows.ts
@@ -208,10 +209,6 @@ interface ConnectionAccount {
   label: string;
   provider: NativeEngine;
   command: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function defaultAccountsRoot(): string {

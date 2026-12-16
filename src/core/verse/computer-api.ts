@@ -39,14 +39,11 @@ import {
   type VerseComputerCommandResult,
 } from './computer-types.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
+import { isRecord } from '../util/is-record.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 /** A screenshot answer: an image of a few MB as base64 plus the envelope. */
 const RESULT_BODY_BYTES = 12 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function queryOf(req: IncomingMessage): Map<string, string> | null {
   let url: URL;

@@ -55,6 +55,7 @@ import { jobTimelines } from '../metrics/loop.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell kinds are bounded by series count. */
 export const GROWTH_MAX_ITEMS = 8;
@@ -149,10 +150,6 @@ export interface GrowthSeriesFold {
   clock: { pulls: string | null; releases: string | null; cost: string | null };
   /** Lines that failed JSON parse across the three series. */
   invalidRows: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function finite(value: unknown): number | null {
