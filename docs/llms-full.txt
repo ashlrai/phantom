@@ -36,7 +36,7 @@ phm authority setup --dry-run --json
 phm channels status --json
 ```
 
-`phm mcp doctor` exits 1 when a required server is down. `phm authority status --json` reports the grant. Autonomy ships dormant and is macOS-only. Status does not turn it on.
+`phm mcp doctor` exits 1 when a required server is down. `phm authority status --json` reports the grant. Autonomy ships dormant. Status does not turn it on. The per-user daemon is launchd on macOS, systemd --user on Linux, and a schtasks logon task on Windows.
 
 ## Console
 
