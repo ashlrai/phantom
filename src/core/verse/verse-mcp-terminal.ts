@@ -35,6 +35,7 @@
  *
  * Desktop only: under Node there is no PTY, and every tool here says so.
  */
+import { abortableSleep } from '../util/await-support.js';
 import { randomBytes } from 'node:crypto';
 import type { TerminalManager } from './terminal.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -78,19 +79,6 @@ export interface VerseMcpTerminalDeps {
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const timer = setTimeout(done, ms);
-    function done(): void {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    }
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-
 const defaultDeps: VerseMcpTerminalDeps = {
   manager: () => { throw new Error('terminal manager not loaded'); },
   sessionRoots: async (sessionId) => {
@@ -104,7 +92,7 @@ const defaultDeps: VerseMcpTerminalDeps = {
     return withFolderIo(() => physicalPathAsync(path));
   },
   now: () => Date.now(),
-  sleep: defaultSleep,
+  sleep: abortableSleep,
 };
 
 let deps: VerseMcpTerminalDeps = defaultDeps;
