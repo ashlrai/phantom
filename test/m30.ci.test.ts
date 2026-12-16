@@ -320,7 +320,11 @@ describe('M30 CI workflow', () => {
     ]);
     // Release-gate dispatches share one group per tag so a second train queues
     // behind the first (#4592); every other run keeps its PR or run_id group.
-    expect(ciYml).toContain("concurrency:\n  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id)) }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    expect(ciYml).toContain("concurrency:\n  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest && 'ci-full-dispatch-master' || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id))) }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) }}");
+    // A plain full-suite workflow_dispatch on master shares one group, so a newer
+    // dispatch cancels an older queued or running one instead of queueing behind
+    // it in the Mac FIFO pools. Release-gate, install-smoke, windows-fast and
+    // autorevert-selftest dispatches keep their own run group.
     // Master pushes run the seconds-fast gate only so the required Merge Gate
     // exists on the exact commit for auto-tag; full suites stay daily.
     expect(ciYml).toMatch(/^ {2}push:\n {4}branches: \[master\]$/m);
