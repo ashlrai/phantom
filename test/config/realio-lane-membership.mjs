@@ -930,4 +930,5 @@ export const REAL_IO_TEST_FILES = [
   'test/selftick-full-tick-e2e.test.ts', // full composed self-tick e2e across three ticks with real private bus-inbox and atomic lock/ACL writes; exceeded 5s unit timeout under parallel load
   'test/imessage-patch-recut-s133.test.ts', // multi-frame iMessage patch ingestion with real private atomic cursor/ledger writes and macOS ACL checks; exceeded 5s unit timeout under host load
   'test/run-event-reader.test.ts', // spawns mkfifo to prove a FIFO at the event-log path fails fast instead of blocking the open
+  'test/node-router.test.ts', // multi-command phm node CLI flows perform real LocalNodesStore writes and macOS private-storage ACL checks; exceeded 5s unit timeout under parallel load
 ];
