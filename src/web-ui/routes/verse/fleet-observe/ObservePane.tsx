@@ -48,6 +48,7 @@ import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { isBlockedRow, rosterSummary } from './roster-summary.js';
 import { rosterBlockedTellLabel, rosterBlockedTellPrefill } from './roster-tell.js';
 import { sessionEtaText } from './session-eta.js';
+import { orderSessions } from './session-order.js';
 import { sessionSummary } from './session-summary.js';
 import { snapshotFreshness } from './snapshot-freshness.js';
 import { stuckIncidents } from './stuck-incidents.js';
@@ -86,7 +87,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   // A filtered lane that left the snapshot no longer filters (derived, no effect).
   const activeLane = laneFilter !== null && lanes.some((l) => l.lane === laneFilter) ? laneFilter : null;
   const summary = sessionSummary(sessions);
-  const shownSessions = filterSessionsByLane(sessions, activeLane);
+  const shownSessions = orderSessions(filterSessionsByLane(sessions, activeLane));
   const filterText = sessionFilterText(shownSessions.length, sessions.length, activeLane);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
   const marked = useMemo(() => markReverts(merges), [merges]);
