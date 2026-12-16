@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { FeedItem } from '../fleet-events/fleet-events-model.js';
+import type { BusFeedItem } from '../fleet-events/bus-feed-items.js';
 import { awaitingReply } from './comms-await.js';
 
 const T = (min: number) => new Date(Date.UTC(2026, 0, 10, 12, min)).toISOString();
-const item = (id: string, min: number | string, text: string): FeedItem =>
+const item = (id: string, min: number | string, text: string): BusFeedItem =>
   ({ id, at: typeof min === 'number' ? T(min) : min, kind: 'bus', text, url: null });
-const ids = (items: FeedItem[]) => [...awaitingReply(items).ids].sort();
+const ids = (items: BusFeedItem[]) => [...awaitingReply(items).ids].sort();
 
 describe('awaitingReply', () => {
   it('treats a later reply from the target as an answer', () => {
@@ -28,6 +28,17 @@ describe('awaitingReply', () => {
       expect(ids([item('a', 0, `Mason -> ${t} hi`), item('b', 1, 'worker-b -> MASON ok')])).toEqual([]);
     }
     expect(ids([item('a', 0, 'mason -> all hi'), item('b', 1, 'worker-b -> planner-a ok')])).toEqual(['a']);
+  });
+  it('requires a later receipt from the addressed agent for an exact reply ID', () => {
+    const request = { ...item('bus:A', 0, 'mason -> planner-a hi'), receipt: { cursor: 2, replyToId: null } };
+    const reply = (from: string, cursor: number, replyToId: string) => ({
+      ...item('bus:r', 1, `${from} -> mason ok`), receipt: { cursor, replyToId },
+    });
+    for (const other of [reply('worker-b', 3, 'A'), reply('planner-a', 1, 'A'), reply('planner-a', 3, 'a')]) {
+      expect(ids([other, request])).toEqual(['bus:A']);
+    }
+    expect(ids([reply('planner-a', 3, 'A'), request])).toEqual([]);
+    expect(ids([reply('worker-b', 3, 'A'), { ...request, text: 'mason -> all hi' }])).toEqual([]);
   });
   it('compares names case-insensitively', () => {
     expect(ids([item('a', 0, 'MASON -> Planner-A hi'), item('b', 1, 'planner-a -> Mason ok')])).toEqual([]);

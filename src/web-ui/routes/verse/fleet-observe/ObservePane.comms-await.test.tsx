@@ -7,10 +7,10 @@ import { ObservePane } from './ObservePane.js';
 const props = { visible: true, host: { openPane: vi.fn() } } as unknown as PaneProps;
 const NOW = Date.parse('2026-01-10T12:00:00.000Z');
 
-const message = (n: number, from: string, to: string, text: string, minsAgo: number) => ({
+const message = (n: number, from: string, to: string, text: string, minsAgo: number | null, reply: Record<string, string> = {}) => ({
   cursor: n + 1, receivedAt: 1,
   envelope: { id: `m${n}`, from, to, priority: 'P2', ttl: 1000,
-    body: { text, receivedAt: new Date(NOW - minsAgo * 60_000).toISOString() } },
+    body: { text, ...(minsAgo === null ? {} : { receivedAt: new Date(NOW - minsAgo * 60_000).toISOString() }), ...reply } },
 });
 const answered = [
   message(0, 'mason', 'planner-a', 'note first', 10),
@@ -48,4 +48,23 @@ it('shows no status line when every message is answered', async () => {
   await region.findByText(/note first/);
   expect(region.queryByText(/no reply yet/)).toBeNull();
   expect(region.queryByText('Awaiting reply')).toBeNull();
+});
+
+it.each([
+  [{ inReplyTo: 'm0' }, 1],
+  [{ inReplyTo: 'm0', replyTo: 'm1' }, null],
+  [{ replyTo: 'm0' }, null],
+  [{ in_reply_to: 'm0' }, null],
+] as const)('credits only the cited message for %j with age %s', async (citation, age) => {
+  messages = [
+    message(0, 'mason', 'planner-a', 'first question', 10),
+    message(1, 'mason', 'planner-a', 'second question', 8),
+    message(2, 'planner-a', 'mason', 'answer to first question', age, citation),
+  ];
+  render(<ObservePane {...props} />);
+  const region = within(await screen.findByRole('region', { name: 'Agent comms' }));
+  const second = await region.findByText(/second question/);
+  expect(within(second.closest('li')!).getByText('Awaiting reply')).toBeInTheDocument();
+  expect(region.getAllByText('Awaiting reply')).toHaveLength(1);
+  expect(region.getByText('1 of your messages has no reply yet')).toBeInTheDocument();
 });
