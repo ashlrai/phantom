@@ -43,6 +43,7 @@ export const REAL_IO_LANE_TIMEOUT_MS = 60_000;
  * lane by default instead of silently rejoining the flaky pile.
  */
 export const REAL_IO_TEST_FILES = [
+  'test/check-mac-test-fixtures.test.ts', // Runs scripts/check-mac-test-fixtures.mjs as a real child process against sample files.
   'test/bridge-worktree.test.ts', // Real temporary checkouts, symlinks, APFS clones, and CLI subprocesses.
   'test/claim-notice-return-burst-490s.test.ts', // 55 real claim acquisitions/returns, durable ledger writes and restart replay.
   'test/fleet-bundle-m2.test.ts', // Sets and clears a real macOS immutable flag on a temporary fixture.
