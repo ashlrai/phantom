@@ -27,7 +27,7 @@ import type { AshlrConfig, TidyRule } from './types.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './fleet/local-store-lock.js';
 import { validateGatewayBaseUrl } from './run/gateway-target.js';
 import { localInferenceConfigProblems, parseLocalInferenceConfig } from './run/local-inference.js';
-import { liveSourcesSchema } from './usage/resource-live/config.js';
+import { parseLiveSources } from './usage/resource-live/config.js';
 
 // ---------------------------------------------------------------------------
 // Path constants (exported, resolved immediately)
@@ -587,7 +587,7 @@ const EXECUTION_IDENTITY_ENGINES = new Set([
 
 function sanitizeLiveSourcesConfigBoundary(config: AshlrConfig): AshlrConfig {
   if (config.usage !== undefined) {
-    const parsed = liveSourcesSchema.safeParse(config.usage?.liveSources);
+    const parsed = parseLiveSources(config.usage?.liveSources);
     config.usage = parsed.success ? { liveSources: parsed.data } : {};
   }
   return config;
