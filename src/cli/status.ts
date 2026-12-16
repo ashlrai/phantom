@@ -65,7 +65,7 @@ export interface StatusLoaders {
   // unwraps either so injected sync loaders keep working.
   getToolsRegistry: () => Promise<(() => Promise<ToolsRegistry> | ToolsRegistry) | null>;
   discoverMcpServers: () => Promise<(() => Promise<McpRegistry> | McpRegistry) | null>;
-  buildRollup: () => Promise<((window: '7d', cfg: AshlrConfig) => ActivityRollup) | null>;
+  buildRollup: () => Promise<((window: '7d', cfg: AshlrConfig) => Promise<ActivityRollup> | ActivityRollup) | null>;
   githubStatus: () => Promise<((cwd: string) => GithubStatus) | null>;
   vercelStatus: () => Promise<((cwd: string) => VercelStatus) | null>;
   getIdentity: () => Promise<(() => Identity) | null>;
@@ -176,7 +176,7 @@ export async function gatherStatus(
     attempt(async () => {
       const fn = await loaders.buildRollup();
       if (!fn) return null;
-      const rollup = fn('7d', cfg);
+      const rollup = await fn('7d', cfg);
       const t = rollup.totals;
       return {
         sessions: t.sessions,

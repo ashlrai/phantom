@@ -981,8 +981,10 @@ const TOOLS: NativeToolImpl[] = [
     handler: async (args, cfg) => {
       const w = args['window'];
       const window = w === '1d' || w === '7d' || w === '30d' ? w : '7d';
-      const { buildRollup } = await import('./observability/rollup.js');
-      return buildRollup(window, cfg);
+      // Async variant: the gateway is a long-lived server, so the per-repo
+      // `git log` refills must not block its event loop one spawn at a time.
+      const { buildRollupAsync } = await import('./observability/rollup.js');
+      return await buildRollupAsync(window, cfg);
     },
   },
   {
