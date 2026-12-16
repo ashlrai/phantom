@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { escapeRegExp } from '../../../../core/util/escape-regexp.js';
 
 const VERSE = resolve(process.cwd(), 'src/web-ui/routes/verse');
 
@@ -18,7 +19,7 @@ function css(relative: string): string {
 
 /** The declarations of a TOP-LEVEL rule for exactly `selector`, or null when there is none. */
 function rule(source: string, selector: string): string | null {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(selector);
   return new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(source)?.[1] ?? null;
 }
 

@@ -7,7 +7,7 @@ Bring signed-in coding CLIs, supported cloud and API resources, and tool-capable
 [![CI](https://github.com/ashlrai/phantom/actions/workflows/ci.yml/badge.svg)](https://github.com/ashlrai/phantom/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/%40ashlr%2Fphantom)](https://www.npmjs.com/package/@ashlr/phantom)
 [![License: MIT](https://img.shields.io/github/license/ashlrai/phantom)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/ashlrai/phantom?logo=github)](https://github.com/ashlrai/phantom/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/ashlrai/phantom?logo=github)](https://github.com/ashlrai/phantom)
 [![npm downloads](https://img.shields.io/npm/dm/%40ashlr%2Fphantom?logo=npm&label=npm%20downloads)](https://www.npmjs.com/package/@ashlr/phantom)
 [![Latest release](https://img.shields.io/github/v/release/ashlrai/phantom?sort=semver)](https://github.com/ashlrai/phantom/releases/latest)
 [![Discord](https://img.shields.io/badge/Discord-The%20Dev%20Shack-5865F2?logo=discord&logoColor=white)](https://discord.gg/jBQrSU6XeD)
@@ -58,19 +58,8 @@ phm --version
 phm verse --no-open --json
 ```
 
-Windows, per user, no Administrator prompt:
-
-```powershell
-irm https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install.ps1 | iex
-```
-
-Linux and macOS can use the same checks with `scripts/install-release.sh`. From a source checkout, `./install.sh` still builds and links `phm`. Then register the daemon:
-
-| OS | Daemon | Command |
-| --- | --- | --- |
-| macOS | launchd | `phm authority resident start` after a signed grant |
-| Linux | systemd --user | `phm daemon install` |
-| Windows | schtasks logon task, limited and interactive | `phm daemon install` |
+See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md) for per-user installers
+and [self-hosting](docs/SELF-HOSTING.md#install) for installation from source.
 
 Open [http://127.0.0.1:7777/verse/](http://127.0.0.1:7777/verse/) and paste the printed read token. The console asks for the mutation token when needed. Keep both tokens private.
 
@@ -105,10 +94,11 @@ for scoped peer work and local delivery evidence.
 One line per goal. Add `--json` for typed output; `phm commands` lists every command.
 
 - **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`
+- **Learn from failures:** `phm failures scan`, `phm failures propose`, `phm failures verify`
 - **Steer work:** `phm plan check <file>`, `phm plan dup "<bet>"`, `phm recut plan`, `phm pr resolve-conflicts`, `phm subagent list --parent <id>`, `phm role status`
-- **Spend plans:** `phm spend`, `phm pools`, `phm pools waste`, `phm browser doctor`
-- **Talk to the leader:** `phm needs-you`, `phm asks`, `phm decisions`, `phm decide --question <text> --options <a,b>`, `phm mason thread`, `phm outbox from-log`, `phm bots list`
-- **Release:** `phm releases`, `phm publish orphans`, `phm publish resume --branch <job>`
+- **Review spend and allowance:** `phm spend`, `phm pools`
+- **Read Leader updates:** `phm needs-you`, `phm asks`, `phm decisions`, `phm mason thread`
+- **Check release readiness:** `phm releases`, `phm release status --json`
 
 ## See the work
 
@@ -154,7 +144,7 @@ Every top-level `phm` command, grouped by what it is for. `ashlr` runs the same 
 | Knowledge | `graph`, `ask`, `knowledge`, `wiki`, `library` |
 | Owner | `owner`, `owner-live` |
 | Autonomy | `route`, `metrics`, `trail`, `issues`, `select`, `pool`, `benchmark`, `enroll`, `backlog`, `inbox`, `daemon`, `drive`, `worker`, `prs`, `fleet`, `bus`, `recovery`, `manager`, `vision`, `goal`, `loop`, `conductor-permit`, `roadmap`, `reflect`, `health`, `goals`, `sweep`, `digest`, `release-articles`, `release`, `drafts`, `comms`, `comms-agent`, `imessage`, `connectors`, `channels`, `director`, `best-of-n`, `invent`, `universe`, `website`, `authority`, `org`, `leader`, `role`, `mirror`, `cloud`, `playbook`, `jev`, `devin`, `openai-agents`, `agents`, `automations`, `ideas`, `agentnet`, `amplify`, `routines`, `bets`, `messages`, `map`, `admission`, `tools`, `inventory`, `plan`, `recut`, `pr`, `publish`, `subagent`, `needs-you`, `asks`, `decisions`, `decide`, `mason`, `outbox`, `bots`, `forum`, `codemode` |
-| Observability | `feed`, `wb`, `worklog`, `home`, `job`, `throughput`, `empties`, `shipped`, `mobile`, `autonomy`, `ci`, `chain`, `router`, `context`, `claim`, `router-calibration`, `jobs`, `lanes`, `queue`, `incident`, `daily-fix`, `pulse`, `pulse-export`, `pulse-test`, `telemetry`, `audit`, `repos`, `receipt`, `radar`, `observe`, `growth`, `world`, `resource`, `resources`, `capacity`, `estates`, `signals`, `friction`, `budget`, `ci-metrics`, `main`, `usage`, `quota`, `log`, `host`, `merges`, `spend`, `pools`, `releases`, `self` |
+| Observability | `feed`, `wb`, `worklog`, `home`, `job`, `throughput`, `empties`, `shipped`, `mobile`, `autonomy`, `ci`, `chain`, `router`, `context`, `claim`, `router-calibration`, `jobs`, `lanes`, `queue`, `incident`, `daily-fix`, `pulse`, `pulse-export`, `pulse-test`, `telemetry`, `audit`, `repos`, `receipt`, `radar`, `observe`, `growth`, `world`, `resource`, `resources`, `capacity`, `estates`, `signals`, `friction`, `budget`, `ci-metrics`, `failures`, `main`, `usage`, `quota`, `log`, `host`, `merges`, `spend`, `pools`, `releases`, `self` |
 | Integrations | `autopilot`, `improve`, `steward`, `team`, `companions`, `bundle`, `caps`, `mcp`, `install`, `checkpoint`, `sessions`, `gh`, `vercel`, `wire`, `notify`, `stack`, `ecosystem` |
 | Safety | `worktrees`, `disk`, `disk-maint`, `node`, `nodes`, `autofix`, `sandbox`, `seams`, `test`, `check`, `constitution`, `verify`, `engineering-receipt`, `verify-safety`, `verify-pr`, `preflight`, `onboard`, `demo`, `browser` |
 | Web | `top`, `tui`, `dash`, `dashboard`, `serve`, `verse`, `console`, `pages`, `settings` |

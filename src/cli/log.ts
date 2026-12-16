@@ -2,6 +2,7 @@ import { jobLogDuration, jobLogSummary, readJobLog, type JobLogFilters, type Job
 import { worklogHours, WORKLOG_DEFAULT_HOURS } from '../core/fleet/worklog.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameJobLog } from '../core/agents/bus-cli-adapters.js';
+import { unknownOptionError } from './errors.js';
 
 const usage = `Usage: phm log [--since ${WORKLOG_DEFAULT_HOURS}h] [--lane <lane>] [--repo <repo>] [--json] [--frame <cli>]
 What the fleet did, one row per job, newest first: when, lane, model, repo, goal, result and time to merge.
@@ -32,21 +33,28 @@ export function jobLogText(report: JobLogReport, filtered: boolean): string[] {
 export async function cmdLog(args: string[], read: (hours: number, filters: JobLogFilters) => Promise<JobLogReport> = readJobLog): Promise<number> {
   let hours = WORKLOG_DEFAULT_HOURS, json = false, frame: BusCli | undefined;
   const filters: JobLogFilters = {};
-  const fail = () => { console.error(usage); return 2; };
+  // Name what was wrong first; the full usage follows for reference.
+  const fail = (reason: string) => { console.error(`error: ${reason}\n${usage}`); return 2; };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--help' || arg === '-h') { console.log(usage); return 0; }
     if (arg === '--json') { json = true; continue; }
     if (arg === '--frame') {
       const cli = args[i + 1];
-      if (frame !== undefined || cli === undefined || cli.startsWith('-') || !(BUS_CLIS as readonly string[]).includes(cli)) return fail();
+      if (frame !== undefined) return fail('--frame was given twice.');
+      if (cli === undefined || cli.startsWith('-') || !(BUS_CLIS as readonly string[]).includes(cli)) {
+        return fail(`--frame needs one of: ${BUS_CLIS.join(', ')} (got ${cli === undefined ? 'nothing' : `"${cli}"`}), e.g. \`phm log --frame ${BUS_CLIS[0]}\`.`);
+      }
       frame = cli as BusCli; i++; continue;
     }
+    if (arg !== '--since' && arg !== '--hours' && arg !== '--repo' && arg !== '--lane') {
+      return fail(unknownOptionError('log', [arg], { flags: ['--json'], values: ['--since', '--hours', '--repo', '--lane', '--frame'] }) ?? `unexpected argument "${arg}". Run \`phm log --help\` for usage.`);
+    }
     const value = args[++i];
-    if (!value?.trim() || value.startsWith('-')) return fail();
-    if (arg === '--since' || arg === '--hours') { try { hours = worklogHours(value); } catch { return fail(); } }
-    else if (arg === '--repo' || arg === '--lane') filters[arg === '--repo' ? 'repo' : 'lane'] = value;
-    else return fail();
+    if (!value?.trim() || value.startsWith('-')) return fail(`${arg} needs a value, e.g. \`phm log ${arg} ${arg === '--repo' ? 'phantom' : arg === '--lane' ? 'claude' : '6h'}\`.`);
+    if (arg === '--since' || arg === '--hours') {
+      try { hours = worklogHours(value); } catch { return fail(`${arg} "${value}" is not a positive number of hours; use e.g. \`phm log --since 6h\`.`); }
+    } else filters[arg === '--repo' ? 'repo' : 'lane'] = value;
   }
   try {
     const report = await read(hours, filters);

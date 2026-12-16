@@ -34,7 +34,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { makeConfig, makeRunState, nullSink, onePlan } from './helpers/m17-lazyload-fixture.js';
 
-const mockRunGoal = vi.fn();
+const { mockRunGoal, mockPlanSwarm } = vi.hoisted(() => ({
+  mockRunGoal: vi.fn(),
+  mockPlanSwarm: vi.fn(),
+}));
 vi.mock('../src/core/run/orchestrator.js', () => ({
   runGoal: mockRunGoal,
   saveRun: vi.fn(),
@@ -43,7 +46,6 @@ vi.mock('../src/core/run/orchestrator.js', () => ({
   planGoal: vi.fn(),
 }));
 
-const mockPlanSwarm = vi.fn();
 vi.mock('../src/core/swarm/planner.js', () => ({
   planSwarm: mockPlanSwarm,
 }));
@@ -59,6 +61,10 @@ vi.mock('../src/core/sandbox/policy.js', () => ({
 vi.mock('../src/core/sandbox/audit.js', () => {
   throw new Error('simulated: audit module unavailable (bad build / import cycle / partial dist)');
 });
+
+// Static import (after hoisted vi.mock calls) keeps cold runner.js transforms
+// out of the 5s unit testTimeout under parallel worker load.
+import { runSwarm } from '../src/core/swarm/runner.js';
 
 const origHome = process.env['HOME'];
 const origAshlrInSwarm = process.env['ASHLR_IN_SWARM'];
@@ -86,9 +92,8 @@ afterEach(() => {
 describe('M21 lazy-load — sandbox/audit.js throws on import', () => {
   it('run still completes ("done") without throwing, but a loud [M21] warning is logged', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const mod = await import('../src/core/swarm/runner.js');
     mockPlanSwarm.mockResolvedValueOnce(onePlan('audit unavailable'));
-    const run = await mod.runSwarm(
+    const run = await runSwarm(
       { goal: 'audit unavailable' },
       makeConfig(),
       { budget: { maxTokens: 1_000_000, maxSteps: 1000 }, parallel: 1, noCapture: true },

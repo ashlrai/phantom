@@ -641,6 +641,55 @@ export function githubStatus(cwd: string): GithubStatus {
 }
 
 /**
+ * `githubStatus` without the blocking spawns: the three independent `gh`
+ * reads run concurrently and the event loop stays free — `phm status` used
+ * to serialize up to 4 × TIMEOUT_MS of network latency inside its print path.
+ * Same inputs, same NOT_A_REPO degradation, never throws.
+ */
+export async function githubStatusAsync(cwd: string, signal?: AbortSignal): Promise<GithubStatus> {
+  const NOT_A_REPO: GithubStatus = {
+    isRepo: false,
+    openPrs: 0,
+    openIssues: 0,
+    ci: 'none',
+    repo: null,
+  };
+
+  const repoRaw = await runGhAsync(cwd, ['repo', 'view', '--json', 'nameWithOwner'], signal);
+  if (!repoRaw) return NOT_A_REPO;
+
+  const repoObj = objectRecord(safeJson(repoRaw));
+  if (!repoObj) return NOT_A_REPO;
+  const repoSlug =
+    typeof repoObj['nameWithOwner'] === 'string'
+      ? repoObj['nameWithOwner']
+      : null;
+  if (!repoSlug) return NOT_A_REPO;
+
+  const [prsRaw, issuesRaw, runsRaw] = await Promise.all([
+    runGhAsync(cwd, ['pr', 'list', '--state', 'open', '--json', 'number'], signal),
+    runGhAsync(cwd, ['issue', 'list', '--state', 'open', '--json', 'number'], signal),
+    runGhAsync(cwd, ['run', 'list', '--limit', '5', '--json', 'status,conclusion'], signal),
+  ]);
+
+  let openPrs = 0;
+  const prsParsed = safeJson(prsRaw);
+  if (Array.isArray(prsParsed)) openPrs = prsParsed.length;
+
+  let openIssues = 0;
+  const issuesParsed = safeJson(issuesRaw);
+  if (Array.isArray(issuesParsed)) openIssues = issuesParsed.length;
+
+  return {
+    isRepo: true,
+    openPrs,
+    openIssues,
+    ci: parseCiStatus(runsRaw),
+    repo: repoSlug,
+  };
+}
+
+/**
  * List open PRs via `gh pr list`. NEVER throws — returns [] on any failure.
  */
 export function listPrs(cwd: string): PrSummary[] {

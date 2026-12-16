@@ -178,18 +178,18 @@ export async function cmdFleetResources(args: string[], deps: FleetResourcesDeps
     return 2;
   };
   const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
-  if (bad) return refuse(bad.message);
+  if (bad) return refuse(bad.kind === 'missing-value' ? '--runs-dir requires a value' : 'unknown option');
   let json = false;
   let runsDir = deps.runsDir;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') {
-      if (i + 1 < args.length) return refuse(`unexpected argument: ${args[i + 1]}`);
+      if (i + 1 < args.length) return refuse('unexpected positional argument');
       break;
     }
     if (arg === '--json') json = true;
     else if (arg === '--runs-dir') runsDir = args[++i];
-    else return refuse(`unexpected argument: ${arg}`);
+    else return refuse('unexpected positional argument');
   }
   if (runsDir !== undefined && !isAbsolute(runsDir)) return refuse('--runs-dir requires an absolute path');
   const view = sanitizePublicJson(await readFleetResourcesView(deps.read, runsDir, (deps.now ?? (() => new Date()))())) as FleetResourcesView;

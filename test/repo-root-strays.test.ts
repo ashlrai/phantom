@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -45,6 +45,23 @@ const STRAYS = [
   { name: 'build/goal.json', expect: 'absent' },
   { name: 'review-patches/7169.patch', expect: 'absent' },
   { name: 'review-patches/7197.patch', expect: 'absent' },
+  // Stale root audit/capture notes and sandbox-fallback handoff RESULT.md dumps
+  // removed so contributor checkouts stay free of worker job evidence.
+  { name: 'DESKTOP_UX_AUDIT.md', expect: 'absent' },
+  { name: 'SHOTS.md', expect: 'absent' },
+  { name: 'handoff/RQ-APP-UX-1/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-AUTH-01/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-02/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-06/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-11/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-15/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-17/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-18/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-30/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-XPLAT-1/RESULT.md', expect: 'absent' },
+  // Stale root worker incident dump (created when sandbox hit EPERM on
+  // ~/.ashlr-runs/leader/INCIDENTS.md); runtime code reads leader/INCIDENTS.md.
+  { name: 'INCIDENTS.md', expect: 'absent' },
   // Kept: scripts/ci-queue-report.mjs --help sends readers to RQ-QUEUE.md
   // for the capture envelope format.
   { name: 'RQ-QUEUE.md', expect: 'kept' },
@@ -60,5 +77,22 @@ describe('repo root strays', () => {
 
   it.each(STRAYS.filter(stray => stray.expect === 'kept'))('%s is intentionally kept and must remain', ({ name }) => {
     expect(existsSync(join(ROOT, name)), `${name} is still referenced; see this suite for why`).toBe(true);
+  });
+
+  it('ignores root worker notes and handoff RESULT.md dumps in .gitignore', () => {
+    const ignoreLines = readFileSync(join(ROOT, '.gitignore'), 'utf8')
+      .split(/\r?\n/)
+      .map(line => line.trim());
+    expect(ignoreLines).toContain('/BRIDGE_NOTES.md');
+    expect(ignoreLines).toContain('/INCIDENTS.md');
+    expect(ignoreLines).toContain('/RESULT.md');
+    expect(ignoreLines).toContain('handoff/**/RESULT.md');
+    expect(ignoreLines).toContain('dist/');
+    expect(ignoreLines).toContain('*.tsbuildinfo');
+    expect(ignoreLines).toContain('desktop/src-tauri/target/');
+    expect(ignoreLines).toContain('*.bak');
+    expect(ignoreLines).toContain('*.orig');
+    expect(ignoreLines).toContain('*.rej');
+    expect(ignoreLines).toContain('*.swp');
   });
 });

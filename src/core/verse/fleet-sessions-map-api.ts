@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readFleetSessionMap } from '../fleet/sessions-view.js';
 import { sharedRead } from './shared-read.js';
 

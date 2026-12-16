@@ -87,6 +87,8 @@ test('clean-tree receipts include canonical launcher digest inputs', (t) => {
   let previous = cleanTreeHash(dir);
   for (const path of [
     'bin/ashlr',
+    'scripts/generate-docs-llms.mjs',
+    'scripts/lib/docs-pages.mjs',
     'scripts/canonical-launcher-digests.json',
     'scripts/canonical-launcher-digests.mjs',
     '.github/tests/canonical-launcher-digests.test.mjs',

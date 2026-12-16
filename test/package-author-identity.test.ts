@@ -20,13 +20,35 @@ describe('published author identity and license consistency', () => {
       'desktop/package.json',
       'src/raycast/package.json',
       'examples/first-verified-change/package.json',
+      'examples/universe-site/package.json',
     ]) {
       const manifest = JSON.parse(readFileSync(rel, 'utf8')) as { license?: string };
       expect(manifest.license, rel).toBe('MIT');
     }
 
+    for (const lockRel of [
+      'package-lock.json',
+      'src/raycast/package-lock.json',
+      'examples/universe-site/package-lock.json',
+    ]) {
+      const lock = JSON.parse(readFileSync(lockRel, 'utf8')) as {
+        packages?: Record<string, { license?: string }>;
+      };
+      expect(lock.packages?.['']?.license, lockRel).toBe('MIT');
+    }
+
     expect(readFileSync('desktop/src-tauri/Cargo.toml', 'utf8')).toMatch(/^license\s*=\s*"MIT"$/m);
     expect(readFileSync('CITATION.cff', 'utf8')).toMatch(/^license:\s*MIT$/m);
+    const contributing = readFileSync('CONTRIBUTING.md', 'utf8');
+    expect(contributing).toContain('[MIT License](LICENSE)');
+    const readme = readFileSync('README.md', 'utf8');
+    expect(readme).toContain('[![License: MIT](https://img.shields.io/github/license/ashlrai/phantom)](LICENSE)');
+    expect(readme).toContain('MIT. See [LICENSE](LICENSE).');
+    expect(readFileSync('site/index.html', 'utf8')).toContain(
+      '"license": "https://github.com/ashlrai/phantom/blob/master/LICENSE"',
+    );
+    expect(readFileSync('docs/FAQ.md', 'utf8')).toContain('MIT. See [LICENSE](../LICENSE).');
+    expect(readFileSync('examples/universe-site/app/seo.ts', 'utf8')).toContain("'/blob/master/LICENSE'");
   });
 
   it('matches the desktop bundle and About menu copyright holder to LICENSE', () => {

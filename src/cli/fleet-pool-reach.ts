@@ -22,14 +22,7 @@ export async function cmdFleetPoolReach(args: string[], deps: PoolReachDeps = de
       json = true;
     } else return refuse();
   }
-  // readPoolReach copies a thrown config message into reasons[]; swap it for
-  // the fixed string the HTTP route uses so private diagnostics never print.
-  const status = readPoolReach({
-    ...deps,
-    readConfig: () => {
-      try { return deps.readConfig(); } catch { throw new Error('pool config unreadable'); }
-    },
-  });
+  const status = readPoolReach(deps);
   if (json) { console.log(JSON.stringify(status, null, 2)); return 0; }
   const lines = [
     `self ${status.self} role ${status.role} as of ${status.asOf}`,

@@ -20,7 +20,7 @@ The queue supervisor `phm drive` is documented in [Drive](https://github.com/ash
 | `src/cli/` | Command handlers; `src/cli/index.ts` is the argv dispatcher and the canonical command list (`phm help`) |
 | `src/core/` | Subsystems (below); `src/core/types.ts` re-exports the shared types declared by domain in `src/core/types/`, and `src/core/config.ts` the `~/.ashlr` path constants |
 | `src/api/` | SDK entrypoints exported as `@ashlr/phantom`, `/core`, `/types` and `/plugin`; `/universe` maps to `src/core/universe/index.ts` (the five entrypoints in `package.json` `exports`) |
-| `src/mcp/`, `src/fleet/`, `src/planning/`, `src/doctor/`, `src/shared/` | The separate fleet MCP server and its tool adapters; session replay and risk scoring (distinct from `src/core/fleet/`); diff triviality classification; executable probes; small shared helpers |
+| `src/mcp/`, `src/fleet/`, `src/planning/`, `src/doctor/`, `src/shared/` | The separate fleet MCP server and its tool adapters; diff risk and merge-confidence scoring (distinct from `src/core/fleet/`); diff triviality classification; executable probes; small shared helpers |
 | `src/web-ui/` | React console built by Vite (`vite.config.web.ts`) into `dist/core/web/public/next/` |
 | `src/tui/` | Terminal dashboard (`phm tui`, alias `dash`) over `src/core/dashboard.ts` |
 | `src/raycast/` | Separate Raycast extension package |

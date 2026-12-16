@@ -3,7 +3,7 @@
  * landed history behind it. Never writes; a thrown reader degrades to UNKNOWN
  * evidence with a fixed reason and never leaks the error text. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readSurfaceOwner, SURFACES, type SurfaceOwnerReport } from '../fleet/surface-owner.js';
 import { gitSurfaceLog } from '../fleet/surface-owner-git-log.js';
 

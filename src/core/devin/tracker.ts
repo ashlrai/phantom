@@ -38,6 +38,7 @@ import { connectedClient, recordDevinApiOutcome, snapshotOf, type DevinServiceDe
 import { readDevinTaskInventory, readDevinTask, writeDevinTask } from './store.js';
 import { DEVIN_TASK_EXPIRY_MS, isValidDevinAcu, type DevinRefreshResult, type DevinTaskV1 } from './types.js';
 import { stateFromSession } from './session-state.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // Preserve the existing tracker API while keeping the shared mapper inert.
 export { stateFromSession } from './session-state.js';
@@ -83,7 +84,7 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 /** A PR Devin reports that is NOT the task's delivery (another branch, repo or a fork). */
 function strayPrHint(task: DevinTaskV1, session: DevinSession | null): string | null {
   if (!session) return null;
-  const canonical = new RegExp(`^https://github\\.com/${task.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/pull/\\d+$`, 'i');
+  const canonical = new RegExp(`^https://github\\.com/${escapeRegExp(task.repo)}/pull/\\d+$`, 'i');
   const stray = session.pullRequests.find((pr) => !(task.pr && pr.url.toLowerCase() === task.pr.url.toLowerCase()));
   if (!stray) return null;
   return canonical.test(stray.url)

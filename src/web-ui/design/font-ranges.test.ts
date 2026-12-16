@@ -20,6 +20,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { escapeRegExp } from '../../core/util/escape-regexp.js';
 
 const DESIGN = resolve(process.cwd(), 'src/web-ui/design');
 const CSS = readFileSync(join(DESIGN, 'global.css'), 'utf8');
@@ -35,7 +36,7 @@ function parseRange(list: string): Range[] {
 
 /** The unicode-range of the @font-face whose src is `file`; null when it has none. */
 function faceRange(file: string): Range[] | null {
-  const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(file);
   const block = new RegExp(`@font-face\\s*{[^}]*?${escaped}[^}]*}`, 's').exec(CSS)?.[0];
   if (!block) throw new Error(`global.css: no @font-face for ${file}`);
   const m = /unicode-range:\s*([^;]+);/.exec(block);

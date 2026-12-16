@@ -210,6 +210,19 @@ describe('getGitStatus', () => {
     expect(status!.dirty).toBeGreaterThan(0);
   });
 
+  it('counts each changed, renamed and untracked path once', async () => {
+    initRepoWithCommit(tmp);
+    writeFileSync(join(tmp, 'a.txt'), 'alpha alpha alpha alpha');
+    writeFileSync(join(tmp, 'b.txt'), 'bravo bravo bravo bravo');
+    execSync('git add a.txt b.txt && git commit -qm two', { cwd: tmp, stdio: 'pipe' });
+    writeFileSync(join(tmp, 'b.txt'), 'bravo bravo bravo bravo!'); // modified
+    execSync('git mv a.txt c.txt', { cwd: tmp, stdio: 'pipe' }); // rename: one entry
+    writeFileSync(join(tmp, 'new.txt'), 'untracked');
+    for (const status of [getGitStatus(tmp), await getGitStatusAsync(tmp)]) {
+      expect(status!.dirty).toBe(3);
+    }
+  });
+
   it('reports a zero-commit repo (fresh git init) with its branch and lastCommit=null', async () => {
     execSync('git init -b trunk', { cwd: tmp, stdio: 'pipe' });
     writeFileSync(join(tmp, 'notes.txt'), 'draft');

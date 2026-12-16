@@ -418,6 +418,7 @@
 /test/devin-lane-adapter-contracts.test.ts @masonwyatt23
 /test/devin-pr-review.test.ts @masonwyatt23
 /test/devin-review-signal-report.test.ts @masonwyatt23
+/test/devin-task-attention.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
 /test/disk-gate.test.ts @masonwyatt23
 /test/dispatch-funnel-backlog.test.ts @masonwyatt23
@@ -553,7 +554,6 @@
 /test/fleet-write-budget-cli.test.ts @masonwyatt23
 /test/fleet/merge-confidence.test.ts @masonwyatt23
 /test/friction-planner.test.ts @masonwyatt23
-/test/ft-promotion-policy.test.ts @masonwyatt23
 /test/gate-times.test.ts @masonwyatt23
 /test/gate.test.ts @masonwyatt23
 /test/gateway-anthropic-client.test.ts @masonwyatt23
@@ -1538,6 +1538,7 @@
 /test/merge-queue-loop.test.ts @masonwyatt23
 /test/merge-queue-resolve.test.ts @masonwyatt23
 /test/merge-temp-worktree-reaper.test.ts @masonwyatt23
+/test/merge-wait-diagnosis.test.ts @masonwyatt23
 /test/metrics-boundary.test.ts @masonwyatt23
 /test/metrics-loop-sync.test.ts @masonwyatt23
 /test/metrics-pillar.test.ts @masonwyatt23
@@ -1554,7 +1555,6 @@
 /test/node-router.test.ts @masonwyatt23
 /test/north-star-measured-leverage.test.ts @masonwyatt23
 /test/one-ask-best-of-n-winner.test.ts @masonwyatt23
-/test/one-ask-intake.test.ts @masonwyatt23
 /test/ops-release-pr-merge-api.test.ts @masonwyatt23
 /test/ops-release-pr-merge.test.ts @masonwyatt23
 /test/orchestrator-bash-standing-310b.test.ts @masonwyatt23
@@ -1818,6 +1818,7 @@
 /test/runtime-probe-event-loop.test.ts @masonwyatt23
 /test/safe-git-310b.test.ts @masonwyatt23
 /test/sandbox-create-two-phase.test.ts @masonwyatt23
+/test/sandbox-enroll-actionable-errors.test.ts @masonwyatt23
 /test/sandbox-git-supervisor.test.ts @masonwyatt23
 /test/sandbox-kernel-evidence-310.test.ts @masonwyatt23
 /test/sandbox-reservation-recovery.test.ts @masonwyatt23

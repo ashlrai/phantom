@@ -68,20 +68,37 @@ const DOCS = [
   // Pages CONTRIBUTING.md, the contributor guide, AGENT-OPERATIONS.md and
   // AGENT-TOOLCHAIN.md link a contributor to next. Linked pages still missing:
   // CLI-REFERENCE is generated from src/cli/help.ts, so a branch can carry a
-  // stale copy; RESIDENT-RUNTIME names deleted commands on purpose;
-  // desktop/README.md documents its own package.json scripts.
+  // stale copy; RESIDENT-RUNTIME names deleted commands on purpose.
+  // desktop/README.md and DESKTOP.md are in DESKTOP_DOCS below.
+  'ARCHITECTURE.md',
   'docs/ARCHITECTURE.md',
+  'docs/BETS-LANE.md',
   'docs/BUN-SHARDS.md',
   'docs/CLOUD.md',
+  'docs/CLOUD-AGENT-ROUTES.md',
+  'docs/COORDINATION.md',
   'docs/DELETION-SWEEP.md',
   'docs/DEPENDENCY-SECURITY.md',
   'docs/DEVIN.md',
+  'docs/DOCS-DRIFT.md',
+  'docs/FLEET-MCP-TOOLS.md',
+  'docs/FLEET-VERBS.md',
   'docs/FOUNDRY-CONFIG.md',
+  'docs/GRAPH-CONTEXT-CHOICES.md',
+  'docs/HARNESS-DIGEST-FORMAT.md',
+  'docs/LEADER-NETWORK.md',
   'docs/LOCAL-FLEET.md',
+  'docs/MCP-TOOLS.md',
+  'docs/OBSERVE.md',
   'docs/OWNER-ASSIST.md',
   'docs/RELIABILITY.md',
+  'docs/RESET-AWARE-SCHEDULING.md',
   'docs/RESOURCE-POOLS.md',
   'docs/POOLS-BALANCE.md',
+  'docs/SECURITY-REPIN-QUEUE.md',
+  'docs/WORK-ORDERS.md',
+  'docs/architecture/metrics.md',
+  'docs/ci/FRICTIONLESS-PATH.md',
   'docs/contracts/CONTRACT-SELECTOR.md',
   'docs/verify-changed.md',
   // Operating guides AGENTS.md and README.md link to. A linked guide stays
@@ -288,6 +305,15 @@ const SITE_PAGES = [
   'site/use-cases/signed-autonomy.html',
 ];
 
+/**
+ * The desktop app guides. Their `npm run` and `node scripts/…` lines run from
+ * desktop/ against desktop/package.json, so they skip the root npm-script and
+ * node-path checks; their `phm`/`ashlr` commands, verbs and flags are held to
+ * the CLI like every other doc. desktop/README.md named a removed
+ * `ashlr resource-console` command until it joined this list.
+ */
+const DESKTOP_DOCS = ['DESKTOP.md', 'desktop/README.md'];
+
 const PRE_LINE = '\u0001';
 
 /** Every spelling a doc uses to hand argv to this CLI: the installed
@@ -489,7 +515,7 @@ afterEach(() => {
 });
 
 describe('agent docs name only real CLI commands, verbs and flags', () => {
-  const all = [...DOCS, ...SITE_PAGES].flatMap(invocations);
+  const all = [...DOCS, ...SITE_PAGES, ...DESKTOP_DOCS].flatMap(invocations);
   const scriptRefs = [...DOCS, ...SITE_PAGES].flatMap(nodeScriptRefs);
 
   it('keeps companion server lists aligned with repo configuration', () => {

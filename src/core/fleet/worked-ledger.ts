@@ -47,6 +47,7 @@ import {
 } from './dispatch-production-ledger.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1161,7 +1162,7 @@ export function sweepJudgedProposals(
       const haystack = `${prop.title} ${prop.summary}`;
       let matched: WorkItem | undefined;
       for (const item of backlogItems) {
-        const escaped = item.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escaped = escapeRegExp(item.id);
         const re = new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`);
         if (re.test(haystack)) {
           matched = item;

@@ -5,7 +5,7 @@ export interface CommsRow { id: string; text: string; at: string; when: string |
 const FUTURE_SLACK_MS = 60_000;
 
 /** Short relative age, or null when the time is unknown or implausibly ahead of now. */
-function ageText(at: string, now: number): string | null {
+export function ageText(at: string, now: number): string | null {
   if (!Number.isFinite(now)) return null;
   const ms = Date.parse(at);
   if (Number.isNaN(ms)) return null;

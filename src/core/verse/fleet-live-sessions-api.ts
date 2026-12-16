@@ -10,7 +10,7 @@
  * its plan log and outbox) is read at most once per 15 s: it changes per pass.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { FleetSessionMap } from '../fleet/sessions-view.js';
 import { SESSION_FILTER_RE, type LiveSessionsV1 } from '../fleet/live-sessions.js';
 import { readLeaderSessionFacts, readLiveSessions } from '../fleet/live-sessions-read.js';

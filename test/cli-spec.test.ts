@@ -153,15 +153,15 @@ describe('spec usage surface', () => {
   });
 
   it.each([
-    ['new'],
-    ['new', '--project'],
-    ['new', 'goal', '--bogus'],
-    ['show'],
-    ['refine'],
-    ['refine', 'only-id'],
-    ['refine', 'id', 'note', '--project'],
-    ['list', '--bogus'],
-  ])('rejects bad usage %j with exit 2 and an error on stderr', async (...args) => {
+    [['new']],
+    [['new', '--project']],
+    [['new', 'goal', '--bogus']],
+    [['show']],
+    [['refine']],
+    [['refine', 'only-id']],
+    [['refine', 'id', 'note', '--project']],
+    [['list', '--bogus']],
+  ])('rejects bad usage %j with exit 2 and an error on stderr', async (args) => {
     const r = await run(args);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('error:');

@@ -8,7 +8,7 @@
  * trailing partial lines, chunk-straddling UTF-8, and caller mutation.
  * Hermetic: tmp HOME only.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -126,5 +126,35 @@ describe('usage-source transcript memo', () => {
   it('never retains message content', () => {
     fs.writeFileSync(transcript, `${line({ id: 'a', text: 'TOP SECRET PROMPT' })}\n`);
     expect(JSON.stringify(claude())).not.toContain('TOP SECRET PROMPT');
+  });
+
+  it('defers rewriting the memo for a small appended tail, then writes once stale', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      fs.writeFileSync(transcript, `${line({ id: 'a', input: 10 })}\n`);
+      expect(totalIn()).toBe(10);
+      const memoFile = path.join(tmpHome, '.ashlr', 'cache', 'claude-usage-memo.json');
+      expect(fs.existsSync(memoFile)).toBe(true);
+      const memoOffset = () =>
+        (JSON.parse(fs.readFileSync(memoFile, 'utf8')) as { files: [string, { offset: number }][] })
+          .files[0]![1].offset;
+      const persisted = memoOffset();
+      expect(persisted).toBe(fs.statSync(transcript).size);
+
+      // Past the 5s save throttle, a small append is still answered from the
+      // in-memory memo only — reparsing the tail beats rewriting the file.
+      vi.setSystemTime(Date.now() + 5_500);
+      fs.appendFileSync(transcript, `${line({ id: 'b', input: 20 })}\n`);
+      expect(totalIn()).toBe(30);
+      expect(memoOffset()).toBe(persisted);
+
+      // Once the on-disk memo turns stale the next collect writes through.
+      vi.setSystemTime(Date.now() + 61_000);
+      fs.appendFileSync(transcript, `${line({ id: 'c', input: 5 })}\n`);
+      expect(totalIn()).toBe(35);
+      expect(memoOffset()).toBe(fs.statSync(transcript).size);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
