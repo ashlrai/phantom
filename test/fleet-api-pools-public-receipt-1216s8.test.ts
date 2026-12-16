@@ -28,7 +28,8 @@ it('sanitizes public receipts without changing recorded pool evidence', async ()
   expect(text).toContain('Pool "monthly": spent $2');
   expect(text).toContain('Pool "gift Pool forged [31m end":');
   expect(text).not.toContain(credential);
-  expect(text).not.toMatch(/[\u001b\u202e]/u);
+  expect(text).not.toContain('\u001b');
+  expect(text).not.toContain('\u202e');
   expect(text.split('\n')).toHaveLength(4);
   expect(status).toEqual(original);
   expect(err).not.toHaveBeenCalled();
