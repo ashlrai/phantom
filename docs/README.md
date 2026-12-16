@@ -81,6 +81,10 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Inspect fleet graphs, agent routes and advisory specialist assignments | [Fleet coordination](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-COORDINATION.md) |
 | Assign repository owner roles and preview orphan PRs and ready jobs | [Repository owners](REPO-OWNERS.md) |
 | Read fleet observations through a standalone MCP server | [Fleet MCP onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md) |
+| List the read-only tools the standalone fleet MCP server registers | [Fleet MCP tools](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-TOOLS.md) |
+| See where launch slots go with stuck, yield and coalesce reports | [Fleet throughput](https://github.com/ashlrai/phantom/blob/master/docs/fleet-throughput.md) |
+| Triage open pull requests with one command | [PR triage](https://github.com/ashlrai/phantom/blob/master/docs/PR-TRIAGE.md) |
+| Run the local pre-merge check on changed files | [Changed-files verification](https://github.com/ashlrai/phantom/blob/master/docs/verify-changed.md) |
 | Inspect iMessage intake, teammate tasks and acknowledgement evidence | [iMessage](https://github.com/ashlrai/phantom/blob/master/docs/IMESSAGE.md#fleet-teammate-tasks-and-evidence) |
 | Drive and watch the fleet from any agent or script | [Fleet API](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-API.md) |
 | Move ops-side fleet machinery into the repo deploy pipeline | [Machinery-as-code migration](https://github.com/ashlrai/phantom/blob/master/docs/MACHINERY-MIGRATION.md) |
@@ -364,6 +368,10 @@ canonical release guide for required hosted qualification and publication.
 - [Seams — local-first, cloud-ready (M30)](https://github.com/ashlrai/phantom/blob/master/docs/SEAMS.md)
 - [Small interaction moments](https://github.com/ashlrai/phantom/blob/master/docs/INTERACTION-MOMENTS.md)
 - [Spare-Mac Worker Runbook](https://github.com/ashlrai/phantom/blob/master/docs/WORKER.md)
+- [Changed-files verification](https://github.com/ashlrai/phantom/blob/master/docs/verify-changed.md)
+- [Fleet MCP tools](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-TOOLS.md)
+- [Fleet throughput](https://github.com/ashlrai/phantom/blob/master/docs/fleet-throughput.md)
+- [PR triage](https://github.com/ashlrai/phantom/blob/master/docs/PR-TRIAGE.md)
 - [Standalone fleet MCP onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md)
 - [The cloud and Devin lanes (overview)](https://github.com/ashlrai/phantom/blob/master/docs/CLOUD-LANES.md)
 - [TypeSafe AI (Jev) integration contract](JEV-INTEGRATION.md)
