@@ -125,6 +125,7 @@ function resolveReal(p: string): string {
 }
 import type { AshlrConfig, EngineId } from '../types.js';
 import { audit } from './audit.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -312,7 +313,7 @@ export const GROK_SEAT_WRITABLE_FILE_PATTERN =
 /** Escape a literal path for an SBPL `#"…"` regex. Refuses a `"` (it would end the literal). */
 function sbplRegexLiteral(p: string): string {
   if (p.includes('"')) throw new ConfinementUnsupportedError('a path with a double quote cannot be expressed in the sandbox profile');
-  return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return escapeRegExp(p);
 }
 
 /**

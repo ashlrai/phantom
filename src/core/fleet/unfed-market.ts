@@ -28,6 +28,7 @@
  * gate stays unmodelled and the row counts as waiting.
  * Pure: text in, codes out. No job ids, task text or credentials.
  */
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -544,8 +545,6 @@ const WORK_CLASSES = new Set(['bulk', 'standard', 'judgment']);
 const MARKET_PRIORITY = /^P[0-9]{1,6}$/;
 const MARKET_FLOAT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** work_market.from_envelope's attr reader: first `name=value` after start/space/punct. */
 function envelopeField(attrs: string, name: string): string | null {
   const match = new RegExp(`(?:^|[,;\\s])${name}=([^,;\\s]+)`).exec(attrs);
@@ -596,7 +595,7 @@ function envelopeSpec(attrs: string): Record<string, unknown> | null {
 function envelopeAttrs(routerQueue: string | null | undefined, job: string): string | null {
   if (routerQueue === null || routerQueue === undefined || !routerQueue.includes(job)) return null;
   const match = new RegExp(
-    `^- [A-Z][A-Z-]* (?:[A-Za-z0-9._:@/-]+ )*?${escapeRe(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`,
+    `^- [A-Z][A-Z-]* (?:[A-Za-z0-9._:@/-]+ )*?${escapeRegExp(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`,
     'm',
   ).exec(routerQueue);
   return match === null ? null : match[1]!;
@@ -611,7 +610,7 @@ function envelopeAttrs(routerQueue: string | null | undefined, job: string): str
  * path under that directory, then the runs-root <job>.prompt fallback).
  */
 export function promptSizeHint(job: string, promptText: string): number {
-  const match = new RegExp(`^${escapeRe(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`, 'm').exec(promptText);
+  const match = new RegExp(`^${escapeRegExp(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`, 'm').exec(promptText);
   if (match === null) return Infinity;
   const size = /(?:^|[,;\s])size<=([0-9]+)(?=[,;\s]|$)/.exec(match[1]!);
   return size === null ? Infinity : Number(size[1]);

@@ -29,6 +29,7 @@ import {
   type SemanticPrivateStorageHarness,
   type SemanticPrivateStorageRequest,
 } from './helpers/semantic-private-storage.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // HOME isolation
@@ -46,10 +47,6 @@ function restoreEnvironment(
 ): void {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
 function installSemanticPrivateStorage(): void {

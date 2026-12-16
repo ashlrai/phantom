@@ -483,6 +483,7 @@ import {
   sanitizeDispatchProductionEvent,
   type DispatchProductionEvent,
 } from '../src/core/fleet/dispatch-production-ledger.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import * as localStoreLock from '../src/core/fleet/local-store-lock.js';
 import { listAttemptRecords } from '../src/core/autonomy/attempt-records.js';
@@ -11524,7 +11525,7 @@ describe('M201 — Group F: buildItemGoal purity', () => {
     const item = { ...baseItem, detail: baseItem.title };
     const goal = buildItemGoal(item);
     // Title appears once; detail (= title) should not be duplicated as a separate block.
-    const titleCount = (goal.match(new RegExp(baseItem.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length;
+    const titleCount = (goal.match(new RegExp(escapeRegExp(baseItem.title), 'g')) ?? []).length;
     expect(titleCount).toBe(1);
   });
 
