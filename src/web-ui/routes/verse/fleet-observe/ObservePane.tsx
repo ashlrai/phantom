@@ -20,6 +20,7 @@ import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { fleetUsageRunsQuery } from '../fleet-usage/fleet-usage-queries.js';
 import { rowsFromAccounts } from '../fleet-usage/usage-pane-model.js';
 import { liveAgeSeconds } from '../fleet/live-age.js';
+import { laneAvgJobMinutes } from '../fleet/runs-lanes-model.js';
 import { ageText } from '../fleet/workers-card-model.js';
 import type { PaneProps } from '../panes/pane-registry.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
@@ -32,6 +33,7 @@ import { gaugeMetaText } from './gauge-meta.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
+import { sessionEtaText } from './session-eta.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
 
@@ -96,12 +98,13 @@ export function ObservePane({ visible, host }: PaneProps) {
         <thead><tr><th>Job</th><th>Lane</th><th>Status</th><th className={styles.num}>Age</th><th className={styles.num}>ETA</th><th className={styles.num}>Lane tokens/h</th></tr></thead>
         <tbody>{sessions.map((s) => {
           const age = s.ageSeconds === null || generatedAt === null ? s.ageSeconds : liveAgeSeconds(s.ageSeconds, generatedAt, nowMs);
+          const eta = s.status === 'running' || s.status === 'held' ? sessionEtaText(age, laneAvgJobMinutes(s.lane)) : null;
           return <tr key={`${s.lane}:${s.job}`} data-status={s.status} data-age-state={s.ageState}>
             <td><button type="button" className={styles.job} aria-label={`Open log for ${s.job}`} onClick={() => openJob(s.job)}>{s.job}</button><span className={styles.meta}>{s.repo}</span></td>
             <td><Tag title={s.tier}>{s.lane}</Tag></td>
             <td>{s.status}{s.ageState !== 'normal' ? ` · ${s.ageState === 'stuck' ? 'stuck?' : 'long'}` : ''}</td>
             <td className={styles.num}>{age === null ? '—' : ageText(age)}</td>
-            <td className={styles.num} title="Typical job length for this lane, minus age">{s.etaMinutes === null ? '—' : `~${s.etaMinutes}m`}</td>
+            <td className={styles.num} title={eta?.title} data-overrun={eta?.overrun ? 'true' : undefined}>{eta?.text ?? '—'}</td>
             <td className={styles.num}>{formatCount(s.laneTokensLastHour)}</td>
           </tr>;
         })}</tbody>
