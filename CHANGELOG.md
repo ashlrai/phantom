@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.4 |
-| Latest dated changelog release (2026-12-15) | 4.0.4 |
+| Source package | 4.0.5 |
+| Latest dated changelog release (2026-12-16) | 4.0.5 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,39 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.5](https://github.com/ashlrai/phantom/compare/v4.0.4...v4.0.5) (2026-12-16)
-
-
-### Features
-
-* **codemode:** compile recurring fleet jobs into replayable scripts ([#14093](https://github.com/ashlrai/phantom/issues/14093)) ([4244089](https://github.com/ashlrai/phantom/commit/42440894b9fbfaeb1e188886f3ebb77b5e6202e0))
-* **codemode:** show code mode savings in the Resources fleet view ([#14096](https://github.com/ashlrai/phantom/issues/14096)) ([deee3ca](https://github.com/ashlrai/phantom/commit/deee3ca1508df6fdfc83a9332f5f5ef521fd075c))
-* **codemode:** subprocess entry point and hardened read-only probes for dispatchd ([#14101](https://github.com/ashlrai/phantom/issues/14101)) ([d008a37](https://github.com/ashlrai/phantom/commit/d008a37262f8049da18274317eebf056381d1f5e))
-* **resources:** provider rows take the freshest verified reading from the app's readers ([#14080](https://github.com/ashlrai/phantom/issues/14080)) ([a5a9bc8](https://github.com/ashlrai/phantom/commit/a5a9bc8aab6f72a2fd948339b02c1d27f3117270))
-
-
-### Fixes
-
-* **fleet:** compute view lists the Macs with live workers nested ([#14081](https://github.com/ashlrai/phantom/issues/14081)) ([28f7a4f](https://github.com/ashlrai/phantom/commit/28f7a4fed16b05ff3c59f160193b1361b2fab21d))
-* **resources:** per-pool freshness windows, no stale at 8 minutes ([#14099](https://github.com/ashlrai/phantom/issues/14099)) ([01be86a](https://github.com/ashlrai/phantom/commit/01be86a9aed0c0f26ed01139eb68326031721021))
-
-
-### Changes
-
-* **RQ-LF-DEADCODE-PHANTOM-121516270:** ([#14098](https://github.com/ashlrai/phantom/issues/14098)) ([c49020f](https://github.com/ashlrai/phantom/commit/c49020fc5dd528d6c798dd4f1e710789d1499d7f))
-* **RQ-LF-TESTGAP-PHANTOM-1215173428:** RQ-LF-TESTGAP-PHANTOM-1215173428 ([#14104](https://github.com/ashlrai/phantom/issues/14104)) ([a8d43f1](https://github.com/ashlrai/phantom/commit/a8d43f1c35c0bc2653434bfb540d912613266286))
-* **RQ-MERGELATENCY1215Q8:** ([#14092](https://github.com/ashlrai/phantom/issues/14092)) ([cfd9a0f](https://github.com/ashlrai/phantom/commit/cfd9a0f429dafc1a4845b35c3db6c87b89acfb83))
-* **RQ-PHX-AGENTLOGARGV1215S6:** BRIDGE_NOTES ([#14089](https://github.com/ashlrai/phantom/issues/14089)) ([1d4dd9a](https://github.com/ashlrai/phantom/commit/1d4dd9ad3e82c33db4b3f86120b92508a933499f))
-* **RQ-PHX-INBOXSOURCECHIPC1437:** RQ-PHX-INBOXSOURCECHIPC1437 ([#14083](https://github.com/ashlrai/phantom/issues/14083)) ([c86b07c](https://github.com/ashlrai/phantom/commit/c86b07c4d70bfba53e425809c6159477406fcca5))
-* **RQ-PHX-OBSERVESTUCKINCIDENTC1442:** Observe stuck-session incidents ([#14105](https://github.com/ashlrai/phantom/issues/14105)) ([cd43293](https://github.com/ashlrai/phantom/commit/cd43293a3c15b6db895341e54387ca1564d3029f))
-* **RQ-PHX-QUOTARESETWHENLIMITC1440:** ([#14094](https://github.com/ashlrai/phantom/issues/14094)) ([f5b9c2b](https://github.com/ashlrai/phantom/commit/f5b9c2b9266f1b2e33a03ed1d5427f364ba90e94))
-* **RQ-PHX-USAGEHISTORYDEGRADED1215S10:** Bridge handoff ([#14103](https://github.com/ashlrai/phantom/issues/14103)) ([710b93d](https://github.com/ashlrai/phantom/commit/710b93d3b12846ba44cae2e18db598b95dad2f46))
-
-
-### Documentation
-
-* **fleet:** list job-outcome-class.ts in unwired-modules ([#14077](https://github.com/ashlrai/phantom/issues/14077) left it unlisted) ([#14088](https://github.com/ashlrai/phantom/issues/14088)) ([817c862](https://github.com/ashlrai/phantom/commit/817c862a095584ffea9e0798773b1db5c04b6792))
 
 ## [Unreleased]
 
@@ -233,6 +200,39 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.5] - 2026-12-16
+
+
+### Features
+
+* **codemode:** compile recurring fleet jobs into replayable scripts ([#14093](https://github.com/ashlrai/phantom/issues/14093)) ([4244089](https://github.com/ashlrai/phantom/commit/42440894b9fbfaeb1e188886f3ebb77b5e6202e0))
+* **codemode:** show code mode savings in the Resources fleet view ([#14096](https://github.com/ashlrai/phantom/issues/14096)) ([deee3ca](https://github.com/ashlrai/phantom/commit/deee3ca1508df6fdfc83a9332f5f5ef521fd075c))
+* **codemode:** subprocess entry point and hardened read-only probes for dispatchd ([#14101](https://github.com/ashlrai/phantom/issues/14101)) ([d008a37](https://github.com/ashlrai/phantom/commit/d008a37262f8049da18274317eebf056381d1f5e))
+* **resources:** provider rows take the freshest verified reading from the app's readers ([#14080](https://github.com/ashlrai/phantom/issues/14080)) ([a5a9bc8](https://github.com/ashlrai/phantom/commit/a5a9bc8aab6f72a2fd948339b02c1d27f3117270))
+
+
+### Fixes
+
+* **fleet:** compute view lists the Macs with live workers nested ([#14081](https://github.com/ashlrai/phantom/issues/14081)) ([28f7a4f](https://github.com/ashlrai/phantom/commit/28f7a4fed16b05ff3c59f160193b1361b2fab21d))
+* **resources:** per-pool freshness windows, no stale at 8 minutes ([#14099](https://github.com/ashlrai/phantom/issues/14099)) ([01be86a](https://github.com/ashlrai/phantom/commit/01be86a9aed0c0f26ed01139eb68326031721021))
+
+
+### Changes
+
+* **RQ-LF-DEADCODE-PHANTOM-121516270:** ([#14098](https://github.com/ashlrai/phantom/issues/14098)) ([c49020f](https://github.com/ashlrai/phantom/commit/c49020fc5dd528d6c798dd4f1e710789d1499d7f))
+* **RQ-LF-TESTGAP-PHANTOM-1215173428:** RQ-LF-TESTGAP-PHANTOM-1215173428 ([#14104](https://github.com/ashlrai/phantom/issues/14104)) ([a8d43f1](https://github.com/ashlrai/phantom/commit/a8d43f1c35c0bc2653434bfb540d912613266286))
+* **RQ-MERGELATENCY1215Q8:** ([#14092](https://github.com/ashlrai/phantom/issues/14092)) ([cfd9a0f](https://github.com/ashlrai/phantom/commit/cfd9a0f429dafc1a4845b35c3db6c87b89acfb83))
+* **RQ-PHX-AGENTLOGARGV1215S6:** BRIDGE_NOTES ([#14089](https://github.com/ashlrai/phantom/issues/14089)) ([1d4dd9a](https://github.com/ashlrai/phantom/commit/1d4dd9ad3e82c33db4b3f86120b92508a933499f))
+* **RQ-PHX-INBOXSOURCECHIPC1437:** RQ-PHX-INBOXSOURCECHIPC1437 ([#14083](https://github.com/ashlrai/phantom/issues/14083)) ([c86b07c](https://github.com/ashlrai/phantom/commit/c86b07c4d70bfba53e425809c6159477406fcca5))
+* **RQ-PHX-OBSERVESTUCKINCIDENTC1442:** Observe stuck-session incidents ([#14105](https://github.com/ashlrai/phantom/issues/14105)) ([cd43293](https://github.com/ashlrai/phantom/commit/cd43293a3c15b6db895341e54387ca1564d3029f))
+* **RQ-PHX-QUOTARESETWHENLIMITC1440:** ([#14094](https://github.com/ashlrai/phantom/issues/14094)) ([f5b9c2b](https://github.com/ashlrai/phantom/commit/f5b9c2b9266f1b2e33a03ed1d5427f364ba90e94))
+* **RQ-PHX-USAGEHISTORYDEGRADED1215S10:** Bridge handoff ([#14103](https://github.com/ashlrai/phantom/issues/14103)) ([710b93d](https://github.com/ashlrai/phantom/commit/710b93d3b12846ba44cae2e18db598b95dad2f46))
+
+
+### Documentation
+
+* **fleet:** list job-outcome-class.ts in unwired-modules ([#14077](https://github.com/ashlrai/phantom/issues/14077) left it unlisted) ([#14088](https://github.com/ashlrai/phantom/issues/14088)) ([817c862](https://github.com/ashlrai/phantom/commit/817c862a095584ffea9e0798773b1db5c04b6792))
 
 ## [4.0.4] - 2026-12-15
 
