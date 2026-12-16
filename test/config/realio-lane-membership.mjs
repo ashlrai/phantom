@@ -919,4 +919,11 @@ export const REAL_IO_TEST_FILES = [
   'test/worktree-reap-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
   'test/worktrees-unpushed-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
   'test/ci-risk-tier-git.test.ts', // spins up a real temp git repo (init/commit/mv) to prove phm ci risk-tier classifies committed diff ranges and keeps both rename endpoints
+  'test/m12.runner.test.ts', // real private swarm store writes, atomic locks and macOS ACL checks across 66 multi-phase swarm runs; exceeded 5s unit timeout under parallel load
+  'test/m17.runner-escalate.test.ts', // real private swarm store writes, atomic locks and macOS ACL checks across 18 escalation runs; exceeded 5s unit timeout under parallel load
+  'test/fleet-apps-history-api-03sool1.test.ts', // real private bus-inbox atomic lockfile/ACL writes and chmod checks; exceeded 5s unit timeout under parallel load
+  'test/fleet-bus-work-loop.test.ts', // spawns real Node worker children with private 0600 request files and process-lifecycle polling
+  'test/fleet-graph-argv-run.test.ts', // spawns real Node child processes to test SIGINT, timeouts and argv forwarding
+  'test/selftick-full-tick-e2e.test.ts', // full composed self-tick e2e across three ticks with real private bus-inbox and atomic lock/ACL writes; exceeded 5s unit timeout under parallel load
+  'test/imessage-patch-recut-s133.test.ts', // multi-frame iMessage patch ingestion with real private atomic cursor/ledger writes and macOS ACL checks; exceeded 5s unit timeout under host load
 ];
