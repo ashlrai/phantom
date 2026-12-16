@@ -38,6 +38,7 @@ import { incidentTellPrefill } from './incident-tell.js';
 import { laneRows } from './lane-rows.js';
 import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
 import { overflowText } from './list-overflow.js';
+import { mergeJobId } from './merge-job.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
@@ -194,13 +195,16 @@ export function ObservePane({ visible, host }: PaneProps) {
     <section className={styles.region} aria-label="Merge ticker">
       <h3 className={styles.title}>Merges</h3>
       {revertText ? <span className={styles.meta}>{revertText}</span> : null}
-      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, LIST_ROW_LIMIT).map((m) =>
-        <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
+      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, LIST_ROW_LIMIT).map((m) => {
+        const job = mergeJobId(m.title);
+        return <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
           <span className={styles.meta}>{m.mergedAt ? formatRelative(m.mergedAt, nowMs) : '—'}</span>
           {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{m.repo} #{m.number}</a> : <span>{m.repo} #{m.number}</span>}
           {m.revert === 'revert' ? <Tag>Revert</Tag> : m.revert === 'reverted' ? <Tag>Reverted</Tag> : null}
           <span className={styles.text}>{m.revert === 'reverted' ? <s>{m.title}</s> : m.title}</span>
-        </li>)}</ul>}
+          {job !== null ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
+        </li>;
+      })}</ul>}
       {mergeOverflow !== null ? <p className={styles.meta}>{mergeOverflow}</p> : null}
     </section>
 
