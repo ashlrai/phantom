@@ -329,6 +329,10 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // changes). Merge Gate, secret-shape, secret-scan, triggers and the job list
   // match the entry above. Exact bytes only.
   '8cb8b1acd41cb3d92c3019f64c6d775c29a788a4a50bd53063d166f8e18083b9',
+  // master ci.yml after #14212 (install-smoke published-release step only on
+  // schedule and workflow_dispatch). Merge Gate, secret-shape, secret-scan and
+  // the job list match the entry above. Exact bytes only.
+  'e12fdb115b80f29b92f5654d5e872f3f7118e4c65c0def4ffd9c22a2fc0392f2',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
