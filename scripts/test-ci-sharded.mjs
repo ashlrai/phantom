@@ -282,12 +282,14 @@ if (balancedWorkers !== null) {
 }
 
 // A full local run keeps two single-worker shards active. A selected shard runs
-// alone on its machine, so its real-I/O lane gets those same two workers. The
-// unit lane keeps one fork so its event-loop timing budgets see no co-tenant.
+// alone on its machine, so it may use up to three workers (a hosted macos-15
+// runner has three cores); the wrapper's memory policy still lowers that to what
+// the host can hold, and the real-I/O project keeps its own two-worker cap.
+// Physical CPU timing checks run in the serial-cpu project with no co-tenant.
 const shardWorkerArgs = selectedShard === null
-  ? ['--maxWorkers=1', '--fileParallelism=false'] : ['--maxWorkers=2'];
+  ? ['--maxWorkers=1', '--fileParallelism=false'] : ['--maxWorkers=3'];
 const shardEnvironment = balancedWorkers !== null ? isolatedEnvironment : selectedShard === null
-  ? childEnvironment : { ...childEnvironment, ASHLR_VITEST_UNIT_MAX_WORKERS: '1' };
+  ? childEnvironment : { ...childEnvironment, ASHLR_VITEST_UNIT_MAX_WORKERS: '3' };
 const shardCount = balancedWorkers ?? shards.length;
 const codes = [];
 const failedReports = [];
