@@ -31,11 +31,6 @@ export function hostLoadTone(ratio: number | null): 'unknown' | 'ok' | 'warn' | 
   return ratio === null ? 'unknown' : ratio < 1.5 ? 'ok' : ratio < 4 ? 'warn' : 'bad';
 }
 
-export function describeHostLoad(load: HostLoad | null | undefined): string {
-  return load?.load1 == null || load.cores == null || load.ratio == null
-    ? 'Load unknown' : `Load ${load.load1} on ${load.cores} cores (${load.ratio.toFixed(1)}×)`;
-}
-
 // ── What is loading this host: `phm host load` and the Fleet host "Host" card ──────────────────────────────────
 
 const HOST_LOAD_SCHEMA = 'host.load.v1';

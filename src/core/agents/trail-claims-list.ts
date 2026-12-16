@@ -72,7 +72,6 @@ import { scrubSecrets } from '../util/scrub.js';
 
 /** Every lifecycle state a trail marker can report — `live` held, `expired` lapsed into the pickup set. */
 export const TRAIL_CLAIM_STATES = ['live', 'expired'] as const;
-export type TrailClaimState = (typeof TRAIL_CLAIM_STATES)[number];
 
 /** The marker store's own scan bound — a page can cover the whole table. */
 export const TRAIL_CLAIMS_LIST_LIMIT_MAX = TRAIL_MAX_CLAIMS;

@@ -1,6 +1,6 @@
 {
   "name": "@ashlr/phantom",
-  "version": "4.0.0",
+  "version": "4.0.7",
   "description": "Phantom by AshlrAI: the open-source engineering agent workbench for CLI accounts, local models and autonomous fleets.",
   "publishConfig": {
     "access": "public"
@@ -61,6 +61,7 @@
     "docs/lanes/zai.md",
     "docs/MEMORY-FOUNDATION.md",
     "docs/MEMORY-EVALUATION.md",
+    "docs/MODEL-INVENTORY.md",
     "docs/QUICKSTART.md",
     "docs/SELF-HOSTING.md",
     "docs/AUTOMATIC-OUTCOMES.md",
@@ -195,7 +196,7 @@
     "gate": "node scripts/gate.mjs",
     "gate:full": "node scripts/gate.mjs --full",
     "ship:local": "node scripts/ship-local.mjs",
-    "lint": "eslint . && npm run lint:realio-lane && npm run lint:verse-sync-io",
+    "lint": "eslint --concurrency=auto --cache --cache-strategy content --cache-location node_modules/.cache/eslintcache . && npm run lint:realio-lane && npm run lint:verse-sync-io",
     "lint:realio-lane": "node scripts/check-realio-lane-membership.mjs",
     "lint:verse-sync-io": "node scripts/check-verse-sync-io.mjs",
     "typecheck": "tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop",

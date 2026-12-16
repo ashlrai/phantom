@@ -1,8 +1,8 @@
 import { join } from 'node:path';
-import { getFleetLaneSnapshot } from './lane-console.js';
+import { getFleetLaneSnapshot, type DispatcherTickFreshness, type FleetLaneSourceState } from './lane-console.js';
 import { readFleetQueue, readSourceEnds } from './runs-parked-queue.js';
 
-interface LaneQueueCountsRow {
+export interface LaneQueueCountsRow {
   lane: string;
   /** READY rows queued for the lane; null when ready.tsv was unreadable. */
   ready: number | null;
@@ -20,9 +20,7 @@ interface LaneQueueCountsRow {
   stale: number | null;
 }
 
-type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
-
-interface LaneQueueCountsReport {
+export interface LaneQueueCountsReport {
   schema: 'fleet.queue-counts.v1';
   generatedAt: string;
   windowMinutes: 60;
@@ -31,13 +29,18 @@ interface LaneQueueCountsReport {
     blockedReasons: Array<{ reason: string; count: number }>; stale: number | null;
   };
   /** Health of each input, so a null count can be traced to the file that failed. */
-  sources: { ready: QueueCountsSourceState; running: QueueCountsSourceState; ledger: QueueCountsSourceState };
+  sources: { ready: FleetLaneSourceState; running: FleetLaneSourceState; ledger: FleetLaneSourceState };
+  freshness: {
+    dispatcher: { tickAt: string | null; state: DispatcherTickFreshness };
+    readyUpdatedAt: string | null;
+    ledgerLastEventAt: string | null;
+  };
   /** Plain-words reasons a count is unknown. Empty when every source is healthy. */
   notes: string[];
   lanes: LaneQueueCountsRow[];
 }
 
-const sum = (rows: readonly LaneQueueCountsRow[], key: 'ready' | 'parked' | 'running' | 'merges' | 'stale'): number =>
+const sum = (rows: readonly LaneQueueCountsRow[], key: 'parked' | 'running' | 'stale'): number =>
   rows.reduce((total, row) => total + (row[key] ?? 0), 0);
 
 const rankReasons = (counts: ReadonlyMap<string, number>) => [...counts]
@@ -156,13 +159,16 @@ export async function getLaneQueueCounts(
   // The queue health projection distinguishes an unreadable file from a
   // readable file with malformed rows and usable partial observations.
   const readyKnown = typeof queue.health?.counts.ready === 'number';
-  // Budget- and hold-only lanes carry no queue activity; leave them out.
+  const views = new Map(snapshot.lanes.map(view => [view.lane, view]));
+  const { dispatcher, queueState, queue: tsv, ledger } = snapshot.sources;
+  // Keep dispatcher lanes reporting zero visible alongside lanes with activity.
   const lanes = new Set([
     ...byLane.keys(),
+    ...(dispatcher.runningLanes ?? []),
     ...snapshot.lanes.filter(v => (v.liveJobs ?? 0) > 0 || (v.mergesPerHour ?? 0) > 0).map(v => v.lane),
   ]);
   const rows: LaneQueueCountsRow[] = [...lanes].map(lane => {
-    const view = snapshot.lanes.find(v => v.lane === lane);
+    const view = views.get(lane);
     const counts = byLane.get(lane);
     const jobs = waiting.get(lane) ?? [];
     // The oldest wait is the earliest current-dwell arrival; any waiting job
@@ -194,25 +200,30 @@ export async function getLaneQueueCounts(
   }).sort((a, b) => a.lane.localeCompare(b.lane));
   const totalReasons = new Map<string, number>();
   for (const row of rows) for (const r of row.blockedReasons) totalReasons.set(r.reason, (totalReasons.get(r.reason) ?? 0) + r.count);
-  const runningSources = [snapshot.sources.dispatcher.state, snapshot.sources.queueState.state, snapshot.sources.queue.state];
-  const runningState: QueueCountsSourceState = runningSources.includes('healthy') ? 'healthy'
+  // A READY-only TSV can prove a zero in the queue but says nothing about workers.
+  const runningSources = [dispatcher.state, queueState.state, tsv.state === 'healthy' && !tsv.hasLiveRows ? 'missing' : tsv.state];
+  const runningState: FleetLaneSourceState = runningSources.includes('healthy') ? 'healthy'
     : runningSources.includes('degraded') ? 'degraded' : 'missing';
   // The merge ledger's file state can be degraded (a truncated tail) while
   // the merge window itself is still fully observed; the report's ledger
   // source answers whether merge counts are complete, not whether every
   // byte was read.
-  const ledgerState: QueueCountsSourceState = snapshot.sources.ledger.mergeWindow === 'complete' ? 'healthy'
-    : snapshot.sources.ledger.mergeWindow === 'partial' ? 'degraded' : 'missing';
+  const ledgerState: FleetLaneSourceState = ledger.mergeWindow === 'complete' ? 'healthy'
+    : ledger.mergeWindow === 'partial' ? 'degraded' : 'missing';
   const sources = { ready: queue.sources.ready, running: runningState, ledger: ledgerState };
   const notes: string[] = [];
-  const say = (what: string, state: QueueCountsSourceState, effect: string) => {
+  const say = (what: string, state: FleetLaneSourceState, effect: string) => {
     if (state === 'missing') notes.push(`${what} not found: ${effect}.`);
     else if (state === 'degraded' || state === 'unavailable') notes.push(`${what} is unreadable or has malformed rows: ${effect}.`);
   };
   say('queue/ready.tsv', sources.ready, readyKnown
     ? 'ready, parked and blocked reasons may be incomplete'
     : 'ready, parked and blocked reasons are unknown');
-  say('dispatcher or queue state', sources.running, 'complete running counts are unknown');
+  if (dispatcher.freshness === 'stale' || dispatcher.freshness === 'future') {
+    notes.push(`Dispatcher tick ${dispatcher.tickAt} is ${dispatcher.freshness === 'stale' ? 'stale' : 'in the future'}.`);
+  } else {
+    say('dispatcher or queue state', sources.running, 'complete running counts are unknown');
+  }
   say('merge ledger (jobs.jsonl)', sources.ledger, 'merges are unknown');
   say('metrics/jobs.jsonl', metrics.state, 'oldest waits are unknown');
   return {
@@ -228,6 +239,11 @@ export async function getLaneQueueCounts(
       stale: readyKnown ? sum(rows, 'stale') : null,
     },
     sources,
+    freshness: {
+      dispatcher: { tickAt: dispatcher.tickAt ?? null, state: dispatcher.freshness ?? 'unknown' },
+      readyUpdatedAt: queue.readyUpdatedAt ?? null,
+      ledgerLastEventAt: ledger.lastEventAt ?? null,
+    },
     notes,
     lanes: rows,
   };

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { cleanDevinTurnText } from '../src/core/devin/chat-runner.js';
-import { readDevinJsonFile } from '../src/core/devin/store.js';
+import { readPrivateJsonFile } from '../src/core/verse/preferences.js';
 import {
   DEVIN_GITHUB_PR_URL_PATTERN,
   formatDevinAcu,
@@ -61,14 +61,14 @@ describe('devin shared helpers', () => {
     try {
       const valid = join(dir, 'ok.json');
       writeFileSync(valid, JSON.stringify({ v: 1, ok: true }), { mode: 0o600 });
-      expect(readDevinJsonFile(valid, 1024)).toEqual({ v: 1, ok: true });
-      expect(readDevinJsonFile(valid, 5)).toBeUndefined();
+      expect(readPrivateJsonFile(valid, 1024)).toEqual({ v: 1, ok: true });
+      expect(readPrivateJsonFile(valid, 5)).toBeUndefined();
 
       const broken = join(dir, 'broken.json');
       writeFileSync(broken, '{not json', { mode: 0o600 });
-      expect(readDevinJsonFile(broken, 1024)).toBeUndefined();
+      expect(readPrivateJsonFile(broken, 1024)).toBeUndefined();
 
-      expect(readDevinJsonFile(join(dir, 'missing.json'), 1024)).toBeUndefined();
+      expect(readPrivateJsonFile(join(dir, 'missing.json'), 1024)).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

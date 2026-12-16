@@ -417,6 +417,15 @@ const ORPHANED_TEST_SUITES = Object.freeze([
     inputs: [/^contrib\/mac\/(?:dispatchd\.py|test_fable_metadata\.py)$/],
   },
   {
+    id: 'contrib-mac-code-mode',
+    name: 'contrib mac code mode replayer tests',
+    file: 'contrib/mac/test_code_mode.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test_code_mode.py'],
+    timeout: 120,
+    inputs: [/^contrib\/mac\/(?:code_mode\.py|test_code_mode\.py)$/, /^contrib\/mac\/tests\/fixtures\/codemode\//],
+  },
+  {
     id: 'contrib-mac-launch-precheck',
     name: 'contrib mac launch precheck tests',
     file: 'contrib/mac/test_launch_precheck.py',
@@ -684,7 +693,7 @@ const LAUNCHER_DIGEST_INPUTS = new Set([
 
 /**
  * `node scripts/docs-sync.mjs --check --local` is the read-only drift
- * verdict for the five committed generated surfaces docs-sync's
+ * verdict for the committed generated surfaces docs-sync's
  * LOCAL_SURFACES owns: markdown-freshness (the fresh: blocks in
  * README.md, CHANGELOG.md and every docs/examples Markdown page),
  * site-freshness (the fresh: blocks in site/index.html and
@@ -694,7 +703,8 @@ const LAUNCHER_DIGEST_INPUTS = new Set([
  * codemap (the src/ and src/core/ directory inventory inside
  * docs/CODEMAP.md), docs-llms (docs/llms.txt — the same output the
  * llmsIndexCheck above verifies through generate-docs-llms.mjs) and
- * site-llms (site/llms.txt and site/llms-full.txt from the site tree
+ * config-reference (docs/CONFIG-REFERENCE.md from schema/config.schema.json)
+ * and site-llms (site/llms.txt and site/llms-full.txt from the site tree
  * and package.json). Until now verify-changed covered only the
  * docs-llms surface: a diff that staled any of the other four — a
  * renamed or removed src flag a site page still shows, a new src or
@@ -719,12 +729,14 @@ const DOCS_SYNC_GENERATOR_FILES = new Set([
   'scripts/codemap.mjs',
   'scripts/generate-site-llms.mjs',
   'scripts/lib/docs-pages.mjs',
+  'scripts/lib/config-reference.mjs',
 ]);
 const DOCS_SYNC_INPUT_FILES = new Set([
   'package.json',
   'CHANGELOG.md',
   'README.md',
   '.mcp.json',
+  'schema/config.schema.json',
 ]);
 const affectsDocsSync = (path) =>
   path.startsWith('docs/') ||

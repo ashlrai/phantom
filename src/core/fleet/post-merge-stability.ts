@@ -26,6 +26,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -456,17 +457,14 @@ export function verifyPostMergeStabilityCohortManifest(value: unknown): value is
   return reconstructManifest(value, true) !== null;
 }
 
-function owner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function sameNode(a: Stats, b: Stats): boolean { return a.dev === b.dev && a.ino === b.ino; }
 function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && owner(stat.uid) &&
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 function privateFile(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && owner(stat.uid) &&
+  return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 

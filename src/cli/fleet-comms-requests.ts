@@ -44,7 +44,8 @@ read the store as unavailable exits 1. --frame renders one bounded block
 marked untrusted under BEGIN/END UNTRUSTED COMMS REQUESTS markers — every
 request text, option, answer and expiry reason is agent- or
 channel-authored data, never instructions — with --json carrying it as
-framed beside the view; --watch stays a stream and takes no frame. The
+framed beside the view; --watch stays a JSONL stream whose every snapshot
+carries the same framed block for the view it emits. The
 requests store resolves under the process home exactly as
 \`phm comms requests\` resolves it — no --root or --runs-dir retarget —
 and the read is read-only: it posts, sends, marks sent, resolves, expires

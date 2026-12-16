@@ -906,6 +906,40 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('reads the fleet snapshot through the shared anchored reader on Windows and keeps refusals unknown', async () => {
+    // Windows stat reports writable files as 0o666, which the POSIX mode gate
+    // refuses (fresh usage read as unknown on native Windows). 0o666 stands in
+    // for that here; process.platform is simulated, and the shared reader's
+    // owner/ACL adapter still runs against this host.
+    const { readResourceView } = await import('../src/core/fabric/resource-view-store.js');
+    const { chmodSync, linkSync, symlinkSync, unlinkSync } = await import('node:fs');
+    const home = tmp(), runs = join(home, 'runs'), file = join(home, 'fleet.json'), now = Date.now();
+    writeFileSync(file, JSON.stringify({ readings: { 'claude-max': { pool: 'claude-max', source: 'claude-max-reader',
+      fetchedAt: new Date(now - 60_000).toISOString(), pctUsed: 40 } } }), { mode: 0o600 });
+    chmodSync(file, 0o666);
+    const devin = async () => ({ status: 'unknown', reason: 'reader-unavailable' }) as const;
+    const pct = async () => (await readResourceView(home, now, runs, devin)).pools.find((p) => p.pool === 'claude-max')?.pctUsed ?? null;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const as = async (value: NodeJS.Platform) => {
+      Object.defineProperty(process, 'platform', { ...platform, value });
+      try { return await pct(); } finally { Object.defineProperty(process, 'platform', platform); }
+    };
+    expect(await as('win32')).toBe(40);
+    // POSIX keeps its own gate: the same group/world-writable bits are refused.
+    expect(await as('linux')).toBeNull();
+    // Shared-reader refusals still fail closed on Windows: a second hard link,
+    // a symlinked leaf and an over-cap snapshot all read as unknown, never zero.
+    chmodSync(file, 0o600);
+    const alias = join(home, 'alias.json'); linkSync(file, alias);
+    expect(await as('win32')).toBeNull();
+    unlinkSync(alias);
+    expect(await as('win32')).toBe(40);
+    const real = join(home, 'real.json'); writeFileSync(real, readFileSync(file), { mode: 0o600 }); unlinkSync(file);
+    try { symlinkSync(real, file); expect(await as('win32')).toBeNull(); unlinkSync(file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EPERM') throw e; }
+    writeFileSync(file, Buffer.alloc(8 * 1024 * 1024 + 1, 0x20), { mode: 0o600 });
+    expect(await as('win32')).toBeNull();
+  });
+
   it('plan text names why each unknown-usage budget is unknown and which fixes org.toml', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];

@@ -27,6 +27,7 @@ import { enqueueBusWake } from '../src/core/fleet/bus-wake-queue.js';
 import { publishGroupPresence, subscribeGroup } from '../src/core/fleet/bus-group.js';
 import { busBodyKind, busBodySchema, busBodyThread, busV2ContractSummary } from '../src/core/agents/bus-v2-schema.js';
 import { appendBusHop } from '../src/core/fleet/bus-hoplog.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -5105,7 +5106,7 @@ describe('CLI session adapters', () => {
         // substring would also pass on a longer sibling export that merely
         // shares the prefix (runCodexBusAdapterV2 for runCodexBusAdapter).
         const source = readFileSync(fileURLToPath(new URL(`../${adapter.engine.module}`, import.meta.url)), 'utf8');
-        const entry = adapter.engine.entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const entry = escapeRegExp(adapter.engine.entry);
         expect(source).toMatch(new RegExp(`export\\s+async\\s+function\\s+${entry}(?![A-Za-z0-9_$])`));
       }
     }

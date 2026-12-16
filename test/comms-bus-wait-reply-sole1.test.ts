@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
@@ -7,7 +7,8 @@ import { appendBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../src/
 
 const roots: string[] = [];
 function setup() {
-  const root = mkdtempSync(join(tmpdir(), 'bus-wait-reply-'));
+  // Checkpoints must be inside the isolated worker home's trusted ACL chain.
+  const root = mkdtempSync(join(homedir(), 'bus-wait-reply-'));
   roots.push(root);
   return { root, now: () => 100 };
 }
@@ -36,7 +37,7 @@ it('posts a request, then delivers only the correlated reply page after unrelate
   expect(appendBusInbox(envelope('fake-unrelated-reply', 'other-request'), options).status).toBe('posted');
 
   const list = vi.fn(listBusInboxAfter);
-  const run = cmdCommsBus([...untilReply(), '--limit', '1'], options, { list, emit: json => pages.push(JSON.parse(json)) });
+  const run = cmdCommsBus([...untilReply(), '--limit', '1'], options, { list, emit: json => { pages.push(JSON.parse(json)); } });
   expect(list).toHaveBeenCalledTimes(1);
   expect(pages).toHaveLength(0);
   // Each unrelated page advances the scan cursor without emitting output.
@@ -78,7 +79,7 @@ it('conjoins every supplied filter before completing', async () => {
     envelope('fake-wrong-correlation', 'other-request', 'fake-worker', 'fake-coordinator', 'P0'),
   ]) expect(appendBusInbox(row, options).status).toBe('posted');
   const run = cmdCommsBus([...untilReply(), '--from', 'fake-worker', '--to', 'fake-coordinator', '--priority', 'P0'], options, {
-    emit: json => pages.push(JSON.parse(json)),
+    emit: json => { pages.push(JSON.parse(json)); },
   });
   await vi.advanceTimersByTimeAsync(100);
   expect(pages).toHaveLength(0);
@@ -97,7 +98,7 @@ it('persists scan progress so a restarted watch resumes past unrelated records',
   for (const id of ['fake-unrelated-a', 'fake-unrelated-b']) {
     expect(appendBusInbox(envelope(id, 'other-request'), options).status).toBe('posted');
   }
-  const first = cmdCommsBus(args, options, { emit: json => pages.push(JSON.parse(json)) });
+  const first = cmdCommsBus(args, options, { emit: json => { pages.push(JSON.parse(json)); } });
   await vi.advanceTimersByTimeAsync(250);
   expect(await first).toBe(1);
   expect(pages).toHaveLength(0);
@@ -105,7 +106,7 @@ it('persists scan progress so a restarted watch resumes past unrelated records',
 
   expect(appendBusInbox(envelope('fake-reply', 'fake-request'), options).status).toBe('posted');
   const list = vi.fn(listBusInboxAfter);
-  expect(await cmdCommsBus(args, options, { list, emit: json => pages.push(JSON.parse(json)) })).toBe(0);
+  expect(await cmdCommsBus(args, options, { list, emit: json => { pages.push(JSON.parse(json)); } })).toBe(0);
   expect(list.mock.calls[0]?.[0]).toBe(2);
   expect(pages).toHaveLength(1);
   expect(ids(pages[0])).toEqual(['fake-reply']);
@@ -118,11 +119,12 @@ it('does not persist the matching cursor when output delivery fails', async () =
   const options = setup(), path = join(options.root, 'checkpoint.json'), pages: any[] = [];
   expect(appendBusInbox(envelope('fake-reply', 'fake-request'), options).status).toBe('posted');
   const args = untilReply('500', path);
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdCommsBus(args, options, { emit: () => { throw new Error('fake sink failure'); } })).toBe(1);
+  expect(error).toHaveBeenCalledWith('bus checkpoint: fake sink failure');
   expect(existsSync(path)).toBe(false);
   // A healthy sink replays the same page: at-least-once delivery.
-  expect(await cmdCommsBus(args, options, { emit: json => pages.push(JSON.parse(json)) })).toBe(0);
+  expect(await cmdCommsBus(args, options, { emit: json => { pages.push(JSON.parse(json)); } })).toBe(0);
   expect(pages).toHaveLength(1);
   expect(ids(pages[0])).toEqual(['fake-reply']);
   expect(JSON.parse(readFileSync(path, 'utf8')).scanCursor).toBe(1);
@@ -166,7 +168,7 @@ it('keeps ordinary watch deadline and cancellation semantics unchanged', async (
   const options = setup(), pages: any[] = [], signal = new AbortController();
   expect(appendBusInbox(envelope('fake-unrelated', 'other-request'), options).status).toBe('posted');
   const deadline = cmdCommsBus(['watch', '--in-reply-to', 'fake-request', '--timeout-ms', '200', '--interval-ms', '100'], options, {
-    emit: json => pages.push(JSON.parse(json)),
+    emit: json => { pages.push(JSON.parse(json)); },
   });
   await vi.advanceTimersByTimeAsync(200);
   expect(await deadline).toBe(0);

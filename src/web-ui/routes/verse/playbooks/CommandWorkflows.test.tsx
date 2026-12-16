@@ -23,7 +23,7 @@ import { commandPasteUnavailableReason } from './command-workflow-paste.js';
 import { CommandWorkflowForm } from './CommandWorkflowForm.js';
 import { CommandWorkflowPicker, commandWorkflowRows } from './CommandWorkflowPicker.js';
 import { matchPlaybookMacros } from './macro-suggest.js';
-import { resetPlaybookFocus } from './playbook-focus.js';
+import { resetPlaybookFocus } from '../section-focus.js';
 import { PlaybooksView } from './PlaybooksView.js';
 import { UsePlaybookAction } from './UsePlaybookAction.js';
 

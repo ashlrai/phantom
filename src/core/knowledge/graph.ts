@@ -22,6 +22,7 @@ import path from 'node:path';
 import { listEnrolled, isEnrolled } from '../sandbox/policy.js';
 import { SECRET_PATTERNS, scrubSecrets as scrubSecretsParity, withoutFleetMirrors } from './index.js';
 import type { KnowledgeGraph, ImpactResult } from '../types.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Constants — bounds
@@ -560,7 +561,7 @@ export function impact(target: string, repos?: string[]): ImpactResult {
 
     const dependentSet = new Set<string>();
     const referenceKeys = new Set<string>();
-    const symbolRe = isFilePath ? null : new RegExp(`\\b${escapeRegex(cleanTarget)}\\b`);
+    const symbolRe = isFilePath ? null : new RegExp(`\\b${escapeRegExp(cleanTarget)}\\b`);
 
     for (const repoPath of targetRepos) {
       if (result.references.length >= MAX_REFERENCES) break;
@@ -643,7 +644,3 @@ export function impact(target: string, repos?: string[]): ImpactResult {
 // Internal utility
 // ---------------------------------------------------------------------------
 
-/** Escape a string for use in a RegExp. */
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}

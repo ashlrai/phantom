@@ -22,6 +22,7 @@ if sys.argv[1:] == ["--desktop-update-census"]:
     from process_snapshot import capture
     print(json.dumps(desktop_update_interlock.census(H, Q, capture)))
     raise SystemExit(0)
+import mcp_reaper
 # A kernel-held claim serializes the complete tick, including liveness sampling and
 # queue reconciliation. It is released automatically if the dispatcher crashes.
 try: _tick_claim = desktop_update_interlock.tick_claim(Q)
@@ -47,6 +48,7 @@ DEFAULT = {"omlx": {"target": OMLX_CAP, "floor": 0, "ceiling": OMLX_CAP, "hard_c
            "claude-api": {"target": 4, "floor": 0, "ceiling": 8, "hard_cap": 8},   # target is re-paced every tick by claude-api.py
            "codex-local": {"target": 6, "floor": 0, "ceiling": 6, "hard_cap": 6}}   # RQ-LOCAL-LANE: oMLX on this Mac, 6 total
 import concurrency, batcher, batch_sessions, work_market, postrun_pr, rebase_order
+import work_market_bandit
 from session_handoff import handoff_advice
 from launch_precheck import classify_empty, admission_history, admission_rank, terminal_target, repair_target, repair_freshness, merged_jobs, request_hash, update_launch_state, RecutAdmission
 from launch_precheck import is_land_job, land_freshness
@@ -776,6 +778,8 @@ if AP and "devin" in LANES:
         if (a != "floor" or _profile_floors is None) and isinstance(lim.get(a), int): slots["devin"][a] = lim[a]
     clamp_lane("devin")   # RQ-LOADGATE-1: the overrides floor/ceiling are reapplied every tick, so hard_cap is reapplied right after
 hold = set(rd(R + "/HOLD").split())
+if "zai" in LANES and not work_market.zai_credential_configured(H):
+    hold.add("zai")
 def _ph_check():   # auto-release PUBLISH_HOLD once org Actions backlog < 50 queued runs; checks at most every 10 min
     ph, st = R + "/PUBLISH_HOLD", R + "/PUBLISH_HOLD.checked"
     if not os.path.exists(ph): return
@@ -851,6 +855,15 @@ def _ph_drip_hold(j):   # True = hold this finished job in place (not dropped)
     n = _ph_open_prs(); return n is None or n >= PH_DRIP_MAX
 
 free, swap = MEM_F.result()
+
+if not desktop_update_interlock.held(H):
+    tick_phase("orphan_mcp_reap", 30)
+    orphan_mcp = mcp_reaper.reap(
+        enabled=lambda: not desktop_update_interlock.held(H),
+        on_signal=lambda sig, count: ev("ORPHAN_MCP_REAP %s count=%d" % (sig.name, count)),
+    )
+    if not orphan_mcp["known"]:
+        log("orphan MCP inventory unavailable")
 
 tick_phase("liveness", 25)
 # ---- liveness: map processes to jobs by cmdline and cwd
@@ -1907,11 +1920,23 @@ def antigravity_window(sidecar, seats, now):
     obs, start, reset = (work_market._epoch(row.get(k)) for k in ("observed_at", "window_start", "reset_at"))
     if start is None or reset is None or not start <= obs <= now < reset or reset - start != 18000:
         return None
+    return subscription_window(sidecar, row, reset)
+
+def subscription_window(sidecar, row, reset):
     plan = sidecar.get("burn_down")
     entries = plan.get("allowances") if isinstance(plan, dict) else None
     projected = next((r.get("projected_unused") for r in entries if isinstance(r, dict)
-                      and r.get("id") == "antigravity" and r.get("deadline_at") == row["reset_at"]), None) if isinstance(entries, list) else None
+                      and r.get("id") == row["id"] and r.get("deadline_at") == row["reset_at"]), None) if isinstance(entries, list) else None
     return dict(known=True, stale=False, used_pct=row.get("used_pct"), reset_at=reset, projected_unused_pct=projected)
+
+def zai_window(sidecar, now):
+    row = live_allowance(sidecar, "glm-lite", now)
+    if not row or row.get("unit") != "percent" or row.get("lane") != "zai" or row.get("source") != "zai-lane-resources":
+        return None
+    observed, reset = (work_market._epoch(row.get(k)) for k in ("observed_at", "reset_at"))
+    if observed is None or reset is None or not now < reset <= observed + 5 * 3600:
+        return None
+    return subscription_window(sidecar, row, reset)
 
 def promo_window(sidecar, lane, now):
     row = live_allowance(sidecar, lane, now)
@@ -1927,6 +1952,9 @@ _RESOURCE_LIVE = jload(R + "/state/resource-live.json", {})
 if "agy" in LANES and "agy" not in UIA:
     agy = antigravity_window(_RESOURCE_LIVE, jload(Q + "/subscription-seats.json", {}), NOW)
     if agy is not None: UIA["agy"] = agy
+_ZAI_WINDOW = zai_window(_RESOURCE_LIVE, NOW) if "zai" in LANES and "zai" not in hold else None
+if _ZAI_WINDOW and work_market.number(_ZAI_WINDOW.get("used_pct")) == 100:
+    hold.add("zai")
 _API_LANES = {"claude-api", "openai-api"}.intersection(LANES)
 _PROMOS = {lane: promo_window(_RESOURCE_LIVE, lane, NOW) for lane in _API_LANES}
 _RESOURCE_TARGETS = work_market.advisory_targets(jload(Q + "/resource-capacity-advice.json", {}), NOW)
@@ -1936,6 +1964,7 @@ def dispatch_deadline(lane, executor):
     if lane in _API_LANES:
         return work_market.deadline_priority(_PROMOS[lane], NOW, promotional=True)
     if cost != "included": return None
+    if lane == "zai": return work_market.deadline_priority(_ZAI_WINDOW, NOW, short_window=True)
     return work_market.deadline_priority(UIA.get(lane), NOW, short_window=lane == "agy")
 
 tick_phase("restock", 5)
@@ -2426,7 +2455,16 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         lane_ = batcher.choose_lane({c["lane"] for c in picked} & set(BS_CFG["lanes"]), batcher.lane_scores(batch_stats()), has_capacity, f[2])
         return (picked, lane_, size) if lane_ else None
     market_allowance = dict(_BUDGET_OV)
+    market_allowance.pop("zai", None)   # GLM Lite ranks on its five-hour reading.
     market_allowance["devin"] = dict(weekly_acu=work_market.read_devin_allowance(H, os.environ.get("ASHLR_HOME")))
+    bandit_mode = work_market_bandit.mode(os.environ.get("PHM_ROUTER_BANDIT_MODE"))
+    bandit = None
+    if cand and bandit_mode != "off":
+        reward_path = os.path.join(os.environ.get("ASHLR_HOME") or H + "/.ashlr", "metrics", "reward-signals.jsonl")
+        _, reward_rows = work_market_bandit.read_tail(reward_path)
+        observations, _ = work_market_bandit.observations(JOBS_RAW, reward_rows, NOW)
+        bandit = work_market_bandit.train(observations)
+        credit_claims = work_market_bandit.reservations_by_lane(JOBS_RAW, NOW)
     market_view = work_market.lane_view(LANES, slots, running, {l: tgt(l) for l in LANES},
                                         hold, market_models, BUS["quota"], JOBS_RAW,
                                         jload(Q + "/adaptive.json", {}), NOW, allowance=market_allowance)
@@ -2529,7 +2567,14 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
                 if not local_ok: view[dest]["unavailable"] = "local_unhealthy"
                 elif _size_hint(j, pf) > 60 or (tier == "mid" and local_mid >= LOCAL_MID_CAP):
                     view[dest]["unavailable"] = "local_scope_unavailable"
-        decision, receipt = work_market.choose(j, spec, tier, view, route_state.get(j), NOW, route_decision)
+        if bandit is not None:
+            pace = "critical" if j in urgent_jobs else "routine"
+            for dest, executor in view.items():
+                reading = market_allowance["devin"]["weekly_acu"] if dest == "devin" else usage_rows.get(dest)
+                executor["bandit_credit_safe"] = lane_admission[dest][pace]["admit"] and work_market_bandit.credit_safe(
+                    dest, executor, reading if isinstance(reading, dict) else {}, credit_claims[dest], NOW)
+        decision, receipt = work_market.choose(j, spec, tier, view, route_state.get(j), NOW, route_decision,
+                                               bandit=bandit, mode=bandit_mode, size_lines=_size_hint(j, pf))
         market_rejects[j] = {} if decision["chosen_lane"] else {r["lane"]: r["reason_codes"] for r in decision["rejected_lanes"]}
         if len(launched) >= GATE["claim_limit"] or sum(running.values()) >= GCAP:
             decision["chosen_lane"] = None; decision["reason_codes"].append("global_admission")
@@ -2592,7 +2637,7 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
                             reason=reason, launched=False))
                 ev("DONE-NOOP %s [%s]" % (j, reason)); continue
         if empty_gate(j, repo, pf, lane): continue
-        batch = form_batch(f)
+        batch = None if bandit_mode == "enforce" else form_batch(f)
         if desktop_update_interlock.held(H):
             rest.append(line)
             continue
@@ -2664,7 +2709,7 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
             except FileNotFoundError: pass
         identity = claim_identity(j, repo, pf)
         risk = waste_risk(UIA.get(lane), lane) if not batch else None
-        boost = waste_boost(UIA.get(lane), lane, tier, view[lane], spec.get("max_tier")) if not batch else None
+        boost = waste_boost(UIA.get(lane), lane, tier, view[lane], spec.get("max_tier")) if not batch and bandit_mode != "enforce" else None
         if boost and lane == "devin" and (market_models.get("devin." + boost[0]) or market_models.get("devin")) != (market_models.get("devin." + tier) or market_models.get("devin")):
             boost = None   # The cost receipt binds the selected model, not a differently priced tier.
         reason = boost[1] if boost else ("use-it-all %s waste risk: pool preferred" % risk if risk else None)
@@ -2697,6 +2742,8 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         metric(dict(identity, event="claim", job=j, repo=repo, lane=lane, tier=tier, request_hashes=hashes, launch_dedupe=True,
                     **({"lane_hint": override["from"], "lane_override": override["reason"],
                         "lane_hint_blocked_by": override["preferred_lane_blocked_by"]} if override else {})))
+        if bandit is not None:
+            credit_claims[lane].append(NOW)
         env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG") if k in os.environ}
         launch_cmd = (["/usr/bin/python3", "-I", R + "/bin/local_job.py"] if lane in ("codex-local", "omlx")
                       else ["/bin/bash", BATCH_LAUNCH] if batch else ["/bin/bash", R + "/bin/launch.sh"])
@@ -2725,7 +2772,8 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         fam = "codex" if lane.startswith("codex") and lane != "codex-local" else lane
         mj = jload(R + "/models.json", {}); model = mj.get(fam + "." + tier) or mj.get(fam)
         metric({"event": "launch", "job": j, "repo": repo, "lane": lane, "tier": tier, "model": model, "mem_free_pct": free, "swap_gb": swap,
-                "batch_size": len(batch[0]) if batch else None})
+                "batch_size": len(batch[0]) if batch else None,
+                **({"lane_bandit": decision["lane_bandit"]} if not batch and "lane_bandit" in decision else {})})
         running[lane] += 1; local_mid += lane == "codex-local" and tier == "mid"; launched.append(j); ev("LAUNCH %s %s %s %s" % (j, repo, lane, tier))
     _waiting = [(market_specs[f[0]].get("preferred_lane"), market_rejects.get(f[0]))
                 for f in (l.split("\t") for l in rest if not parked_row(l)) if f[0] in market_specs]
@@ -2799,9 +2847,20 @@ _reap_candidates = [p for p in _reap_candidates if isinstance(p, str) and os.pat
 tick_phase("worktree_reap", gate_limit("WORKTREE_REAP_BUDGET_S", 15))
 _requeue_written = len(requeue)
 try:
+    # RQ-DISPATCHD-AUTOPUBLISH-1214: the cache is a priority order, never the membership. The full sort below is
+    # stamped before it starts and saved only when it finishes, so a sort that overran its budget used to leave the
+    # previous list in place for every later tick: a job that finished after the last complete sort was never a
+    # candidate, so it got no finish row and no publisher. Membership now follows the .base files on every tick
+    # (one glob, no per-job reads): vanished entries drop out and new ones join behind the cached order, priority
+    # buckets first, until the next complete sort places them.
+    _reap_cached = list(_reap_candidates)
+    _reap_live = set(glob.glob(R + "/*.base")); _reap_known = set(_reap_candidates)
+    _reap_candidates = [p for p in _reap_candidates if p in _reap_live] + sorted(
+        _reap_live - _reap_known, key=lambda p: (_bucket(os.path.basename(p)[:-5]), p))
+    if _reap_candidates != _reap_cached: jsave(_reap_cache, _reap_candidates)
     if not os.path.exists(_reap_stamp) or NOW - os.path.getmtime(_reap_stamp) >= 600:
         open(_reap_stamp, "w").close()
-        _reap_candidates = sorted(glob.glob(R + "/*.base"), key=_prio)
+        _reap_candidates = sorted(_reap_candidates, key=_prio)
         jsave(_reap_cache, _reap_candidates)
     reap_worktrees()
 except MaintenanceDeadline:

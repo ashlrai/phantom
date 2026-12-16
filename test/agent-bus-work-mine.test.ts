@@ -719,7 +719,7 @@ describe('readBusWorkMine', () => {
     expect(result.announced.items[0]).toMatchObject({ id: 'RQ-CAP-01' });
     expect(result.announced.items[49]).toMatchObject({ id: 'RQ-CAP-50' });
     expect(result.announced.items.some(item => item.id === 'RQ-CAP-51')).toBe(false);
-  });
+  }, 30_000); // fifty-plus jobs; exceeds the 5 s unit bound on a loaded host
 
   it('reports the feed state on announced rather than an empty list', async () => {
     const options = setup();
@@ -9173,5 +9173,46 @@ describe('bus work mine peerDispatch section', () => {
     expect(other.items.map(item => item.jobId)).toEqual(['RQ-REPO-2']);
     const none = readBusWorkMinePeerDispatch('atlas', { ...options, repo: 'z/z' });
     expect(none).toMatchObject({ status: 'ok', matched: 0 });
+  });
+});
+
+describe('workClaims section', () => {
+  it('lists only the agent\'s lapsed unsettled journal rows and narrows by priority/id', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    postClaimable(options, 'wc-lapsed');
+    postClaimable(options, 'wc-urgent', { priority: 'P0' });
+    postClaimable(options, 'wc-live');
+    postClaimable(options, 'wc-nova');
+    takeWork(options, 'wc-lapsed', 'atlas', 1_000);
+    takeWork(options, 'wc-urgent', 'atlas', 1_000);
+    takeWork(options, 'wc-live', 'atlas', 60_000);
+    takeWork(options, 'wc-nova', 'nova', 1_000);
+    // The journal stamps leases on the real clock; move the digest clock past them.
+    options.clock.now = Date.now() + 5_000;
+
+    const view = readBusWorkMine('atlas', options);
+    if (view.status !== 'ok') throw new Error('unreachable');
+    expect(view.workClaims).toMatchObject({ status: 'ok', source: 'available', matched: 2, truncated: false });
+    if (view.workClaims.status !== 'ok') throw new Error('unreachable');
+    expect(view.workClaims.claims.map(row => row.id).sort()).toEqual(['wc-lapsed', 'wc-urgent']);
+    expect(view.workClaims.claims.every(row => row.state === 'expired')).toBe(true);
+    expect(formatBusWorkMine(view).some(line => line.startsWith('work-claims=2 shown=2'))).toBe(true);
+
+    const p0 = readBusWorkMine('atlas', { ...options, priority: 'P0' });
+    if (p0.status !== 'ok' || p0.workClaims.status !== 'ok') throw new Error('unreachable');
+    expect(p0.workClaims.claims.map(row => row.id)).toEqual(['wc-urgent']);
+
+    const byId = readBusWorkMine('atlas', { ...options, id: 'wc-lapsed' });
+    if (byId.status !== 'ok' || byId.workClaims.status !== 'ok') throw new Error('unreachable');
+    expect(byId.workClaims.claims.map(row => row.id)).toEqual(['wc-lapsed']);
+  });
+
+  it('reports a verified-empty missing journal', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    const view = readBusWorkMine('atlas', options);
+    if (view.status !== 'ok') throw new Error('unreachable');
+    expect(view.workClaims).toMatchObject({ status: 'ok', claims: [], matched: 0, truncated: false });
   });
 });

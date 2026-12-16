@@ -61,6 +61,7 @@ import {
   type ReasoningStepV1,
 } from './types.js';
 import { isReasoningRecord, type SignatureCount, type TurnFeaturesV1 } from './extractors.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Bounds
@@ -297,17 +298,14 @@ function normalizeFeature(feature: TurnFeaturesV1, at: string): TurnFeaturesV1 |
 // Safe filesystem primitives
 // ---------------------------------------------------------------------------
 
-function ownedByCurrentUser(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function safeFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022) === 0);
 }
 
 function safeDir(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat);
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid);
 }
 
 /**

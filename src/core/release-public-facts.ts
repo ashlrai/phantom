@@ -316,6 +316,69 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   '65edce70f9760c9a94de39d5603ab00de3b7d162567421974cfb62a049400116',
   // master ci.yml after #13888 (Windows release-PR full shards get the 30s vitest timeout). Exact bytes only.
   '40070937c2b2fed4d88c48db1cd58605b2c19933f539d5748db2fc57c435eb93',
+  // master ci.yml after #13904 (autorevert gains issues: write for its flag issue),
+  // #13913 (scheduled native Windows/macOS fast shards), #13914 (secret-shape
+  // scans binary-flagged diffs with --text) and the Ubuntu authority 2/3 and 3/3
+  // 40-minute outer limit. Merge Gate jobs, needs and top-level permissions match
+  // the entry above; secret-shape only widens what it scans. Exact bytes only;
+  // needs Security review.
+  '5684422cae739f35ec171c3c2f43c06379dd4fe7106de4f1127ab126ec193761',
+  // master ci.yml as of 2026-12-15 (after #14094 and later merges). Exact bytes only.
+  '9590f0f18fd19da1ffa835a06595f37da1f124b4797cf2bec5c03a967c61b822',
+  // master ci.yml after #14120 and #14133 (CI fast-path caching and typecheck
+  // changes). Merge Gate, secret-shape, secret-scan, triggers and the job list
+  // match the entry above. Exact bytes only.
+  '8cb8b1acd41cb3d92c3019f64c6d775c29a788a4a50bd53063d166f8e18083b9',
+  // master ci.yml after #14212 (install-smoke published-release step only on
+  // schedule and workflow_dispatch). Merge Gate, secret-shape, secret-scan and
+  // the job list match the entry above. Exact bytes only.
+  'e12fdb115b80f29b92f5654d5e872f3f7118e4c65c0def4ffd9c22a2fc0392f2',
+  // master ci.yml after #14226 (classify steps gated to pull_request and
+  // merge_group, Mac rotation gated to schedule and workflow_dispatch). Merge
+  // Gate, secret-shape, secret-scan and the job list match the entry above.
+  // Exact bytes only.
+  '4d9602a42997793e4ff2cb6e2bcc9592e1fcdde75c568708cce9dd124edb442f',
+  // master ci.yml after the full-dispatch supersede change (a newer plain
+  // workflow_dispatch full suite on master shares ci-full-dispatch-master and
+  // cancels the older one). Merge Gate, secret-shape, secret-scan and the job
+  // list match the entry above. Exact bytes only.
+  'df4313e1d2000ee0916de27b2ba789ccda499ff6509aaccbf8f7f9e9abe39beb',
+  // master ci.yml after the FULL-2H change (an added full-suite cron about every
+  // two hours; scheduled full runs join ci-full-dispatch-master). Reviewed: only
+  // the schedule list, the concurrency group and the full-lane schedule guards
+  // change. Merge Gate, secret-shape, secret-scan and the job list match the
+  // entry above. Exact bytes only.
+  '19ef2f5ee3991265711ed4e810c6706f38c1e99d5a04f16c136d634f480c5bdd',
+  // master ci.yml after the Mac isolated split (the complete Mac isolated set
+  // runs as two shards, "Mac exhaustive (isolated shard N/2)", and the
+  // "Mac exhaustive (isolated)" job combines their qualification lanes).
+  // Reviewed: Merge Gate, secret-shape, secret-scan, triggers, top-level
+  // permissions and every other job are unchanged; the aggregator gains
+  // actions: read to download the shard artifacts. Exact bytes only.
+  '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a',
+  // master ci.yml after the Merge Gate OS-gate schedule fix (Merge Gate treats
+  // schedule 41 5 * * * alongside 17 11 * * * as OS-gate owned on schedule
+  // events only, still requiring secret-shape, secret-scan, classify and all
+  // excluded full/fast jobs skipped). Reviewed: secret-shape, secret-scan,
+  // triggers, permissions, release/full/PR Merge Gate paths and the job list
+  // are unchanged. Exact bytes only.
+  'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865',
+  // Isolated combiner rerun fix (MAS-31): the combiner downloads shard lanes
+  // from any attempt and combines each shard's newest attempt, so a
+  // failed-jobs rerun finds lanes uploaded by an earlier attempt. Jobs unchanged.
+  'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309',
+  // Mac general cap raised from 2 to 4 with one FIFO pool per shard (MAS-31). Jobs unchanged.
+  '2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a',
+]);
+const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
+  'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
+  'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
+  'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
+  'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
+  'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
+  'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)',
+  'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
+  'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
@@ -330,6 +393,14 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
     'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
     'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
   ])],
+  // Mac isolated split (ci.yml 7a48de8d) and subsequent Merge Gate OS-gate
+  // schedule fix (ci.yml e4594697): a full run reports every workflow job,
+  // including skipped ones, so its inventory is the previous full-run inventory
+  // plus the two isolated shard jobs. Exact names only.
+  ['7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;

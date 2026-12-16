@@ -61,7 +61,7 @@ describe('selectChangedFiles doc-facts coverage', () => {
     for (const path of [
       // Asset trees under the doc roots are not doc inputs.
       'docs/images/logo.png',
-      'docs/plans/vision-next.json',
+      'docs/brand/manifest.json',
       'site/assets/app.css',
       'site/llms.txt',
       // Markdown outside the doc roots is not a listed doc.

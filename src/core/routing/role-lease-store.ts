@@ -46,6 +46,7 @@ import {
   type RoleLease,
 } from './role-lease.js';
 import { resolveRole, ROLE_SLOTS, type RoleResolution, type RoleSlot } from './role-slots.js';
+import { isRecord } from '../util/is-record.js';
 
 export const ROLE_LEASES_FILE = 'role-leases.json';
 /** The document holds at most three small leases; anything larger is not ours. */
@@ -62,9 +63,6 @@ export function roleLeasesPath(file?: string): string {
 // ---------------------------------------------------------------------------
 
 type LeaseMap = Partial<Record<RoleSlot, RoleLease>>;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 

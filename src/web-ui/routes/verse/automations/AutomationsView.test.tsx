@@ -19,7 +19,7 @@ import { evictAll } from '../../../data/cache.js';
 import { installFetch, json, TEST_TOKEN, type RecordedCall } from '../context/context-fixtures.test-support.js';
 import { getVerseUiState, resetVerseUi } from '../verse-ui-store.js';
 import { AutomationsView } from './AutomationsView.js';
-import { requestAutomationsFocus, resetAutomationsFocus } from './automations-focus.js';
+import { requestAutomationsFocus, resetAutomationsFocus } from '../section-focus.js';
 import { firingTone, formFrom, inputFromForm, relativeTime, safeHref, spendLabel, successLabel } from './automations-model.js';
 
 const NOW = Date.now();

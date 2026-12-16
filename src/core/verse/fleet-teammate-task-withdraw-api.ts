@@ -75,5 +75,3 @@ export function createFleetTeammateTaskWithdrawApi(cancel: Cancel = cancelTeamma
     return true;
   };
 }
-
-export const handleFleetTeammateTaskWithdrawApi: ApiModule = createFleetTeammateTaskWithdrawApi();

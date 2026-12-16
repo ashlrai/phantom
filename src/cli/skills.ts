@@ -1,4 +1,4 @@
-/** Read-only external skill-pack inspection. */
+/** Learned-skill listing, read-only external skill-pack inspection, and lifecycle transitions. */
 
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,11 @@ import {
 import { readSkillTrajectoryOutcomes } from '../core/fleet/skill-outcomes.js';
 import { readSkillJobsEvidence } from '../core/fleet/skill-jobs-evidence.js';
 import { formatInstalledPanel, readSkillsPanel } from '../core/fleet/installed-panels.js';
+import {
+  formatSkillLifecycleReport,
+  transitionSkillCard,
+  type SkillLifecycleStatus,
+} from '../core/fleet/skill-lifecycle.js';
 
 const AUDIT_TIMEOUT_MS = 30_000;
 
@@ -97,6 +102,8 @@ function help(): void {
     'Usage: ashlr skills list [--status candidate|verified|deprecated|revoked] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json]',
     '       ashlr skills list --all [--json]',
     '       ashlr skills audit <pack-path> [--json]',
+    '       ashlr skills deprecate <skill-id> [--json]',
+    '       ashlr skills revoke <skill-id> [--json]',
     '',
     'list shows skills learned from merged PRs (newest revision each).',
     '--outcomes joins per-revision trajectory outcome tallies; counts publish',
@@ -110,6 +117,9 @@ function help(): void {
     'Windsurf, Kiro, Antigravity and the shared agents dir) plus learned.',
     'Audits an external skills/ catalog and evals/cases fixtures without',
     'executing scripts, importing prompts, or granting skill authority.',
+    'deprecate/revoke append a signed successor revision carrying the',
+    'terminal status - the sanctioned withdrawal for a card whose observed',
+    'outcomes turned adverse; retrieval never falls back across it.',
   ].join('\n'));
 }
 
@@ -118,7 +128,7 @@ function invalidUsage(json: boolean): number {
     process.stdout.write(`${JSON.stringify({
       schemaVersion: 1,
       error: { code: 'invalid-usage' },
-      usage: 'ashlr skills list [--status <s>] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json] | ashlr skills list --all [--json] | ashlr skills audit <pack-path> [--json]',
+      usage: 'ashlr skills list [--status <s>] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json] | ashlr skills list --all [--json] | ashlr skills audit <pack-path> [--json] | ashlr skills deprecate <skill-id> [--json] | ashlr skills revoke <skill-id> [--json]',
     })}\n`);
   } else {
     help();
@@ -165,8 +175,33 @@ async function cmdSkillsList(args: string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * `phm skills deprecate|revoke <skill-id>` - the sanctioned lifecycle
+ * transition: appends one attested successor revision carrying the
+ * terminal status. Exit 0 on 'applied'/'unchanged', 1 on any refused or
+ * unverified outcome, 2 on bad usage.
+ */
+function cmdSkillsTransition(verb: 'deprecate' | 'revoke', args: string[]): number {
+  const status: SkillLifecycleStatus = verb === 'deprecate' ? 'deprecated' : 'revoked';
+  if (args.includes('--help') || args.includes('-h')) {
+    help();
+    return 0;
+  }
+  const json = args.includes('--json');
+  const jsonCount = args.filter((arg) => arg === '--json').length;
+  const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--json');
+  const positional = args.filter((arg) => !arg.startsWith('-'));
+  if (unknownFlags.length > 0 || jsonCount > 1 || positional.length !== 1) return invalidUsage(json);
+  const report = transitionSkillCard(positional[0]!, status);
+  process.stdout.write(json
+    ? `${JSON.stringify(report, null, 2)}\n`
+    : `${formatSkillLifecycleReport(report)}\n`);
+  return report.state === 'applied' || report.state === 'unchanged' ? 0 : 1;
+}
+
 export async function cmdSkills(args: string[]): Promise<number> {
   if (args[0] === 'list') return cmdSkillsList(args.slice(1));
+  if (args[0] === 'deprecate' || args[0] === 'revoke') return cmdSkillsTransition(args[0], args.slice(1));
   const json = args.includes('--json');
   const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--json');
   const positional = args.filter((arg) => !arg.startsWith('-'));

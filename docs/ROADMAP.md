@@ -43,7 +43,7 @@ before citing a milestone number as evidence of what shipped.
 - **v3-Weapon (M41–M44)** — make local models an engineering weapon: adaptive
   model-sized prompts, the sandboxed engineering tool surface (write/edit/bash
   confined to a worktree, diffs → inbox), the verify→repair loop, and `ashlr
-  eval`. See [`docs/SPEC-V3-LOCAL-WEAPON.md`](./SPEC-V3-LOCAL-WEAPON.md).
+  eval`.
 - **v4-Foundry (M45–M49)** — the autonomous engineering fleet: multi-backend
   sandboxed engines (`runEngineSandboxed`, push severed, diff-only,
   trust-tagged), backend router + rate/quota, the tiered-trust merge-to-`main`
@@ -93,8 +93,7 @@ The original four-pillar assistant vision is preserved as a
 
 ## v3 — Team Command Center (gate opened 2026-06-12, NOT YET BUILT)
 
-The team / multi-machine backbone is specced: see
-[`docs/SPEC-V3-TEAM.md`](./SPEC-V3-TEAM.md) — one team memory, one approval
+The team / multi-machine backbone was specced (spec since retired): one team memory, one approval
 inbox (approve anywhere, owning machine applies), coordinated daemons, and
 team visibility, riding the existing api.ashlr.ai backend under `/hub/v1/*`.
 Milestones M34–M40, contracts-first, registered as an ashlr goal 2026-06-12.
@@ -104,8 +103,7 @@ Milestones M34–M40, contracts-first, registered as an ashlr goal 2026-06-12.
 exists today is the M30 local-only seam layer, deliberately gated to throw
 (`src/core/seams/identity.ts:45`, `src/core/seams/daemon-coordinator.ts:79`).
 "Gate opened" means a goal was registered and the spec was written — it does
-not mean the milestones were delivered. See `docs/MILESTONE-INDEX.md` §3 and
-the status banner at the top of `docs/SPEC-V3-TEAM.md`. Everything stays
+not mean the milestones were delivered. Everything stays
 local-first: cloud is sync, not dependency.
 
 ## Gated future (explicitly NOT scheduled)

@@ -235,12 +235,24 @@ export interface StandingGrantV1 {
   /** Must name a compiled trust root (authority/trust-roots.ts); never a file or env value. */
   keyId: string;
   issuedAt: string;
-  /** ≤ issuedAt + 30 days. */
-  expiresAt: string;
+  /**
+   * ≤ issuedAt + 30 days, or null: valid until revoked (`ashlr authority
+   * revoke`, a newer grant, or the ledger floor). Stop (KILL) still halts
+   * every tick, and raising authority still needs a new Touch ID grant.
+   */
+  expiresAt: string | null;
   /** sha256 hex of this Mac's IOPlatformUUID (uppercase, as `ioreg` prints it) — the grant is useless elsewhere. */
   hostBinding: string;
   /** Digest of dist/authority-surface.json's closure; a deploy that changes it pauses the grant until re-approved. */
   authoritySurfaceDigest: string;
+  /**
+   * Absent = surface-bound: only code whose authority-surface digest equals
+   * `authoritySurfaceDigest` may act. `signed-release` additionally accepts
+   * the surface of a release the publisher key signed (the paired update
+   * manifest names its digest and revision), never an older release than one
+   * this grant already carried to, and never a local or unsigned build.
+   */
+  surfacePolicy?: GrantSurfacePolicy;
   repos: StandingGrantRepo[];
   merge: StandingGrantMerge;
   spend: StandingGrantSpend;
@@ -251,6 +263,20 @@ export interface StandingGrantV1 {
   rollout: StandingGrantRollout;
   websitePublication?: StandingWebsitePublication;
 }
+
+/** Epoch ms a grant stops being valid: +Infinity until revoked, NaN when unreadable (never valid). */
+export function grantExpiryMs(expiresAt: string | null): number {
+  return expiresAt === null ? Number.POSITIVE_INFINITY : Date.parse(expiresAt);
+}
+
+/** Is a grant with this expiry still within its validity window at `nowMs`? (Revocation and Stop are checked elsewhere.) */
+export function grantLiveAt(expiresAt: string | null, nowMs: number): boolean {
+  return grantExpiryMs(expiresAt) > nowMs;
+}
+
+/** How a standing grant follows authority-code changes (see StandingGrantV1.surfacePolicy). */
+export type GrantSurfacePolicy = 'signed-release';
+export const GRANT_SURFACE_POLICIES: readonly GrantSurfacePolicy[] = Object.freeze(['signed-release'] as const);
 
 /** What ashlr-custody `sign-grant` returns and what is stored on disk (grants are signed public data, not secrets). */
 export interface SignedStandingGrantV1 {
@@ -347,6 +373,7 @@ export const STANDING_GRANT_KEYS = Object.freeze({
     expiresAt: true,
     hostBinding: true,
     authoritySurfaceDigest: true,
+    surfacePolicy: true,
     repos: true,
     merge: true,
     spend: true,
@@ -398,7 +425,7 @@ export const STANDING_GRANT_KEYS = Object.freeze({
 
 /** The only optional keys in a signed grant. */
 export const STANDING_GRANT_OPTIONAL_KEYS = Object.freeze({
-  grant: Object.freeze(['websitePublication'] as const),
+  grant: Object.freeze(['surfacePolicy', 'websitePublication'] as const),
   merge: Object.freeze(['volumePolicy'] as const),
   seat: Object.freeze(['maxSessionWindowPercent'] as const),
 });
@@ -479,7 +506,8 @@ export interface EffectivePolicy {
   grantSeq: number;
   keyId: string;
   issuedAt: string;
-  expiresAt: string;
+  /** null = the grant lasts until revoked. */
+  expiresAt: string | null;
   /** Never `off` here (off ⇒ no policy at all). */
   switch: Exclude<AutonomySwitch, 'off'>;
   rollout: EffectiveRolloutPosition;
@@ -588,16 +616,24 @@ export interface LedgerPayloads {
     grantSeq: number;
     keyId: string;
     issuedAt: string;
-    expiresAt: string;
+    expiresAt: string | null;
     authoritySurfaceDigest: string;
     stageIds: string[];
     /** sha256 hex of the canonical signed envelope. */
     envelopeDigest: string;
+    /** Version of the publisher-signed release the grant was installed on; a signed-release carry never goes below it. */
+    releaseVersion?: string;
   };
   'grant:rejected': { grantId: string | null; code: string; reason: string };
   'grant:paused': { grantId: string; code: GrantPauseCode; reason: string };
   'grant:revoked': { grantId: string | null; minGrantSeq: number; reason: string };
   'grant:expired': { grantId: string; expiresAt: string };
+  /**
+   * A `signed-release` grant now authorizes a different authority surface:
+   * the running release is one the publisher signed. Written once per
+   * (grant, surface); its version is the floor no later carry may go below.
+   */
+  'grant:surface-carried': { grantId: string; surfaceDigest: string; version: string; revision: string };
   'switch:changed': { from: AutonomySwitch; to: AutonomySwitch; requested: AutonomySwitch; reason: string };
   'kill:on': { reason: string };
   'kill:off': { reason: string };
@@ -660,6 +696,7 @@ export const LEDGER_EVENT_KINDS = keyList<LedgerPayloads>({
   'grant:paused': true,
   'grant:revoked': true,
   'grant:expired': true,
+  'grant:surface-carried': true,
   'switch:changed': true,
   'kill:on': true,
   'kill:off': true,
@@ -775,7 +812,12 @@ export interface AuthorityGrantView {
   grantSeq: number | null;
   keyId: string | null;
   issuedAt: string | null;
+  /** null with a grant = valid until revoked. */
   expiresAt: string | null;
+  /** `signed-release` = publisher-signed updates keep the grant; null = surface-bound (or no grant). */
+  surfacePolicy: GrantSurfacePolicy | null;
+  /** The signed release an active grant carried to (other than the one it was signed for); null otherwise. */
+  carriedTo: { version: string; revision: string } | null;
   /** [] when there is no grant. */
   repos: StandingGrantRepo[];
   engines: GrantEngine[];

@@ -10,6 +10,23 @@ export const AGENT_BUS_V2_VERSION = 'agent-bus.v2';
 export const CLAIM_MIN_LEASE_MS = 1;
 export const CLAIM_MAX_LEASE_MS = 3_600_000;
 export const BUS_V2_TEXT_MAX = 16_384;
+export const BUS_READ_CONTAINS_MAX = 512;
+
+function foldBusReadText(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Normalize non-blank search text. Undefined means absent and null means invalid. */
+export function busReadContains(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '' || value.length > BUS_READ_CONTAINS_MAX) return null;
+  return foldBusReadText(value).trim();
+}
+
+/** Match a normalized search string against a displayed field. */
+export function busReadTextMatch(value: string, needle: string): boolean {
+  return foldBusReadText(value).includes(needle);
+}
 
 export const PROVIDERS = [
   'grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin',
@@ -553,7 +570,6 @@ export const busBodySchema = z.union([
   noteBodySchema, contextBodySchema, workPostBodySchema, workClaimBodySchema,
   workStatusBodySchema, workResultBodySchema, workReleaseBodySchema, wakeBodySchema,
 ]);
-export type BusBody = z.infer<typeof busBodySchema>;
 
 /**
  * The conversation label a `note`/`context` body carries in `thread`, or null

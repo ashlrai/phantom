@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPoolsView } from '../../../../core/fleet/pools-view.js';
 import type { ResourceLaneRow, ResourceLedgerV1 } from '../../../../core/fleet/runs-resource-ledger.js';
-import { hoursUntil, nextReset, poolBar, poolCounts, poolFacts, poolGroup, poolsHeadline, projectedEndPct, scopeLine, scopeName, span } from './pools-board-model.js';
+import { hoursUntil, nextReset, poolBar, poolCounts, poolFacts, poolGroup, poolsHeadline, poolWasteAlerts, projectedEndPct, scopeLine, scopeName, span } from './pools-board-model.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z');
 const at = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
@@ -56,7 +56,8 @@ describe('pools board model', () => {
     expect(facts(lane('claude', { usedPct: 20, resetAt: at(60.5), burnPctPerHour: 0.5, running: 3, target: 4 }))).toEqual({
       Used: { label: 'Used', value: '20%' }, Left: { label: 'Left', value: '80%' },
       Resets: { label: 'Resets', value: 'in 2 d 12 h', note: `local ${at(60.5)}` },
-      Burn: { label: 'Burn', value: '0.5%/h', note: 'reported' }, 'Unused at reset': { label: 'Unused at reset', value: '49.8%' },
+      Burn: { label: 'Burn', value: '0.5%/h', note: 'reported' },
+      Needs: { label: 'Needs', value: '1.32%/h', note: 'what is left over the hours to reset' }, 'Unused at reset': { label: 'Unused at reset', value: '49.8%' },
       Empty: { label: 'Empty', value: 'not before reset' },
       Jobs: { label: 'Jobs', value: '3 of 4 running' }, Read: { label: 'Read', value: '6 min ago', note: 'claude-native-usage' },
     });
@@ -66,9 +67,21 @@ describe('pools board model', () => {
     expect(facts(lane('held', { usedPct: 30, held: true })).Burn).toEqual({ label: 'Burn', value: '0%/h', note: 'lane is held' });
   });
 
+  it('words the waste alerts: over 10% projected unused only, largest first, a held lane said', () => {
+    const built = view(lane('claude', { usedPct: 60, resetAt: at(40), burnPctPerHour: 1 }),
+      lane('codex-personal', { usedPct: 7, resetAt: at(96), burnPctPerHour: 0.2 }),
+      lane('agy', { usedPct: 30, resetAt: at(20), held: true }),
+      lane('stale', { usedPct: 5, resetAt: at(20) }, -3));
+    expect(poolWasteAlerts(built.pools)).toEqual([
+      'codex-personal: 74% will go unused at reset in 4 d. Burn 0.2%/h, needs 0.97%/h.',
+      'agy: 70% will go unused at reset in 20 h. Burn 0%/h, needs 3.5%/h; lane is held.',
+    ]);
+    expect(poolWasteAlerts([])).toEqual([]);
+  });
+
   it('leaves a missing reading unknown (null), never zero, and says a passed reset has passed', () => {
     const stale = facts(lane('stale', { usedPct: 10, resetAt: at(2), running: null }, -2));
-    expect([stale.Used!.value, stale.Left!.value, stale.Burn!.value, stale['Unused at reset']!.value, stale.Jobs!.value]).toEqual([null, null, null, null, null]);
+    expect([stale.Used!.value, stale.Left!.value, stale.Burn!.value, stale.Needs!.value, stale['Unused at reset']!.value, stale.Jobs!.value]).toEqual([null, null, null, null, null, null]);
     expect(stale.Resets!.value).toBe('in 2 h');
     expect(stale.Read!.value).toBe('2 h ago');
     expect(facts(lane('expired', { usedPct: 90, resetAt: at(-3) })).Resets).toEqual({ label: 'Resets', value: 'passed', note: `local ${at(-3)}` });

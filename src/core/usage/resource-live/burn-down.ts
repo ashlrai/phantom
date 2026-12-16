@@ -135,7 +135,8 @@ export function planBurnDown(
     const row = planRow(reading, history[reading.id], nowMs);
     const wasteDeadline = row.action === 'burn' && row.deadline_at !== null &&
       ((row.projected_unused ?? 0) > 0 || (row.projected_unused === null && row.remaining !== null && row.remaining > 0
-        && (reading.id === 'antigravity' || reading.class === 'metered-included' && reading.expires_at !== null)))
+        && (reading.id === 'antigravity' || reading.id === 'glm-lite' && reading.source === 'zai-lane-resources'
+          || reading.class === 'metered-included' && reading.expires_at !== null)))
       ? Date.parse(row.deadline_at) : Infinity;
     return { row, index, wasteDeadline, urgency: urgency(row, reading) };
   });

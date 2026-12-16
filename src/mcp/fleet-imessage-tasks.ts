@@ -20,19 +20,15 @@ import {
   DEFAULT_COMMS_IMESSAGE_TASKS, MAX_COMMS_IMESSAGE_TASKS,
   parseCommsImessageTasksArgs, readCommsImessageTasks,
 } from '../core/comms/imessage-tasks-mcp.js';
-import type { CommsImessageSourceState } from '../core/comms/imessage-evidence-mcp.js';
 import type {
-  CommsImessageLedgerState, CommsImessageTaskReceipt, CommsImessageTasksArgs,
+  CommsImessageTasksArgs,
   CommsImessageTasksDeps, CommsImessageTasksReport,
 } from '../core/comms/imessage-tasks-mcp.js';
 
 export const MAX_FLEET_IMESSAGE_TASKS = MAX_COMMS_IMESSAGE_TASKS;
 export const DEFAULT_FLEET_IMESSAGE_TASKS = DEFAULT_COMMS_IMESSAGE_TASKS;
 
-export type FleetImessageSourceState = CommsImessageSourceState;
-export type FleetImessageLedgerState = CommsImessageLedgerState;
 export type FleetImessageTasksArgs = CommsImessageTasksArgs;
-export type FleetImessageTaskReceipt = CommsImessageTaskReceipt;
 export type FleetImessageTasksReport = CommsImessageTasksReport;
 export type FleetImessageTasksDeps = CommsImessageTasksDeps;
 

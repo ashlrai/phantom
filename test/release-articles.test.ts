@@ -409,7 +409,7 @@ describe('independent website release metadata maintenance', () => {
   });
   it('holds legacy enqueue failures without explicit pre-write proof', async () => {
     const ports = metadataDeps();
-    ports.enqueue = vi.fn(() => ({ ok: false, reason: 'unclassified failure' }));
+    ports.enqueue = vi.fn(() => ({ ok: false as const, reason: 'unclassified failure' }));
     expect((await syncWebsiteReleaseMetadata(ports)).reason).toContain('outcome is unknown');
     ports.now = () => NOW + 120_000;
     expect((await syncWebsiteReleaseMetadata(ports)).phase).toBe('awaiting-source');
@@ -417,7 +417,7 @@ describe('independent website release metadata maintenance', () => {
   });
   it('allows retry after a known refusal but holds failed existing work for review', async () => {
     const ports = metadataDeps(); const original = ports.enqueue;
-    ports.enqueue = vi.fn(() => ({ ok: false, reason: 'queue full', writeAttempted: false }));
+    ports.enqueue = vi.fn(() => ({ ok: false as const, reason: 'queue full', writeAttempted: false }));
     expect((await syncWebsiteReleaseMetadata(ports)).reason).toContain('was refused');
     ports.enqueue = original; ports.now = () => NOW + 120_000;
     const queued = await syncWebsiteReleaseMetadata(ports); expect(queued.phase).toBe('queued');
@@ -569,10 +569,29 @@ describe('fresh public facts are data, not saved release authority', () => {
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
   });
   it('binds the exact current complete source while retaining all fifteen full qualification jobs', async () => {
-    const reader = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
+    // The current ci.yml (isolated split) pins its full-run inventory, so the run
+    // lists every workflow job, as withV4Jobs models for the v4.0.0 pin.
+    const reader = fixtureReader((endpoint, raw) => {
+      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const inventory = CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(createHash('sha256').update(readFileSync(join(process.cwd(), '.github/workflows/ci.yml'))).digest('hex'));
+      if (inventory && endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
+        const jobs = value['jobs'] as Record<string, unknown>[];
+        let id = 2000;
+        for (const name of inventory) {
+          if (jobs.some(job => job['name'] === name)) continue;
+          jobs.push({ id: id++, name, run_id: 20, head_sha: SOURCE, status: 'completed', conclusion: 'skipped', labels: ['ubuntu-latest'], steps: [] });
+        }
+        value['total_count'] = jobs.length;
+      }
+      return value;
+    }, { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
   });
   const V4_SHA = 'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258';
+  const ISOLATED_SPLIT_SHA = '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a';
+  const OS_GATE_SCHEDULE_SHA = 'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865';
+  const COMBINER_RERUN_SHA = 'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309';
+  const MAC_GENERAL_FOUR_SHA = '2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a';
   const v4Fixture = (): Buffer => readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
   // The full v4.0.0 run inventory: the 24-job complete inventory plus every other ci.yml job, skipped.
   function withV4Jobs(endpoint: string, raw: unknown, drop: readonly string[] = []): unknown {
@@ -608,7 +627,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS]) expect(pinned).toContain(name);
     expect(pinned.some(name => name.includes('*') || name.includes('${'))).toBe(false);
     // Older pins are not in the map and keep their exact derived 24-name inventory.
-    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA]);
+    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, OS_GATE_SCHEDULE_SHA, COMBINER_RERUN_SHA, MAC_GENERAL_FOUR_SHA]);
   });
   it('refuses the old 24-name inventory and any missing job for the v4.0.0 pin', async () => {
     const old = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: v4Fixture() });
@@ -714,7 +733,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     expect(await verifyPublishedRelease(proposed, fixtureReader(separateJobs, { workflowBytes: Buffer.from(legacy) }), NOW))
       .toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
     for (const edited of [current.replace('    timeout-minutes: 90', '    timeout-minutes: 91'),
-      current.replace("matrix.label == 'ubuntu, authority 1/3' && 60 || 25", "matrix.label == 'ubuntu, authority 1/3' && 61 || 25")]) {
+      current.replace("matrix.label == 'ubuntu, authority 1/3' && 60 ||", "matrix.label == 'ubuntu, authority 1/3' && 61 ||")]) {
       await expect(verifyPublishedRelease(proposed, fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: Buffer.from(edited) }), NOW)).rejects.toThrow();
     }
   });

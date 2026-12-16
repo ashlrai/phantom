@@ -4,8 +4,8 @@
  * plan would reclaim, with age, ownership and size, plus the worktrees and
  * protected paths that were excluded and why.
  *
- * It builds on the same plan scan (`planDiskMaint`), the same policy and the
- * same protect-list, and it has no apply path at all: nothing here deletes,
+ * It is a view over the plan scan (`planDiskMaint`), its policy and its
+ * protect-list, and it has no apply path at all: nothing here deletes,
  * moves or writes. The report says `apply: false` and means it - the only
  * write any caller can make is printing.
  *
@@ -22,32 +22,29 @@
  *   fleet   - shared artifacts no single owner can claim: rolling logs,
  *             ashlr logs, caches, staging and recovery copies.
  *
- * Exclusions are reported, not dropped silently. Worktrees that are still
- * open, unfinished, unpinned but young, pinned, or whose state cannot be
- * proven stay out of the items and are listed with a plain reason - and an
- * unreadable ledger keeps every worktree excluded and lane ownership null,
- * because unknowns never count as reclaimable.
+ * Exclusions are reported, not dropped silently. Every worktree the plan's
+ * scan kept (open PR, live process, unpushed commits, too new, pinned, state
+ * unproven, ...) is listed with the plan's own reason word, so the inventory
+ * can never contradict what `--apply` would do - and an unreadable ledger
+ * keeps every worktree excluded and lane ownership null, because unknowns
+ * never count as reclaimable.
  */
-import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ledgerLane } from '../fleet/empty-cause.js';
 import { ledgerJobId } from '../fleet/jobs-ledger-dialect.js';
 import { readSource, type Source } from '../fleet/runs-parked-queue.js';
-import { isKeptWorktree, readKeptWorktrees, type KeptWorktrees } from '../worktree-retention.js';
-import { classifyWorktree, parseJobLedger, type WorktreeState } from '../../cli/disk.js';
 import {
-  artifactJobName, DEFAULT_POLICY, DISK_MAX_JOBS_BYTES, JOB_SIDECAR, planDiskMaint,
+  artifactJobName, DISK_MAX_JOBS_BYTES, JOB_SIDECAR, planDiskMaint,
   type MaintAction, type MaintClassId, type MaintDeps,
 } from './plan.js';
-import { protectedReason, protectedRoots, resolveMaintRoots, type MaintRoots } from './protect.js';
+import { resolveMaintRoots, type MaintRoots } from './protect.js';
 
 export const DISK_INVENTORY_SCHEMA = 'disk-inventory.v1';
 /** Human view: the largest items and owners shown; --json prints every one. */
 export const DISK_INVENTORY_MAX_ITEM_LINES = 30;
 export const DISK_INVENTORY_MAX_OWNER_LINES = 15;
 export const DISK_INVENTORY_MAX_EXCLUDED_LINES = 20;
-const HOUR_MS = 3_600_000;
 
 export type InventoryOwnerKind = 'lane' | 'job' | 'project' | 'fleet';
 
@@ -66,16 +63,15 @@ export interface InventoryItem {
   reason: string;
 }
 
-export type ExcludedWorktreeReason =
-  | 'still-open' | 'state-unknown' | 'no-finish-record' | 'pinned' | 'too-new' | 'age-unknown' | 'not-merged';
-
-/** A worktree the reclaim classes keep. `ledgerState` is the ledger's own outcome word, null when unproven. */
+/**
+ * A worktree the plan's scan kept. `reason` is the plan's protect word, the
+ * same one counted in the class's `protectReasons` (for example `pr-open`,
+ * `unpushed-commits`, `too-new`, `kept`, `state-unknown`, `live-process`).
+ */
 export interface ExcludedWorktree {
   name: string;
   root: 'runs' | 'jobs';
-  state: WorktreeState;
-  ledgerState: string | null;
-  reason: ExcludedWorktreeReason;
+  reason: string;
 }
 
 /** One owner's or lane's share of the reclaimable bytes. */
@@ -115,7 +111,7 @@ export interface DiskInventoryV1 {
     unattributedBytes: number;
   };
   excluded: {
-    /** Active, unfinished, young, pinned and unprovable worktrees, with a plain reason each. */
+    /** Every worktree the plan kept, with the plan's reason each. */
     worktrees: ExcludedWorktree[];
     /** Paths the protect-list refused during the scan - evidence, not errors. */
     protectedPaths: { path: string; reason: string }[];
@@ -238,89 +234,21 @@ function foldByLane(items: readonly InventoryItem[]): { lanes: OwnerRollup[]; un
   return { lanes, unattributedBytes };
 }
 
-interface LedgerRecord { state: string | null; finishMs: number | null; finishEmpty: boolean }
-
-/**
- * Read-only: worktrees both reclaim classes keep, with one plain reason each.
- * Mirrors the plan's own rules exactly (state set per root, finish age over
- * the policy minimum, then the pin file), so anything this scan keeps, the
- * plan kept too, and anything reclaimable shows up in the plan's items.
- * Protected worktree paths are skipped here: the scan already recorded them
- * as protect-list refusals.
- */
-function scanExcludedWorktrees(opts: {
-  roots: MaintRoots;
-  now: number;
-  minAgeHours: number;
-  ledger: Map<string, LedgerRecord> | null;
-  kept: (dir: string) => boolean;
-  protectedRootsList: readonly string[];
-  onUnreadable: (message: string) => void;
-}): ExcludedWorktree[] {
-  const scanRoots: Array<{ root: 'runs' | 'jobs'; dir: string; states: ReadonlySet<string> }> = [
-    { root: 'runs', dir: join(opts.roots.runsDir, 'wt'), states: new Set(['merged', 'empty']) },
-    { root: 'jobs', dir: opts.roots.wtDir, states: new Set(['merged']) },
-  ];
-  const out: ExcludedWorktree[] = [];
-  for (const root of scanRoots) {
-    let entries;
-    try { entries = readdirSync(root.dir, { withFileTypes: true }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        opts.onUnreadable(`The ${root.root === 'runs' ? 'runs' : 'job'} worktree folder could not be listed, so its excluded worktrees are missing here.`);
-      }
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-      // The same name rules as the plan's worktree scanners.
-      if (entry.name.startsWith('guardian-') || /\.keep$/i.test(entry.name) ||
-        entry.name.includes('/') || entry.name.includes('\\')) continue;
-      const path = join(root.dir, entry.name);
-      if (protectedReason(path, opts.roots, opts.protectedRootsList)) continue;
-      const record = opts.ledger?.get(entry.name);
-      const state: WorktreeState = opts.ledger === null ? 'unknown' : classifyWorktree(record);
-      const keptOut = (reason: ExcludedWorktreeReason): void => {
-        out.push({ name: entry.name, root: root.root, state, ledgerState: record?.state ?? null, reason });
-      };
-      if (root.states.has(state)) {
-        const finishMs = record?.finishMs ?? null;
-        if (finishMs === null) { keptOut('age-unknown'); continue; }
-        if ((opts.now - finishMs) / HOUR_MS <= opts.minAgeHours) { keptOut('too-new'); continue; }
-        if (opts.kept(path)) { keptOut('pinned'); continue; }
-        continue; // Reclaimable: it is in the plan's worktree items.
-      }
-      const reason: ExcludedWorktreeReason = state === 'open' ? 'still-open'
-        : state === 'unknown' ? 'state-unknown'
-        : state === 'empty' ? 'not-merged'
-        : 'no-finish-record';
-      keptOut(reason);
-    }
-  }
-  return out.sort((a, b) => a.root.localeCompare(b.root) || a.name.localeCompare(b.name));
-}
-
 /**
  * One read-only inventory of reclaimable fleet artifacts: the maintenance
  * plan's candidates with ownership, plus every exclusion named. Reads the
- * jobs ledger and the pin file once and shares them with the plan scan.
+ * jobs ledger once and shares it with the plan scan.
  */
 export async function buildDiskInventory(deps: MaintDeps = {}): Promise<DiskInventoryV1> {
   const now = deps.now ?? Date.now();
   const roots = deps.roots ?? resolveMaintRoots();
-  const policy = { ...DEFAULT_POLICY, ...deps.policy };
 
-  // One shared read of the ledger and the pins for the plan scan, the lane
-  // map and the worktree exclusions - never two reads that can disagree.
+  // One shared read of the ledger for the plan scan and the lane map - never
+  // two reads that can disagree.
   let jobs: { state: Source; text: string } | undefined;
   const readJobs = async (path: string): Promise<{ state: Source; text: string }> =>
     jobs ??= await (deps.readJobs ?? ((p: string) => readSource(p, DISK_MAX_JOBS_BYTES, true)))(path);
-  let pins: KeptWorktrees;
-  try { pins = await (deps.readPins ?? readKeptWorktrees)(); } catch { pins = { paths: [], valid: false }; }
-  const kept = deps.kept ?? ((dir: string) => isKeptWorktree(dir, pins));
-
-  const plan = await planDiskMaint({ ...deps, roots, readJobs, readPins: async () => pins, kept });
-  const ledger = jobs !== undefined && jobs.state === 'healthy' ? parseJobLedger(jobs.text) : null;
+  const plan = await planDiskMaint({ ...deps, roots, readJobs });
   const laneMap = laneByJob(jobs !== undefined && jobs.state === 'healthy' ? jobs.text : '');
   const laneOfJob = (job: string): string | null => laneMap.get(job) ?? null;
 
@@ -344,10 +272,10 @@ export async function buildDiskInventory(deps: MaintDeps = {}): Promise<DiskInve
   const gaps: string[] = [];
   if (plan.jobsSource !== 'healthy') gaps.push('The jobs ledger could not be read, so every worktree stays kept and job owners show without a lane.');
   if (!plan.totals.complete) gaps.push('Some sizes are partial or unmeasured, so byte counts are floors.');
-  const excludedWorktrees = scanExcludedWorktrees({
-    roots, now, minAgeHours: policy.worktreeMinAgeHours, ledger, kept,
-    protectedRootsList: protectedRoots(roots), onUnreadable: message => gaps.push(message),
-  });
+  const excludedWorktrees: ExcludedWorktree[] = plan.classes.flatMap(cls =>
+    cls.id === 'worktrees-runs' || cls.id === 'worktrees-jobs'
+      ? (cls.kept ?? []).map(k => ({ name: k.name, root: cls.id === 'worktrees-runs' ? 'runs' as const : 'jobs' as const, reason: k.reason }))
+      : []);
 
   const oldestAgeDays = items.reduce<number | null>(
     (max, item) => item.ageDays !== null && (max === null || item.ageDays > max) ? item.ageDays : max, null);
@@ -412,20 +340,27 @@ function ownerWords(owner: InventoryOwner): string {
   }
 }
 
-/** One exclusion reason in plain words. */
-function reasonWords(excluded: ExcludedWorktree): string {
-  const detail = excluded.ledgerState !== null && excluded.ledgerState !== excluded.state
-    ? ` (ledger says ${excluded.ledgerState})` : '';
-  switch (excluded.reason) {
-    case 'still-open': return `still open${detail}`;
-    case 'state-unknown': return 'job record unread, kept';
-    case 'no-finish-record': return `no finished record${detail}`;
-    case 'pinned': return 'pinned, kept';
-    case 'too-new': return 'finished recently, kept';
-    case 'age-unknown': return 'finish time unknown, kept';
-    case 'not-merged': return 'finished empty; the job worktree root keeps only merged';
-  }
-}
+/** Plain words for the plan's common keep reasons; any other word prints as-is. */
+const KEEP_WORDS: Record<string, string> = {
+  'pr-open': 'pull request still open',
+  'pr-state-unknown': 'pull request state unknown',
+  'supervisor-review': 'awaiting supervisor review',
+  'unpushed-commits': 'has unpushed commits',
+  'git-unknown': 'git state unreadable',
+  'too-new': 'finished recently',
+  kept: 'pinned',
+  'state-unknown': 'job state unproven',
+  'live-process': 'a process is still running in it',
+  queued: 'job is queued',
+  'active-lease': 'job holds an active lease',
+  'activity-unknown': 'job activity unreadable',
+  'protected-payload': 'holds untracked or protected files',
+  'payload-unknown': 'contents could not be checked',
+  budget: 'scan time ran out',
+  excluded: 'not a job worktree',
+  protected: 'on the protect-list',
+};
+const reasonWords = (excluded: ExcludedWorktree): string => `${KEEP_WORDS[excluded.reason] ?? excluded.reason}, kept`;
 
 /**
  * Human lines, plain words, largest first. Pure - unit-testable without I/O.

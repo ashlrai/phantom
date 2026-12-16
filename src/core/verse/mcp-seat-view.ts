@@ -52,9 +52,10 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, isAbsolute, sep } from 'node:path';
+import { dirname, join, relative, isAbsolute } from 'node:path';
 
 import { discoverMcpServers, discoverMcpServersAsync, redactEnv } from '../mcp-registry.js';
+import { toPosixPath } from '../util/posix-path.js';
 import type { McpServerSpec } from '../types.js';
 import type { VerseEngine } from './types.js';
 import type { VerseAccountProvider } from './accounts.js';
@@ -211,7 +212,7 @@ export function homeRelativeSourceRef(path: string, home: string = homedir()): s
   if (!isAbsolute(path)) return path;
   const rel = relative(home, path);
   if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) return '(outside home)';
-  return rel.split(sep).join('/');
+  return toPosixPath(rel);
 }
 
 /** Project one discovered spec for transport, env values redacted. */

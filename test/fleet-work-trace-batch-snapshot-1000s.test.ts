@@ -9,7 +9,7 @@ import { inspectBusWorkClaims } from '../src/core/fleet/bus-work-claims.js';
 import { collectBusWorkItemEvidenceBatch, readBusInboxEvidence, readBusClaimAuthority } from '../src/core/comms/work-item-bus-evidence.js';
 
 const send = vi.hoisted(() => vi.fn());
-vi.mock('../src/core/web/api.js', () => ({ sendJson: send }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
 import { createFleetWorkTraceApi } from '../src/core/verse/fleet-work-trace-api.js';
 
 const path = '/api/verse/fleet/control/work-trace';

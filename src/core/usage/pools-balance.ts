@@ -12,16 +12,16 @@
  */
 import { parseCodexUsage } from '../fabric/readers/codex-usage.js';
 import { parseClaudeUsage } from '../fabric/status-readings.js';
+import { isRecord } from '../util/is-record.js';
 
 export const POOLS_BALANCE_SCHEMA = 'pools-balance.v1' as const;
-export const POOLS_BALANCE_FILE = 'pools-balance.json' as const;
 /** Created before the first pools-balance.json write. Core's interim writer exits within 5 minutes of seeing it. */
 export const READER_OWNS_FILE = 'pools-balance.reader-owns' as const;
 /** Router MAX_AGE_S. A reading older than this is stale. */
 export const POOLS_BALANCE_MAX_AGE_S = 900;
-export const POOLS_BALANCE_MAX_AGE_MS = POOLS_BALANCE_MAX_AGE_S * 1000;
+const POOLS_BALANCE_MAX_AGE_MS = POOLS_BALANCE_MAX_AGE_S * 1000;
 
-export type PoolConfidence = 'verified' | 'stale' | 'user_stated' | 'not_measurable';
+type PoolConfidence = 'verified' | 'stale' | 'user_stated' | 'not_measurable';
 
 /**
  * Router lane names. Promo pool names differ from the lane they gate.
@@ -41,7 +41,7 @@ export const ROUTER_LANES = {
   grok: 'grok',
 } as const;
 
-export type BalancePool = keyof typeof ROUTER_LANES;
+type BalancePool = keyof typeof ROUTER_LANES;
 
 export const BALANCE_POOLS = [
   'anthropic-org-promo',
@@ -70,7 +70,7 @@ export const POOL_PAGES = {
 export const OPENAI_SPEND_LIMIT_SOURCE = 'GET https://api.openai.com/v1/organization/spend_limit';
 export const OPENAI_COSTS_SOURCE = 'GET https://api.openai.com/v1/organization/costs';
 export const ANTHROPIC_COST_SOURCE = 'GET https://api.anthropic.com/v1/organizations/analytics/cost_report';
-export const CLAUDE_SOURCE = 'claude-rate-limit-event';
+const CLAUDE_SOURCE = 'claude-rate-limit-event';
 export const CODEX_SOURCE = 'codex-app-server account/rateLimits/read';
 export const DEVIN_SOURCE = 'GET https://api.devin.ai/v3/organizations/consumption/daily';
 export const ZAI_SOURCE = 'queue/resources.json';
@@ -84,7 +84,6 @@ export const GROK_SOURCE = 'queue/ultra.reading.json';
 export const OPENAI_PROMO_EXPIRES_AT = '2026-12-31T23:59:59-05:00';
 export const ANTHROPIC_PROMO_EXPIRES_AT = '2026-12-23T19:00:00-05:00';
 export const PROMO_GRANT_USD = 200;
-export const ANTHROPIC_STATED_MONTHLY_LIMIT_USD = 500;
 /** Spend must stay below the grant by this share before an attestation can confirm. */
 export const PROMO_SPEND_MARGIN = 0.05;
 export const ATTEST_FILE = 'pools-attest.json';
@@ -101,11 +100,6 @@ export interface PoolAttestation {
   valid_until: string;
   promo_usd: number;
 }
-
-export const PAYMENT_METHOD_SURFACES = {
-  'openai-org-promo': 'https://platform.openai.com/settings/organization/billing/overview',
-  'anthropic-org-promo': 'https://console.anthropic.com/settings/billing',
-} as const;
 
 export interface PoolBalanceRow {
   pool: string;
@@ -146,10 +140,6 @@ export function isoInstant(ms: number): string | null {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return null;
   return date.toISOString();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function futureInstant(ms: number, nowMs: number): string | null {

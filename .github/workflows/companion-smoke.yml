@@ -51,17 +51,43 @@ jobs:
           echo "ashlr-md@$md" >> companion-versions.txt
           sha256sum scripts/companion-workflow-smoke.mjs | cut -d' ' -f1 | sed 's/^/smoke@/' >> companion-versions.txt
           cat companion-versions.txt
-          echo "key=companion-smoke-v1-$(sha256sum companion-versions.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
 
       - name: Set up Bun (Ashlr.AI Plugin router)
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Install ripgrep (Ashlr.AI Plugin router)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
+        run: command -v rg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep)
+
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Restore build cache
+        id: dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
 
       - name: Build Phantom (the smoke reads Phantom's own Locus parsers from dist)
-        run: npm ci && npm run build
+        env:
+          MODULES_CACHE_HIT: ${{ steps.modules.outputs.cache-hit }}
+          DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$MODULES_CACHE_HIT" != "true" ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          fi
+          if [ "$DIST_CACHE_HIT" = "true" ]; then
+            echo "Reused cached dist; verifying version and refreshing build identity"
+            npm run check:version
+            node scripts/build-identity.mjs
+          else
+            npm run build
+          fi
 
       - name: Run the published smoke
         run: |

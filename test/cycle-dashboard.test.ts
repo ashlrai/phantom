@@ -11,13 +11,25 @@ const datasource = { type: 'prometheus', uid: '${DS_PROMETHEUS}' };
 describe('cycle dashboard schema and metric contract', () => {
   it('is a portable Grafana import with a selectable Prometheus datasource', () => {
     expect(dashboard).toMatchObject({
-      id: null, uid: 'phantom-cycle', schemaVersion: 39, version: 1,
+      id: null, uid: 'phantom-cycle', schemaVersion: 39, version: 2,
       title: expect.any(String), timezone: 'utc', refresh: '1m',
       time: { from: 'now-7d', to: 'now' },
       __inputs: [{ name: 'DS_PROMETHEUS', type: 'datasource', pluginId: 'prometheus' }],
       annotations: { list: [] },
     });
-    expect(dashboard.panels).toHaveLength(4);
+    expect(dashboard.panels).toHaveLength(6);
+  });
+
+  it('shows the replay reward and sample counts for both policies', () => {
+    for (const [index, metric] of ['phantom_cycle_lane_reward', 'phantom_cycle_lane_reward_samples'].entries()) {
+      const panel = dashboard.panels[index + 4];
+      expect(panel).toMatchObject({ type: 'stat', datasource, fieldConfig: { defaults: { noValue: 'No observations' } } });
+      expect(panel.targets).toHaveLength(2);
+      expect(panel.targets).toMatchObject([
+        { expr: `${metric}{policy="current"}`, instant: true, legendFormat: 'Current router' },
+        { expr: `${metric}{policy="bandit_matched"}`, instant: true, legendFormat: 'Bandit · matched outcomes' },
+      ]);
+    }
   });
 
   it('offers consistent repository and pool filters without embedding deployment identities', () => {

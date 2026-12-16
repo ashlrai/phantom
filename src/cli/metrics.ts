@@ -27,7 +27,7 @@ projected unused, waste risk). --hours (1 to 168, default 24) sets the period fo
 metrics.glance.v1. Reads ~/.ashlr-runs/queue/status.json and metrics/jobs.jsonl; missing or stale values print as unknown (null in JSON),
 never zero. Read-only. Exit 1 only when neither file gives a reading. The desktop Metrics view shows the same report.
 
-More reports: phm metrics <impact [--jobs file] [--queue file] [--overrides file]|loop [--since 24h] [--dry-run]|merges|summary|dashboard [--out file] [--prs file]|record <json>|recommend <taskType> <arm...>|rate [--rate N] [--limit N]|idle --status <snapshot.json> --jobs <jobs.jsonl>|ingest --jobs <jobs.jsonl> --status <status.json>|levers [--window <7d|30d>]|leverage [--hours N] [--prs <file>]|leverage-mix [--prs <file>]|prod [--repo OWNER/REPO ...] [--lane NAME] [--bridge-label LABEL]> [--json]
+More reports: phm metrics <impact [--jobs file] [--queue file] [--overrides file]|templates [--stdin]|loop [--since 24h] [--dry-run]|merges|summary|dashboard [--out file] [--prs file]|record <json>|recommend <taskType> <arm...>|rate [--rate N] [--limit N]|idle --status <snapshot.json> --jobs <jobs.jsonl>|ingest --jobs <jobs.jsonl> --status <status.json>|levers [--window <7d|30d>]|leverage [--hours N] [--prs <file>]|leverage-mix [--prs <file>]|prod [--repo OWNER/REPO ...] [--lane NAME] [--bridge-label LABEL]> [--json]
 phm metrics loop [--json] [--since 24h] shows where the loop waits (p50 and p90 per stage, slowest stage in words), then throughput, loop times, cost per merged PR and capacity per node; see phm metrics loop --help.
 phm metrics rate [--rate N] [--limit N] [--json] grades unjudged merged PRs into pr.rated rows (gh title/body + the model router); see phm metrics rate --help.
 phm metrics merges [--json] reads the last 24 hourly buckets from the local jobs ledger.
@@ -45,6 +45,7 @@ interface CliIo {
   /** Injected sources and clock for the bare `phm metrics` report. */
   reader?: MetricsReader;
   now?: () => number;
+  stdin?: AsyncIterable<string | Uint8Array>;
 }
 
 /** Bare `phm metrics [--hours N] [--json]`: the one-glance loop report built in core/fleet/metrics-glance.ts. */
@@ -92,6 +93,10 @@ export function cmdMetrics(argv: string[], io?: CliIo): number | Promise<number>
     return import('./metrics-levers.js').then(({ cmdMetricsLevers }) => cmdMetricsLevers(args, io));
   }
   io ??= { out: console.log, err: console.error };
+  if (argv[0] === 'templates' || (argv[0] === '--json' && argv[1] === 'templates')) {
+    const args = argv[0] === 'templates' ? argv.slice(1) : ['--json', ...argv.slice(2)];
+    return import('./metrics-templates.js').then(({ cmdMetricsTemplates }) => cmdMetricsTemplates(args, io));
+  }
   if (argv.includes('--help') || argv.includes('-h')) { io.out(USAGE); return 0; }
   if (argv.every((arg, i) => arg === '--json' || arg === '--hours' || argv[i - 1] === '--hours')) return cmdGlance(argv, io);
   const json = argv.includes('--json');

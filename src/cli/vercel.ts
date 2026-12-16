@@ -15,36 +15,20 @@
  */
 
 import { pad, makeColors, isTty } from './ui.js';
+import { rejectUnknownOptions } from './args.js';
+import { listDeploys, vercelStatus } from '../core/integrations/vercel.js';
 
 const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
-
-// ---------------------------------------------------------------------------
-// Lazy import — integrations built by another agent; degrade gracefully
-// ---------------------------------------------------------------------------
-
-async function importVercel() {
-  return import('../core/integrations/vercel.js') as Promise<
-    typeof import('../core/integrations/vercel.js')
-  >;
-}
 
 // ---------------------------------------------------------------------------
 // Subcommand: vercel ls
 // ---------------------------------------------------------------------------
 
-async function cmdVercelLs(args: string[]): Promise<number> {
+function cmdVercelLs(args: string[]): number {
   const jsonMode = args.includes('--json');
   const cwd = process.cwd();
 
-  let mod: Awaited<ReturnType<typeof importVercel>>;
-  try {
-    mod = await importVercel();
-  } catch {
-    process.stderr.write(red('error: ') + 'Vercel integration module not yet available.\n');
-    return 1;
-  }
-
-  const status = mod.vercelStatus(cwd);
+  const status = vercelStatus(cwd);
 
   if (!status.linked) {
     if (jsonMode) {
@@ -56,7 +40,7 @@ async function cmdVercelLs(args: string[]): Promise<number> {
     return 0;
   }
 
-  const deploys = mod.listDeploys(cwd);
+  const deploys = listDeploys(cwd);
 
   if (jsonMode) {
     process.stdout.write(JSON.stringify({ linked: true, status, deploys }, null, 2) + '\n');
@@ -111,32 +95,33 @@ async function cmdVercelLs(args: string[]): Promise<number> {
 // Subcommand: vercel logs
 // ---------------------------------------------------------------------------
 
-async function cmdVercelLogs(args: string[]): Promise<number> {
+function cmdVercelLogs(args: string[]): number {
   const jsonMode = args.includes('--json');
   const cwd = process.cwd();
 
-  let mod: Awaited<ReturnType<typeof importVercel>>;
-  try {
-    mod = await importVercel();
-  } catch {
-    process.stderr.write(red('error: ') + 'Vercel integration module not yet available.\n');
-    return 1;
-  }
+  const status = vercelStatus(cwd);
 
-  const status = mod.vercelStatus(cwd);
-
-  if (!status.linked || !status.url) {
+  if (!status.linked) {
     if (jsonMode) {
       process.stdout.write(JSON.stringify({ linked: false, logs: null }, null, 2) + '\n');
     } else {
-      console.log(dim('  No Vercel project linked or no deployment found.'));
+      console.log(dim('  No Vercel project linked in this directory.'));
+      console.log(dim('  Run `vercel link` to link a project.'));
     }
     return 0;
   }
 
   if (jsonMode) {
-    // Surface what we have — detailed log streaming would require the vercel CLI interactively
+    // Surface what we have — detailed log streaming would require the vercel
+    // CLI interactively. A linked project with no deployment yet stays
+    // linked:true with a null URL; reporting it unlinked sent users to
+    // `vercel link` for a project that was already linked.
     process.stdout.write(JSON.stringify({ linked: true, latestUrl: status.url, latestState: status.latestState }, null, 2) + '\n');
+    return 0;
+  }
+
+  if (!status.url) {
+    console.log(dim('  Vercel project linked, but no deployment found yet.'));
     return 0;
   }
 
@@ -210,12 +195,17 @@ export async function cmdVercel(args: string[]): Promise<number> {
     return 0;
   }
 
-  if (sub === 'ls' || sub === 'list') {
-    return cmdVercelLs(args.slice(1));
-  }
-
-  if (sub === 'logs' || sub === 'log') {
-    return cmdVercelLogs(args.slice(1));
+  const isLs = sub === 'ls' || sub === 'list';
+  if (isLs || sub === 'logs' || sub === 'log') {
+    // Refuse a typo'd flag (`--jsno`) before any `vercel` spawn instead of
+    // silently printing the text view a script would then mis-parse.
+    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json'] });
+    if (bad) {
+      process.stderr.write(red('error: ') + `${bad.message}\n`);
+      process.stderr.write(dim('Run `ashlr vercel help` for usage.\n'));
+      return 2;
+    }
+    return isLs ? cmdVercelLs(args.slice(1)) : cmdVercelLogs(args.slice(1));
   }
 
   process.stderr.write(red('error: ') + `unknown vercel subcommand: ${bold(sub)}\n`);

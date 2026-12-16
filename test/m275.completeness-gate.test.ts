@@ -22,7 +22,7 @@
  * which falls back to the direct-run path — still blocks on failure there.
  */
 
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
 import * as os from 'node:os';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -42,8 +42,10 @@ vi.mock('../src/core/run/verify-commands.js', () => {
 });
 
 // Mock node:fs existsSync for lockfile repo-root check.
+const actualExistsSync = vi.hoisted(() => ({ fn: null as null | typeof import('node:fs').existsSync }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
+  actualExistsSync.fn = actual.existsSync;
   return {
     ...actual,
     existsSync: vi.fn(actual.existsSync),
@@ -145,9 +147,31 @@ function stashPopOk(): SafeGitResult {
 // Tests
 // ---------------------------------------------------------------------------
 
+// Pre-warm transitive dynamic imports once so shuffled parallel runs never
+// charge cold module loading to a 5 s unit case.
+beforeAll(async () => {
+  await Promise.all([
+    import('../src/core/run/completeness-gate.js'),
+    import('../src/core/run/sandboxed-engine.js'),
+    import('../src/core/swarm/runner.js'),
+  ]);
+}, 30_000);
+
 describe('M275 · COMPLETENESS-GATE — runCompletenessGate()', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const { detectVerifyCommands, runVerifyCommand, runVerifyCommandAsync, existsSync, stashGit } = await getMocks();
+    detectVerifyCommands.mockReset();
+    runVerifyCommand.mockReset();
+    runVerifyCommandAsync.mockReset();
+    existsSync.mockReset();
+    if (actualExistsSync.fn) existsSync.mockImplementation(actualExistsSync.fn);
+    stashGit.mockReset();
     vi.clearAllMocks();
+  });
+
+  afterEach(async () => {
+    const { existsSync } = await getMocks();
+    if (actualExistsSync.fn) existsSync.mockImplementation(actualExistsSync.fn);
   });
 
   it('passes when typecheck + test both pass', async () => {
@@ -395,7 +419,6 @@ describe('M275 · COMPLETENESS-GATE — runCompletenessGate()', () => {
 
     existsSync.mockReturnValue(true); // repo has lockfile — would normally block
     detectVerifyCommands.mockReturnValue([TYPECHECK_CMD]);
-    runVerifyCommand.mockReturnValueOnce(failResult(TYPECHECK_CMD)); // would fail
 
     // With completenessGate: false callers skip the gate entirely — this is
     // enforced in sandboxed-engine.ts. But if called directly with flag-off cfg,

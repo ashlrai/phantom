@@ -13,6 +13,7 @@ import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import { admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
 
@@ -413,9 +414,6 @@ export interface UnfedReport {
   /** Leader re-hint accounting over the same window's queue_reroute rows. */
   reroutes: UnfedReroutes;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

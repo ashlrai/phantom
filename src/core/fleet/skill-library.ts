@@ -27,10 +27,9 @@
  *  - ADDITIVE: the genome entry is informational grounding for future runs.
  *    It is NOT an execution directive; it does not alter the merge gate,
  *    the judge, or any safety policy.
- *  - CURATOR CAP: genome entries written by this module carry the tag
- *    'm243:skill'. curateSkills() trims entries older than STALE_DAYS and
- *    caps total injected chars at SKILL_INJECT_CAP so the genome never
- *    injects stale noise.
+ *  - CURATOR: genome entries written by this module carry the tag
+ *    'm243:skill'. curateSkills() is a closed stub: unsigned genome text is
+ *    never promoted to injected grounding.
  *  - TELEMETRY: a usage counter is appended to the decisions ledger under
  *    action 'skill-library:written' for observability (no PII, no secrets).
  *  - AWM/Voyager principle: the captured workflow is an ABSTRACTED recipe
@@ -57,9 +56,6 @@ import { peekTaskClass, toSkillTaskClass } from '../decide/task-class.js';
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-
-/** Hard cap on total characters injected from skill entries per run. */
-export const SKILL_INJECT_CAP = 800;
 
 /** Tag prefix for all genome entries written by this module. */
 const TAG = 'm243:skill';

@@ -5,7 +5,7 @@
  * sends gh or reader error text; unknown verdicts carry only the fixed reason
  * codes from return-pr-check.ts. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { Gh } from '../autopilot/github.js';
 import { readFleetBoard, type FleetBoard } from '../fleet/coordination.js';
 import { projectCoordinationReturns } from '../fleet/coordination-returns-view.js';
