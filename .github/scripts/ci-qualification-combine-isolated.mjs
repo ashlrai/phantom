@@ -33,7 +33,6 @@ export function combineIsolatedShards({ parts, root, parent }) {
     for (const report of lane.reports) {
       assert.ok(!byName.has(report.file), 'duplicate shard report ' + report.file);
       const from = join(parts[i], 'reports', report.file);
-      const bytes = readFileSync(from);
       copyFileSync(from, join(reports, report.file));
       byName.set(report.file, report);
     }
