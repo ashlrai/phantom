@@ -1993,12 +1993,12 @@ jobs:
     # Full-audit FIFO pools are shared across runs; release jobs use other groups.
     # FIFO preserves up to 100 pending jobs per pool; GitHub cancels overflow.
     concurrency:
-      group: ci-full-mac-general-${{ contains(fromJSON('[1,3]'), matrix.shard) && 'odd' || 'even' }}
+      group: ci-full-mac-general-${{ matrix.shard }}
       queue: max
       cancel-in-progress: false
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
         # Daily rotation keeps leg 1 only; the complete set excludes nothing.
