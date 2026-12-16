@@ -8,14 +8,32 @@
  */
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { readUsagePace } from '../core/usage/pace.js';
 import { POOL_SHARE_SCHEMA, poolSpendLine, type PoolShareSnapshot } from '../core/usage/runway.js';
+import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const USAGE = 'Usage: ashlr fleet pools [--json] [--runs-dir <abs>]';
 
 export interface FleetPoolsDeps {
   read?: (statusPath: string) => Promise<{ shares: PoolShareSnapshot }>;
   runsDir?: string;
+}
+
+function terminalSafeJson(value: unknown): unknown {
+  if (typeof value === 'string') return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+  if (Array.isArray(value)) return value.map(item => terminalSafeJson(item));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      terminalSafeJson(key) as string,
+      terminalSafeJson(item),
+    ]));
+  }
+  return value;
+}
+
+function publicPoolShareSnapshot(shares: PoolShareSnapshot): PoolShareSnapshot {
+  return terminalSafeJson(sanitizePublicJson(shares)) as PoolShareSnapshot;
 }
 
 export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): Promise<number> {
@@ -35,8 +53,9 @@ export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): 
     }
   }
   const { shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json'));
-  if (json) { console.log(JSON.stringify(shares)); return 0; }
-  console.log(shares.next_pool === null ? 'Next job: unknown (no pool is known to have room)' : `Next job: ${shares.next_pool}`);
-  for (const row of shares.pools) console.log(poolSpendLine(row));
+  const safe = publicPoolShareSnapshot(shares);
+  if (json) { console.log(JSON.stringify(safe)); return 0; }
+  console.log(safe.next_pool === null ? 'Next job: unknown (no pool is known to have room)' : `Next job: ${safe.next_pool}`);
+  for (const row of safe.pools) console.log(poolSpendLine(row));
   return 0;
 }
