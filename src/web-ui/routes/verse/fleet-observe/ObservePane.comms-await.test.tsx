@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { evictAll } from '../../../data/cache.js';
 import type { PaneProps } from '../panes/pane-registry.js';
+import { buildMasonEnvelope } from '../fleet-bus/bus-post-model.js';
 import { ObservePane } from './ObservePane.js';
 
 const props = { visible: true, host: { openPane: vi.fn() } } as unknown as PaneProps;
@@ -48,6 +49,20 @@ it('shows no status line when every message is answered', async () => {
   await region.findByText(/note first/);
   expect(region.queryByText(/no reply yet/)).toBeNull();
   expect(region.queryByText('Awaiting reply')).toBeNull();
+});
+
+it('clears only the cited leaders broadcast when a planner replies to the owner', async () => {
+  const envelope = buildMasonEnvelope({ to: 'leaders', text: 'question for the leaders', now: NOW });
+  messages = [
+    { cursor: 1, receivedAt: NOW, envelope },
+    message(1, 'mason', 'leaders', 'another question', 1),
+    message(2, 'planner', 'mason', 'planner reply', null, { inReplyTo: envelope.id }),
+  ];
+  render(<ObservePane {...props} />);
+  const region = within(await screen.findByRole('region', { name: 'Agent comms' }));
+  const answeredRow = await region.findByText(/question for the leaders/);
+  expect(within(answeredRow.closest('li')!).queryByText('Awaiting reply')).toBeNull();
+  expect(within(region.getByText(/another question/).closest('li')!).getByText('Awaiting reply')).toBeInTheDocument();
 });
 
 it.each([

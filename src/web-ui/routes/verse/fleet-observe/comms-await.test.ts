@@ -24,7 +24,7 @@ describe('awaitingReply', () => {
     expect(ids([item('a', 0, 'mason -> planner-a hi'), item('b', 0, 'planner-a -> mason ok')])).toEqual(['a']);
   });
   it('lets any later non-Mason row to Mason answer a broadcast', () => {
-    for (const t of ['*', 'all', 'fleet', 'broadcast', 'ALL']) {
+    for (const t of ['*', 'all', 'fleet', 'broadcast', 'ALL', 'leaders']) {
       expect(ids([item('a', 0, `Mason -> ${t} hi`), item('b', 1, 'worker-b -> MASON ok')])).toEqual([]);
     }
     expect(ids([item('a', 0, 'mason -> all hi'), item('b', 1, 'worker-b -> planner-a ok')])).toEqual(['a']);

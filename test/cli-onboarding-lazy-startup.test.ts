@@ -32,7 +32,9 @@ registerHooks({
   },
   load(url, context, nextLoad) {
   const name = url.split('/').at(-1);
-  if (${JSON.stringify(mode)} === 'lazy-import-failure' && name === 'update.ts') throw Error('fixture dependency mismatch\\nsecond line');
+  if (${JSON.stringify(mode)} === 'lazy-import-failure' && name === 'update.ts') {
+    throw Error('fixture dependency mismatch ' + ['token', 'fixture-only-value'].join('=') + '\\r\\nsecond line');
+  }
   if (name !== 'doctor-init.ts' && name !== 'setup.ts') {
     if (!url.endsWith('.ts')) return nextLoad(url, context);
     return { format: 'module', shortCircuit: true, source: ts.transpileModule(
@@ -86,6 +88,6 @@ describe('CLI loads onboarding only for the selected command', () => {
     const result = run(['update', '--help'], 'lazy-import-failure');
     expect(result.error).toBeUndefined(); expect(result.status).toBe(1); expect(result.stdout).toBe('');
     expect(stripAnsi(result.stderr)).toBe(
-      'error: update command requires src/cli/update.ts.\n  cause: fixture dependency mismatch\n');
+      'error: update command requires src/cli/update.ts.\n  cause: fixture dependency mismatch token=[REDACTED]\n');
   });
 });
