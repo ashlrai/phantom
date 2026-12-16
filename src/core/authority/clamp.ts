@@ -265,7 +265,7 @@ function liveLeasesAfter(quiesced: boolean): number {
  */
 export function stopAutonomy(opts: { actor: FleetActor; reason: string; waitMs?: number }): StopResult {
   const reason = cleanReason(opts.reason);
-  const result = setKill(true, { waitMs: opts.waitMs ?? 0 });
+  const result = setKill(true, { waitMs: opts.waitMs ?? 0, ledger: false });
   // setKill arms the sentinel BEFORE it waits for agents to drain; report the
   // durable truth (is KILL on disk?) rather than the outcome of the wait.
   const armed = readKillSwitch().state === 'active';
@@ -297,6 +297,7 @@ export async function stopAutonomyAndDrain(opts: { actor: FleetActor; reason: st
   // order is not load-bearing anyway (consume re-checks KILL under the fence).
   const draining = setKillAndDrain({
     waitMs: opts.waitMs ?? 2_000,
+    ledger: false,
     ...(opts.drainMs !== undefined ? { drainMs: opts.drainMs } : {}),
   });
   const merges = await revokeArmedMerges(reason);
@@ -324,7 +325,7 @@ export async function stopAutonomyAndDrain(opts: { actor: FleetActor; reason: st
 export function clearStop(opts: { actor: FleetActor; reason: string; waitMs?: number }): { ok: boolean; reason: string } {
   const recorded = appendLedger({ kind: 'kill:off', actor: opts.actor, grantId: null, repo: null, data: { reason: cleanReason(opts.reason) } });
   if (!recorded.ok) return { ok: false, reason: `not cleared — the ledger refused the record: ${recorded.reason}` };
-  const result = setKill(false, { waitMs: opts.waitMs ?? 0 });
+  const result = setKill(false, { waitMs: opts.waitMs ?? 0, ledger: false });
   if (!result.ok) {
     return { ok: false, reason: result.reason.includes('fence') || result.reason.includes('quiesce') ? 'The fleet is still draining — try again in a few seconds.' : `could not clear Stop: ${result.reason}` };
   }

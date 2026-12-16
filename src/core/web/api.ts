@@ -1991,7 +1991,7 @@ export async function handleApi(
       }
 
       const paused = path.endsWith('/pause');
-      const mutation = setKill(paused);
+      const mutation = setKill(paused, { actor: 'mason', via: paused ? 'web fleet pause' : 'web fleet resume' });
       // `undefined` preserves compatibility with older test doubles. Production
       // policy mutators always return a structured result.
       if (mutation !== undefined && (!mutation.ok || !mutation.quiesced)) {

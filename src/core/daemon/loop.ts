@@ -13097,7 +13097,7 @@ export async function cancelDaemonPostTickChildren(
 export function stopDaemon(): ReturnType<typeof setKill> {
   let result: ReturnType<typeof setKill>;
   try {
-    result = setKill(true);
+    result = setKill(true, { actor: 'daemon', via: 'stopDaemon' });
   } catch (err) {
     // setKill is idempotent + never throws by contract; extra guard
     result = {

@@ -70,6 +70,9 @@ import {
 // creates NO import cycle (re-verified by an H6 [STATIC] test). Metadata only:
 // action verb + repo abs path (a path is NOT a secret) + 'ok'.
 import { audit } from './audit.js';
+import { appendLedger } from '../authority/ledger.js';
+import type { LedgerActor } from '../authority/types.js';
+import { spawnSync } from 'node:child_process';
 
 // ---------------------------------------------------------------------------
 // Path helpers. KILL, enrollment and audit share realHome() so none of them
@@ -1766,18 +1769,85 @@ function confirmKillUnderFence(
   return result;
 }
 
-function auditKill(on: boolean, result: PolicyMutationResult): void {
+/** Who toggled KILL, recorded in the hash-chained authority ledger. */
+export interface KillAttribution {
+  /** Authority-ledger actor; omitted = `unknown`. */
+  actor?: LedgerActor;
+  /** The command or caller (`phantom fleet kill`, `daemon stop`, ...). */
+  via?: string;
+  /** Why; defaults to `via`. */
+  reason?: string;
+  /**
+   * false = the caller (the authority clamp) writes its own kill:on/kill:off
+   * row for this toggle, so setKill must not write a second one.
+   */
+  ledger?: boolean;
+}
+
+const PARENT_COMMAND_MAX = 64;
+
+/** The parent's command NAME only (basename, no arguments, no env); undefined on any error. */
+function parentCommandName(ppid: number): string | undefined {
+  if (process.platform === 'win32' || !Number.isInteger(ppid) || ppid <= 0) return undefined;
+  try {
+    const r = spawnSync('ps', ['-o', 'comm=', '-p', String(ppid)], {
+      encoding: 'utf8', timeout: 500, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (r.status !== 0 || typeof r.stdout !== 'string') return undefined;
+    const name = basename(r.stdout.split('\n')[0]?.trim() ?? '');
+    return name ? name.slice(0, PARENT_COMMAND_MAX) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function cleanLedgerText(value: string | undefined, fallback: string): string {
+  const v = (value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+  return v || fallback;
+}
+
+function auditKill(on: boolean, result: PolicyMutationResult, who: KillAttribution = {}): void {
   // H6 (§A.2): audit the kill-switch toggle on EVERY call (idempotent on disk;
   // we audit the requested intent). repo is null (not repo-scoped); summary is
   // metadata only. audit() swallows its own errors, so the "never throws"
   // contract of setKill is preserved.
-  if (realHome()) {
+  if (!realHome()) return;
+  audit({
+    action: on ? 'kill:on' : 'kill:off',
+    repo: null,
+    sandboxId: null,
+    summary: `kill switch ${on ? 'on' : 'off'}`,
+    result: result.ok ? 'ok' : 'error',
+  });
+  // Chain the toggle into the authority ledger AFTER KILL is on disk (or
+  // cleared), so a ledger failure can never stop the stop. Only a toggle that
+  // took effect is recorded: ON needs the sentinel present, OFF needs ok.
+  if (who.ledger === false || !(on ? killSwitchOn() : result.ok)) return;
+  try {
+    const via = cleanLedgerText(who.via, 'setKill');
+    const data: Record<string, unknown> = {
+      reason: cleanLedgerText(who.reason, via),
+      via,
+      pid: process.pid,
+      ppid: process.ppid,
+    };
+    const parent = parentCommandName(process.ppid);
+    if (parent) data['parentCommand'] = parent;
+    const recorded = appendLedger({
+      kind: on ? 'kill:on' : 'kill:off',
+      actor: who.actor ?? 'unknown',
+      grantId: null,
+      repo: null,
+      data: data as { reason: string },
+    });
+    if (!recorded.ok) throw new Error(recorded.reason);
+  } catch (err) {
     audit({
-      action: on ? 'kill:on' : 'kill:off',
+      action: 'kill:ledger-error',
       repo: null,
       sandboxId: null,
-      summary: `kill switch ${on ? 'on' : 'off'}`,
-      result: result.ok ? 'ok' : 'error',
+      summary: `kill ${on ? 'on' : 'off'} not ledgered: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300),
+      result: 'error',
     });
   }
 }
@@ -1790,7 +1860,7 @@ function auditKill(on: boolean, result: PolicyMutationResult): void {
  * aborts this process's agents, and reports `quiesced:false` while any
  * execution lease is still live. Use `setKillAndDrain` to wait for them.
  */
-export function setKill(on: boolean, opts: { waitMs?: number } = {}): PolicyMutationResult {
+export function setKill(on: boolean, opts: { waitMs?: number } & KillAttribution = {}): PolicyMutationResult {
   let result: PolicyMutationResult;
   if (on) {
     result = armKillOnce(opts.waitMs ?? 2_000, 'kill switch armed');
@@ -1816,7 +1886,7 @@ export function setKill(on: boolean, opts: { waitMs?: number } = {}): PolicyMuta
       };
     }
   }
-  auditKill(on, result);
+  auditKill(on, result, opts);
   return result;
 }
 
@@ -1835,7 +1905,7 @@ export interface DrainedPolicyMutationResult extends PolicyMutationResult {
  * `quiesced:true` means no autonomous agent is running and none can start.
  */
 export async function setKillAndDrain(
-  opts: { waitMs?: number; drainMs?: number; pollMs?: number } = {},
+  opts: { waitMs?: number; drainMs?: number; pollMs?: number } & KillAttribution = {},
 ): Promise<DrainedPolicyMutationResult> {
   const waitMs = opts.waitMs ?? 2_000;
   const started = Date.now();
@@ -1849,7 +1919,7 @@ export async function setKillAndDrain(
     const confirmed = await armKillOnceAsync(waitMs, 'kill switch armed');
     result = { ...confirmed, changed: result.changed || confirmed.changed };
   }
-  auditKill(true, result);
+  auditKill(true, result, opts);
   return {
     ...result,
     liveExecutionLeases: result.quiesced ? 0 : countLiveExecutionLeases(null),

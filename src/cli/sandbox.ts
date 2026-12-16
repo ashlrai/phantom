@@ -118,7 +118,7 @@ type ReadEnrollmentRegistryFn = () => EnrollmentRegistrySnapshot;
 type EnrollFn                  = (repo: string) => PolicyMutationResult | void;
 type UnenrollFn                = (repo: string) => PolicyMutationResult | void;
 type KillSwitchOnFn            = () => boolean;
-type SetKillFn                 = (on: boolean) => PolicyMutationResult | void;
+type SetKillFn                 = (on: boolean, opts?: { actor?: 'mason'; via?: string }) => PolicyMutationResult | void;
 
 let _readEnrollmentRegistry: ReadEnrollmentRegistryFn | null | undefined = undefined;
 let _enroll:                 EnrollFn                  | null | undefined = undefined;
@@ -589,7 +589,7 @@ export async function cmdEnroll(args: string[]): Promise<number> {
         return 0;
       }
       const on = target === 'on';
-      const result = policy.setKill(on);
+      const result = policy.setKill(on, { actor: 'mason', via: 'ashlr kill' });
       const failure = result === undefined
         ? null
         : policyMutationFailure(result, on ? 'Kill switch pause' : 'Kill switch resume');
