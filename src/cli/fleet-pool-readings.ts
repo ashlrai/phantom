@@ -14,14 +14,17 @@ opened without following links, never refreshed, re-measured or mutated, and an
 old or expired record stays an explicitly stale measurement. Absent or invalid
 records report unknown; a measured zero is a measured zero. Nothing here
 changes lanes, holds or reserves, and nothing infers remaining entitlement.
-Exit 0 when the records were read; 1 when they are unreadable; 2 on bad usage.`;
+--json prints one document: schema "fleet.pool-readings.v1" and readOnly true
+always, plus readings and staleAfterSeconds when read or error when refused.
+Exit 0 for fresh readings or an empty inventory; 1 for unreadable, missing or
+stale evidence (including a requested pool with no row); 2 on bad usage.`;
 
 /** The reading reader, injectable so tests never read the real runs directory. */
 export type FleetPoolReadingsReader = (pool?: string, root?: string) =>
   Promise<{ readings: PoolReadingView[]; staleAfterSeconds: number }>;
 const readReadings: FleetPoolReadingsReader = (pool, root) => showPoolReadings(pool, root);
 
-/** Recorded source labels are externally supplied: strip control/format characters, collapse whitespace, scrub secrets, cap length. */
+/** Recorded pool names, source labels and error text are externally supplied: strip control/format characters, collapse whitespace, scrub secrets, cap length. */
 function oneLine(value: string): string {
   return scrubSecrets(value.replace(/[\p{Cc}\p{Cf}]/gu, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
 }
@@ -38,7 +41,14 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return 2;
   };
   for (const arg of args) {
-    if (arg === '--help' || arg === '-h') { console.log(HELP); return 0; }
+    // Help answers only a standalone invocation; beside a status probe, pool
+    // or another flag it is the same usage refusal as any bad argv, so a
+    // failed probe can never hide behind a successful help exit.
+    if (arg === '--help' || arg === '-h') {
+      if (args.length === 1) { console.log(HELP); return 0; }
+      const reason = 'help must be the only argument';
+      return usageFail(reason, `error: ${reason}\n${usage}`);
+    }
     if (arg === '--json') { if (json) return usageFail('duplicate --json', usage); json = true; continue; }
     if (arg.startsWith('-')) { const reason = `unknown option ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
     if (pool !== undefined) { const reason = `expected at most one pool, got ${oneLine(pool)} and ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
@@ -49,25 +59,48 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return usageFail(reason, `error: ${reason}\n${usage}`);
   }
   let result: { readings: PoolReadingView[]; staleAfterSeconds: number };
-  try {
-    result = await read(pool);
-  } catch {
-    // --json still answers with the report envelope so a script never parses
-    // prose on stderr for the failure verdict.
+  // --json still answers with the report envelope so a script never parses
+  // prose on stderr for the failure verdict; reader detail never crosses.
+  const unavailable = (): number => {
     if (json) console.log(JSON.stringify({ schema: 'fleet.pool-readings.v1', readOnly: true, error: 'pool readings unavailable' }));
     console.error('error: pool readings unavailable');
     return 1;
+  };
+  try {
+    result = await read(pool);
+  } catch {
+    return unavailable();
   }
+  // The evidence boundary refuses stale-age metadata that cannot survive the
+  // receipt: JSON.stringify renders a nonfinite age or threshold as null —
+  // the same shape as the legitimate missing-reading age — while the fresh
+  // verdict trusts view.stale alone. A measured zero age and a null
+  // missing-reading age stay valid.
+  if (!Number.isFinite(result.staleAfterSeconds) || result.staleAfterSeconds <= 0
+    || result.readings.some(view => view.ageSeconds !== null
+      && (!Number.isFinite(view.ageSeconds) || view.ageSeconds < 0))) {
+    return unavailable();
+  }
+  const exitCode = (pool !== undefined && result.readings.length === 0)
+    || result.readings.some(view => !view.reading || view.stale) ? 1 : 0;
   if (json) {
-    console.log(JSON.stringify(sanitizePublicJson(result)));
-    return 0;
+    const body = sanitizePublicJson(result) as typeof result;
+    // The same versioned read-only receipt family as the refusals above, so a
+    // bus consumer recognizes success without guessing from payload keys. Only
+    // the two contract payload keys cross the boundary — extra top-level reader
+    // properties can never forge the markers or leak into the public envelope.
+    console.log(JSON.stringify({
+      schema: 'fleet.pool-readings.v1', readOnly: true,
+      readings: body.readings, staleAfterSeconds: body.staleAfterSeconds,
+    }));
+    return exitCode;
   }
   const lines = result.readings.map(view => {
     const label = view.reading
       ? `${view.reading.pct}% used · age ${view.ageSeconds}s · reset ${view.reading.reset_at} (Unix seconds) · ${oneLine(view.reading.src)}`
-      : `${view.error ?? 'reading unavailable'} · age unknown`;
-    return `${view.pool}: ${label} · ${view.stale ? 'stale' : 'fresh'} (stale after ${result.staleAfterSeconds / 3600}h)`;
+      : `${oneLine(view.error ?? 'reading unavailable')} · age unknown`;
+    return `${oneLine(view.pool)}: ${label} · ${view.stale ? 'stale' : 'fresh'} (stale after ${result.staleAfterSeconds / 3600}h)`;
   });
   console.log(lines.join('\n') || 'No readings recorded.');
-  return 0;
+  return exitCode;
 }

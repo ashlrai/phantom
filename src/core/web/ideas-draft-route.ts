@@ -37,7 +37,7 @@ import { queuedCollisions, readQueuedPathClaims, type QueuedCollision, type Queu
 import { loadBacklog } from '../portfolio/backlog.js';
 import type { Backlog } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { passesMutationGate, readBody, sendJson } from './api.js';
+import { passesMutationGate, readBody, sendJson } from './api-http-helpers.js';
 import { isWebRecord } from './api-http-helpers.js';
 
 export const IDEAS_DRAFT_PATH = '/api/ideas/draft';

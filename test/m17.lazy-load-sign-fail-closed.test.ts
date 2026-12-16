@@ -22,7 +22,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { makeConfig, makeRunState, nullSink, onePlan } from './helpers/m17-lazyload-fixture.js';
 
-const mockRunGoal = vi.fn();
+const { mockRunGoal, mockPlanSwarm } = vi.hoisted(() => ({
+  mockRunGoal: vi.fn(),
+  mockPlanSwarm: vi.fn(),
+}));
 vi.mock('../src/core/run/orchestrator.js', () => ({
   runGoal: mockRunGoal,
   saveRun: vi.fn(),
@@ -31,7 +34,6 @@ vi.mock('../src/core/run/orchestrator.js', () => ({
   planGoal: vi.fn(),
 }));
 
-const mockPlanSwarm = vi.fn();
 vi.mock('../src/core/swarm/planner.js', () => ({
   planSwarm: mockPlanSwarm,
 }));
@@ -39,6 +41,10 @@ vi.mock('../src/core/swarm/planner.js', () => ({
 vi.mock('../src/core/swarm/sign.js', () => {
   throw new Error('simulated: sign module unavailable (bad build / import cycle / partial dist)');
 });
+
+// Static import (after hoisted vi.mock calls) keeps cold runner.js transforms
+// out of the 5s unit testTimeout under parallel worker load.
+import { runSwarm } from '../src/core/swarm/runner.js';
 
 const origHome = process.env['HOME'];
 const origAshlrInSwarm = process.env['ASHLR_IN_SWARM'];
@@ -66,9 +72,8 @@ afterEach(() => {
 describe('M17 lazy-load — sign.js throws on import', () => {
   it('run still completes ("done"), but a loud [M17][SECURITY] warning is logged and no task is ever signed', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const mod = await import('../src/core/swarm/runner.js');
     mockPlanSwarm.mockResolvedValueOnce(onePlan('sign unavailable'));
-    const run = await mod.runSwarm(
+    const run = await runSwarm(
       { goal: 'sign unavailable' },
       makeConfig(),
       { budget: { maxTokens: 1_000_000, maxSteps: 1000 }, parallel: 1, noCapture: true },

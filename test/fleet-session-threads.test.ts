@@ -464,9 +464,11 @@ describe('GET /api/verse/fleet/control/session-threads', () => {
 describe('phm sessions threads', () => {
   const run = async (args: string[], read: Parameters<typeof cmdSessionThreads>[1] = async () => buildSessionThreads(await liveList(), { sessionsRead: true, bus: bus([]), activity: none }, NOW)) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const code = await cmdSessionThreads(args, read);
-    return { code, out: log.mock.calls.map(call => String(call[0])).join('\n'), err: stderr.mock.calls.map(call => String(call[0])).join('') };
+    const err = errorLog.mock.calls.map(call => `${call[0]}\n`).join('') + stderr.mock.calls.map(call => String(call[0])).join('');
+    return { code, out: log.mock.calls.map(call => String(call[0])).join('\n'), err };
   };
 
   it('prints every session as text or JSON and passes the filters on', async () => {
@@ -501,12 +503,18 @@ describe('phm sessions threads', () => {
   });
 
   it('exits 2 for bad usage and 1 when sessions cannot be read', async () => {
-    for (const args of [['RQ-A'], ['--follow'], ['--lane', '../etc'], ['--repo', '']]) {
+    for (const [args, reason, command] of [
+      [['RQ-A'], "Unexpected argument 'RQ-A'", 'phm sessions threads --help'],
+      [['--follow'], "Unknown option '--follow'", 'phm sessions threads --help'],
+      [['--lane', '../etc'], '--lane needs a name', 'phm sessions threads --lane claude'],
+      [['--repo', ''], '--repo needs a name', 'phm sessions threads --repo phantom'],
+    ] as const) {
       vi.restoreAllMocks();
       const read = vi.fn();
-      const result = await run(args, read as never);
+      const result = await run([...args], read as never);
       expect([args, result.code]).toEqual([args, 2]);
-      expect(result.err).toContain('Usage: phm sessions threads');
+      expect(result.err).toContain(reason);
+      expect(result.err).toContain(`\`${command}\``);
       expect(read).not.toHaveBeenCalled();
     }
     vi.restoreAllMocks();

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { apiPost } from '../../../data/client.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { readInterjectReceipt, type InterjectReceipt } from './interject-dialog-outcome.js';
 import { buildInterjectBody, INTERJECT_POST_PATH } from './interject-request.js';
 let open = false;
 let prefill: string | null = null;
@@ -18,13 +19,16 @@ export function closeInterjectDialog(): void { prefill = null; setOpen(false); }
 export function takeInterjectPrefill(): string | null { const value = prefill; prefill = null; return value; }
 export function useInterjectDialogOpen(): boolean { return useSyncExternalStore(subscribe, snapshot, () => false); }
 
-export async function postInterjection(text: string, requestId?: string): Promise<string> {
+export async function postInterjectionReceipt(text: string, requestId?: string): Promise<InterjectReceipt> {
   const token = getMutationToken();
   if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<{ ok?: boolean; at?: string }>(INTERJECT_POST_PATH, buildInterjectBody(text, requestId), token);
-  if (!result || result.ok !== true || typeof result.at !== 'string' || !Number.isFinite(Date.parse(result.at))) {
-    throw new Error('The message could not be confirmed.');
-  }
+  const result = await apiPost<unknown>(INTERJECT_POST_PATH, buildInterjectBody(text, requestId), token);
+  const receipt = readInterjectReceipt(result);
+  if (!receipt) throw new Error('The message could not be confirmed.');
   touchMutationHold();
-  return result.at;
+  return receipt;
+}
+
+export async function postInterjection(text: string, requestId?: string): Promise<string> {
+  return (await postInterjectionReceipt(text, requestId)).at;
 }

@@ -12,21 +12,17 @@
  * the fleet tests import.
  */
 import {
-  DEFAULT_COMMS_IMESSAGE_ACKS, MAX_COMMS_IMESSAGE_ACKS,
+  MAX_COMMS_IMESSAGE_ACKS,
   parseCommsImessageAcksArgs, parseCommsImessagePathArgs,
   readCommsImessageAcks, readCommsImessagePath,
 } from '../core/comms/imessage-evidence-mcp.js';
 import type {
   CommsImessageAcksArgs, CommsImessageAcksDeps, CommsImessageAcksReport,
-  CommsImessagePathDeps, CommsImessagePathEvidence, CommsImessagePathReport,
-  CommsImessageSourceState,
+  CommsImessagePathDeps, CommsImessagePathReport,
 } from '../core/comms/imessage-evidence-mcp.js';
 
 export const MAX_FLEET_IMESSAGE_ACKS = MAX_COMMS_IMESSAGE_ACKS;
-export const DEFAULT_FLEET_IMESSAGE_ACKS = DEFAULT_COMMS_IMESSAGE_ACKS;
 
-export type FleetImessageSourceState = CommsImessageSourceState;
-export type FleetImessagePathEvidence = CommsImessagePathEvidence;
 export type FleetImessageAcksArgs = CommsImessageAcksArgs;
 export type FleetImessagePathReport = CommsImessagePathReport;
 export type FleetImessageAcksReport = CommsImessageAcksReport;

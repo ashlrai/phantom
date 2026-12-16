@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readPauseState, type PauseState } from './pause-state.js';
+import { readJsonOrNull } from '../util/json-read.js';
 
 export interface FleetMemoryPaths {
   pausePath?: string;
@@ -28,14 +29,6 @@ function nonnegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-async function readJson(path: string): Promise<unknown> {
-  try {
-    return JSON.parse(await readFile(path, 'utf8')) as unknown;
-  } catch {
-    return null;
-  }
-}
-
 /** No probes, subprocesses, network calls, or writes. Each source fails independently. */
 export async function readFleetMemory(paths: FleetMemoryPaths = {}): Promise<FleetMemoryStatus> {
   const root = join(homedir(), '.ashlr-runs');
@@ -54,8 +47,8 @@ export async function readFleetMemory(paths: FleetMemoryPaths = {}): Promise<Fle
   const [pause, pauseState, metrics, admission] = await Promise.all([
     pauseRead(),
     readPauseState({ pausePath, pauseLocalPath: paths.pauseLocalPath ?? join(dirname(pausePath), 'PAUSE_LOCAL') }),
-    readJson(paths.metricsPath ?? join(root, 'memguard.json')),
-    readJson(paths.admissionPath ?? join(root, 'admission-waits.json')),
+    readJsonOrNull(paths.metricsPath ?? join(root, 'memguard.json')),
+    readJsonOrNull(paths.admissionPath ?? join(root, 'admission-waits.json')),
   ]);
   const free = record(metrics) ? metrics.freeMemoryPercent : null;
   const swap = record(metrics) ? metrics.swapUsedBytes : null;

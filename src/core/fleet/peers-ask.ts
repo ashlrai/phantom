@@ -1,5 +1,6 @@
 /** Exact short peer-budget asks; longer requests stay with the Leader. */
 import { peerPairSelectorSchema, type PeerPairSelector } from '../agentnet/peer-ledger.js';
+import { normalizeShortAsk } from './status-ask.js';
 
 export type PeersAsk = { kind: 'aggregate' } | { kind: 'pair'; pair: PeerPairSelector };
 
@@ -12,7 +13,7 @@ const PAIR = /^peer (?:budget|ledger) from ([a-z][a-z0-9-]{0,31}) to ([a-z][a-z0
 export function parsePeersAsk(text: string): PeersAsk | undefined {
   const trimmed = typeof text === 'string' ? text.trim() : '';
   if (trimmed.length === 0) return undefined;
-  const ask = trimmed.toLowerCase().replace(/’/g, "'").replace(/[?.!]+$/, '').trim();
+  const ask = normalizeShortAsk(trimmed);
   // The aggregate keywords keep the original raw-length gate; the pair pattern
   // below is self-bounding (two callsign tokens), so longer pair asks still parse.
   if (trimmed.length <= 40 && AGGREGATE.test(ask)) return { kind: 'aggregate' };

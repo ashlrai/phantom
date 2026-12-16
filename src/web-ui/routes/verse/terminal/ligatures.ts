@@ -12,6 +12,7 @@
  * common coding font ligates. A font WITHOUT ligatures loses nothing: the run
  * is drawn as the same characters, in the same cells.
  */
+import { escapeRegExp } from '../../../../core/util/escape-regexp.js';
 
 /** Longest first, so `===` wins over `==`. */
 export const LIGATURE_SEQUENCES: readonly string[] = [
@@ -20,11 +21,7 @@ export const LIGATURE_SEQUENCES: readonly string[] = [
   '</', '/>', '<>', '|>', '<|', '..', '=~', '!~', '>>', '<<', '#{', '#[', '0x',
 ].sort((a, b) => b.length - a.length);
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-}
-
-const LIGATURE_RE = new RegExp(LIGATURE_SEQUENCES.map(escapeRe).join('|'), 'g');
+const LIGATURE_RE = new RegExp(LIGATURE_SEQUENCES.map(escapeRegExp).join('|'), 'g');
 
 /** The joiner: [start, end) ranges of `text` to draw as single units. */
 export function ligatureRanges(text: string): [number, number][] {

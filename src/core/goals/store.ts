@@ -25,7 +25,6 @@ import {
   fsyncSync,
   linkSync,
   lstatSync,
-  mkdirSync,
   openSync,
   opendirSync,
   readSync,
@@ -50,6 +49,7 @@ import {
   releaseLocalStoreLock,
 } from '../fleet/local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 import {
   GOAL_LOCK_WAIT_MS,
   GOAL_MAX_DIRECTORY_ENTRIES,
@@ -191,11 +191,7 @@ function goalPath(dir: string, id: string): string {
 
 /** Ensure the goals directory exists, silently creating it if needed. */
 function ensureDir(dir: string): void {
-  try {
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  } catch {
-    /* best-effort */
-  }
+  tryEnsureDir(dir);
 }
 
 // ---------------------------------------------------------------------------

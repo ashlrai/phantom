@@ -43,6 +43,6 @@ describe('providerFor', () => {
       expect(PROVIDERS[provider].name).toBe(provider);
       expect(PROVIDERS[provider].color).toMatch(/^#[0-9A-F]{6}$/i);
     }
-    expect(PROVIDERS['Z.ai'].brand).toBeNull();
+    expect(PROVIDERS['Z.ai'].brand).toBe('zai');
   });
 });

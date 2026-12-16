@@ -10,7 +10,7 @@ import { stripAnsi } from '../src/cli/ui.js';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const fixtures: string[] = [];
 afterEach(() => { for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true }); });
-function run(args: string[], mode: 'block' | 'dispatch' | 'throw' | 'import-failure' = 'dispatch') {
+function run(args: string[], mode: 'block' | 'dispatch' | 'throw' | 'import-failure' | 'lazy-import-failure' = 'dispatch') {
   const home = mkdtempSync(join(tmpdir(), 'phantom-cli-lazy-')); fixtures.push(home);
   const observer = join(home, 'observe.mjs');
   const selectedModule = args[0] === 'setup' ? 'setup.ts' : 'doctor-init.ts';
@@ -32,6 +32,9 @@ registerHooks({
   },
   load(url, context, nextLoad) {
   const name = url.split('/').at(-1);
+  if (${JSON.stringify(mode)} === 'lazy-import-failure' && name === 'update.ts') {
+    throw Error('fixture dependency mismatch ' + ['token', 'fixture-only-value'].join('=') + '\\r\\nsecond line');
+  }
   if (name !== 'doctor-init.ts' && name !== 'setup.ts') {
     if (!url.endsWith('.ts')) return nextLoad(url, context);
     return { format: 'module', shortCircuit: true, source: ts.transpileModule(
@@ -78,5 +81,13 @@ describe('CLI loads onboarding only for the selected command', () => {
     expect(result.error).toBeUndefined(); expect(result.status).toBe(1); expect(result.stdout).toBe('');
     expect(stripAnsi(result.stderr)).toBe('error: fixture handler failure\n');
     expect(result.stderr).not.toContain('module not yet built');
+  });
+  // lazyCmd() loaders used to print a fixed "module not yet built" label, which
+  // hid the real failure (for example a dependency missing an export).
+  it('names the real import failure when a lazily loaded command cannot load', () => {
+    const result = run(['update', '--help'], 'lazy-import-failure');
+    expect(result.error).toBeUndefined(); expect(result.status).toBe(1); expect(result.stdout).toBe('');
+    expect(stripAnsi(result.stderr)).toBe(
+      'error: update command requires src/cli/update.ts.\n  cause: fixture dependency mismatch token=[REDACTED]\n');
   });
 });

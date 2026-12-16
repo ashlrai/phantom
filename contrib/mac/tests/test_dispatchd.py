@@ -2377,6 +2377,16 @@ class DiffMetricsTests(unittest.TestCase):
         row = self.measure(lambda wt, git: (wt / 'job-file').write_text('work'), lane='devin', rc=1)
         self.assertEqual(row['failure_class'], 'failed_with_work')
 
+    def test_devin_failure_is_ignored_for_clean_or_missing_exit_and_marks_unknown_diff(self):
+        clean = self.measure(lambda wt, git: None, lane='devin', log='ERROR: ACU limit reached\n', rc=0)
+        self.assertIsNone(clean['failure_class'])
+
+        unknown = self.measure(lambda wt, git: None, base_override='0' * 40, lane='devin', log='ERROR: ACU limit reached\n', rc=1)
+        self.assertEqual(unknown['failure_class'], 'failed_diff_unknown')
+
+        missing = self.measure(lambda wt, git: None, base_override='0' * 40, lane='devin', log='ERROR: ACU limit reached\n', rc=None)
+        self.assertIsNone(missing['failure_class'])
+
 
 class SnapshotSafetyTests(unittest.TestCase):
     def preserved_fixture(self, lane='codex-personal'):

@@ -15,6 +15,7 @@ import { BranchBar } from './BranchBar.js';
 import { pr, status } from './git-fixtures.test-support.js';
 import type { GitStatusView } from './git-model.js';
 import type { DiffPaneRequest } from '../shell/slots.js';
+import { escapeRegExp } from '../../../../core/util/escape-regexp.js';
 
 const TOKEN = 'a'.repeat(64);
 const ROOT = '~/code/ashlr-hub';
@@ -388,7 +389,7 @@ describe('through the real C0 slots', () => {
 describe('tooltips, truncation and busy width (3.10.1 polish)', () => {
   const cssRule = (file: string, selector: string) => {
     const src = readFileSync(resolve(process.cwd(), 'src/web-ui/routes/verse/git', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = escapeRegExp(selector);
     return new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(src)?.[1] ?? null;
   };
 

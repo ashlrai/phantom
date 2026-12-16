@@ -377,7 +377,17 @@ describe('daemonActivityBacklogItems', () => {
     // the fixtures use days relative to real now — three distinct UTC
     // days inside the window, like the fixed-date fixtures above.
     const dayAgo = (days: number): string => new Date(Date.now() - days * DAY_MS).toISOString().slice(0, 10);
-    const iso = (days: number, hhmm: string): string => `${dayAgo(days)}T${hhmm}:00.000Z`;
+    const iso = (days: number, hhmm: string): string => {
+      if (days > 0) return `${dayAgo(days)}T${hhmm}:00.000Z`;
+      // Today's rows must never be dated after the wall clock: the fold drops
+      // rows more than a minute in the future, so a fixed 08:00/09:00 UTC made
+      // this test fail whenever it ran before 08:00 UTC. Keep them inside
+      // [today 00:00 UTC, now].
+      const now = Date.now();
+      const todayStart = Date.parse(`${dayAgo(0)}T00:00:00.000Z`);
+      const minute = Number(hhmm.slice(3, 5));
+      return new Date(Math.max(todayStart, now - (2 - minute) * 1000)).toISOString();
+    };
     const line = (days: number, hhmm: string, instanceId: string, phase: string): string =>
       JSON.stringify({
         schemaVersion: 1, observedAt: iso(days, hhmm), authority: 'none', instanceId,
@@ -390,7 +400,7 @@ describe('daemonActivityBacklogItems', () => {
     const put = (days: number, instanceId: string, phases: string[], hhmmBase: number): void => {
       const name = `${dayAgo(days)}.jsonl`;
       files[name] = files[name] ?? [];
-      phases.forEach((phase, i) => files[name]!.push(line(days, `${String(hhmmBase + i).padStart(2, '0')}:00`, instanceId, phase)));
+      phases.forEach((phase, i) => files[name]!.push(line(days, `${String(hhmmBase).padStart(2, '0')}:${String(i).padStart(2, '0')}`, instanceId, phase)));
     };
     // Three unclean exits on three days; each successor's later rows prove the prior ended.
     put(3, INST_A, ['starting', 'tick'], 8);

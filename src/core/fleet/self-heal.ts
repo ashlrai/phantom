@@ -23,16 +23,15 @@
  *    (~/.ashlr-runs or $ASHLR_RUNS_DIR) for `phm improve discover`.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
-  writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
+import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { AshlrConfig, WorkItem } from '../types.js';
 import {
@@ -405,9 +404,7 @@ function readWorkItemsArrayStrict(
 }
 
 function writeJsonAtomic(filePath: string, value: unknown): void {
-  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-  renameSync(tmp, filePath);
+  writePrivateFileAtomic(filePath, JSON.stringify(value, null, 2));
 }
 
 function queueLockPath(): string {

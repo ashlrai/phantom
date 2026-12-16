@@ -63,7 +63,10 @@ describe('agent app adapters (fake CLIs)', () => {
       '{"type":"result","session_id":"s-9","result":"again","is_error":true}');
     const adapter = createAgentAppRegistry({ cli: { commands: { claude }, killed: () => false, ledgerPath: join(dir, 'l.json') } }).get('claude-cli')!;
     expect(await adapter.launchTask({ prompt: 'hello', model: 'opus' })).toMatchObject({ ok: true, value: { sessionId: 's-9', output: 'hi', status: 'idle' } });
-    expect(await adapter.sendMessage('s-9', 'more')).toMatchObject({ ok: true, value: { status: 'failed', output: 'again' } });
+    // A provider error result is refused (ok: false) since the failed-runner contract,
+    // and the ledger row records the session as failed.
+    expect(await adapter.sendMessage('s-9', 'more')).toMatchObject({ ok: false, code: 'failed' });
+    expect(await adapter.readSession('s-9')).toMatchObject({ ok: true, value: { status: 'failed', output: 'again' } });
     expect(readFileSync(join(dir, 'claude.argv'), 'utf8').trim().split('\n')).toEqual(['-p --output-format json --model opus', '-p --resume s-9 --output-format json']);
   });
 

@@ -36,9 +36,6 @@ export interface CodexRateLimits {
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Provider key used by rollup.ts / limits.ts for Codex. */
-export const CODEX_PROVIDER_KEY = 'codex';
-
 /** Model string stored on each UsageEvent. */
 const CODEX_MODEL = 'codex';
 

@@ -19,6 +19,7 @@ afterEach(() => {
 function setup() {
   const { scope, snapshot } = resourceFixture();
   const request = vi.fn(async (path: string, init?: RequestInit): Promise<Response> => {
+    if (path === '/api/app/codemode' && init?.method === 'GET') return json({ schema: 'codemode.v1', generatedAt: snapshot.sampledAt, families: [], totals: { replays: 0, settled: 0, wallSavedS: 0, tokensSaved: null } });
     if (path === '/api/app/fleet-usage' && init?.method === 'GET') return json({ schema: 'fleet-usage.v1', generatedAt: snapshot.sampledAt, lanes: [] });
     if (path === '/api/resources' && init?.method === 'GET') return json(snapshot);
     if (path === '/api/resources/tasks' && init?.method === 'POST') {
@@ -51,7 +52,7 @@ describe('resource dispatch desk', () => {
     expect(screen.getByText(/Current collector records, activity and quota freshness are unverified/)).toBeVisible();
     expect(screen.queryByRole('button', { name: /restart collector|retry collector|recover|Pause queue/ })).not.toBeInTheDocument();
     expect(f.request.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
-      ['/api/resources', 'GET'], ['/api/app/fleet-usage', 'GET'], ['/api/resources', 'GET'],
+      ['/api/resources', 'GET'], ['/api/app/fleet-usage', 'GET'], ['/api/app/codemode', 'GET'], ['/api/resources', 'GET'],
     ]);
   });
 

@@ -570,7 +570,6 @@ export const busBodySchema = z.union([
   noteBodySchema, contextBodySchema, workPostBodySchema, workClaimBodySchema,
   workStatusBodySchema, workResultBodySchema, workReleaseBodySchema, wakeBodySchema,
 ]);
-export type BusBody = z.infer<typeof busBodySchema>;
 
 /**
  * The conversation label a `note`/`context` body carries in `thread`, or null

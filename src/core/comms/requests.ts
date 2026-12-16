@@ -24,13 +24,13 @@
 import {
   appendFileSync,
   lstatSync,
-  mkdirSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 import type { AshlrConfig } from '../types.js';
 
 // ---------------------------------------------------------------------------
@@ -83,11 +83,7 @@ function storePath(): string {
 }
 
 function ensureDir(): void {
-  try {
-    mkdirSync(storeDir(), { recursive: true });
-  } catch {
-    // best-effort
-  }
+  tryEnsureDir(storeDir());
 }
 
 // ---------------------------------------------------------------------------
