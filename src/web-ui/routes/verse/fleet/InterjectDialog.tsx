@@ -7,6 +7,7 @@ import { VerseMutationLockedError } from '../verse-queries.js';
 import { newestLeaderPassMs } from './interject-ack-model.js';
 import { dialogDescription, landedText } from './interject-dialog-eta.js';
 import { closeInterjectDialog, postInterjection, takeInterjectPrefill, useInterjectDialogOpen } from './interject-dialog-store.js';
+import { clearInterjectDraft, initialDialogText, readInterjectDraft, saveInterjectDraft } from './interject-draft.js';
 import { inboxTailQuery } from './interject-queries.js';
 import { mintInterjectRequestId } from './interject-request.js';
 import styles from './interject-dialog.module.css';
@@ -34,17 +35,22 @@ function InterjectDialogBody() {
   const active = useRef(true);
   const sending = useRef(false);
   const pendingCaret = useRef<string | null>(null);
+  const initialized = useRef(false);
   // One request id per composed message; a retry reposts it so the Hub
   // replays the first write instead of appending a second inbox line.
   const requestKey = useRef<{ text: string; id: string } | null>(null);
   const [text, setText] = useState('');
+  const [restored, setRestored] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [landed, setLanded] = useState<number | null>(null);
 
   useEffect(() => {
-    const prefill = takeInterjectPrefill();
-    if (prefill !== null) { pendingCaret.current = prefill; setText(prefill); }
+    if (initialized.current) return;
+    initialized.current = true;
+    const initial = initialDialogText(takeInterjectPrefill(), readInterjectDraft());
+    if (initial.text !== '') { pendingCaret.current = initial.text; setText(initial.text); }
+    setRestored(initial.restored);
   }, []);
   useEffect(() => {
     if (pendingCaret.current !== null && text === pendingCaret.current) {
@@ -75,7 +81,9 @@ function InterjectDialogBody() {
       const at = await postInterjection(trimmed, requestKey.current.id);
       if (!active.current) return;
       requestKey.current = null;
+      clearInterjectDraft();
       setText('');
+      setRestored(false);
       setLanded(Date.parse(at));
     } catch (err) {
       if (active.current) setError(errorMessage(err));
@@ -85,6 +93,10 @@ function InterjectDialogBody() {
     }
   }
 
+  function discardDraft(): void {
+    clearInterjectDraft(); setText(''); setRestored(false); setError(''); inputRef.current?.focus();
+  }
+
   return (
     <Dialog open onClose={closeInterjectDialog} titleId={titleId} title="Tell the fleet leaders"
       description={dialogDescription(newestPass, now)} initialFocusRef={inputRef}>
@@ -92,8 +104,14 @@ function InterjectDialogBody() {
         <label htmlFor={fieldId}>Message</label>
         <textarea id={fieldId} ref={inputRef} rows={6} maxLength={6000} value={text} disabled={busy || landed !== null}
           aria-invalid={!!error} aria-describedby={`${fieldId}-count${error ? ` ${fieldId}-error` : ''}`}
-          onChange={(event) => { setText(event.target.value); setError(''); }}
+          onChange={(event) => { const next = event.target.value; setText(next); saveInterjectDraft(next); if (!next.trim()) setRestored(false); setError(''); }}
           onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); void send(); } }} />
+        {restored ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+            <p role="status" style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 'var(--text-xs-size)' }}>Draft restored</p>
+            <Button size="sm" variant="ghost" disabled={busy || landed !== null} onClick={discardDraft}>Discard draft</Button>
+          </div>
+        ) : null}
         <div id={`${fieldId}-count`} className={styles.counter} aria-live="polite">{text.length} / 6000</div>
         {error ? <p id={`${fieldId}-error`} className={styles.error} role="alert">{error}</p> : null}
         {landed !== null ? <p className={styles.landed} role="status">{landedText(landed, newestPass, now)}</p> : null}
