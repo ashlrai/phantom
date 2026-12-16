@@ -10,6 +10,7 @@
  * `frames` frames, and a frame that fails to read is reported in place and retried at the next interval.
  */
 import { poolLabel } from '../usage/runway.js';
+import { abortableSleep } from '../util/await-support.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { formatPoolsText, POOLS_WASTE_ALERT_PCT, type PoolRow, type PoolsViewV1 } from './pools-view.js';
 
@@ -65,15 +66,6 @@ export interface PoolsWatchOptions {
   frames?: number;
   /** Waits between frames; resolves early when the signal aborts. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-}
-
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    if (signal?.aborted) { resolve(); return; }
-    const timer = setTimeout(done, ms);
-    function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); }
-    signal?.addEventListener('abort', done, { once: true });
-  });
 }
 
 /** Runs the watch loop. Returns the number of frames written. */

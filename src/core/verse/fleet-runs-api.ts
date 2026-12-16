@@ -1,6 +1,7 @@
 import { readGoals } from '../fleet/goals.js';
 import { readGoalScorecard } from '../fleet/goal-scorecard.js';
 import { readWhyIdle } from '../fleet/why-idle-read.js';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readMetricsPanel } from '../fleet/metrics-panel.js';
 import { defaultLoopReaders, readLoopReleasesCached, type LoopReleases } from '../metrics/loop-collect.js';
 import { LOOP_STAGES_DEFAULT_SINCE_MS, parseSince } from '../metrics/loop-stages.js';
@@ -171,9 +172,6 @@ export interface FleetRunsApiDeps {
 }
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention. */
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const unavailable = (e: unknown) => record(e) && ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'].includes(String(e.code));
 // Project only declared fields. Never forward reader objects, paths or diagnostic errors.

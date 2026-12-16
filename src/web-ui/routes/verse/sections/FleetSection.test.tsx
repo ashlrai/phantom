@@ -14,7 +14,7 @@ import { mockCompactViewport, mockWideViewport, type ViewportMock } from '../she
 import { showTable } from '../../../components/charts/chart-test-support.js';
 import { registerShellCommandHandlers } from '../shell/run-command.js';
 import { getVerseUiState, resetVerseUi, setVerseSection } from '../verse-ui-store.js';
-import { getAgentsFocus, takeAgentsFocus } from '../agents/agents-focus.js';
+import { getAgentsFocus, takeAgentsFocus } from '../section-focus.js';
 
 const TOKEN = 'b'.repeat(64);
 let vp: ViewportMock | null = null;

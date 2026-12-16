@@ -26,9 +26,9 @@
  */
 import { constants } from 'node:fs';
 import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { defaultRunsDir } from './landed-closes-read.js';
 
 import { isQueueTier } from '../drive/queue-tier.js';
 import { KNOWN_STATUSES, parseReadyTsv, readyTsvHeader } from './lane-console.js';
@@ -176,10 +176,6 @@ export const LEADER_BOARD_STALE_SECONDS = 3600;
  */
 export function leaderBoardStale(ageSeconds: number | null): boolean {
   return ageSeconds === null || ageSeconds > LEADER_BOARD_STALE_SECONDS;
-}
-
-function defaultRunsDir(): string {
-  return process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
 }
 
 // ---------------------------------------------------------------------------
