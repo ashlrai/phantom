@@ -48,11 +48,28 @@ describe('installed benchmark CLI', () => {
     expect(await runBenchmarkCli(args, { loadRunner, loadComparator, out: vi.fn(), err: vi.fn() })).toBe(2);
     expect(loadRunner).not.toHaveBeenCalled(); expect(loadComparator).not.toHaveBeenCalled();
   });
-  it('preserves the actual runner failure and scrubs thrown loader errors', async () => {
+  it('preserves the actual runner failure and makes loader failures actionable without leaking details', async () => {
     const err = vi.fn();
     expect(await runBenchmarkCli(['run', '--trials', '1'], { loadRunner: async () => ({ parseArgs, runLocalEval: async () => 1 }), out: vi.fn(), err })).toBe(1);
     expect(await runBenchmarkCli(['run'], { loadRunner: async () => { throw new Error('SECRET_SENTINEL'); }, out: vi.fn(), err })).toBe(1);
-    expect(JSON.stringify(err.mock.calls)).not.toContain('SECRET_SENTINEL');
+    const text = JSON.stringify(err.mock.calls);
+    expect(text).not.toContain('SECRET_SENTINEL');
+    expect(text).toContain('why: The local benchmark harness could not start or load its runtime dependencies.');
+    expect(text).toContain('fix: Run `npm ci && npm run build`, then retry `phm benchmark run --help`');
+  });
+
+  it('explains how to recover when offline comparison reports cannot be read', async () => {
+    const err = vi.fn();
+    expect(await runBenchmarkCli(['--compare-reports', 'base.json', 'head.json'], {
+      loadRunner: vi.fn(),
+      loadComparator: async () => { throw new Error('missing report'); },
+      out: vi.fn(),
+      err,
+    })).toBe(2);
+    const text = JSON.stringify(err.mock.calls);
+    expect(text).toContain('Benchmark receipts could not be read; no comparison was inferred.');
+    expect(text).toContain('why: Offline comparison needs two readable benchmark report files');
+    expect(text).toContain('fix: Run `phm benchmark --compare-reports <baseline.json> <candidate.json>`');
   });
 });
 
