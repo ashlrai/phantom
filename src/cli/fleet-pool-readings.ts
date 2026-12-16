@@ -16,7 +16,8 @@ records report unknown; a measured zero is a measured zero. Nothing here
 changes lanes, holds or reserves, and nothing infers remaining entitlement.
 --json prints one document: schema "fleet.pool-readings.v1" and readOnly true
 always, plus readings and staleAfterSeconds when read or error when refused.
-Exit 0 when the records were read; 1 when they are unreadable; 2 on bad usage.`;
+Exit 0 for fresh readings or an empty inventory; 1 for unreadable, missing or
+stale evidence (including a requested pool with no row); 2 on bad usage.`;
 
 /** The reading reader, injectable so tests never read the real runs directory. */
 export type FleetPoolReadingsReader = (pool?: string, root?: string) =>
@@ -67,6 +68,8 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     console.error('error: pool readings unavailable');
     return 1;
   }
+  const exitCode = (pool !== undefined && result.readings.length === 0)
+    || result.readings.some(view => !view.reading || view.stale) ? 1 : 0;
   if (json) {
     const body = sanitizePublicJson(result) as typeof result;
     // The same versioned read-only receipt family as the refusals above, so a
@@ -77,7 +80,7 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
       schema: 'fleet.pool-readings.v1', readOnly: true,
       readings: body.readings, staleAfterSeconds: body.staleAfterSeconds,
     }));
-    return 0;
+    return exitCode;
   }
   const lines = result.readings.map(view => {
     const label = view.reading
@@ -86,5 +89,5 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return `${oneLine(view.pool)}: ${label} · ${view.stale ? 'stale' : 'fresh'} (stale after ${result.staleAfterSeconds / 3600}h)`;
   });
   console.log(lines.join('\n') || 'No readings recorded.');
-  return 0;
+  return exitCode;
 }
