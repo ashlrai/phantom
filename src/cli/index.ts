@@ -160,9 +160,11 @@ async function tryGetToolsRegistry(): Promise<GetToolsRegistryFn | null> {
   if (_getToolsRegistry === undefined) {
     try {
       const mod = await import('../core/tools-registry.js');
-      // The parallel variant overlaps every tool's which + --version probes;
-      // the serial variant made status wait on each probe in turn.
-      _getToolsRegistry = () => mod.getToolsRegistry({ parallel: true });
+      // The parallel variant overlaps every tool's --version probe, and
+      // nativePath finds binaries with an in-process PATH walk instead of one
+      // `which` child per binary, the same lookup `phm doctor` uses, so the
+      // two commands agree on what is installed.
+      _getToolsRegistry = () => mod.getToolsRegistry({ parallel: true, nativePath: true });
     } catch {
       _getToolsRegistry = null;
     }
@@ -300,11 +302,6 @@ const loadEcosystemCmd = lazyCmd(
 
 // ─── M5 lazy imports (graceful degradation if modules not yet built) ──────────
 
-import type { ActivityRollup } from '../core/types.js';
-type BuildRollupFn = (window: '1d' | '7d' | '30d', cfg: AshlrConfig, opts?: { project?: string }) => ActivityRollup;
-
-let _buildRollup: BuildRollupFn | null | undefined = undefined;
-
 const loadPulseCmd = lazyCmd(
   () => import('./pulse.js'),
   (m) => m.cmdPulse,
@@ -316,18 +313,6 @@ const loadPulseTestCmd = lazyCmd(
   (m) => m.cmdPulseTest,
   'pulse-test command requires src/cli/pulse.ts (M91 module not yet built).',
 );
-
-async function tryBuildRollup(): Promise<BuildRollupFn | null> {
-  if (_buildRollup === undefined) {
-    try {
-      const mod = await import('../core/observability/rollup.js');
-      _buildRollup = mod.buildRollup;
-    } catch {
-      _buildRollup = null;
-    }
-  }
-  return _buildRollup ?? null;
-}
 
 // ─── M6 command loaders ────────────────────────────────────────────
 
@@ -1476,7 +1461,12 @@ async function cmdStatus(args: string[]): Promise<void> {
     const fn = await tryDiscoverMcpServers();
     return fn ? await fn() : null;
   })().catch(() => null);
-  const rollupFnP = tryBuildRollup();
+  // The async rollup runs its per-repo `git log` spawns concurrently (bounded)
+  // instead of one blocking execFileSync per tracked repo, and starting it here
+  // overlaps them with the tool and MCP probes above.
+  const rollupP = import('../core/observability/rollup.js')
+    .then((m) => m.buildRollupAsync('7d', cfg))
+    .catch(() => null);
   const genomeModP = import('../core/genome/store.js').catch(() => null);
   const ghFnP = tryGithubStatus();
   const vcFnP = tryVercelStatus();
@@ -1522,9 +1512,8 @@ async function cmdStatus(args: string[]): Promise<void> {
 
   // ── M5 Activity summary (best-effort; silently skipped on error) ──────────
   try {
-    const buildRollupFn = await rollupFnP;
-    if (buildRollupFn) {
-      const rollup = buildRollupFn('7d', cfg);
+    const rollup = await rollupP;
+    if (rollup) {
       const t = rollup.totals;
       const tokK = ((t.tokensIn + t.tokensOut) / 1000).toFixed(1);
       const cost = t.estCostUsd.toFixed(2);

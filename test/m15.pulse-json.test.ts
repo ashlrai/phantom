@@ -65,7 +65,7 @@ function makeConfig(): AshlrConfig {
 // ---------------------------------------------------------------------------
 
 vi.mock('../src/core/observability/rollup.js', () => ({
-  buildRollup: vi.fn(() => FIXTURE_ROLLUP),
+  buildRollupAsync: vi.fn(async () => FIXTURE_ROLLUP),
 }));
 
 vi.mock('../src/core/observability/forecast.js', () => ({
