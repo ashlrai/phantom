@@ -66,8 +66,8 @@ export interface StatusLoaders {
   getToolsRegistry: () => Promise<(() => Promise<ToolsRegistry> | ToolsRegistry) | null>;
   discoverMcpServers: () => Promise<(() => Promise<McpRegistry> | McpRegistry) | null>;
   buildRollup: () => Promise<((window: '7d', cfg: AshlrConfig) => Promise<ActivityRollup> | ActivityRollup) | null>;
-  githubStatus: () => Promise<((cwd: string) => GithubStatus) | null>;
-  vercelStatus: () => Promise<((cwd: string) => VercelStatus) | null>;
+  githubStatus: () => Promise<((cwd: string) => GithubStatus | Promise<GithubStatus>) | null>;
+  vercelStatus: () => Promise<((cwd: string) => VercelStatus | Promise<VercelStatus>) | null>;
   getIdentity: () => Promise<(() => Identity) | null>;
 }
 
@@ -197,7 +197,7 @@ export async function gatherStatus(
     attempt(async () => {
       const fn = await loaders.githubStatus();
       if (!fn) return null;
-      const gs = fn(cwd);
+      const gs = await fn(cwd);
       return gs.isRepo ? { repo: gs.repo, openPrs: gs.openPrs, openIssues: gs.openIssues, ci: gs.ci,
         mergeEtas: gs.repo ? collectMergeEtas(cwd, gs.repo) : [] } : null;
     }),
@@ -205,7 +205,7 @@ export async function gatherStatus(
     attempt(async () => {
       const fn = await loaders.vercelStatus();
       if (!fn) return null;
-      const vs = fn(cwd);
+      const vs = await fn(cwd);
       return vs.linked ? { latestState: vs.latestState, url: vs.url } : null;
     }),
 
