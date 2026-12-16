@@ -32,6 +32,7 @@ import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-pat
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { commsReplyLabel, commsReplyPrefill } from './comms-reply.js';
+import { awaitingReply } from './comms-await.js';
 import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
 import { incidentTellPrefill } from './incident-tell.js';
@@ -95,6 +96,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   }, [accounts.data]);
   const { comms, incidents } = useMemo(() => readComms(bus.data), [bus.data]);
   const commsView = commsRows(comms, nowMs);
+  const awaiting = useMemo(() => awaitingReply(comms), [comms]);
   const roster = useMemo(() => rosterQuery.data === undefined ? null : readRoster(rosterQuery.data), [rosterQuery.data]);
   const generatedAt = snapshot && typeof snapshot === 'object' && 'generatedAt' in snapshot && typeof snapshot.generatedAt === 'string' ? snapshot.generatedAt : null;
   const held = heldIncidents(lanes);
@@ -209,11 +211,12 @@ export function ObservePane({ visible, host }: PaneProps) {
         <h3 className={styles.title}>Agent comms</h3>
         <button type="button" className={styles.job} onClick={() => openInterjectDialog()}>Message the fleet</button>
       </div>
+      {awaiting.text !== null ? <p className={styles.meta} role="status">{awaiting.text}</p> : null}
       {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{commsView.rows.map((c) => {
         const s = commsSender(c.text);
         const prefill = commsReplyPrefill(c.text);
         return <li key={c.id} className={styles.row} data-mine={s.mine ? 'true' : undefined} data-tone={s.priority === 0 ? 'danger' : undefined}>
-          {s.mine ? <Tag>You</Tag> : null}{s.priority === 0 ? <Tag>P0</Tag> : null}<span className={styles.text}>{c.text}</span>
+          {s.mine ? <Tag>You</Tag> : null}{awaiting.ids.has(c.id) ? <Tag>Awaiting reply</Tag> : null}{s.priority === 0 ? <Tag>P0</Tag> : null}<span className={styles.text}>{c.text}</span>
           {c.when !== null ? <time className={styles.meta} dateTime={c.at}>{c.when}</time> : null}
           {prefill !== null ? <button type="button" className={styles.job} aria-label={commsReplyLabel(c.text)} onClick={() => openInterjectDialog({ prefill })}>Reply</button> : null}
         </li>;
