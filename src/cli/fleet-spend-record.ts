@@ -75,18 +75,23 @@ export async function cmdFleetSpendRecord(args: string[]): Promise<number> {
   let file: string | undefined;
   let rowFile: string | undefined;
   let apply = false;
-  let json = false;
+  const json = args.includes('--json');
+  const refuseUsage = (): number => {
+    if (json) console.log(JSON.stringify({ schema: FLEET_SPEND_RECORD_SCHEMA, status: 'refused', appended: false, error: 'Invalid arguments. See fleet spend-record --help.' }));
+    else console.error(USAGE);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    if (a === '--json') json = true;
+    if (a === '--json') continue;
     else if (a === '--apply') apply = true;
     else if (a === '--file' && file === undefined && args[i + 1] !== undefined) file = args[++i];
     else if (a.startsWith('--file=') && file === undefined) file = a.slice('--file='.length);
     else if (a === '--row-file' && rowFile === undefined && args[i + 1] !== undefined) rowFile = args[++i];
     else if (a.startsWith('--row-file=') && rowFile === undefined) rowFile = a.slice('--row-file='.length);
-    else { console.error(USAGE); return 2; }
+    else return refuseUsage();
   }
-  if (!file || !rowFile || !isAbsolute(file) || !isAbsolute(rowFile)) { console.error(USAGE); return 2; }
+  if (!file || !rowFile || !isAbsolute(file) || !isAbsolute(rowFile)) return refuseUsage();
   try {
     const row = decodeSpendRow(readRowFile(rowFile));
     const lineBytes = Buffer.byteLength(canonicalSpendLine(row), 'utf8');
