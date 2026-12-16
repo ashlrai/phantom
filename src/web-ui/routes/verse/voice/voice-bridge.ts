@@ -12,6 +12,8 @@
  * the feature test (an older desktop shell has no `voice` key either).
  */
 
+import { isFiniteNumber } from '../../../../core/util/is-finite-number.js';
+
 export const NATIVE_VOICE_EVENT = 'ashlr:voice';
 
 export type VoiceMode = 'prose' | 'verbatim' | 'command';
@@ -107,9 +109,6 @@ function isString(value: unknown, max: number): value is string {
 }
 function isSession(value: unknown): value is string {
   return typeof value === 'string' && SESSION_RE.test(value);
-}
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }
 function oneOf<T extends string>(value: unknown, allowed: readonly string[]): value is T {
   return typeof value === 'string' && allowed.includes(value);

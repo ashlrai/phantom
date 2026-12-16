@@ -10,10 +10,10 @@ import {
   AUTONOMY_RISK_ORDER,
   configuredAutoMergeMaxRisk,
   finiteNumberOrNull,
-  isRecord,
   protectedPrEvidenceMatchesRegistry,
   protectedPrOperationShape,
 } from './protected-pr-handoff.js';
+import { isRecord } from '../util/is-record.js';
 import type { AshlrConfig, AutoMergeTrustBasis, EngineId } from '../types.js';
 import type { GuardHealthDiagnosis } from '../daemon/guard-health.js';
 import type { FleetStatus } from '../fleet/status.js';

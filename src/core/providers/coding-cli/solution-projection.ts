@@ -18,7 +18,9 @@
  * feasibility is asserted for fractional primals.
  */
 
-import { isFiniteNumber, isNonEmptyString as isNonEmpty, isRecord } from './validation.js';
+import { isFiniteNumber } from '../../util/is-finite-number.js';
+import { isNonEmptyString as isNonEmpty } from '../../util/is-non-empty-string.js';
+import { isRecord } from '../../util/is-record.js';
 
 /** The source's selection threshold on a primal value. */
 const SOLUTION_SELECTION_THRESHOLD = 0.5;

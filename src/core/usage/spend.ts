@@ -12,12 +12,12 @@ import { PACE_POOLS, readDispatchStatus } from './pace.js';
 import {
   asUsageRecord,
   formatDurationMinutes,
-  isFiniteNumber,
   isUsageRecord,
   parseDispatchStatus,
   parseEpochOrIsoMs,
   roundTo,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 
 export { readDispatchStatus } from './pace.js';
 
