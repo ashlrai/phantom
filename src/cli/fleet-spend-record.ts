@@ -75,6 +75,7 @@ export async function cmdFleetSpendRecord(args: string[]): Promise<number> {
   let file: string | undefined;
   let rowFile: string | undefined;
   let apply = false;
+  let seenJson = false;
   const json = args.includes('--json');
   const refuseUsage = (): number => {
     if (json) console.log(JSON.stringify({ schema: FLEET_SPEND_RECORD_SCHEMA, status: 'refused', appended: false, error: 'Invalid arguments. See fleet spend-record --help.' }));
@@ -83,8 +84,8 @@ export async function cmdFleetSpendRecord(args: string[]): Promise<number> {
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    if (a === '--json') continue;
-    else if (a === '--apply') apply = true;
+    if (a === '--json' && !seenJson) seenJson = true;
+    else if (a === '--apply' && !apply) apply = true;
     else if (a === '--file' && file === undefined && args[i + 1] !== undefined) file = args[++i];
     else if (a.startsWith('--file=') && file === undefined) file = a.slice('--file='.length);
     else if (a === '--row-file' && rowFile === undefined && args[i + 1] !== undefined) rowFile = args[++i];
