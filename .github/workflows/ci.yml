@@ -205,10 +205,10 @@ jobs:
           node --test .github/tests/release-version-provenance.test.mjs
           node .github/scripts/release-version-provenance.mjs
       - name: Set up Node.js 22
+        if: github.event_name == 'push' || steps.mcp_selection.outputs.mcp_output == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
       # PR and merge queue: fast-gate already runs this exact typecheck as the
       # blocking check, so Quick skips its duplicate and only runs the selected
       # MCP output contract test. Master pushes still typecheck here and
@@ -248,9 +248,23 @@ jobs:
         with:
           path: ${{ runner.temp }}/dep-graph.json
           key: phantom-dep-graph-v2-${{ github.sha }}
-      - name: Install dependencies
+      - name: Restore node_modules
+        id: modules
         if: github.event_name == 'push' || steps.mcp_selection.outputs.mcp_output == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: (github.event_name == 'push' || steps.mcp_selection.outputs.mcp_output == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit == 'false' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Hash protected-branch compiler inputs
         id: compiler_inputs
         if: github.event_name == 'push'
@@ -264,7 +278,7 @@ jobs:
           const base = process.env.BASE_SHA;
           if (!/^[0-9a-f]{40}$/.test(base)) throw new Error('Invalid protected base SHA');
           const hash = createHash('sha256');
-          for (const file of ['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json']) {
+          for (const file of ['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'desktop/tsconfig.json']) {
             hash.update(file + '\0');
             hash.update(execFileSync('git', ['show', `${base}:${file}`]));
           }
@@ -279,13 +293,14 @@ jobs:
           path: |
             node_modules/.cache/phantom-backend.tsbuildinfo
             node_modules/.cache/phantom-web.tsbuildinfo
-          key: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+            node_modules/.cache/phantom-desktop.tsbuildinfo
+          key: master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
           # Only master publishes this family. Most-recent creation is the
           # current completed master graph, never a candidate/queue artifact.
-          restore-keys: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-
+          restore-keys: master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-
       - name: Core no-emit type check
         if: github.event_name == 'push'
-        # Both projects enable incremental/no-emit checking in their tsconfig.
+        # All three projects enable incremental/no-emit checking in their tsconfig.
         # Keep this step name stable for release evidence consumers.
         run: |
           started=$SECONDS
@@ -296,15 +311,15 @@ jobs:
           # relabelled as this SHA. Candidates keep the warm no-emit path.
           if [ "$GITHUB_EVENT_NAME:$GITHUB_REF" = 'push:refs/heads/master' ]; then
             rebuild=no
-            for graph in node_modules/.cache/phantom-{backend,web}.tsbuildinfo; do
+            for graph in node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo; do
               if [ ! "$graph" -nt "$RUNNER_TEMP/compiler-check-start" ]; then rebuild=yes; fi
             done
             if [ "$rebuild" = yes ]; then
-              rm -f node_modules/.cache/phantom-{backend,web}.tsbuildinfo
+              rm -f node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo
               npm run typecheck
             fi
           fi
-          for graph in node_modules/.cache/phantom-{backend,web}.tsbuildinfo; do
+          for graph in node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo; do
             test -s "$graph"
             if [ "$GITHUB_EVENT_NAME:$GITHUB_REF" = 'push:refs/heads/master' ]; then
               test "$graph" -nt "$RUNNER_TEMP/compiler-check-start"
@@ -314,7 +329,7 @@ jobs:
             echo "$graph: $(wc -c < "$graph") bytes; updated=$updated (tsgo incremental no-emit)" >> "$GITHUB_STEP_SUMMARY"
           done
           elapsed=$((SECONDS - started))
-          echo "Incremental backend + web typecheck: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
+          echo "Incremental backend + web + desktop typecheck: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
       - name: Save protected-branch compiler state
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -322,7 +337,8 @@ jobs:
           path: |
             node_modules/.cache/phantom-backend.tsbuildinfo
             node_modules/.cache/phantom-web.tsbuildinfo
-          key: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.sha }}
+            node_modules/.cache/phantom-desktop.tsbuildinfo
+          key: master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.sha }}
       - name: Publish current-master compiler pointer
         # Immutable generations avoid delete/write permission. Restore searches
         # only this master-only prefix when the exact base has not saved yet.
@@ -332,7 +348,8 @@ jobs:
           path: |
             node_modules/.cache/phantom-backend.tsbuildinfo
             node_modules/.cache/phantom-web.tsbuildinfo
-          key: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-${{ github.run_id }}-${{ github.run_attempt }}
+            node_modules/.cache/phantom-desktop.tsbuildinfo
+          key: master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Test MCP output contract
         if: steps.mcp_selection.outputs.mcp_output == 'true'
         run: HOME=$(mktemp -d) npm run test:ci -- test/mcp-output-efficiency.test.ts
@@ -457,9 +474,15 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
-      - name: Install dependencies
+      - name: Restore node_modules
+        id: modules
         if: steps.drift_reuse.outputs.reuse != 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: steps.drift_reuse.outputs.reuse != 'true' && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       # Full authority shards are deferred; drift is checked here on every fast event.
       # A miss runs these two tests. A matching green receipt skips them.
@@ -575,6 +598,7 @@ jobs:
           path: ${{ runner.temp }}/ci-green/typecheck-web.json
           key: phantom-ci-green-v1-typecheck-web-${{ steps.inputs.outputs.web }}
       - name: Restore affected-test result
+        if: steps.select.outputs.mode != 'docs'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: ${{ runner.temp }}/ci-green/fast-tests.json
@@ -591,6 +615,7 @@ jobs:
         run: node .github/scripts/ci-green-reuse.mjs announce --job typecheck-web --hash "$RECEIPT_HASH" --receipt "$RUNNER_TEMP/ci-green/typecheck-web.json"
       - name: Decide affected-test reuse
         id: tests_reuse
+        if: steps.select.outputs.mode != 'docs'
         env:
           RECEIPT_HASH: ${{ steps.inputs.outputs.hash }}
         run: node .github/scripts/ci-green-reuse.mjs announce --job fast-tests --hash "$RECEIPT_HASH" --receipt "$RUNNER_TEMP/ci-green/fast-tests.json"
@@ -605,7 +630,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
       # Same lockfile-keyed node_modules cache the Windows lanes use. Only
       # master pushes save it (a PR-scoped save is invisible to other refs and
       # would just spend cache quota); PRs and merge groups restore the master
@@ -640,7 +664,7 @@ jobs:
           const base = process.env.BASE_SHA;
           if (!/^[0-9a-f]{40}$/.test(base)) throw new Error('Invalid protected base SHA');
           const hash = createHash('sha256');
-          for (const file of ['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json']) {
+          for (const file of ['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'desktop/tsconfig.json']) {
             hash.update(file + '\0');
             hash.update(execFileSync('git', ['show', `${base}:${file}`]));
           }
@@ -654,8 +678,9 @@ jobs:
           path: |
             node_modules/.cache/phantom-backend.tsbuildinfo
             node_modules/.cache/phantom-web.tsbuildinfo
-          key: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          restore-keys: master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-
+            node_modules/.cache/phantom-desktop.tsbuildinfo
+          key: master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          restore-keys: master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-master-
       # Overlap the affected tests with the type check (RQ-CI-MQ-WALL-1). The
       # two were serial, so the job paid type check plus tests. The tests start
       # here at normal priority and the type check below runs niced, so the
@@ -916,7 +941,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
       - name: Restore node_modules
         id: modules
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
@@ -940,7 +964,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
       - name: Build
         if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         run: npm run build
@@ -950,7 +974,7 @@ jobs:
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
       - name: Run affected tests (shard 1/2)
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
@@ -1039,7 +1063,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
       - name: Restore node_modules
         id: modules
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
@@ -1063,7 +1086,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
       - name: Build
         if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         run: npm run build
@@ -1073,7 +1096,7 @@ jobs:
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
       - name: Core no-emit type check
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         env:
@@ -1123,7 +1146,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
       - name: Restore node_modules
         id: modules
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -1145,7 +1167,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
       - name: Build
         if: steps.dist.outputs.cache-hit != 'true'
         run: npm run build
@@ -1155,7 +1177,7 @@ jobs:
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
       - name: Run full Windows suite (shard ${{ env.WINDOWS_FULL_SHARD }})
         env:
           # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
@@ -1198,6 +1220,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
+        if: github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -1205,6 +1228,7 @@ jobs:
         run: node .github/scripts/ci-fetch-range.mjs
       - name: Restore dependency graph
         id: dep_graph
+        if: github.event_name != 'schedule'
         continue-on-error: true
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1212,11 +1236,12 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
       - name: Update dependency graph
+        if: github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
       - name: Save dependency graph
-        if: steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name != 'schedule' && steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1224,11 +1249,13 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       - name: Select affected tests
         id: select
+        if: github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
       - name: Hash typecheck inputs
         id: inputs
+        if: github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-inputs.mjs plan
@@ -1236,10 +1263,24 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Core no-emit type check
+        if: github.event_name != 'schedule'
         env:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
@@ -1280,8 +1321,14 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install this commit and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs commit
@@ -1309,7 +1356,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
       - name: Restore node_modules
         id: modules
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -1348,9 +1394,22 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install this commit and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs commit
         env:
@@ -1368,7 +1427,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
           fetch-depth: 1
+          sparse-checkout: .github/scripts/ci-os-gate.mjs
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Require Linux jobs
         env:
@@ -1385,7 +1447,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
           fetch-depth: 1
+          sparse-checkout: .github/scripts/ci-os-gate.mjs
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Require Windows jobs
         env:
@@ -1403,7 +1468,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: blob:none
           fetch-depth: 1
+          sparse-checkout: .github/scripts/ci-os-gate.mjs
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Require macOS jobs
         env:
@@ -1431,8 +1499,14 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Check ecosystem JavaScript syntax
         run: node --check site/assets/star-history.js && node --check site/assets/ecosystem.js
@@ -1468,8 +1542,14 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Test fail-closed lane classification
         run: node --test .github/tests/ci-site-lane.test.mjs
@@ -1608,7 +1688,6 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ matrix.node_version || '22' }}
-          cache: "npm"
 
       # Native-profile preparation refuses a group/other-writable runtime
       # (src/core/resources/native-profile.ts executable()). The hosted
@@ -1642,20 +1721,24 @@ jobs:
           done
           echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
 
-      - name: Restore Windows node_modules
-        id: win_modules
-        if: runner.os == 'Windows'
+      - name: Restore node_modules
+        id: modules
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
-        if: runner.os != 'Windows' || steps.win_modules.outputs.cache-hit != 'true'
-        run: npm ci
+        shell: bash
+        run: |
+          if [ "${{ steps.modules.outputs.cache-hit }}" = "true" ]; then
+            echo "Reused cached node_modules"
+          else
+            npm ci
+          fi
 
-      - name: Save Windows node_modules
-        if: runner.os == 'Windows' && steps.win_modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1678,6 +1761,33 @@ jobs:
       # Web types run once at the minimum Node version. Every full Build starts
       # with the core TypeScript compiler, so a preceding core no-emit pass
       # would repeat the same check. All assigned tests still run below.
+      - name: Hash web compiler inputs
+        id: web_compiler_inputs
+        if: matrix.label == 'ubuntu, authority 3/3'
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          const hash = createHash('sha256');
+          for (const file of ['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'desktop/tsconfig.json']) {
+            hash.update(file + '\0');
+            hash.update(readFileSync(file));
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `hash=${hash.digest('hex')}\n`);
+          NODE
+
+      - name: Restore web compiler state
+        if: matrix.label == 'ubuntu, authority 3/3'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            node_modules/.cache/phantom-backend.tsbuildinfo
+            node_modules/.cache/phantom-web.tsbuildinfo
+            node_modules/.cache/phantom-desktop.tsbuildinfo
+          key: master-typecheck-v4-${{ runner.os }}-${{ steps.web_compiler_inputs.outputs.hash }}-${{ github.sha }}
+          restore-keys: master-typecheck-v4-${{ runner.os }}-${{ steps.web_compiler_inputs.outputs.hash }}-master-
+
       - name: Typecheck
         if: matrix.label == 'ubuntu, authority 3/3'
         run: npm run typecheck:web
@@ -1702,7 +1812,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
 
       - name: Build
         if: runner.os != 'Windows' || steps.win_dist.outputs.cache-hit != 'true'
@@ -1718,7 +1828,7 @@ jobs:
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
 
       # Save all generated bytes immediately after the successful build, before
       # tests can touch dist. Pack smoke later checks this exact same-job snapshot.
@@ -1950,9 +2060,27 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
-        run: npm ci
+        shell: bash
+        run: |
+          if [ "${{ steps.modules.outputs.cache-hit }}" = "true" ]; then
+            echo "Reused cached node_modules"
+          else
+            npm ci
+          fi
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Build
         run: npm run build
         env:
@@ -2033,9 +2161,27 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
-        run: npm ci
+        shell: bash
+        run: |
+          if [ "${{ steps.modules.outputs.cache-hit }}" = "true" ]; then
+            echo "Reused cached node_modules"
+          else
+            npm ci
+          fi
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Build
         run: npm run build
         env:
@@ -2311,13 +2457,56 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
-          cache: "npm"
+
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
-        run: npm ci
+        shell: bash
+        run: |
+          if [ "${{ steps.modules.outputs.cache-hit }}" = "true" ]; then
+            echo "Reused cached node_modules"
+          else
+            npm ci
+          fi
+
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Restore Windows build
+        id: win_dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
 
       - name: Build hardened inventory
-        run: npm run build
+        shell: bash
+        run: |
+          if [ "${{ steps.win_dist.outputs.cache-hit }}" = "true" ]; then
+            echo "Reused cached dist; verifying version and refreshing build identity"
+            npm run check:version
+            node scripts/build-identity.mjs
+          else
+            npm run build
+          fi
+
+      - name: Save Windows build
+        if: steps.win_dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v2-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/evaluators/**') }}
 
       - name: Test npm runtime snapshot authority (hermetic)
         run: npm run test:ci -- test/npm-cli-launch.test.ts
@@ -2842,8 +3031,14 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build, release contracts, signing path, release scripts
         run: node .github/scripts/ci-release-suites.mjs
