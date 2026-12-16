@@ -360,6 +360,23 @@ export function domainTests(paths, existing, scriptDependents = null) {
   // unless it also adds the new hash to the reviewed pin set.
   if (paths.some((p) => p === '.github/workflows/ci.yml' || p === 'src/core/release-public-facts.ts')
       && existing.has('test/release-facts-ci-pin.test.ts')) tests.add('test/release-facts-ci-pin.test.ts');
+  // Suites that pin a source file by sha256 (['<path>', '<sha256>']) can be
+  // real-io, which the fast gate skips, so a PR editing a pinned file used to
+  // land and turn master red later (#14239 broke the m454 pins). Discover the
+  // pinned source paths from the test files and run the unit digest check on
+  // any diff that touches one of them, or the check itself.
+  const pinnedDigestTest = 'test/pinned-file-digests.test.ts';
+  if (existing.has(pinnedDigestTest)) {
+    const pinnedSources = new Set([pinnedDigestTest]);
+    const pinPattern = /\[\s*'((?:src|scripts|test|\.github)\/[A-Za-z0-9_./-]+)'\s*,\s*'[0-9a-f]{64}'\s*,?\s*\]/g;
+    for (const suite of existing) {
+      if (!/^test\/(?:[^/]+\/)*[^/]+\.test\.ts$/.test(suite)) continue;
+      let text = '';
+      try { text = readFileSync(new URL(`../../${suite}`, import.meta.url), 'utf8'); } catch { continue; }
+      for (const m of text.matchAll(pinPattern)) pinnedSources.add(m[1]);
+    }
+    if (paths.some((p) => pinnedSources.has(p))) tests.add(pinnedDigestTest);
+  }
   // The CLI registry anti-drift suite parses src/cli/index.ts's dispatch
   // switch as text — deliberately no import edge — so a diff that only
   // touches the switch gives related selection nothing to follow. Name it
