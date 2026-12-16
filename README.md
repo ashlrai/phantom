@@ -58,19 +58,8 @@ phm --version
 phm verse --no-open --json
 ```
 
-Windows, per user, no Administrator prompt:
-
-```powershell
-irm https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install.ps1 | iex
-```
-
-Linux and macOS can use the same checks with `scripts/install-release.sh`. From a source checkout, `./install.sh` still builds and links `phm`. Then register the daemon:
-
-| OS | Daemon | Command |
-| --- | --- | --- |
-| macOS | launchd | `phm authority resident start` after a signed grant |
-| Linux | systemd --user | `phm daemon install` |
-| Windows | schtasks logon task, limited and interactive | `phm daemon install` |
+See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md) for per-user installers
+and [self-hosting](docs/SELF-HOSTING.md#install) for installation from source.
 
 Open [http://127.0.0.1:7777/verse/](http://127.0.0.1:7777/verse/) and paste the printed read token. The console asks for the mutation token when needed. Keep both tokens private.
 

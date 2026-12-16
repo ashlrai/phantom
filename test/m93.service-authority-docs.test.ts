@@ -28,6 +28,15 @@ describe('resident service release-truth documentation', () => {
     expect(readme).toMatch(/Autonomy ships \*\*dormant\*\*/i);
   });
 
+  it.each(['README.md', 'docs/QUICKSTART.md'])('%s keeps daemon commands out of the first console setup', (path) => {
+    const doc = read(path);
+    const heading = path === 'README.md' ? '## Quickstart' : '### CLI on macOS, Linux or Windows';
+    const firstConsoleSetup = doc.split(`${heading}\n`)[1]?.split(/\n#{2,3} /)[0];
+    expect(firstConsoleSetup).toMatch(/npm install -g @ashlr\/phantom(?:@latest)?\nphm --version[^\n]*\nphm verse/);
+    expect(firstConsoleSetup).toContain('https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md');
+    expect(firstConsoleSetup).not.toMatch(/(?:phm|ashlr) (?:authority resident start|daemon install)/);
+  });
+
   it('documents the installed-service update block and read-only check mode', () => {
     const reliability = read('docs/RELIABILITY.md');
     const changelog = read('CHANGELOG.md');
