@@ -1,10 +1,13 @@
 import { validateTokenEvidence } from '../run/token-evidence.js';
+import { createHash } from "crypto";
 /**
  * usage-source.ts — local-first UsageEvent collector (M5 observability).
  *
  * PRIVACY GUARDRAILS: reads ONLY token counts, model id, timestamp, and the
  * project path (decoded from the encoded dir name). Never reads or retains
- * message content, tool args/results, prompts, or completions.
+ * message content, tool args/results, prompts, or completions. The on-disk
+ * memo persists the same extracted fields — plus opaque provider message ids
+ * and a sha256 fingerprint of transcript bytes — never transcript content.
  *
  * PERFORMANCE: streams line-by-line; skips files whose mtime is older than
  * sinceMs; tolerates malformed lines; never throws.
@@ -267,8 +270,10 @@ interface ClaudeFileMemo {
   mtimeMs: number;
   /** Byte offset just past the last complete line already parsed. */
   offset: number;
-  /** The bytes just before `offset`: an in-place rewrite will not match them. */
-  tail: Buffer;
+  /** sha256 of the bytes just before `offset`: an in-place rewrite will not match it. */
+  tailHash: string;
+  /** Decoded project path at parse time; a decoder change reparses the file. */
+  project: string;
   lines: ClaudeLineEvent[];
 }
 
@@ -291,13 +296,23 @@ function readRange(filePath: string, start: number, length: number): Buffer | nu
   }
 }
 
+/**
+ * sha256 of a byte window. The fingerprint proves an append-only tail without
+ * retaining the bytes themselves — the memo (in memory and on disk) never
+ * holds transcript content.
+ */
+function fingerprint(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 /** Only an append to the bytes already parsed may be read incrementally. */
 function appendOnly(filePath: string, memo: ClaudeFileMemo, stat: fs.Stats): boolean {
   if (memo.dev !== stat.dev || memo.ino !== stat.ino || stat.size < memo.size) return false;
   // Same size, new mtime: rewritten in place, not appended.
   if (stat.size === memo.size && stat.mtimeMs !== memo.mtimeMs) return false;
-  const tail = readRange(filePath, memo.offset - memo.tail.length, memo.tail.length);
-  return tail !== null && tail.equals(memo.tail);
+  const tailLength = Math.min(TAIL_FINGERPRINT_BYTES, memo.offset);
+  const tail = readRange(filePath, memo.offset - tailLength, tailLength);
+  return tail !== null && fingerprint(tail) === memo.tailHash;
 }
 
 /**
@@ -308,12 +323,156 @@ function appendOnly(filePath: string, memo: ClaudeFileMemo, stat: fs.Stats): boo
  * complete line; anything else (shrunk, replaced, different inode) is re-read
  * from the start. Only the four token counts, model, timestamp and message key
  * are retained — never content. Bounded by total retained lines.
+ *
+ * The memo also persists to ~/.ashlr/cache/claude-usage-memo.json so a fresh
+ * CLI process (phm status, phm pulse) skips reparsing hundreds of MB of
+ * transcripts it already read; only appended bytes are parsed on the next run.
+ * ASHLR_USAGE_MEMO=0 disables the on-disk memo (in-memory memo still applies);
+ * ASHLR_USAGE_MEMO_DIR relocates it for read-only-HOME sandboxes.
  */
 const CLAUDE_MEMO_MAX_LINES = 400_000;
 const claudeFileMemo = new Map<string, ClaudeFileMemo>();
 let claudeMemoLines = 0;
+/**
+ * Per-directory listing memo: `names` is the .jsonl file list of a transcript
+ * dir keyed by that dir's own mtime. A directory's mtime changes when a direct
+ * child is created, removed or renamed, so an unchanged mtime means the
+ * listing still holds — per-file statSync below still catches content
+ * appends. Replaces ~50µs readdirSync calls with ~10µs statSync calls on
+ * fleets with thousands of project dirs.
+ */
+const claudeDirMemo = new Map<string, { mtimeMs: number; names: string[] }>();
 /** One string per model name instead of one per line. */
 const modelNames = new Map<string, string>();
+
+// ---------------------------------------------------------------------------
+// On-disk memo: survives process exit, validates by stat + tail fingerprint
+// ---------------------------------------------------------------------------
+
+const CLAUDE_MEMO_VERSION = 1;
+/** Minimum gap between writes, so a polling daemon does not rewrite per tick. */
+const CLAUDE_MEMO_SAVE_MIN_MS = 5_000;
+let claudeMemoLoaded = false;
+let claudeMemoDirty = false;
+let claudeMemoSavedMs = 0;
+
+function claudeMemoPath(): string {
+  // ASHLR_USAGE_MEMO_DIR relocates the memo — sandboxed agents and tests can
+  // point it at a writable dir when ~/.ashlr is read-only to them.
+  const override = process.env.ASHLR_USAGE_MEMO_DIR;
+  if (override) return path.join(override, "claude-usage-memo.json");
+  return path.join(os.homedir(), ".ashlr", "cache", "claude-usage-memo.json");
+}
+
+function claudeMemoEnabled(): boolean {
+  return process.env.ASHLR_USAGE_MEMO !== "0";
+}
+
+/** Evict least-recently-used files until the retained-line bound holds. */
+function enforceMemoCap(protectedPath: string): void {
+  while (claudeMemoLines > CLAUDE_MEMO_MAX_LINES && claudeFileMemo.size > 1) {
+    const [oldestPath, oldest] = claudeFileMemo.entries().next().value as [string, ClaudeFileMemo];
+    if (oldestPath === protectedPath) break;
+    claudeFileMemo.delete(oldestPath);
+    claudeMemoLines -= oldest.lines.length;
+  }
+}
+
+/** Serialized per-line tuple: [tsMs, key, ts, model, tokensIn, tokensOut, cacheRead, cacheWrite]. */
+type MemoLineTuple = [number, string | null, string, string, number, number, number, number];
+
+/** Read the persisted memo into claudeFileMemo; any defect means "parse fresh". */
+function ensureClaudeMemoLoaded(): void {
+  if (claudeMemoLoaded) return;
+  claudeMemoLoaded = true;
+  if (!claudeMemoEnabled()) return;
+  let root: unknown;
+  try {
+    root = JSON.parse(fs.readFileSync(claudeMemoPath(), "utf8"));
+  } catch {
+    return; // missing or unreadable — first run pays the full parse once
+  }
+  try {
+    const files = (root as { v: number; files: [string, {
+      dev: number; ino: number; size: number; mtimeMs: number; offset: number;
+      tailHash: string; project: string; lines: MemoLineTuple[];
+    }][] }).files;
+    if ((root as { v: number }).v !== CLAUDE_MEMO_VERSION || !Array.isArray(files)) return;
+    const dirs = (root as { dirs?: [string, { mtimeMs: number; names: string[] }][] }).dirs;
+    if (Array.isArray(dirs)) {
+      for (const entry of dirs) {
+        const [dirPath, d] = entry;
+        if (typeof dirPath !== "string" || typeof d !== "object" || d === null ||
+            typeof d.mtimeMs !== "number" || !Array.isArray(d.names)) continue;
+        claudeDirMemo.set(dirPath, { mtimeMs: d.mtimeMs, names: d.names.filter((n) => typeof n === "string") });
+      }
+    }
+    for (const entry of files) {
+      const [filePath, f] = entry;
+      if (typeof filePath !== "string" || typeof f !== "object" || f === null || !Array.isArray(f.lines)) continue;
+      const lines: ClaudeLineEvent[] = [];
+      let ok = true;
+      for (const t of f.lines) {
+        if (!Array.isArray(t) || t.length !== 8 || typeof t[0] !== "number" || typeof t[2] !== "string" ||
+            typeof t[3] !== "string" || typeof t[4] !== "number" || typeof t[5] !== "number" ||
+            typeof t[6] !== "number" || typeof t[7] !== "number" || (t[1] !== null && typeof t[1] !== "string")) {
+          ok = false;
+          break;
+        }
+        lines.push({
+          tsMs: t[0],
+          key: t[1],
+          event: { ts: t[2], project: f.project, model: t[3], source: "claude",
+            tokensIn: t[4], tokensOut: t[5], cacheRead: t[6], cacheWrite: t[7] },
+        });
+      }
+      if (!ok) continue;
+      claudeMemoLines += lines.length;
+      claudeFileMemo.set(filePath, {
+        dev: f.dev, ino: f.ino, size: f.size, mtimeMs: f.mtimeMs,
+        offset: f.offset, tailHash: f.tailHash, project: f.project, lines,
+      });
+    }
+    enforceMemoCap(""); // bound applies across restarts too
+  } catch {
+    claudeFileMemo.clear();
+    claudeMemoLines = 0; // corrupt shape — drop everything rather than trust it
+  }
+}
+
+/**
+ * Persist the memo atomically when it changed. Only extracted fields are
+ * written: token counts, model, timestamp, project path, opaque message key
+ * and the tail HASH — never line content.
+ */
+function saveClaudeMemo(): void {
+  if (!claudeMemoDirty || !claudeMemoEnabled()) return;
+  const now = Date.now();
+  if (now - claudeMemoSavedMs < CLAUDE_MEMO_SAVE_MIN_MS) return;
+  claudeMemoSavedMs = now;
+  try {
+    const files: [string, unknown][] = [];
+    for (const [filePath, memo] of claudeFileMemo) {
+      files.push([filePath, {
+        dev: memo.dev, ino: memo.ino, size: memo.size, mtimeMs: memo.mtimeMs,
+        offset: memo.offset, tailHash: memo.tailHash, project: memo.project,
+        lines: memo.lines.map((l): MemoLineTuple => [
+          l.tsMs, l.key, l.event.ts, l.event.model,
+          l.event.tokensIn, l.event.tokensOut, l.event.cacheRead, l.event.cacheWrite,
+        ]),
+      }]);
+    }
+    const dirs = [...claudeDirMemo];
+    const target = claudeMemoPath();
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ v: CLAUDE_MEMO_VERSION, files, dirs }), "utf8");
+    fs.renameSync(tmp, target);
+    claudeMemoDirty = false;
+  } catch {
+    // Best-effort cache: a failed save only means the next run reparses.
+  }
+}
 
 function internModel(model: string): string {
   const known = modelNames.get(model);
@@ -323,6 +482,10 @@ function internModel(model: string): string {
 }
 
 function lineEvent(line: string, project: string): ClaudeLineEvent | null {
+  // Cheap reject before JSON.parse: only `"type":"assistant"` lines can yield
+  // an event. The compact form covers Claude's writer; the fallback catches
+  // any spaced variant so a potential event is never skipped.
+  if (!line.includes('"type":"assistant"') && !/"type"\s*:\s*"assistant"/.test(line)) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -346,14 +509,15 @@ function claudeFileLines(
 ): { lines: ClaudeLineEvent[]; transient: ClaudeLineEvent[] } {
   let memo = claudeFileMemo.get(filePath);
   if (memo && memo.dev === stat.dev && memo.ino === stat.ino && memo.size === stat.size &&
-      memo.mtimeMs === stat.mtimeMs && memo.offset === stat.size) {
+      memo.mtimeMs === stat.mtimeMs && memo.offset === stat.size && memo.project === project) {
     claudeFileMemo.delete(filePath);
     claudeFileMemo.set(filePath, memo); // recency for eviction
     return { lines: memo.lines, transient: [] };
   }
-  if (!memo || !appendOnly(filePath, memo, stat)) {
+  if (!memo || memo.project !== project || !appendOnly(filePath, memo, stat)) {
     if (memo) claudeMemoLines -= memo.lines.length;
-    memo = { dev: stat.dev, ino: stat.ino, size: 0, mtimeMs: 0, offset: 0, tail: Buffer.alloc(0), lines: [] };
+    memo = { dev: stat.dev, ino: stat.ino, size: 0, mtimeMs: 0, offset: 0,
+      tailHash: fingerprint(Buffer.alloc(0)), project, lines: [] };
   }
   const transient: ClaudeLineEvent[] = [];
   const before = memo.lines.length;
@@ -375,25 +539,25 @@ function claudeFileLines(
     claudeMemoLines -= before;
     return { lines: memo.lines, transient };
   }
-  memo.tail = tail;
+  memo.tailHash = fingerprint(tail);
   memo.offset = consumed;
   memo.size = stat.size;
   memo.mtimeMs = stat.mtimeMs;
   claudeMemoLines += memo.lines.length - before;
   claudeFileMemo.set(filePath, memo);
-  while (claudeMemoLines > CLAUDE_MEMO_MAX_LINES && claudeFileMemo.size > 1) {
-    const [oldestPath, oldest] = claudeFileMemo.entries().next().value as [string, ClaudeFileMemo];
-    if (oldestPath === filePath) break;
-    claudeFileMemo.delete(oldestPath);
-    claudeMemoLines -= oldest.lines.length;
-  }
+  claudeMemoDirty = true;
+  enforceMemoCap(filePath);
   return { lines: memo.lines, transient };
 }
 
 /** Test seam: drop the transcript memo (keeps suites independent). */
 export function _resetClaudeUsageMemoForTest(): void {
   claudeFileMemo.clear();
+  claudeDirMemo.clear();
   claudeMemoLines = 0;
+  claudeMemoLoaded = false;
+  claudeMemoDirty = false;
+  claudeMemoSavedMs = 0;
 }
 
 function collectClaudeEvents(sinceMs: number): UsageEvent[] {
@@ -402,6 +566,7 @@ function collectClaudeEvents(sinceMs: number): UsageEvent[] {
   // replay earlier responses into a new transcript file (see claudeMessageKey).
   const byMessage = new Map<string, UsageEvent>();
   const projectsRoot = claudeProjectsDir();
+  ensureClaudeMemoLoaded();
 
   let projectDirs: string[];
   try {
@@ -433,16 +598,35 @@ function collectClaudeEvents(sinceMs: number): UsageEvent[] {
     const dirPath = path.join(projectsRoot, dirName);
     const project = decodeProjectPath(dirName);
 
-    let files: fs.Dirent[];
+    let names: string[];
+    let dirStat: fs.Stats;
     try {
-      files = fs.readdirSync(dirPath, { withFileTypes: true });
+      dirStat = fs.statSync(dirPath);
     } catch {
       continue;
     }
+    const cachedDir = claudeDirMemo.get(dirPath);
+    if (cachedDir && cachedDir.mtimeMs === dirStat.mtimeMs) {
+      claudeDirMemo.delete(dirPath);
+      claudeDirMemo.set(dirPath, cachedDir); // recency for eviction
+      names = cachedDir.names;
+    } else {
+      let dirents: fs.Dirent[];
+      try {
+        dirents = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      names = [];
+      for (const entry of dirents) {
+        if (entry.isFile() && entry.name.endsWith(".jsonl")) names.push(entry.name);
+      }
+      claudeDirMemo.set(dirPath, { mtimeMs: dirStat.mtimeMs, names });
+      claudeMemoDirty = true;
+    }
 
-    for (const entry of files) {
-      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
-      const filePath = path.join(dirPath, entry.name);
+    for (const name of names) {
+      const filePath = path.join(dirPath, name);
 
       // Performance: skip files that haven't been modified since our window
       let stat: fs.Stats;
@@ -460,6 +644,7 @@ function collectClaudeEvents(sinceMs: number): UsageEvent[] {
     }
   }
 
+  saveClaudeMemo();
   return events;
 }
 

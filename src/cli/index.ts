@@ -878,8 +878,8 @@ const loadAutomationsCmd = lazyCmd(
 
 import type { GithubStatus, VercelStatus, Identity } from '../core/types.js';
 
-type GithubStatusFn = (cwd: string) => GithubStatus;
-type VercelStatusFn = (cwd: string) => VercelStatus;
+type GithubStatusFn = (cwd: string) => Promise<GithubStatus>;
+type VercelStatusFn = (cwd: string) => Promise<VercelStatus>;
 type GetIdentityFn  = () => Identity;
 
 let _githubStatus: GithubStatusFn | null | undefined = undefined;
@@ -890,7 +890,7 @@ async function tryGithubStatus(): Promise<GithubStatusFn | null> {
   if (_githubStatus === undefined) {
     try {
       const mod = await import('../core/integrations/github.js');
-      _githubStatus = mod.githubStatus;
+      _githubStatus = mod.githubStatusAsync;
     } catch {
       _githubStatus = null;
     }
@@ -902,7 +902,7 @@ async function tryVercelStatus(): Promise<VercelStatusFn | null> {
   if (_vercelStatus === undefined) {
     try {
       const mod = await import('../core/integrations/vercel.js');
-      _vercelStatus = mod.vercelStatus;
+      _vercelStatus = mod.vercelStatusAsync;
     } catch {
       _vercelStatus = null;
     }
@@ -1468,8 +1468,15 @@ async function cmdStatus(args: string[]): Promise<void> {
     .then((m) => m.buildRollupAsync('7d', cfg))
     .catch(() => null);
   const genomeModP = import('../core/genome/store.js').catch(() => null);
-  const ghFnP = tryGithubStatus();
-  const vcFnP = tryVercelStatus();
+  const cwd = process.cwd();
+  // Async variants keep the event loop free — the gh/vercel calls overlap the
+  // serial sections instead of blocking inside them (was 4 serial `gh` spawns).
+  const ghStatusP = tryGithubStatus()
+    .then((fn) => (fn ? fn(cwd) : null))
+    .catch(() => null);
+  const vcStatusP = tryVercelStatus()
+    .then((fn) => (fn ? fn(cwd) : null))
+    .catch(() => null);
   const identityFnP = tryGetIdentity();
   const custodyP = import('./status-custody.js').catch(() => null);
   const preflightP = import('./status-preflight.js').catch(() => null);
@@ -1554,13 +1561,11 @@ async function cmdStatus(args: string[]): Promise<void> {
   // ── M18 GitHub / Vercel / Identity one-liners (best-effort; never break status) ──
   // All reads are bounded (reuse installed CLIs; they own auth) and silently
   // omitted when not applicable (not a gh repo, no vercel link, not logged in).
-  const cwd = process.cwd();
 
   // GitHub: only surface when cwd is a gh repo
   try {
-    const ghStatusFn = await ghFnP;
-    if (ghStatusFn) {
-      const gs = ghStatusFn(cwd);
+    const gs = await ghStatusP;
+    if (gs) {
       if (gs.isRepo) {
         const ciStr = gs.ci === 'passing'
           ? green('CI passing')
@@ -1588,9 +1593,8 @@ async function cmdStatus(args: string[]): Promise<void> {
 
   // Vercel: only surface when a project is linked
   try {
-    const vcStatusFn = await vcFnP;
-    if (vcStatusFn) {
-      const vs = vcStatusFn(cwd);
+    const vs = await vcStatusP;
+    if (vs) {
       if (vs.linked) {
         const stateStr = vs.latestState
           ? (vs.latestState === 'READY' ? green(vs.latestState) : yellow(vs.latestState))
