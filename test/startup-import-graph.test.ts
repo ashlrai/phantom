@@ -194,4 +194,18 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(startupClosure(['src/cli/fleet-map.ts']).files.size).toBeLessThan(700);
     expect(startupClosure(['src/cli/library.ts']).files.size).toBeLessThan(100);
   });
+
+  it('keeps the bus router, chat and fleet readers off phm agents', () => {
+    // agents-bus-contract.ts is the `phm agents` dispatcher. It imported the
+    // 3,000-line unified bus router, chat and the edges reader statically, so
+    // `agents bus contract` and `agents list` loaded 851 modules for nothing.
+    const { files } = startupClosure(['src/cli/agents-bus-contract.ts']);
+    for (const lazy of [
+      'src/cli/agents-bus-unified.ts', 'src/cli/agents-chat.ts', 'src/cli/agents.ts',
+      'src/core/agents/bus-cli-adapters.ts', 'src/core/fleet/fleet-edges.ts', 'src/core/agents/channel-registry.ts',
+    ]) {
+      expect(files, `phm agents loads ${lazy} up front again`).not.toContain(lazy);
+    }
+    expect(files.size).toBeLessThan(60);
+  });
 });
