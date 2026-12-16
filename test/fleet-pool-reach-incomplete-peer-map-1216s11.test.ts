@@ -21,9 +21,9 @@ function rawStatus(peer: unknown, includePeer = true): string {
   return JSON.stringify(status);
 }
 
-function reach(raw: string) {
+function reach(raw: string, config = CONFIG) {
   return readPoolReach({
-    readConfig: () => CONFIG,
+    readConfig: () => config,
     peers: {
       now: () => new Date(NOW),
       homeDir: () => HOME,
@@ -60,6 +60,16 @@ describe('pool-reach incomplete Tailscale Peer map', () => {
     );
   });
 
+  it.each([null, [], {}, { HostName: ' ' }])('withholds unique matches with an unreadable peer %#', (incomplete) => {
+    const peers = { worker: { HostName: 'mac-backup', Online: true } };
+    const partial = reach(rawStatus({ ...peers, incomplete }));
+    expect(partial.hosts.map(({ matched, online, isSelf }) => [matched, online, isSelf])).toEqual([
+      ['unknown', 'unknown', true], ['unknown', 'unknown', false],
+    ]);
+    expect(partial.reasons).toContain('peers: status has an unidentified peer');
+    expect(reach(rawStatus(peers)).hosts.map(host => host.online)).toEqual([true, true]);
+  });
+
   it('keeps a complete peer collision ambiguous', () => {
     const result = reach(rawStatus({
       'nodekey:a': {
@@ -76,5 +86,12 @@ describe('pool-reach incomplete Tailscale Peer map', () => {
     });
     expect(result.reasons).toContain('backup: mac-backup matches 2 tailnet peers');
     expect(JSON.stringify(result)).not.toContain('100.64.0.');
+  });
+
+  it('does not match hosts by their redacted display names', () => {
+    const raw = rawStatus({ remote: { HostName: 'worker-192.0.2.1', Online: true } });
+    const result = reach(raw, { ...CONFIG, backup: 'worker-192.0.2.2' });
+    expect(result.hosts[1]).toMatchObject({ alias: 'worker-[ip]', matched: 'unknown', online: 'unknown' });
+    expect(JSON.stringify(result)).not.toContain('192.0.2.');
   });
 });
