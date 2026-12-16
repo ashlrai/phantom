@@ -1,6 +1,6 @@
 /** Read-only host memory + memguard projection. No repair or dispatch authority. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readFleetStartStatus } from '../fleet/admission-status.js';
 import { readFamilyYield } from '../fleet/family-yield.js';
 import type { YieldLineReader } from '../fleet/ledger-lines.js';
@@ -49,10 +49,6 @@ export interface FleetMemoryApiDeps {
 }
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention fleet-runs-api uses. */
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
-
 async function readDiskSources(root: string): Promise<[string | null, string | null]> {
   const read = async (path: string) => {
     const source = await readSource(path, 5 * 1024 * 1024, false);

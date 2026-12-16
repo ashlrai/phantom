@@ -39,6 +39,19 @@ describe('abortableSleep', () => {
     await expect(abortableSleep(60_000, controller.signal)).resolves.toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('handles synchronous setTimeout callbacks without TDZ errors or leaked abort listeners', async () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+      fn();
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout);
+    try {
+      const controller = new AbortController();
+      await expect(abortableSleep(50, controller.signal)).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('wireAwaitCancel', () => {

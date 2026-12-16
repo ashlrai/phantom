@@ -14,9 +14,9 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub-secrets.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import {
   capGuidanceText,
   foldGuidanceLines,
@@ -36,10 +36,6 @@ import {
 
 const LANE_READ_BYTES = 16 * 1024;
 const owned = (stat: { uid: number }): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
-
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
 
 function guidanceFilePath(runsDir: string, job: string): string {
   return join(runsDir, GUIDANCE_DIR, `${job}.jsonl`);

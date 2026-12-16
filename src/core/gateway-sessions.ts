@@ -8,10 +8,11 @@
  * argument names only, with every value replaced.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from './cloud/store.js';
 import { scrubSecrets } from './util/scrub-secrets.js';
+import { writePrivateFileAtomic } from './verse/preferences.js';
 
 export const ACTIVITY_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const ID_PATTERN = /^gs_[0-9a-f]{12}$/;
@@ -47,12 +48,6 @@ export const activityLogPath = (): string => join(gatewayDir(), 'activity.jsonl'
 
 export const isGatewaySessionId = (id: string): boolean => ID_PATTERN.test(id);
 
-function writeAtomic(file: string, text: string): void {
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, file);
-}
-
 function readRecord(id: string): GatewaySessionRecord | undefined {
   try {
     const raw = JSON.parse(readFileSync(sessionFile(id), 'utf8')) as Partial<GatewaySessionRecord>;
@@ -86,7 +81,7 @@ export function registerGatewaySession(identity: { agent?: string; groups: strin
     pid: process.pid,
     startedAt: now.toISOString(),
   };
-  writeAtomic(sessionFile(record.id), `${JSON.stringify(record)}\n`);
+  writePrivateFileAtomic(sessionFile(record.id), `${JSON.stringify(record)}\n`);
   return record;
 }
 
@@ -94,7 +89,7 @@ export function registerGatewaySession(identity: { agent?: string; groups: strin
 export function endGatewaySession(id: string, now = new Date()): void {
   try {
     const record = readRecord(id);
-    if (record) writeAtomic(sessionFile(id), `${JSON.stringify({ ...record, endedAt: now.toISOString() })}\n`);
+    if (record) writePrivateFileAtomic(sessionFile(id), `${JSON.stringify({ ...record, endedAt: now.toISOString() })}\n`);
   } catch { /* best effort */ }
 }
 
@@ -124,7 +119,7 @@ export function revokeGatewaySession(id: string, now = new Date()): RevokeResult
   if (!record) return { ok: false, reason: 'not-found' };
   if (record.revokedAt) return { ok: true, session: view(record), alreadyRevoked: true };
   const revoked = { ...record, revokedAt: now.toISOString() };
-  writeAtomic(sessionFile(id), `${JSON.stringify(revoked)}\n`);
+  writePrivateFileAtomic(sessionFile(id), `${JSON.stringify(revoked)}\n`);
   return { ok: true, session: view(revoked), alreadyRevoked: false };
 }
 
@@ -187,7 +182,7 @@ export function rotateGatewayActivity(now = new Date()): number {
       text = kept.map(row => `${JSON.stringify(row)}\n`).join('');
     }
     removed = rows.length - kept.length;
-    if (removed > 0) writeAtomic(activityLogPath(), text);
+    if (removed > 0) writePrivateFileAtomic(activityLogPath(), text);
   } catch { /* best effort */ }
   for (const session of listGatewaySessions()) {
     const finished = session.revokedAt ?? session.endedAt ?? (session.status === 'ended' ? session.startedAt : undefined);
