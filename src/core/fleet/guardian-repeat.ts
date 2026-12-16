@@ -1,3 +1,4 @@
+import { abortableSleep } from '../util/await-support.js';
 import { readGuardianDrainCheckpoint } from './guardian-drain-checkpoint.js';
 import { createGuardianDrainSession, guardianDrainStopStatus } from './guardian-drain-session.js';
 import { drainGuardianInfraRetries, type GuardianDrainDeps, type GuardianDrainSummary, type GuardianDrainTermination } from './guardian-retry-drain.js';
@@ -70,13 +71,6 @@ export const drainWithFreshSession = (deps: GuardianDrainDeps = {}, now?: () => 
     return { summary, session, checkpoint };
   };
 
-const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => new Promise<void>(resolve => {
-  if (signal?.aborted) { resolve(); return; }
-  const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
-  const timer = setTimeout(done, ms);
-  signal?.addEventListener('abort', done, { once: true });
-});
-
 export async function repeatGuardianDrains(
   options: GuardianRepeatOptions,
   deps: GuardianRepeatDeps = {},
@@ -94,7 +88,7 @@ export async function repeatGuardianDrains(
   }
   const now = deps.now ?? Date.now;
   const drain = deps.drain ?? drainWithFreshSession({}, deps.now);
-  const sleep = deps.sleep ?? defaultSleep;
+  const sleep = deps.sleep ?? abortableSleep;
   const summary: GuardianRepeatSummary = {
     mode: options.apply ? 'apply' : 'preview', termination: 'duration',
     passes: 0, attempts: 0, verified: 0, refused: 0, latestOutput: null, session: null,

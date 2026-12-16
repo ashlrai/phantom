@@ -20,7 +20,7 @@ export type AwaitSleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise(resolve => {
-    if (signal?.aborted) { resolve(); return; }
+    if (signal?.aborted || ms <= 0) { resolve(); return; }
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (): void => {
