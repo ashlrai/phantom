@@ -89,6 +89,7 @@ import { budgetTimestamp } from './resource-reset-evidence.js';
 
 /** Source health for one input. 'missing' = absent file; 'degraded' = present but unreadable/corrupt/partially dropped. */
 export type FleetLaneSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
+export type DispatcherTickFreshness = 'fresh' | 'stale' | 'future' | 'unknown';
 
 export interface FleetLaneQueueRow {
   /** Job id when the row carries one (required by queue.v1; optional in ready.tsv). */
@@ -169,11 +170,19 @@ export interface FleetLaneSnapshot {
       unhinted: number;
       /** True when ready.tsv exceeded the parser's row bound — rows, dropped, invalid and unhinted count only the parsed prefix. */
       truncated: boolean;
+      /** Whether the legacy TSV carries evidence about running jobs. */
+      hasLiveRows?: boolean;
     };
     queueState: { state: FleetLaneSourceState; file: string; jobs: number };
-    dispatcher: { state: FleetLaneSourceState; file: string };
+    dispatcher: {
+      state: FleetLaneSourceState; file: string; tickAt?: string | null; freshness?: DispatcherTickFreshness;
+      /** Lanes with a running count in a fresh dispatcher snapshot. */
+      runningLanes?: string[];
+    };
     ledger: {
       state: FleetLaneSourceState; file: string; events: number; dropped: number;
+      /** Latest dated event observed at or before report time. */
+      lastEventAt?: string | null;
       /**
        * Whether the retained ledger bytes provably cover the whole merge
        * window: 'complete' = every in-window merge event was observed (a
@@ -250,7 +259,7 @@ export function isLiveQueueStatus(status: string): boolean {
 /** Terminal merge evidence. DONE alone is not a merge — it must name a land. */
 const MERGE_WORDS = new Set([
   'land', 'landed', 'merge', 'merged', 'pr-merge', 'pr-merged',
-  'auto-merge', 'automerge', 'auto-merged',
+  'auto-merged',
 ]);
 
 /** Header/key aliases → canonical row fields. Keys are normalized lowercase-alnum. */
@@ -694,7 +703,7 @@ export function parseJobsJsonl(text: string): { events: LaneLedgerEvent[]; dropp
       row['landed'] === true || row['merged'] === true;
     const mergedAt = merge ? pick('mergedAt') : null;
     events.push({
-      job, pool, at, pr: prIdentity(pick('prUrl', 'pr')), merge, launch: eventName?.toLowerCase() === 'launch',
+      job, pool, at, pr: prIdentity(pick('prUrl', 'pr', 'url', 'pr_url', 'html_url')), merge, launch: eventName?.toLowerCase() === 'launch',
       ...(mergedAt !== null && eventTimestamp(mergedAt) !== null ? { mergedAt } : {}),
     });
   }
@@ -884,18 +893,22 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   const status = (() => {
     try { return statusText === null ? null : record(JSON.parse(statusText)); } catch { return null; }
   })();
-  const tick = typeof status?.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
+  const tick = typeof status?.last_tick === 'string' ? eventTimestamp(status.last_tick) : null;
+  const freshness: DispatcherTickFreshness = tick === null ? 'unknown' : tick > now.getTime() ? 'future'
+    : now.getTime() - tick >= 5 * 60_000 ? 'stale' : 'fresh';
   const dispatchEntries = Object.entries(record(status?.lanes) ?? {});
   const dispatchLanes = new Map(dispatchEntries.filter(([lane]) => LANE_ID.test(lane)));
-  const currentDispatch = now.getTime() >= tick && now.getTime() - tick < 5 * 60_000;
+  const currentDispatch = freshness === 'fresh';
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-  const dispatcherHealthy = currentDispatch && dispatchLanes.size > 0 && dispatchLanes.size === dispatchEntries.length &&
-    [...dispatchLanes.values()].every(fields => count(record(fields)?.running) !== null);
+  const runningLanes = currentDispatch
+    ? [...dispatchLanes].filter(([, fields]) => count(record(fields)?.running) !== null).map(([lane]) => lane) : [];
+  const dispatcherHealthy = runningLanes.length > 0 && runningLanes.length === dispatchEntries.length;
   const sources: FleetLaneSnapshot['sources'] = {
-    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, invalid: 0, unhinted: 0, truncated: false },
+    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, invalid: 0, unhinted: 0, truncated: false, hasLiveRows: false },
     queueState: { state: 'missing', file: 'queue.v1.json', jobs: 0 },
-    dispatcher: { state: dispatcherHealthy ? 'healthy' : statusText === null ? 'missing' : 'degraded', file: 'status.json' },
-    ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0, mergeWindow: 'absent' },
+    dispatcher: { state: dispatcherHealthy ? 'healthy' : statusText === null ? 'missing' : 'degraded', file: 'status.json',
+      tickAt: tick === null ? null : new Date(tick).toISOString(), freshness, runningLanes },
+    ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0, mergeWindow: 'absent', lastEventAt: null },
     usage: { state: 'missing', files: [], pools: 0, dropped: 0 },
     budgets: { state: 'healthy' },
   };
@@ -935,6 +948,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
         invalid: parsed.invalid,
         unhinted: parsed.unhinted,
         truncated: parsed.truncated,
+        hasLiveRows: !parsed.truncated && parsed.rows.some(row => LIVE_STATUSES.has(row.status)),
       };
     }
   } catch (error) {
@@ -1068,14 +1082,18 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   // Merge outcome rows carry no lane; the same job's launch/publish/finish
   // rows do. Use the last lane in ledger order, excluding future evidence.
   const ledgerJobPool = new Map<string, string>();
+  let lastEventMs = -Infinity;
   for (const event of ledgerEvents) {
-    if (event.job === null || event.pool === null) continue;
     const observedAt = eventTimestamp(event.at);
     const mergedAt = eventTimestamp(event.mergedAt);
+    const eventAt = observedAt ?? mergedAt;
+    if (eventAt !== null && eventAt <= now.getTime()) lastEventMs = Math.max(lastEventMs, eventAt);
+    if (event.job === null || event.pool === null) continue;
     if ((observedAt !== null && observedAt > now.getTime()) ||
         (mergedAt !== null && mergedAt > now.getTime())) continue;
     ledgerJobPool.set(event.job, event.pool);
   }
+  if (Number.isFinite(lastEventMs)) sources.ledger.lastEventAt = new Date(lastEventMs).toISOString();
 
   const mergeCounts = new Map<string, number>();
   const candidates: Array<{ pool: string | null; job: string | null; pr: string | null }> = [];
@@ -1232,7 +1250,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   // Lane-open rows suppress starvation for executors that accept open work.
   let stateText: string | null = null;
   try { stateText = await readBounded(join(options.starvedStateDir ?? join(homedir(), '.ashlr', 'vision', 'leader'), STARVED_STATE_FILE), 16 * 1024); } catch { /* no record yet */ }
-  const freshAdmission = tick <= now.getTime() && now.getTime() - tick <= 60_000;
+  const freshAdmission = tick !== null && tick <= now.getTime() && now.getTime() - tick <= 60_000;
   const paused = status?.paused === true || (typeof status?.paused === 'string' && status.paused.trim().length > 0);
   const headroom = freshAdmission
     ? paused ? 0 : dispatcherAdmissionHeadroom(status?.admission, status?.last_tick)
