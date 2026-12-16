@@ -36,7 +36,9 @@ describe('measured pool readings', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const reader = (pool?: string) => showPoolReadings(pool, root);
     expect(await cmdFleetPoolReadings(['--json'], reader)).toBe(0);
-    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual(result);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
+      schema: 'fleet.pool-readings.v1', readOnly: true, ...result,
+    });
     expect(await cmdFleetPoolReadings(['absent', '--json'], reader)).toBe(0);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).readings[0]).toMatchObject({
       pool: 'absent', reading: null, ageSeconds: null, stale: true,

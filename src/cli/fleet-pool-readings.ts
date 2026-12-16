@@ -14,6 +14,8 @@ opened without following links, never refreshed, re-measured or mutated, and an
 old or expired record stays an explicitly stale measurement. Absent or invalid
 records report unknown; a measured zero is a measured zero. Nothing here
 changes lanes, holds or reserves, and nothing infers remaining entitlement.
+--json prints one document: schema "fleet.pool-readings.v1" and readOnly true
+always, plus readings and staleAfterSeconds when read or error when refused.
 Exit 0 when the records were read; 1 when they are unreadable; 2 on bad usage.`;
 
 /** The reading reader, injectable so tests never read the real runs directory. */
@@ -66,7 +68,15 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return 1;
   }
   if (json) {
-    console.log(JSON.stringify(sanitizePublicJson(result)));
+    const body = sanitizePublicJson(result) as typeof result;
+    // The same versioned read-only receipt family as the refusals above, so a
+    // bus consumer recognizes success without guessing from payload keys. Only
+    // the two contract payload keys cross the boundary — extra top-level reader
+    // properties can never forge the markers or leak into the public envelope.
+    console.log(JSON.stringify({
+      schema: 'fleet.pool-readings.v1', readOnly: true,
+      readings: body.readings, staleAfterSeconds: body.staleAfterSeconds,
+    }));
     return 0;
   }
   const lines = result.readings.map(view => {
