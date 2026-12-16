@@ -209,10 +209,13 @@ const DOCS = [
   'docs/RUN-THE-FLEET.md',
   'docs/SESSIONS.md',
   'docs/daemon-tick-phases.md',
-  // The hand-written source of docs/llms.txt, the agent map the docs index
-  // links to. The generated docs/llms.txt adds every doc's first line, so the
-  // source is checked instead.
+  'docs/CODE-MODE.md',
+  'docs/CROSS-PLATFORM.md',
+  // The hand-written source of docs/llms.txt and the copy-paste agent guide
+  // docs/llms-full.txt. The generated docs/llms.txt adds every doc's first
+  // line, so the source is checked instead.
   'docs/llms-source.txt',
+  'docs/llms-full.txt',
   // The website's maintainer notes (regeneration commands for its pages).
   'site/README.md',
   // The examples/ quickstart is the only examples page that walks a reader
