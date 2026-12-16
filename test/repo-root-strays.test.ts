@@ -45,6 +45,19 @@ const STRAYS = [
   { name: 'build/goal.json', expect: 'absent' },
   { name: 'review-patches/7169.patch', expect: 'absent' },
   { name: 'review-patches/7197.patch', expect: 'absent' },
+  // Stale root audit/capture notes and sandbox-fallback handoff RESULT.md dumps
+  // removed so contributor checkouts stay free of worker job evidence.
+  { name: 'DESKTOP_UX_AUDIT.md', expect: 'absent' },
+  { name: 'SHOTS.md', expect: 'absent' },
+  { name: 'handoff/RQ-APP-UX-1/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-AUTH-01/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-02/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-06/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-11/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-15/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-17/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-18/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-DRAIN-PHX-REB-30/RESULT.md', expect: 'absent' },
   // Kept: scripts/ci-queue-report.mjs --help sends readers to RQ-QUEUE.md
   // for the capture envelope format.
   { name: 'RQ-QUEUE.md', expect: 'kept' },

@@ -20,13 +20,21 @@ describe('published author identity and license consistency', () => {
       'desktop/package.json',
       'src/raycast/package.json',
       'examples/first-verified-change/package.json',
+      'examples/universe-site/package.json',
     ]) {
       const manifest = JSON.parse(readFileSync(rel, 'utf8')) as { license?: string };
       expect(manifest.license, rel).toBe('MIT');
     }
 
+    const universeLock = JSON.parse(readFileSync('examples/universe-site/package-lock.json', 'utf8')) as {
+      packages?: Record<string, { license?: string }>;
+    };
+    expect(universeLock.packages?.['']?.license).toBe('MIT');
+
     expect(readFileSync('desktop/src-tauri/Cargo.toml', 'utf8')).toMatch(/^license\s*=\s*"MIT"$/m);
     expect(readFileSync('CITATION.cff', 'utf8')).toMatch(/^license:\s*MIT$/m);
+    const contributing = readFileSync('CONTRIBUTING.md', 'utf8');
+    expect(contributing).toContain('[MIT License](LICENSE)');
   });
 
   it('matches the desktop bundle and About menu copyright holder to LICENSE', () => {
