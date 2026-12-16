@@ -444,7 +444,7 @@ async function runVerse(parsed: VerseOptions, command: VerseCommandName, signal:
   // otherwise served solely by the separate resource-console process, so the
   // only way Claude windows and Grok auth state reach Verse is for THIS server
   // to run the collectors. The lease is exclusive per root: if
-  // `ashlr resource-console` already holds it, the collector degrades to
+  // `ashlr resources pool console` already holds it, the collector degrades to
   // read-only shared evidence and says which collector owns the data.
   //
   // Cost per cycle: ~9-10 short-lived metadata-only process spawns, ZERO tokens
