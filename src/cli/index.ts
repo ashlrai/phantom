@@ -23,6 +23,7 @@
  *   runs [--json]              List past runs.
  *   signals [--json]          Real repository adoption signals; missing sources stay explicit.
  *   ci-metrics [--json]          Per-repo daily turn-time (red→green) metrics; writes ~/.ashlr/ci-metrics.json.
+ *   failures scan|library|verify|propose  Recurring failure patterns from job logs and CI, each with a regression check.
  *   main blame --good <sha> --check "<cmd>"  First merge that turned the default branch red (read-only bisect).
  *   friction [--json]         Dispatch→merge friction ledger: 7d counts, evidence, scores, before/after.
  *   pulse [--json] [--window]  Local observability dashboard: tokens, cost, activity.
@@ -3659,6 +3660,12 @@ async function main(): Promise<void> {
       case 'ci-metrics': {
         const cmdCiMetrics = await loadCiMetricsCmd();
         process.exitCode = await cmdCiMetrics(rest);
+        break;
+      }
+
+      case 'failures': {
+        const { cmdFailures } = await import('./failures.js');
+        process.exitCode = await cmdFailures(rest);
         break;
       }
 

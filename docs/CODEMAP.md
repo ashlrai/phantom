@@ -114,6 +114,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/eval/`
 - `src/core/events/`
 - `src/core/fabric/`
+- `src/core/failures/`
 - `src/core/fleet/`
 - `src/core/foundry/`
 - `src/core/generative/`
