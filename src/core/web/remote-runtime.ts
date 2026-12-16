@@ -23,12 +23,16 @@ export class PhoneGatewayKilledError extends Error {
 
 /** Must be called only from an explicit Mac operator command. */
 export async function startRemoteRuntime(configPath: string, hub: { port: number; readToken: string; token: string },
-  options: { killed?: () => boolean } = {}) {
+  options: { killed?: () => boolean; root?: string; gatewayPort?: number } = {}) {
   const killed = options.killed ?? (() => killSwitchOn());
   if (killed()) throw new PhoneGatewayKilledError();
-  const { access, gatewayPort } = readRemoteGatewayConfig(configPath);
+  const { access, gatewayPort: configuredGatewayPort } = readRemoteGatewayConfig(configPath);
+  const gatewayPort = options.gatewayPort ?? configuredGatewayPort;
+  if (!Number.isInteger(gatewayPort) || gatewayPort < 0 || gatewayPort > 65535) {
+    throw new Error('Remote gateway test override port is invalid');
+  }
   if (gatewayPort === hub.port) throw new Error('Remote gateway must use a separate loopback port');
-  const devices = createRemoteDeviceStore();
+  const devices = createRemoteDeviceStore(options.root);
   // Bun's compiled sidecar can evaluate tsyringe before SimpleWebAuthn's
   // transitive polyfill import. Finish this import before loading pairing.
   await import('reflect-metadata');
@@ -37,15 +41,16 @@ export async function startRemoteRuntime(configPath: string, hub: { port: number
   // Explicit remote startup creates a stable private VAPID identity once.
   // Only its public half is exposed by the authenticated gateway route.
   const push = createRemotePush(loadOrCreateRemoteVapid(access.publicOrigin), devices);
+  const root = options.root;
   let gateway: Awaited<ReturnType<typeof startRemoteReadGateway>>;
   try {
     gateway = await startRemoteReadGateway({ access, hub: { port: hub.port, readToken: hub.readToken,
       mutationToken: hub.token }, devices, pairing, push, mobileAssetsEnabled: true, port: gatewayPort,
-      killed, sessionCustody: createPhoneSessionCustody() });
+      killed, sessionCustody: createPhoneSessionCustody(root) });
   } catch (error) { push.close(); throw error; }
   let admin: Awaited<ReturnType<typeof startRemoteAdminSocket>> | null = null;
   try {
-    admin = await startRemoteAdminSocket(pairing, devices, undefined, undefined, { publicOrigin: access.publicOrigin });
+    admin = await startRemoteAdminSocket(pairing, devices, root, undefined, { publicOrigin: access.publicOrigin });
     const readLocal = async (target: string): Promise<unknown> => {
       const response = await fetch(`http://127.0.0.1:${hub.port}${target}`, {
         headers: { 'x-ashlr-token': hub.readToken }, redirect: 'manual', signal: AbortSignal.timeout(5_000),
