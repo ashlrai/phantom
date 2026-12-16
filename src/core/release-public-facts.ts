@@ -369,6 +369,8 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309',
   // Mac general cap raised from 2 to 4 with one FIFO pool per shard (MAS-31). Jobs unchanged.
   '2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a',
+  // Scheduled full runs no longer cancel an in-progress dispatched full run (MAS-31). Jobs unchanged.
+  '798b58666503a0ea6cfe6841cca7dcd447c715630cb90227a5dbdaed7995ce4b',
 ]);
 const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
   'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
@@ -401,6 +403,7 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
   ['e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865', ISOLATED_SPLIT_CI_JOB_INVENTORY],
   ['eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309', ISOLATED_SPLIT_CI_JOB_INVENTORY],
   ['2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['798b58666503a0ea6cfe6841cca7dcd447c715630cb90227a5dbdaed7995ce4b', ISOLATED_SPLIT_CI_JOB_INVENTORY],
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;
