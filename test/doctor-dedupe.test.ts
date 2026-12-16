@@ -1,3 +1,4 @@
+import { spawnSync as realSpawnSync } from 'node:child_process';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -11,7 +12,12 @@ const probes = vi.hoisted(() => ({
   phantom: vi.fn(() => ({ installed: false, initialized: false })),
   providers: vi.fn(),
   genome: vi.fn(() => ({ totalEntries: 0, projects: 0, hubEntries: 0, sizeBytes: 0, lastLearnedAt: null, embeddingsAvailable: false })),
-  spawn: vi.fn(() => ({ status: 1, stdout: '' })),
+  // Doctor probes see a failed spawn, but the macOS private-storage ACL check
+  // also runs spawnSync (/bin/ls); answer that with the real one, or every
+  // private write fails with adapter-failed (Mac exhaustive 3/4, run 49888565706).
+  spawn: vi.fn((...args: unknown[]) => args[0] === '/bin/ls'
+    ? realSpawnSync(...(args as Parameters<typeof realSpawnSync>))
+    : { status: 1, stdout: '' }),
   command: vi.fn(),
   lookup: vi.fn(() => null),
   rollup: vi.fn(),
