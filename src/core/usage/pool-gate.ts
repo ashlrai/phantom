@@ -10,7 +10,8 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { POOLS_BALANCE_MAX_AGE_S, POOLS_BALANCE_SCHEMA, isRecord } from './pools-balance.js';
+import { POOLS_BALANCE_MAX_AGE_S, POOLS_BALANCE_SCHEMA } from './pools-balance.js';
+import { isRecord } from '../util/is-record.js';
 import { poolsBalancePath, runsDirFrom } from './pools-balance-read.js';
 
 export const POOL_GATE_SCHEMA = 'pool.gate.v1' as const;

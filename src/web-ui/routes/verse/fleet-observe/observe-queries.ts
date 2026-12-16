@@ -1,4 +1,4 @@
-import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/types.js';
+import type { ObserveSnapshot } from '../../../../core/observe/types.js';
 import { apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 

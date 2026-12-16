@@ -188,7 +188,7 @@ describe('fetchPrMergeBase', () => {
     const baseSha = git(origin, ['rev-parse', 'HEAD']).trim();
     git(origin, ['checkout', '-qb', 'feature']);
     fs.writeFileSync(join(origin, 'f.txt'), 'head\n');
-    git(origin, ['commit', '-qam', 'head']);
+    git(origin, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'head']);
     const headSha = git(origin, ['rev-parse', 'HEAD']).trim();
     git(origin, ['update-ref', 'refs/pull/5/head', headSha]);
     // The checkout knows the remote only as file:// — allowed solely via allowFileRemote.

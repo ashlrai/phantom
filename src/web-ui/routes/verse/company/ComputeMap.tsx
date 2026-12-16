@@ -4,7 +4,7 @@ import type { ComputeNode, FleetCompute } from '../../../../core/fleet/compute-v
 import type { ComputeHost } from '../../../../core/fleet/compute-hosts.js';
 import { apiGet } from '../../../data/client.js';
 import { fleetLanesQuery, type QueryDef } from '../../../data/queries.js';
-import { useQuery, useRefetch } from '../../../data/hooks.js';
+import { usePollRefetch, useQuery, useRefetch, useRefresh } from '../../../data/hooks.js';
 import type { PaneProps } from '../panes/pane-registry.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { onFleetComputeRefresh } from '../verse-list-channel.js';
@@ -20,6 +20,7 @@ import { advanceCores, fresh, isFleetCompute, isFleetSessionMap, loadRatio, type
 import type { FleetLaneView } from '../../../../core/fleet/lane-console.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
 import { Switch } from '../../../components/primitives/Switch.js';
+import { SkeletonCard, SkeletonLine } from '../../../components/primitives/Skeleton.js';
 import { elapsedTime } from '../../../lib/relative-time.js';
 import { ComputeScene3D, OrgMessages } from './ComputeScene3D.js';
 import { ComputeFlow } from './ComputeFlow.js';
@@ -81,6 +82,12 @@ export function laneQuotaState(held: boolean | null | undefined, quotaOk: boolea
   if (quotaOk === false) return 'blocked';
   return quotaOk === true ? 'ok' : 'unknown';
 }
+
+/** A Mac's headline state: any live worker makes it online. */
+export function machineStateWords(state: 'ready' | 'stale' | 'offline' | 'unknown'): string {
+  return state === 'ready' ? 'Online' : state === 'stale' ? 'Heartbeat late' : state === 'offline' ? 'Offline' : 'Status unknown';
+}
+const nodeCount = (n: number) => n === 1 ? '1 node' : `${n} nodes`;
 
 function CoreSparks({ history, current }: { history?: CoreHistory; current: boolean }) {
   if (!history || !current) return null;
@@ -170,8 +177,13 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
   const sessions = useQuery(sessionsMapQuery, { enabled, freshMs: 0 });
   const lanes = useQuery(fleetLanesQuery, { enabled, freshMs: 0 });
   const org = useQuery(fleetOrgMapQuery, { enabled, freshMs: 0 });
-  const refreshOrg = useRefetch(fleetOrgMapQuery);
-  const refreshCompute = useRefetch(computeQuery), refreshSessions = useRefetch(sessionsMapQuery), refreshLanes = useRefetch(fleetLanesQuery);
+  // Pulses and polls join a read already in flight (usePollRefetch): the
+  // session and org maps can take longer than the 4.5 s pulse, and a newer
+  // request would discard every response. The Refresh button forces a re-read.
+  const refreshOrg = usePollRefetch(fleetOrgMapQuery);
+  const refreshCompute = usePollRefetch(computeQuery), refreshSessions = usePollRefetch(sessionsMapQuery), refreshLanes = usePollRefetch(fleetLanesQuery);
+  const forceOrg = useRefresh(fleetOrgMapQuery);
+  const forceCompute = useRefresh(computeQuery), forceSessions = useRefresh(sessionsMapQuery), forceLanes = useRefresh(fleetLanesQuery);
   const lastPulse = useRef(0);
   useEffect(() => {
     if (!enabled) return;
@@ -198,6 +210,14 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
   const [selection, select] = useState<string | null>(null);
   const [history, setHistory] = useState<Record<string, CoreHistory>>({});
   const data = compute.data;
+  // Loading = nothing read yet and a read running. Skeletons stand in only then;
+  // an error or a real empty answer says so once, quietly.
+  const computeLoading = data === undefined && (compute.status === 'loading' || compute.status === 'idle');
+  const sessionsLoading = sessions.data === undefined && (sessions.status === 'loading' || sessions.status === 'idle');
+  const lanesLoading = lanes.data === undefined && (lanes.status === 'loading' || lanes.status === 'idle');
+  const orgLoading = org.data === undefined && (org.status === 'loading' || org.status === 'idle');
+  const failures = ([['Compute', compute], ['Sessions', sessions], ['Lanes', lanes], ['Org map', org]] as Array<[string, { status: string; data?: unknown }]>)
+    .filter(([, read]) => read.status === 'error');
   const laneRows = Array.isArray(lanes.data?.lanes) ? lanes.data.lanes : [];
   useEffect(() => {
     if (!data) return;
@@ -209,6 +229,14 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
   const nodes = data?.nodes ?? [];
   const offlineNodes: ComputeNode[] = [], primaryNodes: ComputeNode[] = [];
   for (const node of nodes) (isOfflineWithoutFreshMetrics(node, now) ? offlineNodes : primaryNodes).push(node);
+  // Workers nest under the Mac they run on (server-mapped from node-pool homes and
+  // <host>-w<N> naming). A Mac whose every node is offline folds whole into
+  // "Offline machines"; older servers send no machines and keep the flat list.
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const machineGroups = (data?.machines ?? []).map(m => ({ machine: m, members: m.nodeIds.map(id => byId.get(id)).filter((n): n is ComputeNode => !!n) }))
+    .filter(g => g.members.length > 0);
+  const liveGroups = machineGroups.filter(g => g.members.some(n => !isOfflineWithoutFreshMetrics(n, now)));
+  const offlineGroups = machineGroups.filter(g => !liveGroups.includes(g));
   const jobs = sessions.data?.mapSessions ?? [];
   const location = (job: MapSession) => job.nodeId;
   const selected = jobs.find(j => j.job === selection) ?? sessions.data?.mapRecent?.find(j => j.job === selection);
@@ -224,6 +252,20 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
       })}</section>;
     });
   }
+  function machineCard(n: ComputeNode) {
+    const s = n.stats, current = fresh(s?.sampledAtMs, now), ceiling = s?.cores.length ? 2 * s.cores.length : null;
+    const ratio = loadRatio(n, now);
+    return <article className={styles.machine} key={n.id} data-heat={heat && ratio !== null ? heatBand(ratio) : 'unknown'}
+      style={{ flexGrow: s ? 1 + s.cores.length / maxCores : 1 }}>
+      <h3>{n.id}{n.local ? ' · this host' : ''}</h3><MachineReadings node={n} now={now} />
+      {ratio !== null && <div className={styles.capacity}>
+        <meter aria-label={`${n.id} load versus ceiling`} min={0} max={1} optimum={0} low={HEAT_WARM} high={HEAT_HOT} value={Math.min(1, ratio)} />
+        <small>{(ratio * 100).toFixed(0)}% of load ceiling (2 × CPU = {ceiling}) · memory and slot gates are independent</small>
+      </div>}
+      <CoreSparks history={history[n.id]} current={current} />
+      {tokens(jobs.filter(j => location(j) === n.id))}
+    </article>;
+  }
   const row = selected && [...(sessions.data?.sessions ?? []), ...(sessions.data?.recent ?? [])].find(s => s.job === selected.job);
   return <section className={styles.root} aria-label="Fleet compute map" data-panel={selected ? 'open' : undefined}>
     <header><p>PHANTOM / LIVE FLEET</p><h2>The company at work</h2><p>Compute → lanes → agents. Every reading carries its source time.</p></header>
@@ -231,7 +273,7 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
       {(['2D', '3D'] as const).map(m => <button type="button" key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>{m}</button>)}
       <Switch checked={group} onChange={setGroup} label="Group lanes" />
       <Switch checked={heat} onChange={setHeat} label="Capacity heat" />
-      <button type="button" onClick={() => { refreshCompute(); refreshSessions(); refreshLanes(); refreshOrg(); }}>Refresh fleet</button>
+      <button type="button" onClick={() => { forceCompute(); forceSessions(); forceLanes(); forceOrg(); }}>Refresh fleet</button>
       <button type="button" onClick={() => host ? host.openPane('fleet-bus') : openDockPane('fleet-bus')}>Agent bus</button>
     </div>
     {mode === '3D' && <div className={styles.toolbar}>
@@ -239,15 +281,18 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
       <label>Tilt <input aria-label="Tilt" type="range" min="-35" max="35" value={tilt} onChange={e => setTilt(Number(e.target.value))} /></label>
       <label>Zoom <input aria-label="Zoom" type="range" min="0.4" max="1.5" step="0.05" value={zoom} onChange={e => setZoom(Number(e.target.value))} /></label>
     </div>}
-    {[['Compute', compute], ['Sessions', sessions], ['Lanes', lanes], ['Org map', org]].map(([label, q]) => {
-      const read = q as typeof compute;
-      return read.status === 'error' ? <p key={String(label)} role="alert">{String(label)} refresh failed. {read.data ? 'Last reading retained; may be stale.' : 'No data available.'}</p> : null;
-    })}
-    <p>{data ? <>Compute <Observation value={data.generatedAt} now={now} />{data.truncated && ' · partial inventory'}</> : 'No compute data yet.'}</p>
-    <ComputeFlow nodes={nodes} snapshot={sessions.data} now={now} />
+    {failures.length > 0 && <div className={styles.notice} role="alert">
+      {failures.map(([label, read]) => <p key={label}>{label} refresh failed. {read.data ? 'Last reading retained; may be stale.' : 'No data available.'}</p>)}
+    </div>}
+    {data ? <p className={styles.stamp}>Compute <Observation value={data.generatedAt} now={now} />{data.truncated && ' · partial inventory'}</p>
+      : computeLoading ? <div className={styles.loadingLine} aria-busy="true"><span className={styles.visuallyHidden}>Reading compute…</span><SkeletonLine width="14rem" /></div>
+        : compute.status === 'error' ? null : <p className={styles.stamp}>No compute data yet.</p>}
+    <ComputeFlow nodes={nodes} snapshot={sessions.data} now={now} loading={sessionsLoading} />
     <section aria-label="Lane quota strip">
       <h3>Lanes &amp; capacity</h3>
-      <div className={styles.quota}>{!laneRows.length && <p>No lane observations.</p>}{laneRows.map(lane => {
+      <div className={styles.quota} aria-busy={lanesLoading || undefined}>{lanesLoading
+        ? Array.from({ length: 3 }, (_, i) => <SkeletonCard key={i} />)
+        : !laneRows.length && <p className={styles.empty}>No lane observations.</p>}{laneRows.map(lane => {
         const limits = data?.lanes[lane.lane];
         return <LaneTelemetry key={lane.lane} lane={lane} limits={limits} state={laneQuotaState(lane.hold?.held, limits?.quotaOk)} now={now} />;
       })}</div>
@@ -257,21 +302,33 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
       selection={selection} onSelect={select} onOrbit={(y, t) => { setYaw(y); setTilt(t); }} />}
     <details className={styles.viewport} open={mode === '2D' || undefined}>
       <summary>{mode === '2D' ? 'Machines' : 'Machine details (text)'}</summary>
+      {machineGroups.length > 0 ? <>
+        <div className={styles.machineGroups}>{liveGroups.map(({ machine, members }) => <section key={machine.id} className={styles.machineGroup}
+          aria-label={`${machine.id}${machine.local ? ', this Mac' : ''}`} data-state={machine.state}>
+          <header><strong>{machine.id}{machine.local ? ' · this Mac' : ''}</strong>
+            <small>{machineStateWords(machine.state)} · {nodeCount(members.length)} · last heartbeat <Observation value={machine.heartbeatAt} now={now} /></small></header>
+          <div className={styles.scene}>
+            {members.filter(n => !isOfflineWithoutFreshMetrics(n, now)).map(machineCard)}
+            {members.filter(n => isOfflineWithoutFreshMetrics(n, now)).map(node => <OfflineMachine key={node.id} node={node} now={now}>
+              {tokens(jobs.filter(j => location(j) === node.id))}
+            </OfflineMachine>)}
+          </div>
+        </section>)}</div>
+        {offlineGroups.length > 0 && <details aria-label="Offline machines" className={styles.offline}
+          open={offlineGroups.some(g => g.members.some(node => jobs.some(job => location(job) === node.id))) || undefined}>
+          <summary>Offline machines <span>{offlineGroups.length}</span></summary>
+          <div className={styles.machineGroups}>{offlineGroups.map(({ machine, members }) => <section key={machine.id} className={styles.machineGroup}
+            aria-label={machine.id} data-state={machine.state}>
+            <header><strong>{machine.id}</strong>
+              <small>Offline · {nodeCount(members.length)} · last heartbeat <Observation value={machine.heartbeatAt} now={now} /></small></header>
+            <div className={styles.offlineRows}>{members.map(node => <OfflineMachine key={node.id} node={node} now={now}>
+              {tokens(jobs.filter(j => location(j) === node.id))}
+            </OfflineMachine>)}</div>
+          </section>)}</div>
+        </details>}
+      </> : <>
       <div className={styles.scene}>
-        {primaryNodes.map(n => {
-          const s = n.stats, current = fresh(s?.sampledAtMs, now), ceiling = s?.cores.length ? 2 * s.cores.length : null;
-          const ratio = loadRatio(n, now);
-          return <article className={styles.machine} key={n.id} data-heat={heat && ratio !== null ? heatBand(ratio) : 'unknown'}
-            style={{ flexGrow: s ? 1 + s.cores.length / maxCores : 1 }}>
-            <h3>{n.id}{n.local ? ' · this host' : ''}</h3><MachineReadings node={n} now={now} />
-            {ratio !== null && <div className={styles.capacity}>
-              <meter aria-label={`${n.id} load versus ceiling`} min={0} max={1} optimum={0} low={HEAT_WARM} high={HEAT_HOT} value={Math.min(1, ratio)} />
-              <small>{(ratio * 100).toFixed(0)}% of load ceiling (2 × CPU = {ceiling}) · memory and slot gates are independent</small>
-            </div>}
-            <CoreSparks history={history[n.id]} current={current} />
-            {tokens(jobs.filter(j => location(j) === n.id))}
-          </article>;
-        })}
+        {primaryNodes.map(machineCard)}
       </div>
       {offlineNodes.length > 0 && <details aria-label="Offline machines" className={styles.offline}
         open={offlineNodes.some(node => jobs.some(job => location(job) === node.id)) || undefined}>
@@ -280,13 +337,15 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
           {tokens(jobs.filter(j => location(j) === node.id))}
         </OfflineMachine>)}</div>
       </details>}
+      </>}
     </details>
-    {!nodes.length && <p>No nodes observed.</p>}
+    {computeLoading ? <div className={styles.skeletonGrid} aria-busy="true"><span className={styles.visuallyHidden}>Reading machines…</span><SkeletonCard /><SkeletonCard /></div>
+      : data && !nodes.length && <p className={styles.empty}>No nodes observed.</p>}
     <section aria-label="Unassigned agents"><h3>Queued / placement unknown</h3>{tokens(jobs.filter(j => location(j) === null || !nodes.some(n => n.id === location(j))))}</section>
-    {mode === '2D' && <OrgMessages orgMap={org.data ?? null} />}
-    {!jobs.length && <p>{sessions.data?.sourceState === 'healthy' ? 'No active sessions recorded.' : 'Session inventory unknown.'}</p>}
-    {sessions.data && <p>Session placement uses compute observation {sessions.data.computeAt}.</p>}
-    <p>Sessions: {sessions.data?.sourceState ?? 'unknown'}{sessions.data?.truncated ? ' · partial snapshot' : ''} · <Observation value={sessions.data?.generatedAt} now={now} />. Dispatcher: <Observation value={data?.dispatcherAt} now={now} />. {data && Object.entries(data.sources).map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
+    {mode === '2D' && <OrgMessages orgMap={org.data ?? null} loading={orgLoading} />}
+    {!jobs.length && !sessionsLoading && <p className={styles.empty}>{sessions.data?.sourceState === 'healthy' ? 'No active sessions recorded.' : 'Session inventory unknown.'}</p>}
+    {sessions.data && <p className={styles.provenance}>Session placement uses compute observation {sessions.data.computeAt}.</p>}
+    <p className={styles.provenance}>Sessions: {sessions.data?.sourceState ?? 'unknown'}{sessions.data?.truncated ? ' · partial snapshot' : ''} · <Observation value={sessions.data?.generatedAt} now={now} />. Dispatcher: <Observation value={data?.dispatcherAt} now={now} />. {data && Object.entries(data.sources).map(([k, v]) => `${k}: ${v}`).join(' · ')}</p>
     {selected && <AgentDetail key={selected.job} session={selected} node={nodes.find(n => n.id === location(selected))} enabled={enabled} close={() => select(null)}
       known={{ repo: row?.repo ?? null, startedAt: row?.startedAt ?? null, tokens: row?.tokensTotal ?? null }} openLog={() => { requestWorkerLogJob(selected.job); if (host) host.openPane('worker-log'); else openDockPane('worker-log'); }} />}
     {selection && !selected && <p role="status">Selected session left the active snapshot. See the job log for its outcome.</p>}

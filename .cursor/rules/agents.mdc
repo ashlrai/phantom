@@ -5,9 +5,9 @@ alwaysApply: true
 
 @AGENTS.md
 
-[AGENTS.md](AGENTS.md) is the canonical brief for every coding agent working in `phantom` (Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI, Grok, Devin, Aider, Windsurf, or a local model). The import above loads it. If your tool does not follow imports, read AGENTS.md before changing anything.
+[AGENTS.md](../../AGENTS.md) is the canonical brief for every coding agent working in `phantom` (Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI, Grok, Devin, Aider, Windsurf, or a local model). The import above loads it. If your tool does not follow imports, read AGENTS.md before changing anything.
 
-Quick reference (details and exceptions live in AGENTS.md and CONTRIBUTING.md):
+Quick reference (details and exceptions live in [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md)):
 
 - Toolchain: Node >=22.15
 - Setup: `npm ci`

@@ -14,8 +14,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readdirSync, realpathSync, type Stats } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 /** Locks younger than this are treated as in use. Real ref updates take milliseconds. */
 export const STALE_GIT_LOCK_MIN_AGE_MS = 10 * 60 * 1_000;
@@ -63,6 +63,32 @@ export function gitCommonDir(repo: string): string | null {
       windowsHide: true,
     }).trim();
     return out ? realpathSync.native(out) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Common git dir of `repo` read straight from `<repo>/.git`, with no `git`
+ * process (one spawn per enrolled repo made `doctor` and the daemon tick cost
+ * ~1s on a large fleet). Returns the canonical dir, `undefined` when `repo`
+ * does not exist (skip it), or `null` when the layout is not a plain checkout
+ * (bare repo, nested path, odd `.git`), so the caller asks git.
+ */
+function readCommonDirFast(repo: string): string | null | undefined {
+  try {
+    const dotGit = join(repo, '.git');
+    const st = lstatOrNull(dotGit);
+    if (!st) return existsSync(repo) ? null : undefined;
+    if (st.isDirectory()) return realpathSync.native(dotGit);
+    if (!st.isFile()) return null;
+    const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!m) return null;
+    const gitDir = resolve(repo, m[1]!);
+    const commonFile = join(gitDir, 'commondir');
+    // A linked worktree names its common dir; a submodule's gitdir is its own.
+    const common = existsSync(commonFile) ? resolve(gitDir, readFileSync(commonFile, 'utf8').trim()) : gitDir;
+    return realpathSync.native(common);
   } catch {
     return null;
   }
@@ -133,14 +159,17 @@ export function findStaleGitLocksInCommonDir(
 
 /**
  * Stale lock files across `repos`, each common git dir scanned once (sandbox
- * worktrees and their source repo share one). Repos that are not git
- * repositories are skipped. Never throws.
+ * worktrees and their source repo share one). Plain checkouts and linked
+ * worktrees resolve without spawning git; other layouts ask `git rev-parse`.
+ * Repos that are not git repositories are skipped. Never throws.
  */
 export function findStaleGitLocks(repos: readonly string[], opts: FindStaleGitLocksOptions = {}): StaleGitLock[] {
   const seen = new Set<string>();
   const found: StaleGitLock[] = [];
   for (const repo of repos) {
-    const commonDir = gitCommonDir(repo);
+    const fast = readCommonDirFast(repo);
+    if (fast === undefined) continue;
+    const commonDir = fast ?? gitCommonDir(repo);
     if (!commonDir || seen.has(commonDir)) continue;
     seen.add(commonDir);
     try {

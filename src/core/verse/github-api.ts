@@ -25,7 +25,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { loadProposal } from '../inbox/store.js';
 import type { VerseControlErrorCode } from './control-types.js';
 import { resolveGitHubOriginAuthorityAsync } from '../git.js';

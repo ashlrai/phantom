@@ -10,8 +10,8 @@
  */
 import { lstat, open, readdir, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from './landed-closes-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { stopJob, appendLine, type JobStopResult, type StopJobOptions } from './job-stop.js';
 import { STRAY_ID_PATTERN, defaultStrayReaders, type StrayProcess, type StrayReaders } from './stray-slots.js';
@@ -149,8 +149,6 @@ export const pidAlive = (pid: number): boolean => {
 };
 
 export interface StuckReadOptions { runsDir?: string; lane?: string; now?: () => number; alive?: (pid: number) => boolean }
-export const defaultRunsDir = () => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-
 export async function readStuckJobs(opts: StuckReadOptions = {}): Promise<StuckJobsReport> {
   const now = (opts.now ?? Date.now)();
   const generated_at = new Date(now).toISOString();

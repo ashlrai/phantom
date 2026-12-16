@@ -68,7 +68,7 @@ import { isAbsolute, join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import type { NeedsYouItem } from './workbench-types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import {
   FLEET_ENGINES,
   FLEET_PAUSED_REPO_KINDS,
@@ -105,7 +105,7 @@ import { needsYouFrom } from '../fleet/fleet-needs-you.js';
 import { listPostMergeWatches, type PostMergeWatchView } from '../fleet/post-merge-watch.js';
 import { listTasks, type TaskQueueRead } from '../fleet/task-source.js';
 import { readJournalSince, readTickState, type FleetJournalRecord, type FleetTickStateV1 } from '../fleet/fleet-runtime-journal.js';
-import { fleetLaneOf } from '../fleet/dispatch-router.js';
+import { fleetLaneOf } from '../fleet/fleet-lane.js';
 import { openFleetPrsFromLedger } from '../fleet/backpressure.js';
 import { repoIdentityOfPath } from '../fleet/repo-identity.js';
 import {

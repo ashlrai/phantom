@@ -35,7 +35,7 @@ import { listRequests, postRequest, readCommsQueue } from '../core/comms/request
 import { runCommsCycle } from '../core/comms/dispatch.js';
 import { registerCommsHandlers } from '../core/comms/handlers.js';
 import { runChangeDigest, readDigestState, type ChangeDigestResult } from '../core/comms/change-digest.js';
-import { LEGACY_BRIEFING_KIND, type CommsMigrationSummary } from '../core/comms/migrations.js';
+import { type CommsMigrationSummary } from '../core/comms/migrations.js';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -113,13 +113,6 @@ function isDue(name: 'last-digest' | 'last-askvision', intervalHours: number): b
 async function sendDigest(opts: { nowMs?: number } = {}): Promise<ChangeDigestResult> {
   return runChangeDigest(opts);
 }
-
-/**
- * Wire kind of the pre-3.14 Leader briefing QUESTION (and the legacy
- * Strategist briefing). A persisted value — rows in requests.jsonl still
- * resolve through comms/handlers.ts — but nothing new is posted under it.
- */
-export const LEADER_BRIEFING_KIND = LEGACY_BRIEFING_KIND;
 
 /**
  * Where the newest Leader memo is on its way to Mason's phone:
@@ -207,6 +200,15 @@ function parseArgs(args: string[]): { sub: string; text: string; options: string
 // Subcommand implementations
 // ---------------------------------------------------------------------------
 
+/**
+ * Shared refusal for every verb that needs a ready channel. A phone-number
+ * handle would be coerced to a number by `config set`, so the example uses an
+ * Apple ID address.
+ */
+export const COMMS_DISABLED_MESSAGE = 'comms disabled: no Telegram or iMessage channel is set up, so there is nowhere to send. '
+  + 'For Telegram run `phm comms setup-telegram`; for iMessage run `phm config set comms.enabled true` and '
+  + '`phm config set comms.imessageHandle you@icloud.com`. Then check with `phm comms status`.';
+
 /** True when any configured channel is ready (iMessage or Telegram). */
 function channelEnabled(cfg: Parameters<typeof commsEnabled>[0]): boolean {
   return commsEnabled(cfg) || telegramEnabled(cfg);
@@ -281,7 +283,7 @@ async function cmdSendTest(): Promise<number> {
   const isTelegram = telegramEnabled(cfg);
 
   if (!channelEnabled(cfg)) {
-    console.error('comms disabled — configure cfg.comms (imessage or telegram) in ~/.ashlr/config.json');
+    console.error(COMMS_DISABLED_MESSAGE);
     return 1;
   }
 
@@ -444,7 +446,7 @@ async function cmdDigest(force: boolean): Promise<number> {
   const cfg = await loadConfig();
 
   if (!channelEnabled(cfg)) {
-    console.error('comms disabled — configure cfg.comms (imessage or telegram) in ~/.ashlr/config.json');
+    console.error(COMMS_DISABLED_MESSAGE);
     return 1;
   }
 
@@ -493,7 +495,7 @@ async function cmdAskVision(): Promise<number> {
   const cfg = await loadConfig();
 
   if (!channelEnabled(cfg)) {
-    console.error('comms disabled — configure cfg.comms (imessage or telegram) in ~/.ashlr/config.json');
+    console.error(COMMS_DISABLED_MESSAGE);
     return 1;
   }
 
@@ -556,7 +558,7 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
   const cfg = await loadConfig();
 
   if (!channelEnabled(cfg)) {
-    console.error('comms disabled — configure cfg.comms (imessage or telegram) in ~/.ashlr/config.json');
+    console.error(COMMS_DISABLED_MESSAGE);
     return 1;
   }
 
@@ -589,11 +591,13 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
 // Entry point
 // ---------------------------------------------------------------------------
 
+const COMMS_USAGE = 'Usage: phm comms <inbox|bus|requests|leader-network|email-drop|email-cycle|setup-email|status|thread|send-owner|diagnose|send-test|cycle|ask|digest|ask-vision|ask-merges|setup-telegram|pair-telegram|telegram-brand>';
+
 function printCommsHelp(): void {
   console.log('');
   console.log('  Phantom comms — bidirectional operator channel (Telegram/iMessage)');
   console.log('');
-  console.log('  Usage: phm comms <inbox|bus|requests|leader-network|email-drop|email-cycle|setup-email|status|thread|send-owner|diagnose|send-test|cycle|ask|digest|ask-vision|ask-merges|setup-telegram|pair-telegram|telegram-brand>');
+  console.log(`  ${COMMS_USAGE}`);
   console.log('  Compatible alias: ashlr comms <command>');
   console.log('');
   console.log('    bus post|read|watch|next|claim  durable local agent message plane (bus --help)');
@@ -719,8 +723,9 @@ export async function cmdComms(args: string[]): Promise<number> {
     case 'setup-telegram':
       return cmdSetupTelegram();
     default:
-      console.error(`unknown subcommand: ${sub}`);
-      console.error('usage: phm comms <status|diagnose|send-test|cycle|ask|digest|ask-vision|ask-merges|setup-telegram|pair-telegram|telegram-brand|email-drop>');
+      console.error(`unknown comms subcommand: ${sub}`);
+      console.error(COMMS_USAGE);
+      console.error('Run `phm comms --help` for what each subcommand does.');
       return 2;
   }
 }
@@ -1015,7 +1020,7 @@ async function cmdAskMerges(): Promise<number> {
   const cfg = await loadConfig();
 
   if (!channelEnabled(cfg)) {
-    console.error('comms disabled — configure cfg.comms (imessage or telegram) in ~/.ashlr/config.json');
+    console.error(COMMS_DISABLED_MESSAGE);
     return 1;
   }
 

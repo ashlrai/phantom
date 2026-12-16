@@ -5,7 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readGrowthReport } from '../growth/read.js';
 import { isGrowthRange } from '../growth/series.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 
 export const GROWTH_PATH = '/api/verse/growth';
 

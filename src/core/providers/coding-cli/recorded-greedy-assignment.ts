@@ -30,7 +30,7 @@
  *   reason, so a replay shows why capacity deferred a job.
  */
 
-import { isNonEmptyString } from './validation.js';
+import { isNonEmptyString } from '../../util/is-non-empty-string.js';
 
 export const RECORDED_GREEDY_PROVENANCE = {
   sourcePr: 5952,

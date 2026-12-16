@@ -4770,9 +4770,32 @@ export async function autoMergeProposal(
           : '';
         const intentReason = `signed remote handoff intent persisted for ${branch}@${stagedHead} ` +
           `on ${boundRemoteAuthority.nameWithOwner}${recoveryMarker}`;
-        const handoffRecord = (detail: string, url?: string) => ({
+        const classifyPushFailure = (detail: string): 'transient' | 'rejected' | 'invalid-target' => {
+          if (/canonical github origin changed|signed evidence seal is no longer live|outward mutation fence ownership was lost/i.test(detail)) {
+            return 'transient';
+          }
+          if (/remote staging branch .* does not match verified commit|live branch protection changed after push/i.test(detail)) {
+            return 'invalid-target';
+          }
+          return 'rejected';
+        };
+        const classifyFailedPushOutcome = (): 'transient' | 'rejected' | 'invalid-target' => {
+          const remoteBaseHead = resolveRemoteBranchHead(repo, base, githubOrigin.pushUrl);
+          if (remoteBaseHead !== boundBaseHead) return 'invalid-target';
+          const remoteBranchHead = resolveRemoteBranchHead(repo, branch, githubOrigin.pushUrl);
+          if (remoteBranchHead !== null && remoteBranchHead !== stagedHead) return 'rejected';
+          return 'transient';
+        };
+        const handoffRecord = (
+          detail: string,
+          url?: string,
+          pushFailureCategory?: 'transient' | 'rejected' | 'invalid-target',
+        ) => ({
           provider: 'github' as const,
           state: 'awaiting-host-merge' as const,
+          ...((url ? undefined : (pushFailureCategory ?? classifyPushFailure(detail)))
+            ? { pushFailureCategory: pushFailureCategory ?? classifyPushFailure(detail) }
+            : {}),
           ...(url ? { prUrl: url } : {}),
           branch,
           base,
@@ -4801,10 +4824,19 @@ export async function autoMergeProposal(
           } satisfies AutoMergeResult;
         }
 
-        const persistOutcome = (detail: string, url?: string): boolean =>
-          updateProposalField(id, { remoteHandoff: handoffRecord(detail, url) }, authorityFence);
-        const uncertain = (detail: string, url?: string): AutoMergeResult => {
-          const persisted = persistOutcome(detail, url);
+        const persistOutcome = (
+          detail: string,
+          url?: string,
+          pushFailureCategory?: 'transient' | 'rejected' | 'invalid-target',
+        ): boolean => updateProposalField(id, {
+          remoteHandoff: handoffRecord(detail, url, pushFailureCategory),
+        }, authorityFence);
+        const uncertain = (
+          detail: string,
+          url?: string,
+          pushFailureCategory?: 'transient' | 'rejected' | 'invalid-target',
+        ): AutoMergeResult => {
+          const persisted = persistOutcome(detail, url, pushFailureCategory);
           return {
             ok: false,
             merged: false,
@@ -4847,6 +4879,8 @@ export async function autoMergeProposal(
         if (!pushed) {
           return uncertain(
             `staging push outcome is unknown for ${branch}@${stagedHead}; signed intent retained for reconciliation`,
+            undefined,
+            classifyFailedPushOutcome(),
           );
         }
         if (!stillOwnsFence()) {

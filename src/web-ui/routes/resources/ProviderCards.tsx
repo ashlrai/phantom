@@ -1,8 +1,6 @@
-import { useEffect } from 'react';
 import { buildProviderCards, type ProviderCard } from '../../../core/fabric/provider-cards.js';
 import type { PoolResourceView, ResourceView } from '../../../core/fabric/resource-view.js';
 import { apiGet } from '../../data/client.js';
-import { useQuery, useRefetch } from '../../data/hooks.js';
 import type { QueryDef } from '../../data/queries.js';
 import { BurnDown } from '../../components/charts/BurnDown.js';
 import { Meter } from '../../components/primitives/Meter.js';

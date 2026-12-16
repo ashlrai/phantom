@@ -19,7 +19,7 @@ import { fsyncDirectory } from '../util/durability.js';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudTaskPr, CloudTaskReport } from '../cloud/types.js';
 import { isPlaybookRef } from '../playbooks/types.js';
-import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
+import { ensurePrivateDirectory, readPrivateFileCapped, readPrivateJsonFile, writePrivateFileAtomic } from '../verse/preferences.js';
 import {
   DEFAULT_DEVIN_BUDGET,
   DEVIN_BRANCH_PREFIX,
@@ -124,16 +124,6 @@ export function ensureDevinDirectory(...sub: string[]): string {
 }
 
 /** Read and parse a private capped JSON file under devinHome; returns undefined when missing, truncated, or malformed. */
-export function readDevinJsonFile(path: string, maxBytes: number): unknown {
-  const file = readPrivateFileCapped(path, maxBytes);
-  if (!file || file.truncated) return undefined;
-  try {
-    return JSON.parse(file.text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
@@ -307,7 +297,7 @@ export function listDevinTasks(limit: number = DEFAULT_LIST_LIMIT): DevinTaskV1[
 
 export function readDevinTask(id: string): DevinTaskV1 | null {
   if (typeof id !== 'string' || !DEVIN_TASK_ID_PATTERN.test(id)) return null;
-  const value = readDevinJsonFile(taskPath(id), MAX_TASK_BYTES);
+  const value = readPrivateJsonFile(taskPath(id), MAX_TASK_BYTES);
   return isDevinTask(value) && value.id === id ? value : null;
 }
 
@@ -384,7 +374,7 @@ function mergeBudget(base: DevinBudgetV1, input: unknown): DevinBudgetV1 {
 }
 
 export function readDevinBudget(): DevinBudgetV1 {
-  const value = readDevinJsonFile(devinBudgetPath(), MAX_SMALL_BYTES);
+  const value = readPrivateJsonFile(devinBudgetPath(), MAX_SMALL_BYTES);
   if (!isDevinRecord(value) || value['v'] !== DEVIN_BUDGET_SCHEMA_VERSION) return defaultBudget();
   return mergeBudget(defaultBudget(), value);
 }
@@ -466,7 +456,7 @@ export function isDevinConnection(value: unknown): value is DevinConnectionV1 {
 }
 
 export function readDevinConnection(): DevinConnectionV1 | null {
-  const value = readDevinJsonFile(devinConnectionPath(), MAX_SMALL_BYTES);
+  const value = readPrivateJsonFile(devinConnectionPath(), MAX_SMALL_BYTES);
   if (!isDevinConnectionBase(value)) return null;
   if (validSelfIdentity(value)) return value;
   // Optional observation corruption does not change a legacy usable lane.

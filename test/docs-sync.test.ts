@@ -70,7 +70,7 @@ describe('committed generated docs stay in sync', () => {
     expect(
       report.surfaces.map((s) => s.id),
       'surface set changed — review which generated files docs-sync covers',
-    ).toEqual(['markdown-freshness', 'site-freshness', 'codemap', 'docs-llms', 'site-llms']);
+    ).toEqual(['markdown-freshness', 'site-freshness', 'codemap', 'config-reference', 'site-llms', 'docs-llms']);
     expect(drift, 'run `node scripts/docs-sync.mjs` to regenerate').toEqual([]);
     expect(report.ok).toBe(true);
     // src/ is scanned recursively; under a loaded shard 5s is too tight.
@@ -89,6 +89,40 @@ describe('committed generated docs stay in sync', () => {
 });
 
 const FIXTURE_SURFACES = ['markdown-freshness', 'codemap', 'docs-llms', 'site-llms'];
+
+describe('configuration reference', () => {
+  it('reports missing and stale docs, then regenerates from the schema', () => {
+    const root = fixtureRoot();
+    const options = { external: false, surfaces: ['config-reference', 'docs-llms'] };
+    mkdirSync(join(root, 'schema'));
+    const schemaPath = join(root, 'schema', 'config.schema.json');
+    const docPath = join(root, 'docs', 'CONFIG-REFERENCE.md');
+    const schema = {
+      required: ['mode'],
+      properties: {
+        roots: { type: 'array', items: { type: 'string' } },
+        mode: { type: 'string', enum: ['a|b', 'other'], default: 'other' },
+      },
+    };
+    writeFileSync(schemaPath, JSON.stringify(schema));
+
+    expect(docsSync(root, { ...options, check: true }).surfaces[0]?.status).toBe('drift');
+    expect(() => readFileSync(docPath)).toThrow(/ENOENT/);
+    expect(docsSync(root, options).surfaces[0]?.status).toBe('updated');
+    const before = readFileSync(docPath, 'utf8');
+    expect(readFileSync(join(root, 'docs', 'llms.txt'), 'utf8')).toContain('(CONFIG-REFERENCE.md)');
+    expect(before).toContain('| `mode` | string | Yes | Schema default `"other"`. Allowed values `"a\\|b"`, `"other"`. |');
+    expect(before).toContain('| `roots` | array of string | No |');
+
+    schema.properties.mode.default = 'a|b';
+    writeFileSync(schemaPath, JSON.stringify(schema));
+    expect(docsSync(root, { ...options, check: true }).surfaces[0]?.status).toBe('drift');
+    expect(readFileSync(docPath, 'utf8')).toBe(before);
+    expect(docsSync(root, options).surfaces[0]?.status).toBe('updated');
+    expect(readFileSync(docPath, 'utf8')).toContain('Schema default `"a\\|b"`.');
+    expect(docsSync(root, { ...options, check: true }).ok).toBe(true);
+  });
+});
 
 describe('docs-sync ledger on a fixture checkout', () => {
   it('check reports every drifted file without writing; sync repairs them', () => {

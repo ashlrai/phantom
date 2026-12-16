@@ -17,7 +17,7 @@ import { basename, join } from 'node:path';
 
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { assurePrivateStoragePath } from './private-storage.js';
-import { readStableRegularFile } from './stable-file-read.js';
+import { ownedByCurrentUser, readStableRegularFile } from './stable-file-read.js';
 
 export const CASE_OWNERSHIP_RETENTION_MS = 24 * 60 * 60 * 1_000;
 export const MAX_PENDING_CASE_OWNERSHIP_CLAIMS = 1_024;
@@ -66,9 +66,6 @@ export function isCaseFoldedOwnershipMetadataEntry(name: string): boolean {
   return /^\.id-claim(?:-v1)?-[a-f0-9]{64}$/.test(name);
 }
 
-function owned(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function foldHash(id: string): string {
   return createHash('sha256').update(id.toLowerCase()).digest('hex');
@@ -160,7 +157,7 @@ function writePrivateFile(path: string, value: string, anchorPath: string): void
       0o600,
     );
     const openedBefore = fstatSync(fd);
-    if (!openedBefore.isFile() || openedBefore.nlink !== 1 || !owned(openedBefore.uid)) {
+    if (!openedBefore.isFile() || openedBefore.nlink !== 1 || !ownedByCurrentUser(openedBefore.uid)) {
       throw new Error('Unsafe ownership claim temporary');
     }
     const assurance = assurePrivateStoragePath(path, 'file', 'secure-created', { anchorPath });
@@ -216,7 +213,7 @@ function safelyRemoveRegularFile(path: string): boolean {
   let fd: number | undefined;
   try {
     const before = lstatSync(path);
-    if (before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !owned(before.uid)) return false;
+    if (before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !ownedByCurrentUser(before.uid)) return false;
     const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
     fd = openSync(path, fsConstants.O_RDONLY | noFollow);
     const opened = fstatSync(fd);

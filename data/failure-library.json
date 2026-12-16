@@ -1,0 +1,497 @@
+{
+  "schema": "phantom.failure-library.v1",
+  "version": 1,
+  "updated": "2026-12-16",
+  "patterns": [
+    {
+      "id": "duplicate-test-names",
+      "title": "Two tests report the same full name",
+      "component": "test-fixture",
+      "mechanism": "it.each titles whose placeholders format only part of each row (for example %j) or copied describe/it titles emit identical names, so reports and vitest -t cannot tell which case failed. Seen when #14349 landed and the full suite failed on check-test-names.",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "has no new duplicate test names|duplicate test names? (?:found|detected)|check-test-names\\.mjs.*(?:FAIL|collision)"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "FAIL  unit  test/check-test-names.test.ts > check-test-names > the repository test tree has no new duplicate test names"
+        ],
+        "negative": [
+          "ok 768 - duplicate draft inventory groups repeated tags for dry-run cleanup review",
+          "ok 4 - releaseForTag picks the canonical row among duplicates"
+        ]
+      },
+      "check": {
+        "kind": "lint",
+        "status": "enforced",
+        "path": "scripts/check-test-names.mjs",
+        "command": "node scripts/check-test-names.mjs",
+        "proposal": "Runs first in the Fast gate (.github/scripts/ci-fast-run.mjs), so a PR fails before the full suite."
+      },
+      "refs": [
+        "#14349",
+        "#14372",
+        "#14373"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "macos-tmpdir-outside-private-home",
+      "title": "Test fixture under os.tmpdir() fails the macOS private-storage check",
+      "component": "test-fixture",
+      "mechanism": "On macOS os.tmpdir() is /var/folders/..., outside the private HOME the bus checkpoint and private-store code trust, so fixture reads exit 1 with 'unsafe checkpoint directory'. Linux runners pass because tmpdir sits under an owned path. Fixed by rooting fixtures under homedir().",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "unsafe checkpoint directory"
+        },
+        {
+          "source": "job-log",
+          "pattern": "^(?:Error: )?(?:bus checkpoint: )?unsafe checkpoint directory"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "bus checkpoint: unsafe checkpoint directory"
+        ],
+        "negative": [
+          "guardian-drain: 2 argument errors, 3 missing/unsafe checkpoint (none blocking)"
+        ]
+      },
+      "check": {
+        "kind": "lint",
+        "status": "proposed",
+        "proposal": "Flag test files that build fixtures with tmpdir() and then call comms bus checkpoint or assurePrivateStoragePath code without a homedir() root; baseline existing files. Until then the Mac exhaustive partitions catch it late."
+      },
+      "refs": [
+        "#13841",
+        "#14106",
+        "#14355"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "darwin-probe-mock-intercept",
+      "title": "child_process mock swallows a macOS-only host probe",
+      "component": "test-fixture",
+      "mechanism": "Tests mock execFileSync or spawnSync with a fixed answer. On darwin, production code also probes the host through the same functions (vm_stat and sysctl for memory headroom, /bin/ls -le for the private-storage ACL check), gets the mock's answer, and holds the launch or refuses the write. Linux never runs those probes, so only Mac partitions fail.",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "Host memory telemetry unavailable; launch held|Resource evidence is unsafe: adapter-failed"
+        },
+        {
+          "source": "job-log",
+          "pattern": "^(?:Error: )?(?:Host memory telemetry unavailable; launch held|Resource evidence is unsafe: adapter-failed)"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "Error: Resource evidence is unsafe: adapter-failed",
+          "Host memory telemetry unavailable; launch held."
+        ],
+        "negative": [
+          "Host memory headroom ok: 41 GB free"
+        ]
+      },
+      "check": {
+        "kind": "lint",
+        "status": "proposed",
+        "proposal": "Flag vi.mock('node:child_process') factories that replace execFileSync or spawnSync without passing vm_stat, sysctl and /bin/ls through to the real implementation."
+      },
+      "refs": [
+        "#14361",
+        "#14388"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "short-wait-on-loaded-mac",
+      "title": "vi.waitFor or a fixed sleep budget of about 1 s on a loaded macOS runner",
+      "component": "test-timing",
+      "mechanism": "A wait sized to one poll interval of the code under test (the daemon checks lock ownership about once a second) leaves no margin when a Mac runner is oversubscribed, so the wait expires before the event. Fix by waiting for the event with a budget well above the poll interval.",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "^\\s*\\d+\\|\\s+(?:await )?vi\\.waitFor\\(|Timed out in waitFor"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "    10645|       await vi.waitFor(() => expect(ownerSignal?.aborted).toBe(true), …"
+        ],
+        "negative": [
+          "await vi.waitFor(() => expect(x).toBe(true), { timeout: 15_000 });"
+        ]
+      },
+      "check": {
+        "kind": "lint",
+        "status": "proposed",
+        "proposal": "Flag vi.waitFor calls in real-io lane files with no timeout or a timeout at or under 1000 ms."
+      },
+      "refs": [
+        "#14360"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "default-test-timeout",
+      "title": "Test hits the 5 s default vitest timeout",
+      "component": "test-timing",
+      "mechanism": "Tests that spawn processes, touch git or wait on IO run past vitest's 5000 ms default on busy runners. They belong in the real-io lane (60 s timeout) or need an explicit timeout.",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "Error: Test timed out in 5000ms"
+        },
+        {
+          "source": "job-log",
+          "pattern": "Error: Test timed out in 5000ms"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "Error: Test timed out in 5000ms."
+        ],
+        "negative": [
+          "Error: Test timed out in 60000ms."
+        ]
+      },
+      "check": {
+        "kind": "lint",
+        "status": "enforced",
+        "path": "scripts/check-realio-lane-membership.mjs",
+        "command": "npm run lint:realio-lane",
+        "proposal": "The real-io lane guard catches spawn and IO markers; a timeout here usually means a marker it does not know yet."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "realio-lane-membership-missing",
+      "title": "Real-IO test file missing from the real-io lane list",
+      "component": "ci-config",
+      "mechanism": "A test that spawns processes or does real IO is not listed in REAL_IO_TEST_FILES, so it runs in the fast lane with a short timeout and the realio lint fails.",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "FAIL realio lane lint|are not in REAL_IO_TEST_FILES|\\[check-realio-lane-membership\\] The following test files"
+        },
+        {
+          "source": "job-log",
+          "pattern": "FAIL realio lane lint|are not in REAL_IO_TEST_FILES"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "FAIL realio lane lint",
+          "but are not in REAL_IO_TEST_FILES (test/config/realio-lane-membership.mjs):"
+        ],
+        "negative": [
+          "realio lint passed",
+          "[check-realio-lane-membership] soft signal only (not gate-failing) — large fixture"
+        ]
+      },
+      "check": {
+        "kind": "lint",
+        "status": "enforced",
+        "path": "scripts/check-realio-lane-membership.mjs",
+        "command": "npm run lint:realio-lane"
+      },
+      "refs": [
+        "#14322"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "ci-job-inventory-drift",
+      "title": "CI job inventory or ci.yml pin out of step with the workflow",
+      "component": "ci-config",
+      "mechanism": "Splitting or renaming a CI job changes the workflow's job-name inventory; the inventory tests and release facts (CI_JOB_INVENTORY_BY_WORKFLOW_SHA256 and the ci.yml sha256 pin in src/core/release-public-facts.ts) must change in the same PR.",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "CI dependency inventory is incomplete|job-name inventory|CI_JOB_INVENTORY_BY_WORKFLOW_SHA256|workflow sha256 .*not pinned"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "throw new Error('CI dependency inventory is incomplete');"
+        ],
+        "negative": [
+          "ok 12 - inventory matches"
+        ]
+      },
+      "check": {
+        "kind": "test",
+        "status": "enforced",
+        "path": ".github/tests/hosted-build-artifact.test.mjs"
+      },
+      "refs": [
+        "#14314",
+        "#14322"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "codeowners-drift",
+      "title": "CODEOWNERS not regenerated after protected paths changed",
+      "component": "repo-drift",
+      "mechanism": "A PR adds or moves a protected test or path without regenerating CODEOWNERS, so the authority CODEOWNERS test fails. In the Dec 15-16 window this was the most common CI failure (45 of 90 failed runs sampled).",
+      "detectors": [
+        {
+          "source": "ci-log",
+          "pattern": "CODEOWNERS drifted|regenerate CODEOWNERS"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "AssertionError: CODEOWNERS drifted: ASHLR_UPDATE_CODEOWNERS=1 npx vitest run test/authority-codeowners-310b.test.ts: expected false to be true"
+        ],
+        "negative": [
+          "CODEOWNERS unchanged"
+        ]
+      },
+      "check": {
+        "kind": "test",
+        "status": "enforced",
+        "path": "test/authority-codeowners-310b.test.ts",
+        "proposal": "The test is right; the gap is that lanes do not run the regeneration before opening a PR. Add it to the bridge publish preflight."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "lane-credit-exhausted-masked",
+      "title": "Provider credits exhausted while the balance reading still shows money",
+      "component": "lane-capacity",
+      "mechanism": "Anthropic's cost_report lags actual spend by a day or more, so a pool computed as limit minus reported cost looked $175 full after it was spent; jobs kept failing with 'Credit balance is too low' while routing still preferred the pool.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "Credit balance is too low|insufficient_quota|credits?_exhausted"
+        },
+        {
+          "source": "lane-health",
+          "pattern": "unhealthy: (?:Credit balance is too low|insufficient_quota|credits?_exhausted)"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "Credit balance is too low",
+          "lane claude-api unhealthy: Credit balance is too low"
+        ],
+        "negative": [
+          "lane agy unhealthy: Individual quota reached"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "enforced",
+        "path": "src/core/failures/mine.ts",
+        "command": "phm failures scan --runs-dir ~/.ashlr-runs",
+        "proposal": "findMaskedExhaustion reports any lane the provider calls exhausted whose pools-balance entry still shows money and an active status. The host balance writer applies the same min() rule; it should move into this repo."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "lane-quota-reached",
+      "title": "Subscription lane hits its plan quota",
+      "component": "lane-capacity",
+      "mechanism": "A subscription CLI lane (agy, Codex, Claude) reaches its window quota and returns an error the job treats as a failure instead of backing off until the reset.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "Individual quota reached|You've hit your (?:usage )?limit|usage limit reached"
+        },
+        {
+          "source": "lane-health",
+          "pattern": "unhealthy: (?:Individual quota reached|usage limit)"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 27s.",
+          "lane agy unhealthy: Individual quota reached"
+        ],
+        "negative": [
+          "Credit balance is too low"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Treat quota messages as lane backoff until the stated reset, not as job failures that consume retries."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "devin-lane-config-dir",
+      "title": "Devin CLI cannot create its config directory inside the lane sandbox",
+      "component": "lane-sandbox",
+      "mechanism": "Jobs on the devin lane fail at start with 'Failed to create config directory: ~/.ashlr-runs/lane-devin'; the sandbox profile does not allow creating that directory. Found by mining job logs: about 148 jobs in 45 days.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "Failed to create config directory"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "Error: Failed to create config directory: ~/.ashlr-runs/lane-devin"
+        ],
+        "negative": [
+          "created config directory ~/.ashlr-runs/lane-devin"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Lane preflight creates the devin config directory before entering the sandbox and fails the lane, not the job, when it cannot."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "sandbox-global-npm-eperm",
+      "title": "Job tries a global npm install of Phantom inside the sandbox",
+      "component": "lane-sandbox",
+      "mechanism": "Agents run npm install -g or update @ashlr/phantom from inside a job; the sandbox denies writes to the global node_modules and npm fails with EPERM mkdir. Found by mining job logs.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "npm error path \\S*node_modules/@ashlr/"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "npm error path ~/.hermes/node/lib/node_modules/@ashlr/.phantom-3vntK6aG"
+        ],
+        "negative": [
+          "npm error path /repo/node_modules/vitest"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Job rules and the exec guard refuse global installs; installs go through the release updater."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "agent-print-timeout-background-wait",
+      "title": "Agent CLI print timeout with the turn unfinished",
+      "component": "agent-harness",
+      "mechanism": "A lane runs the agent in print mode with a 40 minute cap; the agent starts background tasks (test runs, watchers) and waits on them, the cap expires and the job ends with a partial answer. Found by phm failures propose on Dec 16 job logs.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "print timeout after \\d+m\\d+s (?:while the agent was waiting on background task|with the turn still in progress)"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "error: print timeout after 40m0s while the agent was waiting on background task(s); the response may be incomplete",
+          "error: print timeout after 40m0s with the turn still in progress; the response is partial"
+        ],
+        "negative": [
+          "print finished after 12m3s"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Job rules forbid ending a turn with background tasks still running, and the lane adapter records these jobs as lane timeouts so the router can resize the cap."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "codex-skills-root-eperm",
+      "title": "Codex cannot create its system skills directory inside the sandbox",
+      "component": "lane-sandbox",
+      "mechanism": "The Codex CLI tries to install system skills at start and the job sandbox denies creating the skills root, so every Codex job logs the error and runs without them. Found by phm failures propose on Dec 16 job logs.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "failed to install system skills: .*Operation not permitted"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "ERROR codex_skills_extension::host_service: failed to install system skills: io error while create skills root dir: Operation not permitted (os error 1)"
+        ],
+        "negative": [
+          "codex_skills_extension: installed 4 system skills"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Lane preflight pre-creates the Codex skills root outside the sandbox, as with the devin config directory."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "worktree-missing-dependencies",
+      "title": "Job runs tests or lint in a worktree without node_modules",
+      "component": "agent-harness",
+      "mechanism": "Fresh job worktrees start without dependencies; the agent runs vitest or npm run lint directly and gets module-not-found or exit 127 instead of installing first, then reports the checks as unavailable.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "Cannot find package 'vitest'|Script not found \"vitest\"|script \"lint\" exited with code 127"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vitest' imported from vite.config.ts",
+          "error: script \"lint\" exited with code 127"
+        ],
+        "negative": [
+          "error: script \"lint\" exited with code 1"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Worktree setup restores node_modules (shared cache or npm ci --ignore-scripts) before the agent starts, and job rules name the install command."
+      },
+      "refs": [],
+      "status": "active"
+    },
+    {
+      "id": "locus-session-expired",
+      "title": "Locus session expired and every verify call refuses",
+      "component": "agent-harness",
+      "mechanism": "A job reuses a Locus session that expired; each verify call refuses with 'session expired' and the agent keeps retrying instead of re-entering.",
+      "detectors": [
+        {
+          "source": "job-log",
+          "pattern": "error: (?:verify selected session authority: )?session expired at .*locus leave --force"
+        }
+      ],
+      "examples": {
+        "positive": [
+          "error: session expired at 2026-10-29T16:45:17+00:00; clear it with `locus leave --force`, then `locus enter <alias>`"
+        ],
+        "negative": [
+          "session renewed until 2026-12-17"
+        ]
+      },
+      "check": {
+        "kind": "guard",
+        "status": "proposed",
+        "proposal": "Job start checks the Locus session and re-enters it before the agent runs."
+      },
+      "refs": [],
+      "status": "active"
+    }
+  ]
+}

@@ -1,13 +1,8 @@
 /**
  * routes/verse/fleet/session-guidance-model.ts — narrowing and display text
- * for the per-session guidance read (GET /api/fleet/guidance). Pure: the
- * strategy table and kinds come from the shared core contract.
+ * for the per-session guidance read (GET /api/fleet/guidance).
  */
-import {
-  guidanceKindInfo,
-  type GuidanceAckState,
-  type GuidanceDeliveryKind,
-} from '../../../../core/fleet/session-guidance.js';
+import type { GuidanceAckState, GuidanceDeliveryKind } from '../../../../core/fleet/session-guidance.js';
 
 export interface GuidanceLatest {
   id: string;

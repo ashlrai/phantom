@@ -29,6 +29,7 @@ describe('buildKpis', () => {
     expect(green!.value).toBe('96%');
     expect(green!.delta?.unit).toBe('pts');
     expect(cycle!.value).toBe('2h 14m');
+    expect(cycle!.caption).toBe('Before: 3h · After: 2h 14m');
     // The dev-cycle before/after: the live fixture's median is 46 min faster
     // than the prior week, and a slower week reads as bad (goodWhenPositive).
     expect(cycle!.delta?.versus).toBe('vs prior 7d');
@@ -43,12 +44,14 @@ describe('buildKpis', () => {
     const kpis = buildKpis({ fleet: sparse, history: fleetHistory('live', NOW), learning: learningState('live', NOW), policy: null });
     const cycle = kpis.find((k) => k.id === 'cycle');
     expect(cycle!.value).toBe('2h 14m');
+    expect(cycle!.caption).toBe('Before: — · After: 2h 14m');
     expect(cycle!.delta).toBeNull();
   });
 
   it('is honest when nothing answers: dashes, no deltas', () => {
     const kpis = buildKpis({ fleet: null, history: null, learning: null, policy: null });
     expect(kpis.map((k) => k.value)).toEqual(['—', '—', '—', '—', '—']);
+    expect(kpis.find((k) => k.id === 'cycle')?.caption).toBe('median dispatch → merge, 7d');
     expect(kpis.every((k) => k.delta === null)).toBe(true);
   });
 

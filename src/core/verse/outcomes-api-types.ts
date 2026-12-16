@@ -32,11 +32,6 @@ export interface OutcomesRead {
   outcomes: OutcomeView[] | null;
   enrollment: { sourceState: 'healthy'; repos: string[] } | { sourceState: 'degraded'; repos: null };
 }
-export interface OutcomeMutationInput {
-  commandId: string;
-  expectedRevision: number;
-  scope?: OutcomeScope;
-}
 export type OutcomeOperation =
   | { kind: 'read' }
   | { kind: 'start'; id: string; commandId: string; expectedRevision: number; scope: OutcomeScope }

@@ -5,7 +5,7 @@
  * degrades to a fixed BLOCKED body; the thrown text is never sent.
  */
 import { readFleetBridgeCheck } from '../../mcp/fleet-bridge-check.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_BRIDGE_CHECK_PATH = '/api/verse/fleet/runtime-identity/bridge-check';

@@ -33,7 +33,7 @@ import { useVerseUi } from '../useVerseUi.js';
 import { commandPasteUnavailableReason, pasteIntoChatTerminal } from './command-workflow-paste.js';
 import { CommandWorkflowForm } from './CommandWorkflowForm.js';
 import { putMacroInComposer } from './playbook-composer.js';
-import { getPlaybookFocus, isPlaybookFocusLive, subscribePlaybookFocus, takePlaybookFocus } from './playbook-focus.js';
+import { getPlaybookFocus, isPlaybookFocusLive, subscribePlaybookFocus, takePlaybookFocus } from '../section-focus.js';
 import { playbookDetailQuery, playbooksQuery, savePlaybookSource } from './playbooks-queries.js';
 import styles from './Playbooks.module.css';
 

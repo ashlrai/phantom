@@ -7,6 +7,8 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { parseGitBlobBatch } from './git-blob-batch.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
+import { toPosixPath } from '../util/posix-path.js';
 
 export const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 export const MAX_ARTIFACT_ENTRIES = 8_192;
@@ -142,7 +144,7 @@ function treeEntries(root: string): Entry[] {
         }
         bytes += data.length;
         if (bytes > MAX_ARTIFACT_BYTES) throw new Error('Artifact byte limit exceeded');
-        entries.push({ path: relative(root, path).split(sep).join('/'), data, executable: (named.mode & 0o111) !== 0 });
+        entries.push({ path: toPosixPath(relative(root, path)), data, executable: (named.mode & 0o111) !== 0 });
       } finally { closeSync(fd); }
     }
     const after = lstatSync(directory);
@@ -303,10 +305,6 @@ export function isSha256Hex(value: unknown): value is string {
 
 export function isSafeIntegerInRange(value: unknown, min: number, max: number): value is number {
   return Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
-}
-
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }
 
 export function isIsoTimestamp(value: unknown): value is string {
