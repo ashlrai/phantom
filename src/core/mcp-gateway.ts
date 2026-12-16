@@ -40,7 +40,7 @@ import type { McpRegistry, McpServerSpec, McpServerHealth, HealEvent } from './t
 import { loadConfig } from './config.js';
 import { loadGatewayPolicy, checkGatewayPolicy } from './mcp-gateway-policy.js';
 import {
-  endGatewaySession, isGatewaySessionAllowed, recordGatewayActivity, registerGatewaySession, rotateGatewayActivity,
+  endGatewaySession, isGatewaySessionAllowed, recordGatewayActivity, registerGatewaySession, rotateGatewayActivityIfDue,
   type GatewayVerdict,
 } from './gateway-sessions.js';
 import { toolCachePath, readToolCache, writeToolCache } from './mcp-tool-cache.js';
@@ -667,7 +667,9 @@ export async function startGateway(
   const identity = { agent: process.env.ASHLR_MCP_AGENT, groups: (process.env.ASHLR_MCP_GROUPS ?? '').split(',').filter(Boolean) };
   // Registration is best effort; once it succeeds, revoking the id blocks the next call.
   let session: { id: string } | undefined;
-  try { rotateGatewayActivity(); session = registerGatewaySession(identity); } catch { /* read-only home: run without a revoke switch */ }
+  // Sweeping old sessions reads every record, so it runs at most hourly, not on every spawn.
+  rotateGatewayActivityIfDue();
+  try { session = registerGatewaySession(identity); } catch { /* read-only home: run without a revoke switch */ }
   const caller = identity.agent ?? 'unknown';
   const audit = (tool: string, verdict: GatewayVerdict, args: unknown): void => {
     if (session) recordGatewayActivity({ session: session.id, caller, tool, verdict, args });
