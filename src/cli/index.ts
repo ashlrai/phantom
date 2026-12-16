@@ -99,10 +99,7 @@ Reflect.set(
 //
 // Each command module is imported on demand so one command whose module fails to
 // load (missing file, wrong dependency version) does not break the rest of the
-// CLI. lazyCmd() caches the resolved export (undefined = not attempted, null =
-// import failed) and on failure returns a stub that prints the label plus the
-// real import error, then exits 1. Printing the cause matters: a dependency
-// mismatch used to read as a missing module.
+// CLI. Cache the handler or a fallback that reports the scrubbed import error.
 
 type Cmd = (args: string[]) => Promise<number>;
 // Probe invokers may return the registry or a promise of it; `await` unwraps
@@ -122,22 +119,18 @@ function lazyCmd<M>(
   pick: (mod: M) => Cmd,
   label: string,
 ): () => Promise<Cmd> {
-  let cached: Cmd | null | undefined;
-  let cause = '';
+  let cached: Cmd | undefined;
   return async (): Promise<Cmd> => {
     if (cached === undefined) {
       try {
         cached = pick(await importer());
       } catch (err) {
-        cached = null;
-        cause = (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '';
+        const [cause] = cliErrorMessage(err).split(/[\r\n]/, 1);
+        cached = async () => {
+          console.error(red('error: ') + label + (cause ? `\n  cause: ${cause}` : ''));
+          return 1;
+        };
       }
-    }
-    if (cached === null) {
-      return async (_args: string[]) => {
-        console.error(red('error: ') + label + (cause ? `\n  cause: ${cause}` : ''));
-        return 1;
-      };
     }
     return cached;
   };

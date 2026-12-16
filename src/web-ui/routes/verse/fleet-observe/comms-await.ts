@@ -1,7 +1,7 @@
 import type { BusFeedItem } from '../fleet-events/bus-feed-items.js';
 import { matchCommsHeader } from './comms-sender.js';
 
-const BROADCAST = new Set(['*', 'all', 'fleet', 'broadcast']);
+const BROADCAST = new Set(['*', 'all', 'fleet', 'broadcast', 'leaders']);
 const ME = 'mason';
 
 export interface AwaitingReply { ids: Set<string>; count: number; text: string | null }
