@@ -164,6 +164,16 @@ describe('renderLlmsFull', () => {
     expect(outputs['llms.txt']).toContain('(https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md)');
   });
 
+  it('links docs/AGENT-MCP-CLI.md (not the site scorer) for CLI agent docs commands', () => {
+    const outputs = buildSiteLlms(root);
+    expect(outputs['llms.txt']).toContain(
+      '- [CLI agent docs](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md): command registry via `ashlr docs --agent`',
+    );
+    expect(outputs['llms-full.txt']).toContain(
+      '- [Agent docs command](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md): `ashlr docs --agent --json`',
+    );
+  });
+
   it('is larger than llms.txt', () => {
     const outputs = buildSiteLlms(root);
     expect(outputs['llms-full.txt'].length).toBeGreaterThan(outputs['llms.txt'].length);
