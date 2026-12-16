@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.5 |
-| Latest dated changelog release (2026-12-16) | 4.0.5 |
+| Source package | 4.0.6 |
+| Latest dated changelog release (2026-12-16) | 4.0.6 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -204,6 +204,30 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.6] - 2026-12-16
+
+
+### Changes
+
+* **INC-a-phantom-v4-0-5-9fe3f4c9:** Keep the npm publisher running through v4.0.5 registry lag ([#14138](https://github.com/ashlrai/phantom/issues/14138)) ([4ef1f80](https://github.com/ashlrai/phantom/commit/4ef1f80d286201c6fc7f81947fbb31df7beae0a2))
+* **RQ-AGYFEED-CIFAST-PHANTOM-121520027:** ([#14133](https://github.com/ashlrai/phantom/issues/14133)) ([a3dadb6](https://github.com/ashlrai/phantom/commit/a3dadb6d507182c87d1fcbd65874b87fb68e962d))
+* **RQ-AGYFEED-CONSOLIDATE-PHANTOM-121520435:** BRIDGE_NOTES — RQ-AGYFEED-CONSOLIDATE-PHANTOM-121520435 ([#14137](https://github.com/ashlrai/phantom/issues/14137)) ([9263f39](https://github.com/ashlrai/phantom/commit/9263f3943023b9d1f9a7cb223dd4477b3e530d25))
+* **RQ-AGYFEED-CONTRIB-PHANTOM-121520028:** BRIDGE_NOTES — RQ-AGYFEED-CONTRIB-PHANTOM-121520028 ([#14132](https://github.com/ashlrai/phantom/issues/14132)) ([669ee1f](https://github.com/ashlrai/phantom/commit/669ee1fec99f6e5dac4a4814a8e45d580ae37d76))
+* **RQ-AGYFEED-DOCSTRUTH-PHANTOM-121523062:** BRIDGE_NOTES: RQ-AGYFEED-DOCSTRUTH-PHANTOM-121523062 ([#14154](https://github.com/ashlrai/phantom/issues/14154)) ([5632e31](https://github.com/ashlrai/phantom/commit/5632e3113aa75c6f5d3db85f19db764486ec023b))
+* **RQ-AGYFEED-FLAKY-PHANTOM-121522203:** ([#14147](https://github.com/ashlrai/phantom/issues/14147)) ([3f3b81c](https://github.com/ashlrai/phantom/commit/3f3b81c2f4e29af2adfde9fa5a98ddde55179723))
+* **RQ-AGYFEED-FLAKY-PHANTOM-121600123:** BRIDGE_NOTES ([#14159](https://github.com/ashlrai/phantom/issues/14159)) ([2701894](https://github.com/ashlrai/phantom/commit/27018947c79afd5f35b07ea23754abd7992bf317))
+* **RQ-AGYFEED-TYPES-PHANTOM-121521414:** ([#14140](https://github.com/ashlrai/phantom/issues/14140)) ([339ee64](https://github.com/ashlrai/phantom/commit/339ee6446952ac1df3165d015428abd78ea01e9a))
+* **RQ-AGYFEED-TYPES-PHANTOM-121523094:** BRIDGE_NOTES ([#14148](https://github.com/ashlrai/phantom/issues/14148)) ([16eb172](https://github.com/ashlrai/phantom/commit/16eb17232277309ea3321fbdb20d627e49f35659))
+* **RQ-LF-DEADCODE-PHANTOM-1215204326:** RQ-LF-DEADCODE-PHANTOM-1215204326 ([#14141](https://github.com/ashlrai/phantom/issues/14141)) ([3962872](https://github.com/ashlrai/phantom/commit/396287287872e260229a96f7ec3b0765236c1b85))
+* **RQ-LF-DEADCODE-PHANTOM-1215210140:** ([#14135](https://github.com/ashlrai/phantom/issues/14135)) ([3e6e5f9](https://github.com/ashlrai/phantom/commit/3e6e5f98e5a5441c80f6b8d28f489411465fca7b))
+* **RQ-LF-DEADCODE-PHANTOM-1215235366:** RQ-LF-DEADCODE-PHANTOM-1215235366: dead code sweep ([#14160](https://github.com/ashlrai/phantom/issues/14160)) ([f7a10c5](https://github.com/ashlrai/phantom/commit/f7a10c59457f28d3b1a44bd0f173c12988b5e930))
+* **RQ-LF-ERRMSG-PHANTOM-1215234759:** RQ-LF-ERRMSG-PHANTOM-1215234759 ([#14152](https://github.com/ashlrai/phantom/issues/14152)) ([2fb4658](https://github.com/ashlrai/phantom/commit/2fb4658f40f3c2e353ebf8f6e6d8c0b784481454))
+* **RQ-LF-PERF-PHANTOM-1215203319:** BRIDGE_NOTES: RQ-LF-PERF-PHANTOM-1215203319 ([#14136](https://github.com/ashlrai/phantom/issues/14136)) ([1b84797](https://github.com/ashlrai/phantom/commit/1b84797defe95c89f808d7486dc633cc2bce9d21))
+* **RQ-PHX-LISTOVERFLOWC1451:** RQ-PHX-LISTOVERFLOWC1451 ([#14150](https://github.com/ashlrai/phantom/issues/14150)) ([364c851](https://github.com/ashlrai/phantom/commit/364c851e86af50cf71d94b21ece1ca21e2f6c4c0))
+* **RQ-PHX-OBSERVELANESREGIONC1452:** Observe lanes ([#14157](https://github.com/ashlrai/phantom/issues/14157)) ([6a10c35](https://github.com/ashlrai/phantom/commit/6a10c35a81d8231b52fb62b173d85558fba2d9d2))
+* **RQ-PHX-SESSIONOVERDUEC1450:** Observe Sessions ETA ([#14145](https://github.com/ashlrai/phantom/issues/14145)) ([ec7976d](https://github.com/ashlrai/phantom/commit/ec7976d172adfbe931894f6358215d9ef3ea9a8f))
+* **RQ-QUEUETRUTHQ8:** RQ-QUEUETRUTHQ8 ([#14139](https://github.com/ashlrai/phantom/issues/14139)) ([9accd08](https://github.com/ashlrai/phantom/commit/9accd08a973106028207918080a9990bd82a7a23))
 
 ## [4.0.5] - 2026-12-16
 
