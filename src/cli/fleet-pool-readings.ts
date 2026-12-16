@@ -21,7 +21,7 @@ export type FleetPoolReadingsReader = (pool?: string, root?: string) =>
   Promise<{ readings: PoolReadingView[]; staleAfterSeconds: number }>;
 const readReadings: FleetPoolReadingsReader = (pool, root) => showPoolReadings(pool, root);
 
-/** Recorded source labels are externally supplied: strip control/format characters, collapse whitespace, scrub secrets, cap length. */
+/** Recorded pool names, source labels and error text are externally supplied: strip control/format characters, collapse whitespace, scrub secrets, cap length. */
 function oneLine(value: string): string {
   return scrubSecrets(value.replace(/[\p{Cc}\p{Cf}]/gu, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
 }
@@ -65,8 +65,8 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
   const lines = result.readings.map(view => {
     const label = view.reading
       ? `${view.reading.pct}% used · age ${view.ageSeconds}s · reset ${view.reading.reset_at} (Unix seconds) · ${oneLine(view.reading.src)}`
-      : `${view.error ?? 'reading unavailable'} · age unknown`;
-    return `${view.pool}: ${label} · ${view.stale ? 'stale' : 'fresh'} (stale after ${result.staleAfterSeconds / 3600}h)`;
+      : `${oneLine(view.error ?? 'reading unavailable')} · age unknown`;
+    return `${oneLine(view.pool)}: ${label} · ${view.stale ? 'stale' : 'fresh'} (stale after ${result.staleAfterSeconds / 3600}h)`;
   });
   console.log(lines.join('\n') || 'No readings recorded.');
   return 0;
