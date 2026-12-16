@@ -86,6 +86,7 @@ import {
 } from './verse-mcp-types.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
 import type { VerseSession } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 const MCP_BODY_BYTES = 256 * 1024;
@@ -104,10 +105,6 @@ export function setVerseMcpApiDepsForTest(next: VerseMcpApiDeps | null): void {
 
 function manager(): TerminalManager {
   return (deps.manager ?? getTerminalManager)();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function invalid(res: ServerResponse, error: string): true {
