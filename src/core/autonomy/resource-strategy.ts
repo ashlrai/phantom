@@ -10,6 +10,7 @@ import {
   AUTONOMY_RISK_ORDER,
   configuredAutoMergeMaxRisk,
   finiteNumberOrNull,
+  isRecord,
   protectedPrEvidenceMatchesRegistry,
   protectedPrOperationShape,
 } from './protected-pr-handoff.js';
@@ -172,7 +173,11 @@ const DEFAULT_MAX_OUTCOMES = 8;
 const DEFAULT_MAX_CHECKS = 8;
 const CLOUD_BACKENDS = new Set<string>(['claude', 'codex', 'nim', 'kimi', 'ashlrcode', 'opencode', 'hermes', 'meta-muse']);
 const LOCAL_BACKENDS = new Set<string>(['builtin', 'local-coder', 'ollama']);
-const HARD_STOP_AVAILABILITY = new Set<BackendAvailability>(['exhausted', 'throttled', 'unreachable']);
+const HARD_STOP_AVAILABILITY: ReadonlySet<ResourceStrategyBackend['availability']> = new Set([
+  'exhausted',
+  'throttled',
+  'unreachable',
+]);
 
 function cap(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return fallback;
@@ -187,21 +192,20 @@ function budgetLevel(spent: number, capUsd: number | null): ResourceStrategyBudg
 }
 
 function summarizeBudgets(cfg: AshlrConfig, fleet: FleetStatus): ResourceStrategyBudgetSummary {
-  const foundry = cfg.foundry as (NonNullable<AshlrConfig['foundry']> & Record<string, unknown>) | undefined;
+  const foundry = cfg.foundry;
   const daemonDailyBudgetUsd = finiteNumberOrNull(cfg.daemon?.dailyBudgetUsd);
   const limits = foundry?.limits ?? {};
   const rateLimits = Object.entries(limits)
     .flatMap(([backend, limit]) => {
-      const max = finiteNumberOrNull((limit as { max?: unknown } | undefined)?.max);
-      const window = (limit as { window?: unknown } | undefined)?.window;
+      if (!isRecord(limit)) return [];
+      const max = finiteNumberOrNull(limit['max']);
+      const window = limit['window'];
       if (max === null || typeof window !== 'string') return [];
       return [{ backend, window, max }];
     })
     .slice(0, 12);
   const claudeResource = foundry?.claudeResource;
-  const claude = claudeResource && typeof claudeResource === 'object'
-    ? claudeResource as Record<string, unknown>
-    : {};
+  const claude = isRecord(claudeResource) ? claudeResource : undefined;
 
   return {
     daemonDailyBudgetUsd,
@@ -213,11 +217,11 @@ function summarizeBudgets(cfg: AshlrConfig, fleet: FleetStatus): ResourceStrateg
     telemetryGovAction: cfg.telemetry?.govAction ?? null,
     rateLimits,
     claudeResource: {
-      weeklyMessageCap: finiteNumberOrNull(claude['weeklyMessageCap']),
-      weeklyTokenBudget: finiteNumberOrNull(claude['weeklyTokenBudget']),
-      weeklyCostBudgetUsd: finiteNumberOrNull(claude['weeklyCostBudgetUsd']),
-      protectPct: finiteNumberOrNull(claude['protectPct']),
-      window: typeof claude['window'] === 'string' ? claude['window'] : null,
+      weeklyMessageCap: finiteNumberOrNull(claude?.['weeklyMessageCap']),
+      weeklyTokenBudget: finiteNumberOrNull(claude?.['weeklyTokenBudget']),
+      weeklyCostBudgetUsd: finiteNumberOrNull(claude?.['weeklyCostBudgetUsd']),
+      protectPct: finiteNumberOrNull(claude?.['protectPct']),
+      window: typeof claude?.['window'] === 'string' ? claude['window'] : null,
     },
   };
 }
@@ -275,10 +279,10 @@ function joinBackends(fleet: FleetStatus, resources: ResourceSnapshot, max: numb
 function resourcePosture(backends: ResourceStrategyBackend[]): ResourceStrategyReport['resources'] {
   const sensed = backends.filter((backend) => backend.availability !== 'not-sensed');
   const constrained = sensed.filter((backend) =>
-    backend.availability === 'near' || HARD_STOP_AVAILABILITY.has(backend.availability as BackendAvailability),
+    backend.availability === 'near' || HARD_STOP_AVAILABILITY.has(backend.availability),
   ).length;
   const depleted = sensed.filter((backend) =>
-    HARD_STOP_AVAILABILITY.has(backend.availability as BackendAvailability),
+    HARD_STOP_AVAILABILITY.has(backend.availability),
   ).length;
   const unknown = sensed.filter((backend) => backend.availability === 'unknown').length;
 
@@ -449,7 +453,7 @@ function cloudConstrained(backends: ResourceStrategyBackend[]): boolean {
   return cloud.length > 0 && cloud.every((backend) =>
     backend.availability === 'not-sensed' ||
     backend.availability === 'unknown' ||
-    HARD_STOP_AVAILABILITY.has(backend.availability as BackendAvailability),
+    HARD_STOP_AVAILABILITY.has(backend.availability),
   );
 }
 

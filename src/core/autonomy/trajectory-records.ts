@@ -40,24 +40,35 @@ import {
   combineAutonomySourceState,
   coverageMetric as metric,
   failedOutcomeRecordsRead,
+  isAutonomySourceState,
   isDerivedWorkTrajectory,
   latestActivityTime,
   listOutcomeRecordsDetailed,
+  parseDecisionSourceQuality,
   parseEventMs,
+  parseStopReasons,
+  readAttachedSourceQuality,
   safeArray,
   safeValue,
 } from './outcome-records.js';
+import { enumLookup, isFiniteNumber, isRecord } from './protected-pr-handoff.js';
 import { loadProposal } from '../inbox/store.js';
 import { hasRealizedMergeEvidence } from '../inbox/realized-merge.js';
 import type {
+  CompressionContextSummary,
   EngineId,
   EngineTier,
   EvidenceOutcomeSummary,
   LabelBasis,
   LearningSource,
+  PromptContextSummary,
   Proposal,
+  RetrievalContextSummary,
   RouteSnapshot,
+  RunActionCounts,
+  RunContextSummary,
   RunEventSummary,
+  RunTokenEvidence,
   SkillUseEvent,
   SkillUseMode,
   SkillUseStage,
@@ -550,17 +561,306 @@ function scrubLearningText(value: string): string {
     .replace(/\b(stdout|stderr|prompt|diff|env|argv|file contents|fileContents)\s+(contained|included)\s+[^,;}\]]+/gi, '$1 $2 [REDACTED]');
 }
 
-function sanitizeMetadata<T>(value: T): T {
-  if (typeof value === 'string') return scrubLearningText(value) as T;
-  if (value === null || value === undefined) return value;
-  if (Array.isArray(value)) return value.map((entry) => sanitizeMetadata(entry)) as T;
-  if (typeof value !== 'object') return value;
-  const sanitized: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (entry === undefined) continue;
-    sanitized[scrubLearningText(key)] = sanitizeMetadata(entry);
+function scrubOptionalText(value: string | undefined): string | undefined {
+  return typeof value === 'string' ? scrubLearningText(value) : undefined;
+}
+
+function scrubNullableText<T extends string>(value: T | string | null | undefined): string | null | undefined {
+  return typeof value === 'string' ? scrubLearningText(value) : value;
+}
+
+function scrubStringList(values: readonly string[] | undefined): string[] | undefined {
+  return Array.isArray(values) ? values.map(scrubLearningText) : undefined;
+}
+
+function copyDefined<T, K extends keyof T>(source: T, target: T, keys: readonly K[]): void {
+  for (const key of keys) {
+    if (source[key] !== undefined) target[key] = source[key];
   }
-  return sanitized as T;
+}
+
+function scrubStringFields<K extends string>(
+  source: Partial<Record<K, string | undefined>>,
+  keys: readonly K[],
+): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === 'string') out[key] = scrubLearningText(value);
+  }
+  return out;
+}
+
+const PROMPT_ROLE_LOOKUP = enumLookup<NonNullable<PromptContextSummary['role']>>([
+  'planner', 'executor', 'synthesizer', 'judge',
+]);
+const PROMPT_LAYER_LOOKUP = enumLookup<NonNullable<PromptContextSummary['layersIncluded']>[number]>([
+  'base', 'tool', 'output', 'role', 'memory',
+]);
+const RETRIEVAL_SOURCE_LOOKUP = enumLookup<NonNullable<RetrievalContextSummary['source']>>([
+  'genome', 'playbook', 'local-context', 'repo-map', 'localize',
+]);
+const COMPRESSION_SOURCE_LOOKUP = enumLookup<NonNullable<CompressionContextSummary['source']>>([
+  'prompt-budget', 'playbook', 'local-context', 'reflection',
+]);
+const COMPRESSION_STRATEGY_LOOKUP = enumLookup<NonNullable<CompressionContextSummary['strategy']>>([
+  'truncate', 'drop-layer', 'synthesize', 'fallback-summary',
+]);
+const AGENT_ACTION_STOP_REASON_LOOKUP = enumLookup<AgentActionSourceQuality['stopReasons'][number]>([
+  'event-limit', 'file-limit', 'byte-limit', 'row-limit', 'io-error',
+]);
+const RUN_ACTION_COUNT_KEYS: readonly (keyof RunActionCounts)[] = [
+  'sandboxCreated', 'spawnAttempts', 'transientRetries', 'proposalCaptureAttempts',
+  'completenessGateRuns', 'verifyRepairAttempts', 'modelSteps', 'toolSteps', 'totalSteps',
+  'diffFiles', 'diffLines', 'proposalCreated', 'proposalBlocked', 'proposalDisabled',
+];
+const PROMPT_SCALAR_KEYS = [
+  'contextWindowTokens', 'providerPromptTokens', 'estimatedPromptTokens', 'promptCharCap',
+  'assembledSystemChars', 'promptBudgetRatio', 'contextWindowRatio', 'toolCount', 'cacheHit',
+] as const satisfies readonly (keyof PromptContextSummary)[];
+const RETRIEVAL_SCALAR_KEYS = [
+  'requestedLimit', 'corpusEntries', 'candidateCount', 'injectedHitCount',
+  'limitHitRate', 'candidateHitRate', 'topScore', 'injectedChars',
+] as const satisfies readonly (keyof RetrievalContextSummary)[];
+const COMPRESSION_SCALAR_KEYS = [
+  'inputChars', 'outputChars', 'maxChars', 'droppedChars', 'compressionRatio', 'truncated',
+] as const satisfies readonly (keyof CompressionContextSummary)[];
+const RUN_SUMMARY_SCALAR_KEYS = [
+  'proposalCreated', 'diffFiles', 'diffLines', 'tokensIn', 'tokensOut', 'costUsd', 'durationMs', 'cacheHit',
+] as const satisfies readonly (keyof RunEventSummary)[];
+const TIMELINE_STRING_KEYS = [
+  'action', 'actor', 'carrierKind', 'attemptId', 'proposalId', 'runId', 'trajectoryId',
+  'repo', 'itemId', 'reason', 'assignedBy', 'routeReason', 'learningSource', 'labelBasis',
+  'routerPolicyVersion', 'learningEpoch',
+] as const;
+
+function sanitizeRouteSnapshot(snapshot: RouteSnapshot): RouteSnapshot {
+  const backend = scrubNullableText(snapshot.backend);
+  const tier = scrubNullableText(snapshot.tier);
+  const model = scrubNullableText(snapshot.model);
+  const selectedSkillIds = scrubStringList(snapshot.selectedSkillIds);
+  const skillMode = snapshot.skillMode === 'shadow' || snapshot.skillMode === 'active' || snapshot.skillMode === 'disabled'
+    ? snapshot.skillMode
+    : undefined;
+  const promptVariant = snapshot.promptVariant && (snapshot.promptVariant.mode === 'promoted' || snapshot.promptVariant.mode === 'ab')
+    ? {
+        arm: scrubLearningText(snapshot.promptVariant.arm),
+        classId: scrubLearningText(snapshot.promptVariant.classId),
+        mode: snapshot.promptVariant.mode,
+      }
+    : undefined;
+  return {
+    ...scrubStringFields(snapshot, ['assignedBy', 'reason', 'routerPolicyVersion', 'skillPolicyVersion']),
+    ...(backend !== undefined ? { backend } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(selectedSkillIds !== undefined ? { selectedSkillIds } : {}),
+    ...(skillMode !== undefined ? { skillMode } : {}),
+    ...(promptVariant !== undefined ? { promptVariant } : {}),
+  };
+}
+
+function sanitizePromptContextSummary(prompt: PromptContextSummary): PromptContextSummary {
+  const role = PROMPT_ROLE_LOOKUP.get(prompt.role);
+  const profileId = scrubOptionalText(prompt.profileId);
+  const layersIncluded = Array.isArray(prompt.layersIncluded)
+    ? prompt.layersIncluded.flatMap((layer) => {
+        const matched = PROMPT_LAYER_LOOKUP.get(layer);
+        return matched !== undefined ? [matched] : [];
+      })
+    : undefined;
+  const out: PromptContextSummary = {
+    ...(role !== undefined ? { role } : {}),
+    ...(profileId !== undefined ? { profileId } : {}),
+    ...(layersIncluded !== undefined ? { layersIncluded } : {}),
+  };
+  copyDefined(prompt, out, PROMPT_SCALAR_KEYS);
+  return out;
+}
+
+function sanitizeRetrievalContextSummary(retrieval: RetrievalContextSummary): RetrievalContextSummary {
+  const source = RETRIEVAL_SOURCE_LOOKUP.get(retrieval.source);
+  const methodCounts = retrieval.methodCounts
+    ? {
+        ...(retrieval.methodCounts.keyword !== undefined ? { keyword: retrieval.methodCounts.keyword } : {}),
+        ...(retrieval.methodCounts.embedding !== undefined ? { embedding: retrieval.methodCounts.embedding } : {}),
+      }
+    : undefined;
+  const out: RetrievalContextSummary = {
+    ...(source !== undefined ? { source } : {}),
+    hitCount: retrieval.hitCount,
+    ...(methodCounts !== undefined ? { methodCounts } : {}),
+  };
+  copyDefined(retrieval, out, RETRIEVAL_SCALAR_KEYS);
+  return out;
+}
+
+function sanitizeCompressionContextSummary(compression: CompressionContextSummary): CompressionContextSummary {
+  const source = COMPRESSION_SOURCE_LOOKUP.get(compression.source);
+  const strategy = COMPRESSION_STRATEGY_LOOKUP.get(compression.strategy);
+  const droppedLayers = scrubStringList(compression.droppedLayers);
+  const out: CompressionContextSummary = {
+    ...(source !== undefined ? { source } : {}),
+    ...(strategy !== undefined ? { strategy } : {}),
+    ...(droppedLayers !== undefined ? { droppedLayers } : {}),
+  };
+  copyDefined(compression, out, COMPRESSION_SCALAR_KEYS);
+  return out;
+}
+
+function sanitizeRunContextSummary(context: RunContextSummary): RunContextSummary {
+  return {
+    ...(context.prompt !== undefined ? { prompt: sanitizePromptContextSummary(context.prompt) } : {}),
+    ...(context.retrieval !== undefined ? { retrieval: sanitizeRetrievalContextSummary(context.retrieval) } : {}),
+    ...(context.compression !== undefined ? { compression: sanitizeCompressionContextSummary(context.compression) } : {}),
+  };
+}
+
+function sanitizeRunTokenEvidence(evidence: RunTokenEvidence): RunTokenEvidence {
+  return {
+    schemaVersion: 1,
+    scope: 'recorded-model-requests',
+    input: {
+      reported: evidence.input.reported,
+      estimated: evidence.input.estimated,
+      reserved: evidence.input.reserved,
+      unknown: evidence.input.unknown,
+    },
+    output: {
+      reported: evidence.output.reported,
+      estimated: evidence.output.estimated,
+      reserved: evidence.output.reserved,
+      unknown: evidence.output.unknown,
+    },
+    requests: {
+      reported: evidence.requests.reported,
+      estimated: evidence.requests.estimated,
+      reserved: evidence.requests.reserved,
+      unknown: evidence.requests.unknown,
+      noContact: evidence.requests.noContact,
+    },
+    unclassified: evidence.unclassified,
+  };
+}
+
+function sanitizeRunActionCounts(counts: RunActionCounts): RunActionCounts {
+  const out: RunActionCounts = {};
+  copyDefined(counts, out, RUN_ACTION_COUNT_KEYS);
+  return out;
+}
+
+function sanitizeRunEventSummary(summary: RunEventSummary): RunEventSummary {
+  const out: RunEventSummary = {
+    ...scrubStringFields(summary, ['runId', 'status', 'outcome', 'proposalId']),
+    ...(summary.contextSummary !== undefined ? { contextSummary: sanitizeRunContextSummary(summary.contextSummary) } : {}),
+    ...(summary.tokenEvidence !== undefined ? { tokenEvidence: sanitizeRunTokenEvidence(summary.tokenEvidence) } : {}),
+    ...(summary.actionCounts !== undefined ? { actionCounts: sanitizeRunActionCounts(summary.actionCounts) } : {}),
+  };
+  copyDefined(summary, out, RUN_SUMMARY_SCALAR_KEYS);
+  return out;
+}
+
+function sanitizeEvidenceOutcome(outcome: EvidenceOutcomeSummary): EvidenceOutcomeSummary {
+  const out: EvidenceOutcomeSummary = {
+    ...scrubStringFields(outcome, ['target', 'trustBasis', 'riskClass', 'policyAction', 'policyTier']),
+  };
+  copyDefined(outcome, out, ['verificationPassed', 'policyAllowed', 'gateCount']);
+  return out;
+}
+
+function sanitizeTimelineEvent(
+  event: TrajectoryTimelineEvent,
+  semanticEvents: OutcomeRecordDecision['semanticEvents'] | undefined,
+  workTransitions: AgentWorkTransitionV1[] | undefined,
+): TrajectoryTimelineEvent {
+  const backend = scrubNullableText(event.backend);
+  const tier = scrubNullableText(event.tier);
+  const model = scrubNullableText(event.model);
+  const evidence = event.evidence
+    ? {
+        ...scrubStringFields(event.evidence, ['baseBranch', 'baseHead', 'diffHash', 'verifiedAt', 'source']),
+        target: scrubLearningText(event.evidence.target),
+        trustBasis: scrubLearningText(event.evidence.trustBasis),
+        riskClass: scrubLearningText(event.evidence.riskClass),
+        verificationPassed: event.evidence.verificationPassed,
+        commandKinds: event.evidence.commandKinds.map(scrubLearningText),
+        ...(event.evidence.policyAllowed !== undefined ? { policyAllowed: event.evidence.policyAllowed } : {}),
+      }
+    : undefined;
+  const postMergeEvidence = event.postMergeEvidence
+    ? {
+        basis: scrubLearningText(event.postMergeEvidence.basis),
+        confidence: event.postMergeEvidence.confidence,
+        ...(event.postMergeEvidence.candidateCount !== undefined
+          ? { candidateCount: event.postMergeEvidence.candidateCount }
+          : {}),
+        ...(event.postMergeEvidence.commandKinds !== undefined
+          ? { commandKinds: event.postMergeEvidence.commandKinds.map(scrubLearningText) }
+          : {}),
+      }
+    : undefined;
+  const proposal = event.proposal
+    ? {
+        ...scrubStringFields(event.proposal, ['riskClass', 'diffHash']),
+        status: scrubLearningText(event.proposal.status),
+        origin: scrubLearningText(event.proposal.origin),
+        kind: scrubLearningText(event.proposal.kind),
+        title: scrubLearningText(event.proposal.title),
+        ...(event.proposal.verifyPassed !== undefined ? { verifyPassed: event.proposal.verifyPassed } : {}),
+      }
+    : undefined;
+  return {
+    ...scrubStringFields(event, TIMELINE_STRING_KEYS),
+    ts: scrubLearningText(event.ts),
+    kind: event.kind,
+    outcome: scrubLearningText(event.outcome),
+    ...(event.source !== undefined ? { source: event.source } : {}),
+    ...(backend !== undefined ? { backend } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(event.routeSnapshot !== undefined ? { routeSnapshot: sanitizeRouteSnapshot(event.routeSnapshot) } : {}),
+    ...(event.runEventSummary !== undefined ? { runEventSummary: sanitizeRunEventSummary(event.runEventSummary) } : {}),
+    ...(event.evidenceOutcome !== undefined ? { evidenceOutcome: sanitizeEvidenceOutcome(event.evidenceOutcome) } : {}),
+    ...(semanticEvents ? { semanticEvents: semanticEvents.map((semanticEvent) => ({ ...semanticEvent })) } : {}),
+    ...(workTransitions
+      ? { workTransitions: workTransitions.map((transition) => ({ ...transition })) }
+      : {}),
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(postMergeEvidence !== undefined ? { postMergeEvidence } : {}),
+    ...(proposal !== undefined ? { proposal } : {}),
+  };
+}
+
+function parseTraceReadQuality(value: unknown): TrajectoryTraceReadQuality | undefined {
+  if (!isRecord(value) || !isAutonomySourceState(value['sourceState']) || typeof value['complete'] !== 'boolean') {
+    return undefined;
+  }
+  return { sourceState: value['sourceState'], complete: value['complete'] };
+}
+
+function parseAgentActionSourceQuality(value: unknown): AgentActionSourceQuality | undefined {
+  if (!isRecord(value) || !isAutonomySourceState(value['sourceState']) || typeof value['complete'] !== 'boolean') {
+    return undefined;
+  }
+  return {
+    sourceState: value['sourceState'],
+    sourcePresent: typeof value['sourcePresent'] === 'boolean'
+      ? value['sourcePresent']
+      : value['sourceState'] !== 'missing',
+    complete: value['complete'],
+    stopReasons: parseStopReasons(value['stopReasons'], AGENT_ACTION_STOP_REASON_LOOKUP),
+    filesRead: isFiniteNumber(value['filesRead']) ? value['filesRead'] : 0,
+    bytesRead: isFiniteNumber(value['bytesRead']) ? value['bytesRead'] : 0,
+    rowsScanned: isFiniteNumber(value['rowsScanned']) ? value['rowsScanned'] : 0,
+    invalidRows: isFiniteNumber(value['invalidRows']) ? value['invalidRows'] : 0,
+    ...(isFiniteNumber(value['semanticRejectedRows'])
+      ? { semanticRejectedRows: value['semanticRejectedRows'] }
+      : {}),
+    ...(isFiniteNumber(value['workTransitionRejectedRows'])
+      ? { workTransitionRejectedRows: value['workTransitionRejectedRows'] }
+      : {}),
+    unreadableFiles: isFiniteNumber(value['unreadableFiles']) ? value['unreadableFiles'] : 0,
+  };
 }
 
 function bounded(value: unknown, max: number, fallback = ''): string {
@@ -704,37 +1004,42 @@ function trajectoryRef(record: TrajectoryRecord): string {
   return `trajectory:${createHash('sha256').update(record.id).digest('hex').slice(0, 12)}`;
 }
 
-const TRACE_ENGINE_IDS = new Set<EngineId>([
+const TRACE_ENGINE_IDS = enumLookup<EngineId>([
   'builtin', 'local-coder', 'ashlrcode', 'aw', 'claude', 'codex', 'hermes', 'kimi', 'nim', 'opencode', 'meta-muse', 'grok',
 ]);
-const TRACE_TIERS = new Set<EngineTier>(['local', 'mid', 'frontier']);
-const TRACE_COMMAND_KINDS = new Set<TraceCommandKind>([
+const TRACE_TIERS = enumLookup<EngineTier>(['local', 'mid', 'frontier']);
+const TRACE_COMMAND_KINDS = enumLookup<TraceCommandKind>([
   'typecheck', 'lint', 'test', 'build', 'security',
 ]);
-const TRACE_ACTIONS = new Set<TraceAction>([
+const TRACE_ACTIONS = enumLookup<TraceAction>([
   'created', 'verified', 'merged', 'rejected', 'handoff', 'escalated',
 ]);
-const TRACE_LABEL_BASES = new Set<TraceLabelBasis>([
+const TRACE_LABEL_BASES = enumLookup<TraceLabelBasis>([
   'proposal-status', 'dispatch-outcome', 'judge-verdict', 'merge-gate', 'autonomy-policy', 'evidence-policy', 'manual-decision', 'unknown',
 ]);
-const TRACE_LEARNING_SOURCES = new Set<TraceLearningSource>([
+const TRACE_LEARNING_SOURCES = enumLookup<TraceLearningSource>([
   'proposal', 'decision-ledger', 'daemon-dispatch', 'agent-action', 'autonomy-evidence', 'outcome-record', 'worked-ledger', 'unknown',
 ]);
-const TRACE_TERMINAL_OUTCOMES = new Set<TrajectoryTerminalOutcome>([
+const TRACE_TERMINAL_OUTCOMES = enumLookup<TrajectoryTerminalOutcome>([
   'merged', 'rejected', 'handoff', 'pending', 'no-proposal', 'cancelled', 'failed', 'unknown',
 ]);
 const TRACE_POLICY_VERSIONS = new Set(['fleet-router-v1']);
+const TRAJECTORY_COVERAGE_KEYS: readonly (keyof TrajectoryRecordCoverage)[] = [
+  'dispatch', 'proposal', 'evidence', 'decision', 'agentAction', 'skillUse',
+];
+const SKILL_USE_MODES: readonly SkillUseMode[] = ['shadow', 'active', 'disabled'];
+const SKILL_USE_STAGES: readonly SkillUseStage[] = ['selected', 'injected', 'applied', 'outcome'];
 
 function traceTimestamp(value: unknown): string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : 'unknown';
 }
 
 function traceEngine(value: unknown): EngineId | undefined {
-  return typeof value === 'string' && TRACE_ENGINE_IDS.has(value as EngineId) ? value as EngineId : undefined;
+  return TRACE_ENGINE_IDS.get(value);
 }
 
 function traceTier(value: unknown): EngineTier | undefined {
-  return typeof value === 'string' && TRACE_TIERS.has(value as EngineTier) ? value as EngineTier : undefined;
+  return TRACE_TIERS.get(value);
 }
 
 function traceModelFamily(value: unknown): TraceModelFamily | undefined {
@@ -756,9 +1061,8 @@ function traceLearningEpoch(value: unknown): string | undefined {
 }
 
 function traceOutcome(event: TrajectoryTimelineEvent): TrajectoryTraceEvent['outcome'] {
-  if (typeof event.outcome === 'string' && TRACE_TERMINAL_OUTCOMES.has(event.outcome as TrajectoryTerminalOutcome)) {
-    return event.outcome as TrajectoryTerminalOutcome;
-  }
+  const terminalOutcome = TRACE_TERMINAL_OUTCOMES.get(event.outcome);
+  if (terminalOutcome !== undefined) return terminalOutcome;
   if (event.outcome === 'passed' || event.outcome === 'failed') return event.outcome;
   if (event.evidence?.verificationPassed === true || event.evidenceOutcome?.verificationPassed === true) return 'passed';
   if (event.evidence?.verificationPassed === false || event.evidenceOutcome?.verificationPassed === false) return 'failed';
@@ -769,9 +1073,10 @@ function traceEvidence(event: TrajectoryTimelineEvent): TrajectoryTraceEvent['ev
   const commandKinds = [
     ...(event.evidence?.commandKinds ?? []),
     ...(event.postMergeEvidence?.commandKinds ?? []),
-  ].filter((kind): kind is TraceCommandKind =>
-    typeof kind === 'string' && TRACE_COMMAND_KINDS.has(kind as TraceCommandKind),
-  );
+  ].flatMap((kind) => {
+    const matched = TRACE_COMMAND_KINDS.get(kind);
+    return matched !== undefined ? [matched] : [];
+  });
   const verification = event.evidence?.verificationPassed ?? event.evidenceOutcome?.verificationPassed;
   const trustBasis = event.evidence?.trustBasis ?? event.evidenceOutcome?.trustBasis;
   const trust = trustBasis === 'evidence'
@@ -973,15 +1278,9 @@ function projectTrajectoryEvent(event: TrajectoryTimelineEvent): TrajectoryTrace
     ...(learningEpoch ? { learningEpoch } : {}),
   };
   const evidence = traceEvidence(event);
-  const action = typeof event.action === 'string' && TRACE_ACTIONS.has(event.action as TraceAction)
-    ? event.action as TraceAction
-    : undefined;
-  const labelBasis = typeof event.labelBasis === 'string' && TRACE_LABEL_BASES.has(event.labelBasis as TraceLabelBasis)
-    ? event.labelBasis as TraceLabelBasis
-    : event.labelBasis ? 'unknown' : undefined;
-  const learningSource = typeof event.learningSource === 'string' && TRACE_LEARNING_SOURCES.has(event.learningSource as TraceLearningSource)
-    ? event.learningSource as TraceLearningSource
-    : event.learningSource ? 'unknown' : undefined;
+  const action = TRACE_ACTIONS.get(event.action);
+  const labelBasis = TRACE_LABEL_BASES.get(event.labelBasis) ?? (event.labelBasis ? 'unknown' : undefined);
+  const learningSource = TRACE_LEARNING_SOURCES.get(event.learningSource) ?? (event.learningSource ? 'unknown' : undefined);
   return {
     ts: traceTimestamp(event.ts),
     kind: event.kind,
@@ -1201,7 +1500,6 @@ function noteTimeline(record: MutableTrajectoryRecord, event: TrajectoryTimeline
   const {
     semanticEvents: candidateSemanticEvents,
     workTransitions: candidateWorkTransitions,
-    ...metadata
   } = event;
   const semanticSubjectRef = agentSemanticBoundSubjectRef(candidateSemanticEvents, {
     proposalId: event.proposalId,
@@ -1222,13 +1520,7 @@ function noteTimeline(record: MutableTrajectoryRecord, event: TrajectoryTimeline
   const workTransitions = workTransitionSubjectRef
     ? sanitizeAgentWorkTransitions(candidateWorkTransitions, workTransitionSubjectRef)
     : undefined;
-  const sanitized = {
-    ...sanitizeMetadata(metadata),
-    ...(semanticEvents ? { semanticEvents: semanticEvents.map((semanticEvent) => ({ ...semanticEvent })) } : {}),
-    ...(workTransitions
-      ? { workTransitions: workTransitions.map((transition) => ({ ...transition })) }
-      : {}),
-  } as TrajectoryTimelineEvent;
+  const sanitized = sanitizeTimelineEvent(event, semanticEvents, workTransitions);
   record.timeline.push(sanitized);
   record.startedAt = firstTime(record.startedAt, sanitized.ts);
   record.latestAt = latestActivityTime([record.latestAt, sanitized.ts], new Date(0).toISOString());
@@ -1255,12 +1547,12 @@ function fillRecordMetadata(
   if (!record.trajectoryId && meta.trajectoryId && !isDerivedWorkTrajectory(meta.trajectoryId)) {
     record.trajectoryId = bounded(meta.trajectoryId, 240);
   }
-  if (record.backend === undefined && meta.backend !== undefined) record.backend = sanitizeMetadata(meta.backend);
-  if (record.tier === undefined && meta.tier !== undefined) record.tier = sanitizeMetadata(meta.tier);
-  if (record.model === undefined && meta.model !== undefined) record.model = sanitizeMetadata(meta.model);
-  if (!record.routeSnapshot && meta.routeSnapshot) record.routeSnapshot = sanitizeMetadata(meta.routeSnapshot);
-  if (!record.runEventSummary && meta.runEventSummary) record.runEventSummary = sanitizeMetadata(meta.runEventSummary);
-  if (!record.evidenceOutcome && meta.evidenceOutcome) record.evidenceOutcome = sanitizeMetadata(meta.evidenceOutcome);
+  if (record.backend === undefined && meta.backend !== undefined) record.backend = scrubNullableText(meta.backend);
+  if (record.tier === undefined && meta.tier !== undefined) record.tier = scrubNullableText(meta.tier);
+  if (record.model === undefined && meta.model !== undefined) record.model = scrubNullableText(meta.model);
+  if (!record.routeSnapshot && meta.routeSnapshot) record.routeSnapshot = sanitizeRouteSnapshot(meta.routeSnapshot);
+  if (!record.runEventSummary && meta.runEventSummary) record.runEventSummary = sanitizeRunEventSummary(meta.runEventSummary);
+  if (!record.evidenceOutcome && meta.evidenceOutcome) record.evidenceOutcome = sanitizeEvidenceOutcome(meta.evidenceOutcome);
   if (!record.learningSource && meta.learningSource) record.learningSource = meta.learningSource;
   if (!record.labelBasis && meta.labelBasis) record.labelBasis = meta.labelBasis;
   if (!record.routerPolicyVersion && meta.routerPolicyVersion) record.routerPolicyVersion = bounded(meta.routerPolicyVersion, 120);
@@ -1330,9 +1622,7 @@ function listTrajectoryRecordsAt(
     try {
       const read = deps.readDispatchProductionEvents(dispatchReadOptions);
       dispatchEvents = Array.isArray(read) ? read : [];
-      dispatchReadQuality = (read as DispatchProductionEvent[] & {
-        sourceQuality?: TrajectoryTraceReadQuality;
-      }).sourceQuality;
+      dispatchReadQuality = readAttachedSourceQuality(read, parseTraceReadQuality);
     } catch {
       dispatchEvents = [];
       dispatchReadQuality = failedTraceRead();
@@ -1359,9 +1649,7 @@ function listTrajectoryRecordsAt(
     if (deps.listOutcomeRecords) {
       const read = deps.listOutcomeRecords({ limit: Math.max(limit * 3, 100) });
       outcomes = Array.isArray(read) ? read : [];
-      outcomeReadQuality = (read as OutcomeRecord[] & {
-        sourceQuality?: TrajectoryTraceReadQuality;
-      }).sourceQuality;
+      outcomeReadQuality = readAttachedSourceQuality(read, parseTraceReadQuality);
     } else {
       const read = listOutcomeRecordsDetailed({ limit: Math.max(limit * 3, 100) });
       outcomes = read.records;
@@ -1389,14 +1677,12 @@ function listTrajectoryRecordsAt(
         requireComplete: true,
       });
     actions = Array.isArray(read) ? read : [];
-    actionReadQuality = (read as typeof actions & { sourceQuality?: TrajectoryTraceReadQuality }).sourceQuality;
+    actionReadQuality = readAttachedSourceQuality(read, parseTraceReadQuality);
   } catch {
     actions = [];
     actionReadQuality = failedTraceRead();
   }
-  const agentActionSourceQuality = (actions as typeof actions & {
-    sourceQuality?: AgentActionSourceQuality;
-  }).sourceQuality;
+  const agentActionSourceQuality = readAttachedSourceQuality(actions, parseAgentActionSourceQuality);
   const workTransitionSourceUsable = agentActionSourceQuality === undefined || (
     agentActionSourceQuality.sourceState === 'healthy' &&
     agentActionSourceQuality.complete &&
@@ -1527,7 +1813,8 @@ function listTrajectoryRecordsAt(
     });
     if (outcome.decisionSourceQuality && decisionSourceQualityRank(outcome.decisionSourceQuality) >
       decisionSourceQualityRank(record.decisionSourceQuality)) {
-      record.decisionSourceQuality = sanitizeMetadata(outcome.decisionSourceQuality);
+      const sanitizedQuality = parseDecisionSourceQuality(outcome.decisionSourceQuality);
+      if (sanitizedQuality) record.decisionSourceQuality = sanitizedQuality;
     }
     record.coverage.proposal = true;
     record.terminalOutcome = betterTerminalOutcome(
@@ -2380,7 +2667,7 @@ export function summarizeTrajectoryLearning(
       }
       promptArmRows.set(armKey, armRow);
     }
-    for (const key of Object.keys(coverageCounts) as Array<keyof TrajectoryRecordCoverage>) {
+    for (const key of TRAJECTORY_COVERAGE_KEYS) {
       if (record.coverage[key]) {
         coverageCounts[key]++;
       } else if (gapSamples[key].length < 5) {
@@ -2401,7 +2688,7 @@ export function summarizeTrajectoryLearning(
     skillUse: metric(coverageCounts.skillUse, denominator),
   };
   const dispatchDenominator = coverageCounts.dispatch;
-  const gaps = (Object.keys(coverageCounts) as Array<keyof TrajectoryRecordCoverage>)
+  const gaps = TRAJECTORY_COVERAGE_KEYS
     .filter((kind) => kind !== 'skillUse')
     .map((kind) => ({
       kind,
@@ -2420,10 +2707,10 @@ export function summarizeTrajectoryLearning(
   const skillObservation = recordObservations.length > 0
     ? recordObservations.reduce((total, observation) => {
         total.joined += observation.joined;
-        for (const mode of Object.keys(total.modeCounts) as SkillUseMode[]) {
+        for (const mode of SKILL_USE_MODES) {
           total.modeCounts[mode] += observation.modeCounts[mode];
         }
-        for (const stage of Object.keys(total.stageCounts) as SkillUseStage[]) {
+        for (const stage of SKILL_USE_STAGES) {
           total.stageCounts[stage] += observation.stageCounts[stage];
         }
         return total;
