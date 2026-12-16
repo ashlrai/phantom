@@ -1,3 +1,4 @@
+import { isRecord } from './util/is-record.js';
 /**
  * ui-settings-schema.ts — the pure half of ~/.ashlr/ui.json: the schema,
  * defaults and the total, never-throwing normalizer. No node: imports, so the
@@ -60,8 +61,6 @@ function coerce(field: UiSettingsField, value: unknown): string | number | boole
     }
   }
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Merge `patch` over `base` (defaults when omitted), coercing each field.

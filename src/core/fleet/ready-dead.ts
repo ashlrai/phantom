@@ -35,6 +35,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The reason codes the dead-supply fold records, in dispatchd's check order. */
 export const DEAD_SUPPLY_RECOVERY_PARENT = 'recovery_superseded';
@@ -48,9 +49,6 @@ const BATCHED_SUFFIX = '.batched';
 const PUBLISH_MAX_BYTES = 256 * 1024;
 const RETIRED_MAX_BYTES = 1024 * 1024;
 const CLAUDE_RECOVERIES_MAX_BYTES = 1024 * 1024;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const parseJson = (text: string | null): unknown => {
   if (text === null) return null;

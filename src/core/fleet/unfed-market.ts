@@ -29,9 +29,7 @@
  * Pure: text in, codes out. No job ids, task text or credentials.
  */
 import { escapeRegExp } from '../util/escape-regexp.js';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+import { isRecord } from '../util/is-record.js';
 
 /** Reason codes are short lowercase identifiers written by the dispatcher. */
 export const MARKET_REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;

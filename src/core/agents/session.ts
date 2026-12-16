@@ -26,6 +26,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { QueueStore } from '../queue/store.js';
 import { QUEUE_STATUSES, type QueueDocument, type QueueJob, type QueueStatus } from '../queue/schema.js';
 import { scrubSecrets } from '../util/scrub-secrets.js';
+import { isRecord } from '../util/is-record.js';
 
 export const SESSION_STATUSES = ['idle', 'running', 'rescheduling', 'terminated'] as const;
 export type SessionStatus = typeof SESSION_STATUSES[number];
@@ -127,7 +128,6 @@ async function withLock<T>(path: string, operation: () => Promise<T>): Promise<T
   }
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStatus = (v: unknown): v is QueueStatus => QUEUE_STATUSES.includes(v as QueueStatus);
 const isTurn = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_TURNS;
 const isJobId = (v: unknown): v is string => typeof v === 'string' && JOB_ID.test(v);
