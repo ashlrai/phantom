@@ -7419,5 +7419,3 @@ full `fleet.edges.v1` report, and `ashlr agents edges --frame <cli>`
 frames the identical block on the agent-namespace alias.
 
 Group-chat projection: [Agent group chat](AGENT-CHAT.md) documents the scoped CLI and local read API.
-
-Local-only preparation component: [Owner note draft composer](AGENT-CHAT.md#owner-note-draft-composer).

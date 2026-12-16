@@ -277,7 +277,6 @@
 /test/amplify.test.ts @masonwyatt23
 /test/ancillary-budget.test.ts @masonwyatt23
 /test/anthropic-messages-client.test.ts @masonwyatt23
-/test/ask-fanout-budget.test.ts @masonwyatt23
 /test/authority-action-classes.test.ts @masonwyatt23
 /test/authority-api-310b.test.ts @masonwyatt23
 /test/authority-capability-310b.test.ts @masonwyatt23
@@ -347,7 +346,6 @@
 /test/cloud-timeline.test.ts @masonwyatt23
 /test/codex-selected-producer.test.ts @masonwyatt23
 /test/codex-session-usage.test.ts @masonwyatt23
-/test/coding-cli-offline-policy-replay-recovery-648s.test.ts @masonwyatt23
 /test/comms-agent-send-policy.test.ts @masonwyatt23
 /test/comms-bus-send-gate.test.ts @masonwyatt23
 /test/comms-email-outbox-await-mcp.test.ts @masonwyatt23
@@ -1728,7 +1726,6 @@
 /test/router-cross-review-outcomes.test.ts @masonwyatt23
 /test/router-cross-review-reason-outcomes.test.ts @masonwyatt23
 /test/router-current-claude-models.test.ts @masonwyatt23
-/test/router-decision-reader-recovery-646s.test.ts @masonwyatt23
 /test/router-defer-outcomes.test.ts @masonwyatt23
 /test/router-diff-size-outcomes.test.ts @masonwyatt23
 /test/router-dupcheck-outcomes.test.ts @masonwyatt23
