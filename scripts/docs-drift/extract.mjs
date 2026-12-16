@@ -61,6 +61,42 @@ export function extractSource(text, file, facts, { dispatch = false } = {}) {
   return versions;
 }
 
+// Extract owned env variable reads/writes from declared shell, PowerShell and
+// Python scripts without executing them; comments and docstrings are ignored.
+export function extractScriptEnv(text, file, facts, envPrefixes = []) {
+  const matchesPrefix = name => !envPrefixes.length || envPrefixes.some(prefix => name.startsWith(prefix));
+  const lines = text.split(/\r?\n/);
+  let pyDocstring = null;
+  lines.forEach((raw, i) => {
+    const lineNumber = i + 1;
+    if (file.endsWith('.py')) {
+      if (pyDocstring) {
+        if (raw.includes(pyDocstring)) pyDocstring = null;
+        return;
+      }
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const doc = /^("""|''')/.exec(trimmed);
+      if (doc) {
+        if (trimmed.indexOf(doc[1], 3) < 0) pyDocstring = doc[1];
+        return;
+      }
+      if (!/\b(?:environ|env|_env_int)\b/.test(raw)) return;
+      for (const match of raw.matchAll(/['"]([A-Z][A-Z0-9]*_[A-Z0-9_]+)['"]/g)) {
+        if (matchesPrefix(match[1])) add(facts, 'env', match[1], file, lineNumber);
+      }
+      return;
+    }
+    const code = raw.replace(/#.*$/, '');
+    const pattern = file.endsWith('.ps1')
+      ? /\$env:([A-Z][A-Z0-9]*_[A-Z0-9_]+)\b/g
+      : /\$\{?([A-Z][A-Z0-9]*_[A-Z0-9_]+)\b/g;
+    for (const match of code.matchAll(pattern)) {
+      if (matchesPrefix(match[1])) add(facts, 'env', match[1], file, lineNumber);
+    }
+  });
+}
+
 // A captured, reviewed --help output is also usable for clap and other CLIs.
 // The checker only reads the snapshot; its producer owns freshness.
 export function extractHelp(text, file, facts) {
@@ -113,7 +149,7 @@ export function references(text, file, profile) {
   const sections = [];
   const localNames = new Set([...text.matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9]*_[A-Z0-9_]+)=/gm)].map(m => m[1]));
   const status = text.split('\n').slice(0, 12).join('\n').replace(/[*_]/g, '');
-  const historicalDocument = /Status: NOT BUILT|Historical\/design context|Version:.*Draft/i.test(status);
+  const historicalDocument = /Status:\s*(?:NOT BUILT|(?:proposed\s+)?design\b)|Historical\/design context|Version:.*Draft/i.test(status);
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
     const lineNumber = i + 1;

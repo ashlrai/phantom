@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { cmdCompletions } from '../src/cli/completions.js';
+import { TOP_LEVEL_COMMANDS, cmdCompletions } from '../src/cli/completions.js';
 
 const CLI_DIR = join(__dirname, '..', 'src', 'cli');
 
@@ -59,17 +59,35 @@ describe('completions offer every dispatched verb', () => {
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
-    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep', 'guidance', 'merge-recover', 'lane-reward'],
+    fleet: [
+      'bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth',
+      'queue-parked', 'guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep',
+      'guidance', 'merge-recover', 'lane-reward', 'waste-risk', 'repin-queue', 'open-prs',
+      'empty-causes', 'chief-of-staff', 'dispatch-events', 'bus-thread', 'bus-follow',
+      'work-trace', 'slack-evidence', 'email-outbox-await', 'email-outbox-batch-await',
+      'comms-readiness', 'ci-resume-inputs', 'ci-receipt-await', 'ci-receipt-await-batch',
+      'release-candidate', 'path-history', 'path-cochanges', 'job-history-batch',
+      'job-current', 'job-current-batch', 'job-current-snapshot', 'job-patch',
+    ],
     graph: ['node', 'neighbors', 'export', 'cycles', 'path'],
     nodes: ['offload', '--discover'],
     agents: ['mesh', 'edges'],
+    bets: ['suggest', 'explain'],
+    channels: ['reply-state'],
+    ci: ['risk-tier'],
+    comms: ['leader-network'],
+    knowledge: ['context-pack', 'edit-preflight'],
+    leader: ['seat'],
+    metrics: ['rate', 'merges'],
+    reflect: ['harness-digest'],
+    usage: ['pace', 'producers'],
     queue: ['top', 'lane', 'drop', 'supply', 'autofill', 'yield', 'wait', 'batches', 'visits-sync', 'coalesce', 'supersede', 'dupcheck', 'dedupe'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
       'preparation-measurement-capture', 'preparation-measurement-compare',
       'preparation-measurement-calibrate',
     ],
-    mcp: ['ecosystem', 'run'],
+    mcp: ['ecosystem', 'run', 'context', 'docs'],
     models: ['list'],
     notify: ['session'],
     org: ['show', 'join', 'plan', 'init', 'leave'],
@@ -77,7 +95,6 @@ describe('completions offer every dispatched verb', () => {
     onboard: ['--ecosystem', '--rollback', '--yes', '--json', '--locus-firm'],
     map: ['edges', 'replay'],
     node: ['self-update', 'light'],
-    nodes: ['offload'],
     route: ['explain', 'decide', 'failover', 'fit'],
   };
 
@@ -92,6 +109,22 @@ describe('completions offer every dispatched verb', () => {
     expect(text).toMatch(/devin\) _values 'subcommand' [^;]*'seat'/);
     expect(text).toMatch(/inbox\) _values 'subcommand' [^;]*'submit'/);
     expect(text).toMatch(/fleet\) _values 'subcommand' [^;]*'bus-hops'/);
+  });
+
+  it('keeps TOP_LEVEL_COMMANDS and every bash subcommand list free of duplicates', async () => {
+    const topDupes = TOP_LEVEL_COMMANDS.filter((cmd, i) => TOP_LEVEL_COMMANDS.indexOf(cmd) !== i);
+    expect(topDupes, 'duplicate top-level commands in completions.ts').toEqual([]);
+    const bash = await script('bash');
+    const subDupes: string[] = [];
+    for (const m of bash.matchAll(/^\s+([\w-]+)\) COMPREPLY=\( \$\(compgen -W "([^"]*)"/gm)) {
+      const words = m[2]!.split(' ').filter(Boolean);
+      const seen = new Set<string>();
+      for (const word of words) {
+        if (seen.has(word)) subDupes.push(`${m[1]}:${word}`);
+        seen.add(word);
+      }
+    }
+    expect(subDupes, 'duplicate subcommands in completions.ts').toEqual([]);
   });
 
   it.each([
