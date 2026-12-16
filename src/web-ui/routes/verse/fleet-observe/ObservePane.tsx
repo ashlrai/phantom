@@ -42,6 +42,7 @@ import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
+import { quotaSummary } from './quota-summary.js';
 import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { isBlockedRow, rosterSummary } from './roster-summary.js';
@@ -180,6 +181,7 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Quota">
       <h3 className={styles.title}>Quota</h3>
+      {gauges.length > 0 ? (() => { const q = quotaSummary(gauges, nowMs); return <p className={styles.meta} role="status" data-at-limit={q.atLimit > 0 ? 'true' : undefined}>{q.text}</p>; })() : null}
       {gauges.length === 0 ? <p className={styles.quiet} role="status">
         {quotaEmptyText({ status: accounts.status, data: accounts.data, gaugeCount: gauges.length })}
       </p> : <ul className={styles.list}>{gauges.map((g) =>
