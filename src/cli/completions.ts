@@ -107,6 +107,9 @@ const SUBCOMMANDS: Record<string, string[]> = {
   org: ['show', 'join', 'plan', 'init', 'leave', '--file', '--json', '--text', '--minutes', '--member', '--machine', '--name', '--lane', '--agent', '--queue', '--help'],
   team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say', 'export', 'import',
     '--team', '--as', '--json', '--pools', '--lanes', '--seats', '--share', '--repos', '--slack', '--email', '--phone', '--verified', '--role', '--branch', '--path', '--reason', '--ttl-min', '--dry-run', '--apply', '--out', '--file', '--help'],
+  // Mirror the verb switch in src/cli/improve.ts (cmdImprove).
+  improve: ['propose', 'register', 'measure', 'outcomes', 'sync-backlog', 'discover', 'observe', 'promote', 'lessons', 'knowledge', 'nightly', 'learning', 'experiment', 'proposal-prs',
+    '--team', '--open-pr', '--repo', '--repeat', '--dry-run', '--queue-merge', '--limit', '--json', '--help'],
   onboard: ['--yes', '--json', '--rollback', '--kill', '--locus-firm', '--ecosystem', '--grant', '--plan', '--select', '--help'],
   map: ['edges', 'replay', '--json', '--help'],
   role: ['status', 'decide', 'claim', 'heartbeat', 'release', 'leader', 'planner', 'reviewer',

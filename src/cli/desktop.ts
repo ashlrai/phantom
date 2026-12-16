@@ -32,7 +32,8 @@ Operator verbs read and drive macOS apps through the desktop-operator helper.
 See docs/DESKTOP-OPERATOR.md. phm desktop <verb> --help prints operator usage.
 `;
 export function parseDesktopInstallArgs(args: readonly string[]): {apply: boolean; mode?:ConsumerUpgradeOptions['mode']; requireApp?:boolean; to?:string} | null {
-  if (!args.length || args.length===1 && ['help','--help','-h'].includes(args[0]!)) return null;
+  // Help wins over every other flag, so `install --apply --help` prints usage and installs nothing.
+  if (!args.length || args.length===1 && args[0]==='help' || args.some(arg=>arg==='--help'||arg==='-h')) return null;
   const invalid=()=>{throw new Error('Invalid desktop install arguments');};
   if(args[0]!=='install')return invalid();
   const flags=new Set<string>();let to:string|undefined;
