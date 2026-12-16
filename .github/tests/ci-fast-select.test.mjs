@@ -169,7 +169,7 @@ test('the native gateway declares its build requirement and stays in the full la
   const config = readFileSync(join(root, 'vitest.config.ts'), 'utf8');
   assert.match(config, /include: \['test\/\*\*\/\*\.test\.ts'\]/);
   const workflow = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(workflow, /run: npm run build[\s\S]*run: npm run test:ci -- \$\{\{ matrix\.test_args \}\}/);
+  assert.match(workflow, /- name: Build[\s\S]*npm run build[\s\S]*run: npm run test:ci -- \$\{\{ matrix\.test_args \}\}/);
 });
 
 test('a code change with no graph falls back, and a fresh graph with no importers runs the smoke set', (t) => {
