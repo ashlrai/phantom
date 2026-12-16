@@ -14,7 +14,9 @@ The desktop Resources > Spend down chart shows exactly this, read from GET ${USA
 --json prints fleet.usage-history.v1 {schema,v,generated_at,source_state,pools:[{pool,pace,reason,used_pct,observed_at,
 reset_at,window_start,points,ideal,ideal_pct,resets,runway:{verdict,pace_per_hour,pace_6h_per_hour,runway_hours,hours_to_reset,
 hours_early,unspent_pct,target_pace_per_hour,advice,reason,sentence}}]}. Unknown is null, never 0.
-Exit status: 0 when source_state is healthy or missing, 1 when degraded, 2 on a usage error; the report prints either way.`;
+With --pool, a selection object identifies a requested pool with no matching observation.
+Exit status: 0 when source_state is healthy or missing, 1 when degraded, 2 on a usage error; the report prints either way.
+An explicit pool selection with no matching observation also exits 1.`;
 
 export async function cmdFleetUsageHistory(args: string[],
   read: (pool?: string) => Promise<UsageHistoryV1> = pool => readUsageHistory(pool === undefined ? {} : { pool })): Promise<number> {
@@ -45,6 +47,10 @@ export async function cmdFleetUsageHistory(args: string[],
     return 1;
   }
   const snapshot = sanitizePublicJson(report) as UsageHistoryV1;
-  console.log(json ? JSON.stringify(snapshot, null, 2) : usageHistoryText(snapshot, Date.parse(snapshot.generated_at)).join('\n'));
-  return snapshot.source_state === 'degraded' ? 1 : 0;
+  const missed = pool !== undefined && !snapshot.pools.some(row => row.pool === pool);
+  const output = missed ? { ...snapshot, selection: { pool, matched: false } } : snapshot;
+  const lines = usageHistoryText(snapshot, Date.parse(snapshot.generated_at));
+  if (missed) lines.push(`Pool ${pool}: unknown (no matching observation).`);
+  console.log(json ? JSON.stringify(output, null, 2) : lines.join('\n'));
+  return snapshot.source_state === 'degraded' || missed ? 1 : 0;
 }
