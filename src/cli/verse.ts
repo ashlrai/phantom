@@ -21,6 +21,7 @@
  */
 
 import { parsePositiveInt } from './args.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 import { parsePortArg, reportListenError } from './port.js';
 import { openBrowser } from './serve.js';
 import { makeColors, isTty } from './ui.js';
@@ -28,27 +29,6 @@ import { makeColors, isTty } from './ui.js';
 const { bold, dim, red, green, cyan, yellow, gray } = makeColors(isTty());
 
 const DEFAULT_PORT = 7777;
-
-// ---------------------------------------------------------------------------
-// Lazy imports (mirror serve.ts so the CLI degrades if a module is missing)
-// ---------------------------------------------------------------------------
-
-async function importStartServer() {
-  const mod = await import('../core/web/server.js') as {
-    startServer: (
-      cfg: import('../core/types.js').AshlrConfig,
-      opts: import('../core/types.js').WebServerOptions,
-    ) => Promise<import('../core/types.js').WebServerHandle>;
-  };
-  return mod.startServer;
-}
-
-async function importLoadConfig() {
-  const mod = await import('../core/config.js') as {
-    loadConfig: () => import('../core/types.js').AshlrConfig;
-  };
-  return mod.loadConfig;
-}
 
 // ---------------------------------------------------------------------------
 // Arg parser
@@ -96,17 +76,15 @@ export function parseVerseArgs(args: string[], command: VerseCommandName = 'vers
 
     } else if (arg === '--accounts-poll') {
       const result = parsePositiveInt('accounts-poll', args[++i]);
-      if ('error' in result) return { error: result.error, code: 2 };
-      if (result.n < 30 || result.n > 3600) {
-        return { error: '--accounts-poll must be between 30 and 3600 seconds', code: 2 };
+      if ('error' in result || result.n < 30 || result.n > 3600) {
+        return { error: `The --accounts-poll value is missing or invalid. Use 30 to 3600 seconds. Run \`phm ${command} --accounts-poll 30\`.`, code: 2 };
       }
       accountsPollSeconds = result.n;
 
     } else if (arg === '--accounts-idle') {
       const result = parsePositiveInt('accounts-idle', args[++i]);
-      if ('error' in result) return { error: result.error, code: 2 };
-      if (result.n < 1 || result.n > 720) {
-        return { error: '--accounts-idle must be between 1 and 720 minutes', code: 2 };
+      if ('error' in result || result.n > 720) {
+        return { error: `The --accounts-idle value is missing or invalid. Use 1 to 720 minutes. Run \`phm ${command} --accounts-idle 5\`.`, code: 2 };
       }
       accountsIdleMinutes = result.n;
 
@@ -115,7 +93,9 @@ export function parseVerseArgs(args: string[], command: VerseCommandName = 'vers
 
     } else if (arg === '--remote-config') {
       const path = args[++i];
-      if (!path || path.startsWith('-')) return { error: '--remote-config requires a private JSON file path', code: 2 };
+      if (!path || path.startsWith('-')) {
+        return { error: `The --remote-config flag needs the path to your private gateway JSON file. If you use the default path, run \`phm ${command} --remote-config "$HOME/.ashlr/verse-remote.json"\`.`, code: 2 };
+      }
       remoteConfig = path;
 
     } else if (arg === '--desktop-token-handoff') {
@@ -131,12 +111,12 @@ export function parseVerseArgs(args: string[], command: VerseCommandName = 'vers
       return { error: '', code: 0 }; // signal to print usage
 
     } else if (arg !== undefined && arg.startsWith('-')) {
-      return { error: `Unknown flag: ${arg}`, code: 2 };
+      return { error: `Unknown flag ${arg}. See supported options with \`phm ${command} --help\`.`, code: 2 };
     }
   }
 
   if (desktopTokenHandoff && (!json || !remoteConfig)) {
-    return { error: '--desktop-token-handoff requires --json and --remote-config', code: 2 };
+    return { error: `The desktop token handoff requires both --json and --remote-config. For a local console, omit the handoff flag and run \`phm ${command}\`.`, code: 2 };
   }
   return { port, open, json, accounts, accountsPollSeconds, accountsIdleMinutes, remoteConfig, desktopTokenHandoff };
 }
@@ -338,8 +318,7 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
       printUsage(command);
       return 0;
     }
-    console.error(red('error: ') + parsed.error);
-    console.error(dim(`Run \`phm ${command} --help\` for usage.`));
+    reportCliError(cliErrorMessage(parsed.error));
     return parsed.code;
   }
 
@@ -359,20 +338,21 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
 async function runVerse(parsed: VerseOptions, command: VerseCommandName, signal: AbortSignal, stopped: Promise<void>): Promise<number> {
   const { port, open, json, accounts, accountsPollSeconds, accountsIdleMinutes, remoteConfig, desktopTokenHandoff } = parsed;
 
-  let loadConfig: Awaited<ReturnType<typeof importLoadConfig>>;
+  const repairInstallation = 'Run `npm ci && npm run build` in a source checkout, or reinstall the CLI with `npm install -g @ashlr/phantom`.';
+  let loadConfig: typeof import('../core/config.js')['loadConfig'];
   try {
-    loadConfig = await importLoadConfig();
+    ({ loadConfig } = await import('../core/config.js'));
   } catch (err) {
-    console.error(red('error: ') + 'Failed to load config module: ' + String(err));
+    reportCliError(`Phantom could not start because its configuration module failed to load. ${repairInstallation}`, err);
     return 1;
   }
   const cfg = loadConfig();
 
-  let startServer: Awaited<ReturnType<typeof importStartServer>>;
+  let startServer: typeof import('../core/web/server.js')['startServer'];
   try {
-    startServer = await importStartServer();
+    ({ startServer } = await import('../core/web/server.js'));
   } catch (err) {
-    console.error(red('error: ') + 'verse command requires src/core/web/server.ts.\n' + String(err));
+    reportCliError(`Phantom could not start because its web server module failed to load. ${repairInstallation}`, err);
     return 1;
   }
 
@@ -399,7 +379,10 @@ async function runVerse(parsed: VerseOptions, command: VerseCommandName, signal:
         console.error(red('error: ') + 'Phone gateway stayed off while KILL is set. The desktop server is still running.');
         remote = null;
       } else {
-        console.error(red('error: ') + 'Remote gateway could not start: ' + String(error));
+        // JSON.parse can quote the contents of the private configuration file.
+        const reason = error instanceof SyntaxError ? 'The gateway config could not be parsed as JSON.'
+          : cliErrorMessage(error instanceof Error ? error.message : error);
+        reportCliError(`Phone gateway could not start. ${reason}\nRun \`phm verse remote status --config <file>\` with the path passed to --remote-config.`, error);
         await handle.close();
         return 1;
       }
