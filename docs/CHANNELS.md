@@ -231,7 +231,13 @@ configured telegram channel itself while enabled but unable to send, iMessage
 otherwise; `sent` rows await a reply so they are inbound work, not outbound
 queue). A windowed tail, dropped damaged rows or an unreadable store reports
 `"unknown"` on that channel only, and a verified-missing store adds a real
-zero. `phm channels add imessage` refuses: iMessage setup needs macOS Full
+zero. Every owner-channel row (telegram, email, imessage and desktop) also
+counts the owner thread's recorded reply destinations still owed a confirmed
+delivery, the same set the unified inbox's `owner-delivery` items name and
+`phm comms status` reports as `undeliveredReplies`: `failed`, `pending` and
+unproven attempts all count, and an unreadable thread or a truncated or
+damaged receipts tail reports `unknown` rather than a count decided on
+partial evidence. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 
 The same `ChannelsStatus` rollup is served to MCP-connected agents as

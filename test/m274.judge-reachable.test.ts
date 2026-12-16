@@ -110,13 +110,22 @@ vi.mock('../src/core/inbox/merge.js', () => ({
 }));
 
 const mockJudgeProposal = vi.fn();
+const managerOverrides = vi.hoisted(() => ({
+  resolveFrontierJudgeClient: null as ((...args: unknown[]) => unknown) | null,
+}));
 vi.mock('../src/core/fleet/manager.js', async (importOriginal) => {
-  // Import the actual module so resolveFrontierJudgeClient is real (that's what we're testing).
+  // Import the actual module so resolveFrontierJudgeClient is real by default.
+  // Pass-level tests [R6]/[R7]/[R9] set managerOverrides.resolveFrontierJudgeClient
+  // cleanly (reset in beforeEach) instead of leaking vi.doMock across tests.
   const actual = await importOriginal<typeof import('../src/core/fleet/manager.js')>();
   return {
     ...actual,
     // judgeProposal is mocked to avoid real LLM calls in the pass-level tests.
     judgeProposal: (...args: unknown[]) => mockJudgeProposal(...args),
+    resolveFrontierJudgeClient: (...args: Parameters<typeof actual.resolveFrontierJudgeClient>) =>
+      managerOverrides.resolveFrontierJudgeClient
+        ? managerOverrides.resolveFrontierJudgeClient(...args)
+        : actual.resolveFrontierJudgeClient(...args),
   };
 });
 
@@ -221,6 +230,7 @@ function shipVerdict(proposalId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  managerOverrides.resolveFrontierJudgeClient = null;
   vi.useFakeTimers();
   vi.setSystemTime(new Date(NOW_ISO));
   tmpHome = mkdtempSync(join(tmpdir(), 'ashlr-m274-test-'));
@@ -501,26 +511,14 @@ describe('M274 frontier judge reachability', () => {
   it('[R6] managerGate ship verdict from reachable claude judge flows to autoMergeProposal', async () => {
     const p = makeProposal('p-ship');
     mockListProposals.mockReturnValue([p]);
-    // judgeProposal (mocked) returns ship → autoMergeProposal must be called
+    // judgeProposal (mocked) returns ship → autoMergeProposal must be called.
     mockJudgeProposal.mockResolvedValue(shipVerdict('p-ship'));
+    managerOverrides.resolveFrontierJudgeClient = () => ({
+      model: 'claude-sonnet-4-5',
+      complete: async () => '{"value":5,"correctness":5,"scope":1,"alignment":5,"verdict":"ship","rationale":"good"}',
+    });
 
-    // The real resolveFrontierJudgeClient is live; judgeProposal is mocked.
-    // We need to also mock resolveFrontierJudgeClient here to return a non-null
-    // client so the pass doesn't try to spawn a real claude process.
-    const { resolveFrontierJudgeClient: realResolve } = await import('../src/core/fleet/manager.js');
-    // Spy on the module-level call by re-mocking only resolveFrontierJudgeClient
-    // in the automerge-pass context (it imports from manager.js).
-    vi.doMock('../src/core/fleet/manager.js', () => ({
-      judgeProposal: (...args: unknown[]) => mockJudgeProposal(...args),
-      resolveFrontierJudgeClient: () => ({
-        model: 'claude-sonnet-4-5',
-        complete: async () => '{"value":5,"correctness":5,"scope":1,"alignment":5,"verdict":"ship","rationale":"good"}',
-      }),
-    }));
-
-    // Re-import after mock update
-    const { runAutoMergePass: freshPass } = await import('../src/core/fleet/automerge-pass.js');
-    const result = await freshPass(baseCfg({ autoMerge: { enabled: true, managerGate: true } }));
+    const result = await runAutoMergePass(baseCfg({ autoMerge: { enabled: true, managerGate: true } }));
 
     // autoMergeProposal called (gate reached)
     expect(mockAutoMergeProposal).toHaveBeenCalledWith('p-ship', expect.anything());
@@ -529,13 +527,10 @@ describe('M274 frontier judge reachability', () => {
   });
 
   it('[R7] non-ship verdict does NOT reach autoMergeProposal (gate unchanged)', async () => {
-    vi.doMock('../src/core/fleet/manager.js', () => ({
-      judgeProposal: (...args: unknown[]) => mockJudgeProposal(...args),
-      resolveFrontierJudgeClient: () => ({
-        model: 'claude-sonnet-4-5',
-        complete: async () => '{"value":2,"correctness":2,"scope":3,"alignment":2,"verdict":"review","rationale":"needs review"}',
-      }),
-    }));
+    managerOverrides.resolveFrontierJudgeClient = () => ({
+      model: 'claude-sonnet-4-5',
+      complete: async () => '{"value":2,"correctness":2,"scope":3,"alignment":2,"verdict":"review","rationale":"needs review"}',
+    });
 
     const p = makeProposal('p-review');
     mockListProposals.mockReturnValue([p]);
@@ -550,8 +545,7 @@ describe('M274 frontier judge reachability', () => {
       wouldMerge: false,
     });
 
-    const { runAutoMergePass: freshPass } = await import('../src/core/fleet/automerge-pass.js');
-    const result = await freshPass(baseCfg({ autoMerge: { enabled: true, managerGate: true } }));
+    const result = await runAutoMergePass(baseCfg({ autoMerge: { enabled: true, managerGate: true } }));
 
     // autoMergeProposal must NOT be called
     expect(mockAutoMergeProposal).not.toHaveBeenCalled();
@@ -562,20 +556,16 @@ describe('M274 frontier judge reachability', () => {
   it('[R9] gate integrity: autoMergeProposal receives the unmodified proposal id', async () => {
     // Verifies the judge is not rubber-stamping — the real proposal id and cfg
     // are passed to autoMergeProposal unchanged.
-    vi.doMock('../src/core/fleet/manager.js', () => ({
-      judgeProposal: (...args: unknown[]) => mockJudgeProposal(...args),
-      resolveFrontierJudgeClient: () => ({
-        model: 'claude-sonnet-4-5',
-        complete: async () => '{"value":5,"correctness":5,"scope":1,"alignment":5,"verdict":"ship","rationale":"good"}',
-      }),
-    }));
+    managerOverrides.resolveFrontierJudgeClient = () => ({
+      model: 'claude-sonnet-4-5',
+      complete: async () => '{"value":5,"correctness":5,"scope":1,"alignment":5,"verdict":"ship","rationale":"good"}',
+    });
 
     const p = makeProposal('p-gate-check');
     mockListProposals.mockReturnValue([p]);
     mockJudgeProposal.mockResolvedValue(shipVerdict('p-gate-check'));
 
-    const { runAutoMergePass: freshPass } = await import('../src/core/fleet/automerge-pass.js');
-    await freshPass(baseCfg({ autoMerge: { enabled: true, managerGate: true } }));
+    await runAutoMergePass(baseCfg({ autoMerge: { enabled: true, managerGate: true } }));
 
     // autoMergeProposal called with exact proposal id — no tampering
     const callArgs = mockAutoMergeProposal.mock.calls[0];

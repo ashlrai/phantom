@@ -128,11 +128,9 @@ export async function prepareDependencies({ source, target, cloneTimeoutMs = 500
     if (published) await rm(destination, { recursive: true, force: true });
     throw error;
   } finally {
-    try {
-      if (stage) await rm(stage, { recursive: true, force: true });
-    } finally {
-      await rm(lock, { recursive: true, force: true });
-    }
+    // Attempt both cleanups and preserve the outcome of preparation.
+    if (stage) await rm(stage, { recursive: true, force: true }).catch(() => {});
+    await rm(lock, { recursive: true, force: true }).catch(() => {});
   }
   return { method, durationMs: Math.round(performance.now() - started), ...(healed && { heal: healed.action }) };
 }

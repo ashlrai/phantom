@@ -9,7 +9,7 @@ launcher, `bin/ashlr`, which imports the compiled `dist/cli/index.js`. The backe
 primarily uses Node builtins; the manifest and lockfile are the canonical
 dependency inventory.
 
-The queue supervisor `phm drive` is documented in [Drive](DRIVE.md) and the
+The queue supervisor `phm drive` is documented in [Drive](https://github.com/ashlrai/phantom/blob/master/docs/DRIVE.md) and the
 [driver operator runbook](https://github.com/ashlrai/phantom/blob/master/docs/DRIVER.md).
 
 ## Source layout
@@ -20,7 +20,7 @@ The queue supervisor `phm drive` is documented in [Drive](DRIVE.md) and the
 | `src/cli/` | Command handlers; `src/cli/index.ts` is the argv dispatcher and the canonical command list (`phm help`) |
 | `src/core/` | Subsystems (below); `src/core/types.ts` re-exports the shared types declared by domain in `src/core/types/`, and `src/core/config.ts` the `~/.ashlr` path constants |
 | `src/api/` | SDK entrypoints exported as `@ashlr/phantom`, `/core`, `/types` and `/plugin`; `/universe` maps to `src/core/universe/index.ts` (the five entrypoints in `package.json` `exports`) |
-| `src/mcp/`, `src/fleet/`, `src/planning/`, `src/doctor/`, `src/shared/` | The separate fleet MCP server and its tool adapters; session replay and risk scoring (distinct from `src/core/fleet/`); diff triviality classification; executable probes; small shared helpers |
+| `src/mcp/`, `src/fleet/`, `src/planning/`, `src/doctor/`, `src/shared/` | The separate fleet MCP server and its tool adapters; diff risk and merge-confidence scoring (distinct from `src/core/fleet/`); diff triviality classification; executable probes; small shared helpers |
 | `src/web-ui/` | React console built by Vite (`vite.config.web.ts`) into `dist/core/web/public/next/` |
 | `src/tui/` | Terminal dashboard (`phm tui`, alias `dash`) over `src/core/dashboard.ts` |
 | `src/raycast/` | Separate Raycast extension package |
@@ -37,7 +37,7 @@ and desktop component tests), `npm run lint`, `npm run typecheck` and `npm run c
 
 `src/core/` has about 200 entries; these are the ones most changes touch. For the
 directory inventory (checked by `test/codemap-drift.test.ts`) and a task-indexed
-starting point see the [Code map](CODEMAP.md).
+starting point see the [Code map](https://github.com/ashlrai/phantom/blob/master/docs/CODEMAP.md).
 
 | Area | Modules |
 |------|---------|
@@ -50,7 +50,7 @@ starting point see the [Code map](CODEMAP.md).
 | Memory and knowledge | `genome/`, `memory/`, `knowledge/`, `ask/`, `index-engine.ts`, `portfolio/` (backlog scanners and value filter) |
 | Surfaces | `web/`, `verse/` (HTTP server, JSON API, console routes), `mcp-gateway.ts`, `mcp-native.ts`, `mcp-registry.ts`, `mcp/`, `dashboard.ts` |
 | Comms and integrations | `agents/` (agent bus), `comms/`, `integrations/`, `connectors/`, `observability/` (usage, rollup, budget alerts, OTLP) |
-| Release | `release/` and the `scripts/` release and check tooling; see [Releasing](RELEASING.md) |
+| Release | `release/` and the `scripts/` release and check tooling; see [Releasing](https://github.com/ashlrai/phantom/blob/master/docs/RELEASING.md) |
 
 ## The 4.0 surface
 
@@ -58,7 +58,7 @@ Version 4.0.x (see `package.json`) ships these entry points:
 
 | Surface | Entry | Notes |
 |---------|-------|-------|
-| CLI | `phm`, `ashlr` (`bin/ashlr` → `dist/cli/index.js`) | One launcher; `src/cli/index.ts` is the dispatcher and canonical command list. `phm help` or [CLI reference](cli.md) |
+| CLI | `phm`, `ashlr` (`bin/ashlr` → `dist/cli/index.js`) | One launcher; `src/cli/index.ts` is the dispatcher and canonical command list. `phm help` or [CLI reference](https://github.com/ashlrai/phantom/blob/master/docs/cli.md) |
 | SDK | `@ashlr/phantom`, `/core`, `/types`, `/plugin`, `/universe` | Curated re-exports from `src/api/`; `/universe` is `src/core/universe/index.ts` |
 | Console | `phm serve`, `phm verse` | Loopback server on port 7777; React console from `src/web-ui/` |
 | MCP | `phm mcp` | stdio gateway with native tools; the fleet server in `src/mcp/` is separate |
@@ -107,8 +107,8 @@ How a unit of work travels on the Mac dispatch host, which is the path that
 builds Phantom itself. Live scripts run from `~/.ashlr-runs`; the checked-in
 copies under `contrib/mac/` are the reviewable source, and live adoption goes
 through a Security pin and `contrib/mac/install.sh`. Operator detail is in the
-[work market](QUEUE.md), [bridge worktrees](BRIDGE-WORKTREES.md) and
-[driver runbook](DRIVER.md).
+[work market](https://github.com/ashlrai/phantom/blob/master/docs/QUEUE.md), [bridge worktrees](https://github.com/ashlrai/phantom/blob/master/docs/BRIDGE-WORKTREES.md) and
+[driver runbook](https://github.com/ashlrai/phantom/blob/master/docs/DRIVER.md).
 
 1. **Queue.** Producers append `READY <id> (<attrs>): <prompt>` lines to
    `queue/router-queue.md`. `src/core/queue/` parses, lints and dedupes them
@@ -142,7 +142,7 @@ through a Security pin and `contrib/mac/install.sh`. Operator detail is in the
 8. **Reap and release.** `contrib/mac/reap-merged.sh` removes worktrees whose PR
    is merged or closed. `release-please.yml` opens and updates the version PR from
    conventional-commit titles and `auto-tag.yml` creates the tag; see
-   [Releasing](RELEASING.md).
+   [Releasing](https://github.com/ashlrai/phantom/blob/master/docs/RELEASING.md).
 
 ## Legacy fleet source flow
 

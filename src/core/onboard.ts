@@ -17,9 +17,9 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { AshlrConfig, OnboardResult, OnboardStep } from './types.js';
-import { loadConfig, saveConfig, defaultConfig, INDEX_PATH } from './config.js';
+import { loadConfig, loadConfigReadOnlyStrict, saveConfig, defaultConfig, INDEX_PATH } from './config.js';
 import { RESOURCE_CATALOG, type CatalogResource } from './onboard/catalog.js';
-import type { CliLoginVerdict } from './readiness.js';
+import type { CliLoginVerdict, OnboardHardware } from './readiness.js';
 import { listLocalModels, ollamaInstalled } from './run/model-manager.js';
 import { detectEditors, wireEditor } from './integrations/editors.js';
 import type { WritableEditorTarget } from './integrations/editors.js';
@@ -852,7 +852,7 @@ export async function setupWizard(
  * status-command verdict (never a token file), null when no probe ran;
  * loginCommand is operator guidance, never executed by us. keyPresent is a
  * presence-only env check (never the value); endpointUp is the loopback-only
- * runtime probe (null when the catalog endpoint is not loopback).
+ * runtime probe (null when probes are off or the endpoint was refused).
  */
 export interface OnboardResourceStatus {
   id: string;
@@ -926,6 +926,7 @@ export interface OnboardStatusReport {
   generatedAt: string;
   /** Mirrors the server's mutation surface so the picker can gate honestly. */
   dispatchEnabled: boolean;
+  localModels: { enabled: boolean; hardware: OnboardHardware | null };
   resources: OnboardResourceStatus[];
   agents: OnboardAgentsReport;
   balance: OnboardBalanceSummary;
@@ -939,6 +940,9 @@ export interface OnboardStatusReport {
 export async function detectOnboardResources(cfg: AshlrConfig): Promise<OnboardResourceStatus[]> {
   const { envKeyPresent, probeCliLogin, probeLoopbackEndpoint, resolveCliOnPath } =
     await import('./readiness.js');
+  const bases: Record<string, string | undefined> = {
+    omlx: cfg.models?.omlx, 'lm-studio': cfg.models?.lmstudio, ollama: cfg.models?.ollama,
+  };
   return Promise.all(RESOURCE_CATALOG.map(async (entry) => {
     const binaryPath = entry.cliBinary ? resolveCliOnPath(entry.cliBinary) : null;
     const pick = cfg.onboard?.planTiers?.[entry.id];
@@ -952,7 +956,10 @@ export async function detectOnboardResources(cfg: AshlrConfig): Promise<OnboardR
       loginCommand: entry.loginCommand ?? entry.cliBinary,
       selectedPlanTier: typeof pick === 'string' && entry.planTiers.includes(pick) ? pick : null,
       keyPresent: entry.keyEnvName ? envKeyPresent(entry.keyEnvName) : null,
-      endpointUp: entry.validateEndpoint ? await probeLoopbackEndpoint(entry.validateEndpoint) : null,
+      endpointUp: cfg.onboard?.localModels?.enabled === true && entry.kind === 'local' && entry.validateEndpoint
+        ? await probeLoopbackEndpoint(bases[entry.id] ?? entry.validateEndpoint,
+          new URL(entry.validateEndpoint).pathname)
+        : null,
     };
   }));
 }
@@ -1068,14 +1075,36 @@ export async function summarizeOnboardBalance(
 
 /** The whole Connect page in one read: detection + schedules + balance. Never throws. */
 export async function buildOnboardStatusReport(cfg: AshlrConfig, dispatchEnabled: boolean): Promise<OnboardStatusReport> {
-  const [resources, agents] = await Promise.all([detectOnboardResources(cfg), listOnboardScheduledAgents()]);
+  const enabled = cfg.onboard?.localModels?.enabled === true;
+  const [resources, agents, hardware] = await Promise.all([
+    detectOnboardResources(cfg), listOnboardScheduledAgents(),
+    enabled ? import('./readiness.js').then(({ detectOnboardHardware }) => detectOnboardHardware()) : null,
+  ]);
   let balance: OnboardBalanceSummary;
   try {
     balance = await summarizeOnboardBalance(cfg, resources, agents);
   } catch {
     balance = { connected: [], scheduledAgents: { total: agents.agents.length, enabled: agents.agents.filter((a) => a.enabled).length }, resources: [] };
   }
-  return { generatedAt: new Date().toISOString(), dispatchEnabled, resources, agents, balance };
+  return { generatedAt: new Date().toISOString(), dispatchEnabled, localModels: { enabled, hardware }, resources, agents, balance };
+}
+
+export type OnboardLocalModelsResult = { ok: true; enabled: boolean } | { ok: false; error: string };
+
+/** Persist only the opt-in; the status read performs the probes. */
+export function persistOnboardLocalModels(body: unknown): OnboardLocalModelsResult {
+  const { enabled } = (body ?? {}) as { enabled?: unknown };
+  if (typeof enabled !== 'boolean' || Object.keys(body as object).length !== 1) {
+    return { ok: false, error: 'Send only the boolean enabled field.' };
+  }
+  try {
+    const cfg = loadConfigReadOnlyStrict();
+    cfg.onboard = { ...cfg.onboard, localModels: { enabled } };
+    saveConfig(cfg);
+    return { ok: true, enabled };
+  } catch {
+    return { ok: false, error: 'Could not save local model settings to your config' };
+  }
 }
 
 /**

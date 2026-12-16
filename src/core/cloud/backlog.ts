@@ -23,10 +23,10 @@ import { join } from 'node:path';
 import { validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
 import { leverageByKind } from '../improve/api.js';
 import { AREA_REVERT_DEMOTE_MIN, areaPickTier, backlogAreaOutcomes, type AreaOutcomeCell } from '../improve/area-outcomes.js';
-import { writePrivateFileAtomic } from '../verse/preferences.js';
+import { readPrivateJsonFile, writePrivateFileAtomic } from '../verse/preferences.js';
 import { backlogInputsKey, validBacklogInputs } from './backlog-inputs.js';
 import { BUILTIN_IMPROVEMENT_BACKLOG } from './improvement-backlog.js';
-import { cloudHome, ensureCloudDirectory, listCloudTasks, readCloudJsonFile } from './store.js';
+import { cloudHome, ensureCloudDirectory, listCloudTasks } from './store.js';
 import {
   CLOUD_PROMPT_MAX_CHARS,
   CLOUD_REPO_PATTERN,
@@ -113,7 +113,7 @@ function normaliseBacklogTitle(title: string): string {
 
 /** The operator/Leader items on disk, validated, deduped, capped. Total: any bad file reads as empty. */
 export function readUserBacklogItems(): CloudBacklogItem[] {
-  const value = readCloudJsonFile(cloudBacklogPath(), MAX_FILE_BYTES);
+  const value = readPrivateJsonFile(cloudBacklogPath(), MAX_FILE_BYTES);
   // A bare array is accepted too: it is what an operator writes by hand.
   const raw = Array.isArray(value) ? value
     : isCloudRecord(value) && Array.isArray(value['items']) ? value['items'] as unknown[]

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { classifyWorkItem, type WorkItemEvidence } from '../core/comms/work-item-state.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameFleetWorkState } from '../core/agents/bus-cli-adapters.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const usage = 'Usage: ashlr fleet work-state --evidence <file.json> [--json] [--frame <cli>]\n'
   + 'Prints one line per item: ID STATE as-of=... source=... missing=...\n'
@@ -13,20 +14,18 @@ const usage = 'Usage: ashlr fleet work-state --evidence <file.json> [--json] [--
 const STRINGS = ['receivedAt', 'owner', 'claimReceipt'] as const;
 const NESTED: Record<string, string[]> = { runningEvidence: ['source', 'at'], blocker: ['dependency', 'source', 'at'], verified: ['head', 'tests', 'artifact', 'source', 'at'] };
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** Returns an error message, or null when `v` is a well-typed WorkItemEvidence. */
 function invalid(v: unknown, at: string): string | null {
-  if (!isObj(v)) return `${at}: expected an object`;
+  if (!isRecord(v)) return `${at}: expected an object`;
   if (typeof v.id !== 'string' || v.id.trim() === '') return `${at}: id must be a non-empty string`;
   for (const k of STRINGS) if (v[k] !== undefined && typeof v[k] !== 'string') return `${at}: ${k} must be a string`;
   for (const [k, fields] of Object.entries(NESTED)) {
     const o = v[k];
     if (o === undefined) continue;
-    if (!isObj(o)) return `${at}: ${k} must be an object`;
+    if (!isRecord(o)) return `${at}: ${k} must be an object`;
     for (const f of fields) if (o[f] !== undefined && typeof o[f] !== 'string') return `${at}: ${k}.${f} must be a string`;
   }
-  const pr = isObj(v.verified) ? v.verified.pr : undefined;
+  const pr = isRecord(v.verified) ? v.verified.pr : undefined;
   if (pr !== undefined && typeof pr !== 'number') return `${at}: verified.pr must be a number`;
   return null;
 }

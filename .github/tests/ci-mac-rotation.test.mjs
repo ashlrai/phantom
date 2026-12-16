@@ -25,12 +25,26 @@ test('dispatch, reusable calls and release tags run the complete Mac set', () =>
   assert.throws(() => selectSlice({ eventName: 'workflow_dispatch', input: '7', now, releaseTags: [] }));
 });
 
-test('the seven isolated slices cover every isolated case exactly once', async () => {
+test('the seven isolated slices cover every isolated case exactly once and split the slowest setup suite', async () => {
   const cases = await isolatedCases(root);
-  assert.equal(cases.length, 14);
+  assert.equal(cases.length, 15);
+  const setupCases = cases.filter((c) => c.file === 'test/resource-engineering-setup-acceptance.test.ts');
+  assert.deepEqual(
+    setupCases.map((c) => ({ label: c.label, filter: c.filter })),
+    [
+      { label: 'setup default', filter: 'actual CLI checks without effects' },
+      { label: 'setup scoped', filter: 'actual CLI scoped registration:' },
+    ],
+  );
   const bins = isolatedSlices(cases);
   assert.equal(bins.length, SLICES);
   const flat = bins.flatMap((b) => b.cases.map((c) => c.label));
   assert.deepEqual([...flat].sort(), cases.map((c) => c.label).sort());
-  assert.ok(bins.every((b) => b.cases.length > 0 && b.seconds <= 473));
+  // Splitting the 473s setup acceptance suite drops the heaviest daily slice well below 270s.
+  assert.ok(bins.every((b) => b.cases.length > 0 && b.seconds <= 270), JSON.stringify(bins.map((b) => b.seconds)));
+  // The two halves land in distinct slices so one daily run never pays both.
+  const setupSliceIndexes = bins
+    .map((b, i) => (b.cases.some((c) => c.file === 'test/resource-engineering-setup-acceptance.test.ts') ? i : -1))
+    .filter((i) => i >= 0);
+  assert.equal(setupSliceIndexes.length, 2);
 });

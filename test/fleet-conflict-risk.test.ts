@@ -11,7 +11,6 @@ import type { FleetMergeStateRead } from '../src/core/fleet/fleet-merge-state.js
 import type { MergeBacklogItem } from '../src/core/fleet/merge-backlog-plan.js';
 import {
   buildConflictRiskReport,
-  churnedPaths,
   ledgerMergeCount,
   mergedPageMergeCount,
   parseConflictRiskMergedPr,
@@ -25,7 +24,6 @@ import { cmdFleetConflictRisk } from '../src/cli/fleet-conflict-risk.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 const SHA = 'a'.repeat(40);
-const SHA2 = 'b'.repeat(40);
 const REPO = 'acme/app';
 const NOW = new Date('2026-11-07T12:00:00.000Z');
 const NOW_MS = NOW.getTime();
@@ -50,7 +48,7 @@ const ghFor = (open: unknown[] | 'fail', merged: unknown[] | 'fail'): CloudGh =>
   return { ok: true, stdout: JSON.stringify(rows), stderr: '' };
 };
 const noStates = (): ReadonlyMap<number, FleetMergeStateRead> => new Map();
-const build = (over: ConflictRiskBuildInput = {}) =>
+const build = (over: Partial<ConflictRiskBuildInput> = {}) =>
   buildConflictRiskReport({ repo: REPO, open: [], states: noStates, now: NOW, ...over });
 
 const item = (number: number, over: Partial<MergeBacklogItem> = {}): MergeBacklogItem => ({
@@ -292,6 +290,16 @@ describe('buildConflictRiskReport', () => {
 });
 
 describe('readConflictRisk (injected gh)', () => {
+  it('sorts the merged page by update time and leaves the open page in its default order', async () => {
+    const gh = vi.fn(ghFor([], []));
+    await readConflictRisk({ repo: REPO, gh, limit: 12, mergedLimit: 6, states: noStates });
+    expect(gh.mock.calls).toEqual([
+      [['pr', 'list', '--repo', REPO, '--state', 'open', '--limit', '12', '--json', expect.stringContaining('createdAt')]],
+      [['pr', 'list', '--repo', REPO, '--state', 'merged', '--limit', '6', '--json', 'number,files,mergedAt',
+        '--search', 'sort:updated-desc']],
+    ]);
+  });
+
   it('runs both gh reads and degrades cleanly on failure', async () => {
     const ok = await readConflictRisk({
       repo: REPO, gh: ghFor([openRow(1, ['a']), openRow(2, ['a'])], [mergedRow(9, ['a'])]),
@@ -337,16 +345,19 @@ describe('cmdFleetConflictRisk', () => {
   });
 
   it('rejects bad usage without touching gh', async () => {
-    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const commandDeps = deps();
+    const gh = vi.spyOn(commandDeps, 'gh');
     try {
       for (const args of [
         ['--repo'], ['--repo', 'not a repo'], ['--repo', 'a/b', '--repo', 'a/b'],
         ['--next', '0'], ['--next', '33'], ['--next', 'x'], ['--limit', '0'],
         ['--merged-limit', '201'], ['--window-hours', '169'], ['--bogus'], ['conflict-risk'],
       ]) {
-        expect(await cmdFleetConflictRisk(args, deps()), JSON.stringify(args)).toBe(2);
+        expect(await cmdFleetConflictRisk(args, commandDeps), JSON.stringify(args)).toBe(2);
       }
-      expect(await cmdFleetConflictRisk(['--help'], deps())).toBe(0);
+      expect(await cmdFleetConflictRisk(['--help'], commandDeps)).toBe(0);
+      expect(gh).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); }
   });
 

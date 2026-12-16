@@ -26,6 +26,7 @@ import {
   type LocalStoreLock,
 } from '../fleet/local-store-lock.js';
 import { assurePrivateStoragePath } from './private-storage.js';
+import { ownedByCurrentUser } from './stable-file-read.js';
 
 const SCHEMA_VERSION = 1 as const;
 const DOMAIN = 'ashlr:execution-authority:v1';
@@ -59,9 +60,6 @@ export type ExecutionAuthorityAcquireResult =
   | { ok: true; authority: ExecutionAuthority }
   | { ok: false; reason: ExecutionAuthorityFailureReason };
 
-function owned(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function stateRoot(): string {
   return join(homedir(), '.ashlr');
@@ -96,7 +94,7 @@ function ensureAuthorityDirectory(): { path: string; dev: number; ino: number } 
   const root = stateRoot();
   if (!existsSync(root)) mkdirSync(root, { mode: 0o700 });
   const rootStat = lstatSync(root);
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || !owned(rootStat.uid)) {
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || !ownedByCurrentUser(rootStat.uid)) {
     throw new Error('unsafe Ashlr state root for execution authority');
   }
   chmodSync(root, 0o700);
@@ -104,7 +102,7 @@ function ensureAuthorityDirectory(): { path: string; dev: number; ino: number } 
   const dir = executionAuthorityDirectory();
   if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
   const before = lstatSync(dir);
-  if (before.isSymbolicLink() || !before.isDirectory() || !owned(before.uid)) {
+  if (before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid)) {
     throw new Error('unsafe execution authority directory');
   }
   chmodSync(dir, 0o700);
@@ -112,7 +110,7 @@ function ensureAuthorityDirectory(): { path: string; dev: number; ino: number } 
   if (!assurance.ok) throw new Error(`unable to secure execution authority directory: ${assurance.reason}`);
   const after = lstatSync(dir);
   if (
-    after.isSymbolicLink() || !after.isDirectory() || !owned(after.uid) ||
+    after.isSymbolicLink() || !after.isDirectory() || !ownedByCurrentUser(after.uid) ||
     after.dev !== before.dev || after.ino !== before.ino
   ) throw new Error('execution authority directory changed during validation');
   return { path: dir, dev: after.dev, ino: after.ino };
@@ -121,7 +119,7 @@ function ensureAuthorityDirectory(): { path: string; dev: number; ino: number } 
 function sameDirectory(directory: ExecutionAuthority['directory']): boolean {
   try {
     const stat = lstatSync(directory.path);
-    return !stat.isSymbolicLink() && stat.isDirectory() && owned(stat.uid) &&
+    return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
       stat.dev === directory.dev && stat.ino === directory.ino;
   } catch {
     return false;
@@ -158,7 +156,7 @@ function readMarker(
     if (!sameDirectory(directory)) return { kind: 'invalid' };
     const before = lstatSync(path);
     if (
-      before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !owned(before.uid) ||
+      before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !ownedByCurrentUser(before.uid) ||
       before.size < 2 || before.size > MAX_MARKER_BYTES ||
       (process.platform !== 'win32' && (before.mode & 0o077) !== 0)
     ) return { kind: 'invalid' };
@@ -208,7 +206,7 @@ function writeDurableMarkerInPlace(
     if (!sameDirectory(directory)) return false;
     const before = lstatSync(path);
     if (
-      before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !owned(before.uid)
+      before.isSymbolicLink() || !before.isFile() || before.nlink !== 1 || !ownedByCurrentUser(before.uid)
     ) return false;
     const assurance = assurePrivateStoragePath(path, 'file', 'inspect-existing', { anchorPath: stateRoot() });
     if (!assurance.ok) return false;
@@ -216,7 +214,7 @@ function writeDurableMarkerInPlace(
     const opened = fstatSync(fd);
     if (
       opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1 ||
-      !opened.isFile() || !owned(opened.uid)
+      !opened.isFile() || !ownedByCurrentUser(opened.uid)
     ) return false;
     const bytes = Buffer.from(`${JSON.stringify(marker)}\n`, 'utf8');
     if (bytes.length > MAX_MARKER_BYTES) return false;
@@ -260,7 +258,7 @@ function writeMarker(
       0o600,
     );
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || !owned(opened.uid)) return false;
+    if (!opened.isFile() || opened.nlink !== 1 || !ownedByCurrentUser(opened.uid)) return false;
     const assurance = assurePrivateStoragePath(tmp, 'file', 'secure-created', { anchorPath: stateRoot() });
     if (!assurance.ok) return false;
     const installed = lstatSync(tmp);
@@ -358,7 +356,7 @@ export function finishExecutionAuthority(authority: ExecutionAuthority | null | 
     const current = readMarker(authority.markerPath, authority.directory);
     if (current.kind !== 'valid' || current.marker.token !== authority.token) return;
     const stat = lstatSync(authority.markerPath);
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || !owned(stat.uid)) return;
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || !ownedByCurrentUser(stat.uid)) return;
     const confirmed = readMarker(authority.markerPath, authority.directory);
     if (confirmed.kind !== 'valid' || confirmed.marker.token !== authority.token) return;
     const latest = lstatSync(authority.markerPath);

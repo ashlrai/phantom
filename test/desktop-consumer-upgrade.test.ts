@@ -1,7 +1,7 @@
 /** Original signed bytes and real shared filesystem transaction; macOS and network ports are inert. */
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import * as fs from 'node:fs';
-import {createHash,generateKeyPairSync,sign} from 'node:crypto';
+import {createHash,createPublicKey,generateKeyPairSync,sign,type KeyObject} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {basename as hostBasename,join as hostJoin,posix,resolve,sep} from 'node:path';
 import {gzipSync} from 'node:zlib';
@@ -21,10 +21,27 @@ import * as runtimeArchive from '../src/core/local-runtime/archive.js';
 import {consumerInstallerOsCommand,type ConsumerInstallDependencies,type ConsumerTransaction} from '../src/core/desktop/consumer-install.js';
 import {cmdDesktop,parseDesktopInstallArgs} from '../src/cli/desktop.js';
 import type {CompatibleUpdateManifest,UpdateTrust} from '../src/core/desktop/update-manifest.js';
+import {_setCustodyRunnerForTest,type CustodyRunResult} from '../src/core/authority/custody-client.js';
+import {readInstalledGrant} from '../src/core/authority/standing-grant.js';
+import {STANDING_GRANT_SIGNING_DOMAIN} from '../src/core/authority/types.js';
+import {verifyOwnerUpgradeConfirmation} from '../src/core/desktop/consumer-approval.js';
+import {STRANGER_PRIVATE_KEY,TEST_HOST,TEST_KEY_ID,TEST_PRIVATE_KEY,derivedKeyId,makeGrant} from './helpers/authority-310b.js';
+
+// The owner-confirm tests need a trusted custody key. Production has no hook
+// that adds a root, so the test root is appended by module mock, and this Mac's
+// host binding is pinned to the fixture grant's.
+vi.mock('../src/core/authority/trust-roots.js', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/core/authority/trust-roots.js')>();
+  const helpers = await import('./helpers/authority-310b.js');
+  return {...original, STANDING_GRANT_TRUST_ROOTS: Object.freeze([...original.STANDING_GRANT_TRUST_ROOTS, helpers.TEST_ROOT])};
+});
+vi.mock('../src/core/authority/surface.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/core/authority/surface.js')>(), currentHostBinding: () => 'a'.repeat(64),
+}));
 const transaction=await import('../scripts/local-app-transaction.mjs' as string);
 const {basename,dirname,join}=posix;
 const roots:string[]=[];
-afterEach(()=>{vi.restoreAllMocks();for(const root of roots.splice(0))fs.rmSync(root,{recursive:true,force:true});});
+afterEach(()=>{vi.restoreAllMocks();_setCustodyRunnerForTest(null);for(const root of roots.splice(0))fs.rmSync(root,{recursive:true,force:true});});
 const sha=(data:Uint8Array)=>createHash('sha256').update(data).digest('hex');
 const {publicKey,privateKey}=generateKeyPairSync('ed25519'),keyId=Buffer.from('0102030405060708','hex');
 const publicText=Buffer.from(`untrusted comment: disposable fixture\n${Buffer.concat([Buffer.from('Ed'),keyId,publicKey.export({format:'der',type:'spki'}).subarray(-32)]).toString('base64')}\n`).toString('base64');
@@ -270,6 +287,126 @@ describe('managed consumer upgrade',()=> {
     f.admission.envelopeDigest='';
     f.admission.surfaceDigest='';
     await expect(inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true})).resolves.toMatchObject({state:'held',reason:'update-grant-unavailable'});
+  });
+
+  describe('owner-confirmed manual upgrade (--owner-confirm)',()=>{
+    const confirmOptions={...options,requireApp:true,apply:true,ownerConfirm:true};
+    /** A grant-less host with Stop engaged and the app quit: the manual path's starting state. */
+    function ownerFixture(grantState='none',worker=false,keyId=TEST_KEY_ID) {
+      const f=coveredFixture();
+      Object.assign(f.admission,{grantState,active:false,grantId:'',envelopeDigest:'',surfaceDigest:''});
+      write(join(f.home,'.ashlr/KILL'),'');f.setLive(false);fs.rmSync(join(f.home,'.ashlr/.desktop-sidecar.json'),{force:true});
+      const draft=vi.fn(async(surface:string,now:number)=>makeGrant({keyId,hostBinding:TEST_HOST,authoritySurfaceDigest:surface},now));
+      const interactive=vi.fn(()=>true);
+      f.deps.ownerConfirm={interactive,worker:()=>worker,draft};
+      return {...f,draft,interactive};
+    }
+    /** Fake ashlr-custody: signs whatever binding `tamper` returns with `key`, the way the helper does. */
+    function custody(key:KeyObject=TEST_PRIVATE_KEY,tamper=(binding:Record<string,unknown>)=>binding) {
+      const publicKeyPem=createPublicKey(key).export({type:'spki',format:'pem'}).toString();
+      const calls:string[][]=[];
+      const reply=(value:unknown):CustodyRunResult=>({code:0,signal:null,stdout:JSON.stringify(value)+'\n',stderr:'',timedOut:false});
+      _setCustodyRunnerForTest(async request=>{
+        calls.push([...request.args]);
+        if(request.args[0]==='pubkey')return reply({keyId:derivedKeyId(publicKeyPem),publicKeyPem});
+        expect(request.args).toEqual(['sign-desktop-update','-']);
+        const {grant,...binding}=JSON.parse(request.input!);
+        const signature=(text:string)=>sign('sha256',Buffer.from(text),{key,dsaEncoding:'ieee-p1363'}).toString('base64');
+        return reply({grant:{payload:grant,signature:signature(STANDING_GRANT_SIGNING_DOMAIN+canonicalJson(grant))},
+          approvalSignature:signature('ashlr:desktop-update-approval:v1\0'+canonicalJson({...tamper(binding),grant}))});
+      });
+      return calls;
+    }
+
+    it('holds without the flag and names the owner-confirm remedy',async()=>{
+      const f=ownerFixture();const calls=custody();
+      const held=await inspectConsumerDesktopUpgrade(f.deps,{...confirmOptions,ownerConfirm:false});
+      expect(held).toMatchObject({state:'held',reason:'update-grant-unavailable',remedyCommand:expect.stringMatching(/ --apply --owner-confirm$/)});
+      expect(held).not.toHaveProperty('ownerConfirmed');
+      expect(f.draft).not.toHaveBeenCalled();expect(calls).toEqual([]);
+    });
+
+    it('holds an unattended run or an inspection before any Touch ID prompt',async()=>{
+      const f=ownerFixture();const calls=custody();
+      f.interactive.mockReturnValue(false);
+      expect(await inspectConsumerDesktopUpgrade(f.deps,confirmOptions)).toMatchObject({state:'held',reason:'owner-confirmation-required',applied:false});
+      f.interactive.mockReturnValue(true);
+      expect(await inspectConsumerDesktopUpgrade(f.deps,{...confirmOptions,apply:false})).toMatchObject({state:'held',reason:'owner-confirmation-required'});
+      delete f.deps.ownerConfirm;
+      expect(await inspectConsumerDesktopUpgrade(f.deps,confirmOptions)).toMatchObject({state:'held',reason:'owner-confirmation-unavailable'});
+      expect(f.draft).not.toHaveBeenCalled();expect(calls).toEqual([]);
+    });
+
+    it('holds before Touch ID while Stop is not engaged',async()=>{
+      const f=ownerFixture();const calls=custody();
+      fs.unlinkSync(join(f.home,'.ashlr/KILL'));
+      expect(await inspectConsumerDesktopUpgrade(f.deps,confirmOptions)).toMatchObject({state:'held',reason:'stop-not-engaged'});
+      expect(calls).toEqual([]);
+    });
+
+    it.each([
+      ['a binding for another release',()=>custody(TEST_PRIVATE_KEY,binding=>({...binding,releaseDigest:'f'.repeat(64)}))],
+      ['a bad signature',()=>custody(STRANGER_PRIVATE_KEY)],
+    ] as const)('fails closed on %s',async(_name,install)=>{
+      const f=ownerFixture();install();
+      expect(await inspectConsumerDesktopUpgrade(f.deps,confirmOptions)).toMatchObject({state:'held',reason:'owner-confirmation-unverified',applied:false});
+      expect(f.quit).not.toHaveBeenCalled();expect(f.deps.residentStop).not.toHaveBeenCalled();
+    });
+
+    it('refuses a self-consistent approval from a key outside the trust roots',async()=>{
+      const stranger=derivedKeyId(createPublicKey(STRANGER_PRIVATE_KEY).export({type:'spki',format:'pem'}).toString());
+      const f=ownerFixture('none',false,stranger);const calls=custody(STRANGER_PRIVATE_KEY);
+      expect(await inspectConsumerDesktopUpgrade(f.deps,confirmOptions)).toMatchObject({state:'held',reason:'owner-confirmation-unverified'});
+      expect(calls.map(c=>c[0])).toContain('sign-desktop-update');
+    });
+
+    it('holds with a remedy when the helper is missing or the drafter refuses',async()=>{
+      const f=ownerFixture();
+      _setCustodyRunnerForTest(async()=>({code:1,signal:null,stdout:'',timedOut:false,
+        stderr:JSON.stringify({error:{code:'not-installed',message:'ashlr-custody is not installed'}})+'\n'}));
+      const missing=await inspectConsumerDesktopUpgrade(f.deps,confirmOptions);
+      expect(missing).toMatchObject({state:'held',reason:'owner-confirmation-unavailable'});
+      expect(missing.steps.join(' ')).toMatch(/custody helper/);
+      f.draft.mockRejectedValueOnce(new Error('Manage signed grants on the leader, not a worker.'));
+      expect(await inspectConsumerDesktopUpgrade(f.deps,confirmOptions)).toMatchObject({state:'held',reason:'owner-confirmation-unavailable'});
+    });
+
+    it('checks the binding, expiry, host and trusted key when verifying an approval',()=>{
+      const now=Date.now(),grant=makeGrant({hostBinding:TEST_HOST},now);
+      const binding={transaction:'a'.repeat(32),releaseDigest:'b'.repeat(64),surfaceDigest:grant.authoritySurfaceDigest,expiresAtMs:now+60_000};
+      const signature=(text:string)=>sign('sha256',Buffer.from(text),{key:TEST_PRIVATE_KEY,dsaEncoding:'ieee-p1363'}).toString('base64');
+      const approval={grant:{payload:grant,signature:signature(STANDING_GRANT_SIGNING_DOMAIN+canonicalJson(grant))},
+        approvalSignature:signature('ashlr:desktop-update-approval:v1\0'+canonicalJson({...binding,grant}))};
+      expect(verifyOwnerUpgradeConfirmation(binding,grant,approval,now)).toBe(true);
+      expect(verifyOwnerUpgradeConfirmation(binding,grant,approval,binding.expiresAtMs)).toBe(false);
+      expect(verifyOwnerUpgradeConfirmation({...binding,surfaceDigest:'c'.repeat(64)},grant,approval,now)).toBe(false);
+      expect(verifyOwnerUpgradeConfirmation(binding,{...grant,hostBinding:'d'.repeat(64)},approval,now)).toBe(false);
+      expect(verifyOwnerUpgradeConfirmation(binding,{...grant,repos:[]},approval,now)).toBe(false);
+    });
+
+    it.each([['no installed grant','none',false],['a worker with a paused grant','paused',true]] as const)(
+      'takes the manual path after a valid Touch ID approval on %s',async(_name,grantState,worker)=>{
+        const f=ownerFixture(grantState,worker);const calls=custody();
+        const plan=await inspectConsumerDesktopUpgrade(f.deps,confirmOptions);
+        expect(plan).toMatchObject({state:'ready',authorityResumed:false,stop:{engaged:true,drained:true},
+          ownerConfirmed:{keyId:TEST_KEY_ID,transaction:expect.stringMatching(/^[a-f0-9]{32}$/)},
+          daemon:{restart:{ownerConfirmation:true,performed:false}}});
+        expect(plan.steps).toContain('phm authority resident start (owner confirmation)');
+        expect(calls.filter(c=>c[0]==='sign-desktop-update')).toHaveLength(1);
+        const done=await applyConsumerDesktopUpgrade(plan);
+        expect(done).toMatchObject({state:'upgraded',applied:true,authorityResumed:false});
+        expect(f.deps.residentStop).toHaveBeenCalledOnce();
+        expect(f.resume).not.toHaveBeenCalled();expect(f.quit).not.toHaveBeenCalled();
+        expect(readInstalledGrant().state).not.toBe('ok');
+      });
+
+    it('keeps the hold for a paused grant on a non-worker host',async()=>{
+      const f=ownerFixture('paused',false);const calls=custody();
+      const held=await inspectConsumerDesktopUpgrade(f.deps,confirmOptions);
+      expect(held).toMatchObject({state:'held',reason:'update-grant-unavailable'});
+      expect(held).not.toHaveProperty('remedyCommand');
+      expect(f.draft).not.toHaveBeenCalled();expect(calls).toEqual([]);
+    });
   });
 
   it('explains an app-only update hold with an unsupported drain interlock and no grant', async()=>{
@@ -577,6 +714,8 @@ describe('managed consumer upgrade',()=> {
   it('accepts ordered flags, explicit versions and routes thin CLI without resident restart',async()=> {
     expect(parseDesktopInstallArgs(['install','--apply','--to','3.30.35','--require-app','--upgrade'])).toEqual({mode:'upgrade',apply:true,to:'3.30.35',requireApp:true});
     expect(parseDesktopInstallArgs(['install','--apply','--rollback'])).toEqual({mode:'rollback',apply:true,requireApp:false});
+    expect(parseDesktopInstallArgs(['install','--upgrade','--apply','--owner-confirm'])).toEqual({mode:'upgrade',apply:true,requireApp:false,ownerConfirm:true});
+    for(const args of [['--upgrade','--owner-confirm'],['--rollback','--apply','--owner-confirm'],['--apply','--owner-confirm']])expect(()=>parseDesktopInstallArgs(['install',...args])).toThrow();
     for(const args of [['--rollback','--upgrade'],['--rollback','--to','3.30.35'],['--rollback','--require-app'],['--upgrade','--upgrade'],['--upgrade','--to'],['--upgrade','--to','v3.30.35'],['--require-app'],['--to','3.30.35']])expect(()=>parseDesktopInstallArgs(['install',...args])).toThrow();
     const f=fixture(),emit=vi.fn();expect(await cmdDesktop(['install','--upgrade','--to','3.30.35'],undefined,emit,undefined,f.deps)).toBe(0);expect(emit).toHaveBeenCalledWith(expect.objectContaining({state:'ready'}));
   });

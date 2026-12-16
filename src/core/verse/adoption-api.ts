@@ -1,6 +1,6 @@
 /** Authenticated aggregate agent/human read port. GET only peeks; refresh retains the mutation gate. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson, passesMutationGate, readBody } from '../web/api.js';
+import { sendJson, passesMutationGate, readBody } from '../web/api-http-helpers.js';
 import { adoptionCache, type createAdoptionCache } from './adoption-cache.js';
 import { VERSE_ADOPTION_PATH, VERSE_ADOPTION_REFRESH_PATH } from './adoption-types.js';
 

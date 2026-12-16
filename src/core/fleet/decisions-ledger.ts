@@ -43,6 +43,7 @@ import {
   judgeDecisionReasonCode,
   normalizeJudgeDecisionVerdict,
 } from './judge-decision-metadata.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -345,23 +346,20 @@ function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof f
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function ownedByCurrentUser(stat: ReturnType<typeof fstatSync>): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 export function isSafeDecisionAuthorityFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 &&
-    ownedByCurrentUser(stat) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
+    ownedByCurrentUser(stat.uid) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 
 export function isSafeDecisionAuthorityDirectory(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 

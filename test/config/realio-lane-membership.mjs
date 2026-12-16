@@ -43,6 +43,7 @@ export const REAL_IO_LANE_TIMEOUT_MS = 60_000;
  * lane by default instead of silently rejoining the flaky pile.
  */
 export const REAL_IO_TEST_FILES = [
+  'test/bridge-worktree.test.ts', // Real temporary checkouts, symlinks, APFS clones, and CLI subprocesses.
   'test/claim-notice-return-burst-490s.test.ts', // 55 real claim acquisitions/returns, durable ledger writes and restart replay.
   'test/fleet-bundle-m2.test.ts', // Sets and clears a real macOS immutable flag on a temporary fixture.
   'test/update-release-directory.test.ts', // Extracts real archives and smoke-tests a candidate executable.
@@ -61,6 +62,7 @@ export const REAL_IO_TEST_FILES = [
   'test/ui-settings-recut-c196.test.ts', // Binds a real settings API server.
   'test/ui-settings-recut-c206.test.ts', // Binds a real settings API server.
   'test/ui-settings.test.ts', // Binds a real settings API server.
+  'test/onboard-detect.test.ts', // Binds loopback fixtures for the Connect runtime probes.
   'test/web-ui-redfix-5262.test.ts', // Binds a real web API server.
   'test/work-trace-restart-proof-319s.test.ts', // Restarts real work trace child processes.
   'test/auto-tag-gate-split.test.ts', // Executes the auto-tag workflow step in real Bash children.
@@ -81,6 +83,8 @@ export const REAL_IO_TEST_FILES = [
   'test/agents-app-adapters.test.ts', // Real fake-CLI shell subprocesses and session-record files.
   'test/pr-resolve-conflicts.test.ts', // Creates real git histories/worktrees and imports verified supersede bundles.
   'test/fleet-republish.test.ts', // publish-log filesystem fixtures
+  'test/fleet-union-apply-cli.test.ts', // Runs real git fetch/merge-tree/union resolution against a throwaway local remote.
+  'test/dirty-union-collect-contract.test.ts', // Runs real git against a throwaway bare origin and clone.
   'test/orchestration-e2e.test.ts', // Real queue/bus ledgers, disposable Git and checker subprocesses through proof and learning.
   'test/route-explain.test.ts', // Runs the Python controller against TypeScript eval-report fixtures and reads persisted receipts.
   'test/owner-assist.test.ts', // private state, real runtime fixture and queue integration
@@ -167,6 +171,7 @@ export const REAL_IO_TEST_FILES = [
   'test/fleet-guardian-exclusive-02-solx1.test.ts', // Runs real guardian subprocesses to exercise exclusive ownership.
   'test/fleet-guardian-manifest-set-02solf1.test.ts', // Runs guardian commands against private manifest fixtures.
   'test/fleet-guardian-manifest.test.ts', // Runs guardian manifest commands in real child processes.
+  'test/guardian-health-check.test.ts', // Runs the guardian health check through the tool registry in a real child process.
   'test/fleet-standby-verb-02.test.ts', // Runs the standby CLI in real child processes.
   'test/standby-takeover-e2e.test.ts', // Drives the real lease/snapshot/relay/readiness Python scripts in real child processes.
   'test/gitignore-routing-eval.test.ts', // Runs git check-ignore against repository paths.
@@ -775,6 +780,7 @@ export const REAL_IO_TEST_FILES = [
   'test/drop-job-contract-original-7572-842s.test.ts', // real drop writes plus an isolated node process
   'test/install-release-posix.test.ts', // real shell installer against a temp prefix
   'test/install-release-windows.test.ts', // real PowerShell installer against a temp prefix
+  'test/install-update-smoke.test.ts', // runs install.sh and the installed phm against disposable releases
   'test/overnight-api-310b.test.ts', // real web server bind for /api/verse/overnight
   'test/w1.post-merge-halt.test.ts', // real git in h1 fixture repos for the post-merge halt
   // Added at the 3.10 protected-infra pass (R3e): two the guard flagged, one it cannot see.
@@ -916,4 +922,12 @@ export const REAL_IO_TEST_FILES = [
   'test/worktree-reap-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
   'test/worktrees-unpushed-real-git.test.ts', // spawns a real child process (execFileSync/execSync/spawnSync/spawn/execFile)
   'test/ci-risk-tier-git.test.ts', // spins up a real temp git repo (init/commit/mv) to prove phm ci risk-tier classifies committed diff ranges and keeps both rename endpoints
+  'test/m12.runner.test.ts', // real private swarm store writes, atomic locks and macOS ACL checks across 66 multi-phase swarm runs; exceeded 5s unit timeout under parallel load
+  'test/m17.runner-escalate.test.ts', // real private swarm store writes, atomic locks and macOS ACL checks across 18 escalation runs; exceeded 5s unit timeout under parallel load
+  'test/fleet-apps-history-api-03sool1.test.ts', // real private bus-inbox atomic lockfile/ACL writes and chmod checks; exceeded 5s unit timeout under parallel load
+  'test/fleet-bus-work-loop.test.ts', // spawns real Node worker children with private 0600 request files and process-lifecycle polling
+  'test/fleet-graph-argv-run.test.ts', // spawns real Node child processes to test SIGINT, timeouts and argv forwarding
+  'test/selftick-full-tick-e2e.test.ts', // full composed self-tick e2e across three ticks with real private bus-inbox and atomic lock/ACL writes; exceeded 5s unit timeout under parallel load
+  'test/imessage-patch-recut-s133.test.ts', // multi-frame iMessage patch ingestion with real private atomic cursor/ledger writes and macOS ACL checks; exceeded 5s unit timeout under host load
+  'test/run-event-reader.test.ts', // spawns mkfifo to prove a FIFO at the event-log path fails fast instead of blocking the open
 ];

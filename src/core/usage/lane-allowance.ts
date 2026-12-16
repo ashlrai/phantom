@@ -10,7 +10,7 @@ import { DEVIN_FLASH_EXPIRES_AT, LANE_ALLOWANCE_STALE_MS, RESOURCE_LIVE_ALLOWANC
 import { asNonNegativeNumber } from './resource-usage-types.js';
 
 type Posture = NonNullable<Awaited<ReturnType<typeof postureEvidence>>>;
-export interface LaneAllowanceInputs {
+interface LaneAllowanceInputs {
   resourceLive?: unknown;
   history?: unknown;
   posture?: Posture | null;

@@ -36,6 +36,7 @@
  * (test files that import Tier-1 code).
  */
 import { isSafetyTestFile } from '../fleet/self.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export type ProtectedPathScope = 'all-repos' | 'self-repo';
 
@@ -402,10 +403,6 @@ const UNSAFE_PATH_RULE_ID = 'unsafe-path';
 // ---------------------------------------------------------------------------
 // Glob matching
 // ---------------------------------------------------------------------------
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-}
 
 /** Compile one lowercase glob. `**\/` spans zero or more directories; a trailing `**` spans the rest. */
 function compileGlob(pattern: string): RegExp {

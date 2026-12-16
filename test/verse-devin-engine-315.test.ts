@@ -5,7 +5,8 @@
  * them — native id adopted from the first turn, `remote-status` folded into
  * `session.remote` (the header meter), `remote-pr` stored for the transcript
  * card, a lost session retried once on a fresh one seeded with the handoff
- * note, and the Devin budget refusing a new session through the readiness
+ * note, a launch adapter crash retried once without dropping or duplicating
+ * the turn, and the Devin budget refusing a new session through the readiness
  * gate with the session in hand. Real subprocesses: real-io lane.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -38,6 +39,16 @@ process.stdin.on('end', () => {
   const n = fs.readdirSync(${JSON.stringify(sideDir)}).length + 1;
   fs.writeFileSync(path.join(${JSON.stringify(sideDir)}, 'call-' + n + '.json'), JSON.stringify({ req, argv: process.argv.slice(2) }));
   const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+  if (req.text.includes('CRASH TWICE') && !req.nativeId) {
+    process.exit(1);
+  }
+  if (req.text.includes('CRASH ONCE') && !req.nativeId && n === 1) {
+    process.exit(1);
+  }
+  if (req.text.includes('BROKEN') && req.nativeId) {
+    out({ type: 'assistant-message', text: 'partial before failure' });
+    process.exit(1);
+  }
   if (req.text.includes('GONE') && req.nativeId) {
     out({ type: 'native-session', id: req.nativeId });
     out({ type: 'error', message: 'This Devin session has ended.', code: 'native-thread-missing' });
@@ -205,6 +216,57 @@ describe('a Devin chat in the session engine', () => {
     expect(retry.nativeId).toBeNull();
     expect(retry.text).toMatch(/# Continuing from an earlier Phantom session/);
     expect(retry.text).toMatch(/GONE are you there\?$/);
+  });
+
+  it('retries one exit-1 launch crash on a fresh Devin session without dropping or duplicating the turn', async () => {
+    const session = engine.createSession({ projectPath: project, seatId: 'devin' }, launch);
+    const done = untilTurnDone(engine, session.id);
+    engine.sendTurn(session.id, 'CRASH ONCE launch once');
+    const events = await done;
+    expect(events.map((e) => e.type)).toEqual([
+      'user-message', 'assistant-status', 'turn-started', 'recovered', 'turn-started', 'remote-status', 'assistant-message', 'remote-pr', 'remote-status', 'assistant-status', 'turn-done',
+    ]);
+    expect(events.filter((e) => e.type === 'recovered')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(0);
+    expect(events.at(-1)).toMatchObject({ type: 'turn-done', ok: true });
+    const made = calls();
+    expect(made).toHaveLength(2);
+    expect((made[0]!.req as { nativeId: string | null; text: string }).nativeId).toBeNull();
+    expect((made[1]!.req as { nativeId: string | null; text: string }).nativeId).toBeNull();
+    expect((made[1]!.req as { nativeId: string | null; text: string }).text).toBe('CRASH ONCE launch once');
+    expect(events.find((e) => e.type === 'recovered')).toMatchObject({ how: 'new-native-session', message: expect.stringMatching(/launch adapter failed before it started a real conversation/) });
+    expect(engine.getSession(session.id)!.turnCount).toBe(1);
+  });
+
+  it('reports a repeated exit-1 launch crash as a single failed turn instead of looping or duplicating', async () => {
+    const session = engine.createSession({ projectPath: project, seatId: 'devin' }, launch);
+    const done = untilTurnDone(engine, session.id);
+    engine.sendTurn(session.id, 'CRASH TWICE launch twice');
+    const events = await done;
+    const errors = events.filter((e): e is Extract<typeof e, { type: 'error' }> => e.type === 'error');
+    expect(calls()).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'recovered')).toHaveLength(1);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ message: 'process exited with code 1' });
+    expect(events.at(-1)).toMatchObject({ type: 'turn-done', ok: false });
+    expect(engine.getSession(session.id)!.status).toBe('error');
+    expect(engine.getSession(session.id)!.turnCount).toBe(0);
+  });
+
+  it('does not reroute a Devin turn after output started: a failed reply stays failed and visible', async () => {
+    const session = engine.createSession({ projectPath: project, seatId: 'devin' }, launch);
+    const done = untilTurnDone(engine, session.id);
+    engine.sendTurn(session.id, 'NEW start');
+    await done;
+
+    const retryDone = untilTurnDone(engine, session.id, engine.getEvents(session.id).at(-1)!.seq);
+    engine.sendTurn(session.id, 'BROKEN after output');
+    const events = await retryDone;
+    expect(calls()).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'recovered')).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'assistant-message').map((e) => (e as Extract<typeof e, { type: 'assistant-message' }>).text)).toContain('partial before failure');
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ type: 'turn-done', ok: false });
   });
 
   it('the Devin budget refuses a NEW session with its reason (409), before anything is recorded', () => {

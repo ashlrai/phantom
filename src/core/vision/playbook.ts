@@ -14,9 +14,10 @@
  * Never throws.
  */
 
-import { existsSync, mkdirSync, readFileSync, appendFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, appendFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,10 +54,7 @@ function playbookPath(): string {
 }
 
 function ensureDir(): void {
-  try {
-    const dir = join(homedir(), '.ashlr', 'vision');
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  } catch { /* best-effort */ }
+  tryEnsureDir(join(homedir(), '.ashlr', 'vision'));
 }
 
 // ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ import { commandShortcut, detectKeyPlatform } from '../shell/command-keys.js';
 import { ENGINE_LABEL } from '../verse-model.js';
 import { cancelVerseTurn, verseBootstrapQuery } from '../verse-queries.js';
 import { openVerseSession } from '../verse-ui-store.js';
-import { getAgentsFocus, isAgentsFocusLive, subscribeAgentsFocus, takeAgentsFocus } from './agents-focus.js';
+import { getAgentsFocus, isAgentsFocusLive, subscribeAgentsFocus, takeAgentsFocus } from '../section-focus.js';
 import {
   agoLabel,
   cardAt,

@@ -40,14 +40,13 @@ import type { McpRegistry, McpServerSpec, McpServerHealth, HealEvent } from './t
 import { loadConfig } from './config.js';
 import { loadGatewayPolicy, checkGatewayPolicy } from './mcp-gateway-policy.js';
 import {
-  endGatewaySession, isGatewaySessionAllowed, recordGatewayActivity, registerGatewaySession, rotateGatewayActivity,
+  endGatewaySession, isGatewaySessionAllowed, recordGatewayActivity, registerGatewaySession, rotateGatewayActivityIfDue,
   type GatewayVerdict,
 } from './gateway-sessions.js';
 import { toolCachePath, readToolCache, writeToolCache } from './mcp-tool-cache.js';
 import { withToolEnv } from './env-bridge.js';
 import { withHeal, defaultHealPolicy } from './run/self-heal.js';
 import { listNativeTools, isNativeTool, callNativeTool } from './mcp-native.js';
-import { listFirmResources, listFirmResourceTemplates, readFirmResource } from './mcp-firm-resources.js';
 import { hasSecretLikeArgv, redactedCommand } from './mcp-argv-safety.js';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -668,7 +667,9 @@ export async function startGateway(
   const identity = { agent: process.env.ASHLR_MCP_AGENT, groups: (process.env.ASHLR_MCP_GROUPS ?? '').split(',').filter(Boolean) };
   // Registration is best effort; once it succeeds, revoking the id blocks the next call.
   let session: { id: string } | undefined;
-  try { rotateGatewayActivity(); session = registerGatewaySession(identity); } catch { /* read-only home: run without a revoke switch */ }
+  // Sweeping old sessions reads every record, so it runs at most hourly, not on every spawn.
+  rotateGatewayActivityIfDue();
+  try { session = registerGatewaySession(identity); } catch { /* read-only home: run without a revoke switch */ }
   const caller = identity.agent ?? 'unknown';
   const audit = (tool: string, verdict: GatewayVerdict, args: unknown): void => {
     if (session) recordGatewayActivity({ session: session.id, caller, tool, verdict, args });
@@ -781,9 +782,12 @@ export async function startGateway(
     refuseSharedJobGateway();
     if (closed) throw new Error('MCP gateway is closed');
   };
-  server.setRequestHandler(ListResourcesRequestSchema, async () => { assertUsable(); return listFirmResources(); });
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => { assertUsable(); return listFirmResourceTemplates(); });
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => { assertUsable(); return readFirmResource(request.params.uri); });
+  // Loaded on the first resources request: the firm graph is ~50 modules that
+  // initialize and tools/list never need.
+  const firmResources = () => import('./mcp-firm-resources.js');
+  server.setRequestHandler(ListResourcesRequestSchema, async () => { assertUsable(); return (await firmResources()).listFirmResources(); });
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => { assertUsable(); return (await firmResources()).listFirmResourceTemplates(); });
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => { assertUsable(); return (await firmResources()).readFirmResource(request.params.uri); });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     assertUsable();

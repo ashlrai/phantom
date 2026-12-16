@@ -27,6 +27,7 @@ import {
   ownsLocalStoreLock,
   releaseLocalStoreLock,
 } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const SCHEMA_VERSION = 1 as const;
 const RECORD_DOMAIN = 'ashlr:automerge-canary-revision:v1';
@@ -343,22 +344,19 @@ export function automergeCanarySigningKeyPath(): string {
   return join(automergeCanaryStoreDirectory(), SIGNING_KEY_NAME);
 }
 
-function owned(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && owned(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && owned(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privatePublicationFile(stat: Stats, links: 1 | 2): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === links && owned(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === links && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 

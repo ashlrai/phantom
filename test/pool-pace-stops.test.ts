@@ -14,6 +14,21 @@ let root: string;
 afterEach(async () => { vi.restoreAllMocks(); if (root) await rm(root, { recursive: true, force: true }); });
 const input = (usedPct = 75, hoursLeft = 150, burnPctPerHour: number | null = 1.7) => ({ id: 'claude', usedPct, hoursLeft, burnPctPerHour, resetAt: at(hoursLeft) });
 const report = (used = 75, hours = 150, burn: number | null = 1.7) => buildFleetPace({ generatedAt: at(0), pools: [input(used, hours, burn)] }, now);
+
+it('handles help and invalid pool why input without reading pool data', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const read = vi.fn(async () => report());
+  for (const flag of ['--help', '-h']) {
+    expect(await cmdPoolWhy([flag], read)).toBe(0);
+    expect(await cmdPoolWhy(['claude', flag], read)).toBe(0);
+    expect(await cmdPool(['why', flag], { readPace: read })).toBe(0);
+  }
+  expect(log).toHaveBeenCalledWith('Usage: phm pool why <pool> [--json]');
+  expect(error).not.toHaveBeenCalled();
+  for (const args of [[], ['../bad'], ['claude', '--wat'], ['claude', '--json', '--json']]) expect(await cmdPoolWhy(args, read)).toBe(2);
+  expect(read).not.toHaveBeenCalled();
+});
 it('uses the full allowance, shows the measured empty time and keeps unknowns unknown', () => {
   expect(reservePace(input())).toMatchObject({ verdict: 'over', safeBurnPerHour: 25 / 150 });
   expect(reservePace(input()).line).toContain('empty in about 15 h');

@@ -99,6 +99,7 @@ import { readEnrollmentRegistry } from '../sandbox/policy.js';
 import { loadQueuedAutonomyItemsDetailed } from '../portfolio/queued-autonomy.js';
 import {
   detectRepoExecutionProfile,
+  detectRepoExecutionProfiles,
   type RepoPackageManager,
   type RepoProjectKind,
 } from '../run/repo-profile.js';
@@ -2942,7 +2943,7 @@ export async function buildFleetStatus(
       ...(enrollmentRegistry.state === 'degraded'
         ? { registry: { state: 'degraded' as const, reason: enrollmentRegistry.reason } }
         : {}),
-      executionProfiles: buildRepoExecutionCoverage(enrolledRepos),
+      executionProfiles: await buildRepoExecutionCoverage(enrolledRepos),
       byTier: (['core-fleet', 'force-multiplier', 'inventory', 'supporting'] as StrategicTier[])
         .flatMap((tier) => {
           const row = byTier.get(tier);
@@ -7851,7 +7852,7 @@ async function buildActiveWorkStatus(): Promise<FleetActiveWorkStatus | undefine
   }
 }
 
-function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): NonNullable<FleetQueueRepoCoverage['executionProfiles']> {
+async function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): Promise<NonNullable<FleetQueueRepoCoverage['executionProfiles']>> {
   let reposWithProjects = 0;
   let reposWithVerifyCommands = 0;
   let reposWithVerifyContracts = 0;
@@ -7861,41 +7862,13 @@ function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): NonNull
   const missingVerifyCommands: NonNullable<NonNullable<FleetQueueRepoCoverage['executionProfiles']>['missingVerifyCommands']> = [];
   const missingExplicitMergeContracts: NonNullable<NonNullable<FleetQueueRepoCoverage['executionProfiles']>['missingExplicitMergeContracts']> = [];
 
-  for (const repo of enrolledRepos) {
-    try {
-      const profile = detectRepoExecutionProfile(repo);
-      if (profile.projects.length > 0) reposWithProjects++;
-      const projectKinds = [...new Set(profile.projects.map((project) => project.kind))].sort();
-      if (profile.verifyCommands.length > 0) reposWithVerifyCommands++;
-      else {
-        missingVerifyCommands.push({
-          repo,
-          name: basename(repo),
-          projectKinds,
-          reason: profile.noVerifyReason ?? 'no detected verify commands',
-        });
-      }
-      if (profile.verifyContract?.present) reposWithVerifyContracts++;
-      if (profile.verifyContract?.valid) reposWithValidVerifyContracts++;
-      if (profile.verifyContract?.mergeGradeExplicit && profile.verifyContractSource === 'tracked-clean') {
-        reposWithExplicitMergeContracts++;
-      }
-      else {
-        missingExplicitMergeContracts.push({
-          repo,
-          name: basename(repo),
-          projectKinds,
-          reason: profile.verifyContract?.mergeGradeExplicit
-            ? `ashlr.verify.json is ${profile.verifyContractSource}; merge contract must be tracked-clean`
-            : profile.verifyContract?.mergeGradeReason ?? 'missing ashlr.verify.json merge-profile contract',
-        });
-      }
-      for (const project of profile.projects) {
-        const repos = packageManagers.get(project.packageManager) ?? new Set<string>();
-        repos.add(repo);
-        packageManagers.set(project.packageManager, repos);
-      }
-    } catch {
+  // One batch: the per-repo git reads run concurrently instead of one blocking
+  // spawn after another (two per contract-bearing repo, on every status build).
+  const repos = [...enrolledRepos];
+  const profiles = await detectRepoExecutionProfiles(repos);
+  for (const [index, repo] of repos.entries()) {
+    const profile = profiles[index];
+    if (!profile) {
       // Read-only observability only; a broken profile scan should not hide queue status.
       missingVerifyCommands.push({
         repo,
@@ -7909,6 +7882,38 @@ function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): NonNull
         projectKinds: [],
         reason: 'repo execution profile detection failed',
       });
+      continue;
+    }
+    if (profile.projects.length > 0) reposWithProjects++;
+    const projectKinds = [...new Set(profile.projects.map((project) => project.kind))].sort();
+    if (profile.verifyCommands.length > 0) reposWithVerifyCommands++;
+    else {
+      missingVerifyCommands.push({
+        repo,
+        name: basename(repo),
+        projectKinds,
+        reason: profile.noVerifyReason ?? 'no detected verify commands',
+      });
+    }
+    if (profile.verifyContract?.present) reposWithVerifyContracts++;
+    if (profile.verifyContract?.valid) reposWithValidVerifyContracts++;
+    if (profile.verifyContract?.mergeGradeExplicit && profile.verifyContractSource === 'tracked-clean') {
+      reposWithExplicitMergeContracts++;
+    }
+    else {
+      missingExplicitMergeContracts.push({
+        repo,
+        name: basename(repo),
+        projectKinds,
+        reason: profile.verifyContract?.mergeGradeExplicit
+          ? `ashlr.verify.json is ${profile.verifyContractSource}; merge contract must be tracked-clean`
+          : profile.verifyContract?.mergeGradeReason ?? 'missing ashlr.verify.json merge-profile contract',
+      });
+    }
+    for (const project of profile.projects) {
+      const users = packageManagers.get(project.packageManager) ?? new Set<string>();
+      users.add(repo);
+      packageManagers.set(project.packageManager, users);
     }
   }
 
