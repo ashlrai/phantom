@@ -88,7 +88,7 @@ import { openInEditor } from './open.js';
 import { pick, selectionFailure } from './picker.js';
 import { classifyRepos } from './status.js';
 import { pad, makeColors } from './ui.js';
-import { cliErrorMessage, reportCliError } from './errors.js';
+import { cliErrorWithHint, reportCliError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
 import type { AshlrConfig, AshlrIndex, IndexedItem, GitStatus, ToolsRegistry, McpRegistry } from '../core/types.js';
 
@@ -3722,7 +3722,7 @@ async function main(): Promise<void> {
 }
 
 function failCommand(error: unknown): void {
-  reportCliError(cliErrorMessage(error), error);
+  reportCliError(cliErrorWithHint(error), error);
   process.exitCode = 1;
 }
 
