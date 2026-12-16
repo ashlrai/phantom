@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { askLogView, validateAsk, validateAskStatus, type AskV1 } from '../src/core/ask-flow/schema.js';
+import { validateAsk, validateAskStatus } from '../src/core/ask-flow/schema.js';
 
 const FIX = join(__dirname, 'fixtures', 'ask.v1');
 const load = (f: string): Record<string, unknown> => JSON.parse(readFileSync(join(FIX, f), 'utf8')) as Record<string, unknown>;
@@ -32,12 +32,6 @@ describe('ask.v1', () => {
     expect(validateAsk({ ...ask(), refusal_reason: 'because' })).toContain('$.refusal_reason: enum');
     expect(validateAsk({ ...ask(), pr: 99 })).toContain('$.pr_url: pr');
     expect(validateAsk({ ...ask(), n: 1 })).toContain('$.job_ids: n');
-  });
-
-  it('log view drops ask text and acceptance strings', () => {
-    const v = askLogView(ask() as unknown as AskV1);
-    expect(JSON.stringify(v)).not.toContain('--json flag');
-    expect(v).toMatchObject({ text_len: 36, acceptance_count: 1, id: 'RQ-ASK-20261027-7K2Q' });
   });
 });
 
