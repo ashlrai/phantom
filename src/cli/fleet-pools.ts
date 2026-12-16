@@ -52,7 +52,15 @@ export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): 
       console.error(USAGE); return 2;
     }
   }
-  const { shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json'));
+  let shares: PoolShareSnapshot;
+  try {
+    ({ shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json')));
+  } catch {
+    const error = 'Pool usage is unavailable.';
+    if (json) console.log(JSON.stringify({ schema: POOL_SHARE_SCHEMA, readOnly: true, error }));
+    else console.error(error);
+    return 1;
+  }
   const safe = publicPoolShareSnapshot(shares);
   if (json) { console.log(JSON.stringify(safe)); return 0; }
   console.log(safe.next_pool === null ? 'Next job: unknown (no pool is known to have room)' : `Next job: ${safe.next_pool}`);
