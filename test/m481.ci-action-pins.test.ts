@@ -293,7 +293,6 @@ describe('M481 CI workflow action trust chain', () => {
         'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
-        'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
       ],
       'mac-isolated': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',

@@ -568,24 +568,50 @@ describe('fresh public facts are data, not saved release authority', () => {
     const reader = fixtureReader(withEraGateJobs, { workflowBytes: qualificationWorkflowBytes() });
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
   });
-  it('binds the exact current complete source while retaining all fifteen full qualification jobs', async () => {
-    // The current ci.yml (isolated split) pins its full-run inventory, so the run
-    // lists every workflow job, as withV4Jobs models for the v4.0.0 pin.
+  function fullWorkflowJobs(bytes: Buffer) {
+    const workflow = parse(bytes.toString('utf8')) as { jobs: Record<string, { name: string; strategy?: { matrix?: Record<string, unknown> } }> };
+    const derived: string[] = [];
+    for (const job of Object.values(workflow.jobs)) {
+      const matrix = job.strategy?.matrix;
+      if (matrix === undefined) { derived.push(job.name); continue; }
+      // A full dispatch (mac_shard all) expands every static lane; the shard exclude list is empty.
+      const rows: Record<string, unknown>[] = Array.isArray(matrix['include']) ? matrix['include'] as Record<string, unknown>[]
+        : (matrix['shard'] as number[]).map(shard => ({ shard }));
+      for (const row of rows) derived.push(job.name.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_match, key: string) => String(row[key])));
+    }
+    return { jobCount: Object.keys(workflow.jobs).length, names: derived };
+  }
+  const splitWorkflow = readFileSync(join(process.cwd(), '.github/workflows/ci.yml'));
+  const splitInventory = fullWorkflowJobs(splitWorkflow).names;
+  function withSplitJobs(endpoint: string, raw: unknown): Record<string, unknown> {
+    const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+    if (!endpoint.includes('/runs/20/') || !endpoint.includes('/jobs?')) return value;
+    const jobs = value['jobs'] as Record<string, unknown>[];
+    for (const name of splitInventory) {
+      if (jobs.some(job => job['name'] === name)) continue;
+      const shard = name.startsWith('Mac exhaustive (isolated shard ');
+      jobs.push({ id: 2000 + jobs.length, name, run_id: 20, head_sha: SOURCE, status: 'completed',
+        conclusion: shard ? 'success' : 'skipped', labels: [shard ? 'macos-15' : 'ubuntu-latest'],
+        steps: shard ? ['Bind candidate source', 'Install dependencies', 'Build', 'Test Mac isolated shard', 'Upload Mac qualification']
+          .map(step => ({ name: step, status: 'completed', conclusion: 'success' })) : [] });
+    }
+    value['total_count'] = jobs.length;
+    return value;
+  }
+  it('binds the complete current source including both Mac isolated shards', async () => {
+    const reader = fixtureReader(withSplitJobs, { workflowBytes: splitWorkflow });
+    expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
+  });
+  it.each([1, 2])('requires successful test execution on Mac isolated shard %i', async shard => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
-      const inventory = CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(createHash('sha256').update(readFileSync(join(process.cwd(), '.github/workflows/ci.yml'))).digest('hex'));
-      if (inventory && endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
-        const jobs = value['jobs'] as Record<string, unknown>[];
-        let id = 2000;
-        for (const name of inventory) {
-          if (jobs.some(job => job['name'] === name)) continue;
-          jobs.push({ id: id++, name, run_id: 20, head_sha: SOURCE, status: 'completed', conclusion: 'skipped', labels: ['ubuntu-latest'], steps: [] });
-        }
-        value['total_count'] = jobs.length;
+      const value = withSplitJobs(endpoint, raw);
+      if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
+        const job = (value['jobs'] as Record<string, unknown>[]).find(j => j['name'] === `Mac exhaustive (isolated shard ${shard}/2)`)!;
+        (job['steps'] as Record<string, unknown>[]).find(step => step['name'] === 'Test Mac isolated shard')!['conclusion'] = 'skipped';
       }
       return value;
-    }, { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
-    expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
+    }, { workflowBytes: splitWorkflow });
+    await expect(verifyPublishedRelease(proposed, reader, NOW)).rejects.toThrow(/Required qualification step missing or skipped/);
   });
   const V4_SHA = 'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258';
   const ISOLATED_SPLIT_SHA = '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a';
@@ -606,25 +632,16 @@ describe('fresh public facts are data, not saved release authority', () => {
     return value;
   }
   it('derives the exact v4.0.0 job inventory from the pinned ci.yml fixture', () => {
-    const workflow = parse(v4Fixture().toString('utf8')) as { jobs: Record<string, { name: string; strategy?: { matrix?: Record<string, unknown> } }> };
-    const derived: string[] = [];
-    for (const job of Object.values(workflow.jobs)) {
-      const matrix = job.strategy?.matrix;
-      if (matrix === undefined) { derived.push(job.name); continue; }
-      // A full dispatch (mac_shard all) expands every static lane; the shard exclude list is empty.
-      const rows: Record<string, unknown>[] = Array.isArray(matrix['include']) ? matrix['include'] as Record<string, unknown>[]
-        : (matrix['shard'] as number[]).map(shard => ({ shard }));
-      for (const row of rows) derived.push(job.name.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_match, key: string) => String(row[key])));
-    }
+    const { jobCount, names: derived } = fullWorkflowJobs(v4Fixture());
     const pinned = CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(V4_SHA)!;
-    expect(Object.keys(workflow.jobs)).toHaveLength(35);
+    expect(jobCount).toBe(35);
     expect(derived).toEqual([...pinned]);
     expect(pinned).toHaveLength(44);
     expect(new Set(pinned).size).toBe(pinned.length);
     for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS]) expect(pinned).toContain(name);
     expect(pinned.some(name => name.includes('*') || name.includes('${'))).toBe(false);
     // Older pins are not in the map and keep their exact derived 24-name inventory.
-    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA]);
+    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, createHash('sha256').update(splitWorkflow).digest('hex')]);
   });
   it('refuses the old 24-name inventory and any missing job for the v4.0.0 pin', async () => {
     const old = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: v4Fixture() });
@@ -662,7 +679,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   });
   it.each(['smoke-missing', 'smoke-duplicate', 'legacy-skipped', 'daily-ran', 'daily-missing'])('refuses a mixed or incomplete combined producer inventory: %s', async kind => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         const jobs = value['jobs'] as Record<string, unknown>[];
         const smoke = jobs.find(job => job['name'] === 'Desktop release smoke')!;
@@ -680,7 +697,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   });
   it.each(RELEASE_CI_JOBS)('the combined producer cannot replace complete release role %s', async name => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         const jobs = value['jobs'] as Record<string, unknown>[];
         jobs.splice(jobs.findIndex(job => job['name'] === name), 1);
@@ -692,7 +709,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   });
   it.each(['full-skipped', 'full-step-skipped', 'full-step-missing', 'scan-skipped', 'scan-step-skipped', 'scan-runner', 'producer-ran', 'smoke-ran', 'excluded-step-ran'])('refuses incomplete current release qualification: %s', async (kind) => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         const jobs = value['jobs'] as Record<string, unknown>[];
         const full = jobs.find(job => job['name'] === RELEASE_CI_JOBS[0])!;
@@ -775,7 +792,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     }],
   ])('refuses a skipped or claimed compiler fast-path outcome in release facts: %s', async (_kind, mutate) => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         mutate(value['jobs'] as Record<string, unknown>[]);
         value['total_count'] = (value['jobs'] as unknown[]).length;
@@ -797,7 +814,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   });
   it.each(['docs-ran', 'docs-missing'])('withholds release facts when the docs lane %s', async (kind) => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         const jobs = value['jobs'] as Record<string, unknown>[];
         const index = jobs.findIndex((job) => job['name'] === 'Docs PR (docs-only)');
@@ -811,7 +828,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   });
   it.each(['missing', 'failure', 'skipped-step', 'wrong-runner'])('withholds release facts for Merge Gate %s', async (kind) => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         const jobs = value['jobs'] as Record<string, unknown>[];
         const gate = jobs.find((job) => job['name'] === 'Merge Gate')!;
@@ -829,7 +846,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     'classifier-step-skipped', 'classifier-step-duplicate', 'site-success', 'site-ran', 'ancillary-run', 'ancillary-head',
     'ancillary-runner', 'missing-pair'])('refuses current qualification topology %s', async (kind) => {
     const reader = fixtureReader((endpoint, raw) => {
-      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const value = withSplitJobs(endpoint, raw);
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
         const jobs = value['jobs'] as Record<string, unknown>[];
         const classifier = jobs.find(job => job['name'] === 'Classify PR site lane')!;

@@ -116,6 +116,7 @@ export const RELEASE_CI_JOBS = Object.freeze([
   ...[1, 2, 3, 4].map((shard) => `Mac exhaustive (${shard}/4)`), 'Mac exhaustive (isolated)',
   'Native macOS broker foundation (Rust 1.97.1)', 'Windows service authority (Server 2022)',
 ]);
+const MAC_ISOLATED_SHARD_JOBS = ['Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)'] as const;
 export function releaseRequiredSteps(name: string): readonly string[] {
   if (name.startsWith('CI (Node 22,')) {
     const steps = ['Bind candidate source', 'Install dependencies', 'Check generated authority ownership (hermetic)', 'Build', 'Test (hermetic)'];
@@ -127,8 +128,11 @@ export function releaseRequiredSteps(name: string): readonly string[] {
     if (name.includes('macos, shared queue authority')) steps.push('Test npm runtime snapshot authority (hermetic)', 'Clean disposable native launchd fixture');
     return steps;
   }
-  if (name.startsWith('Mac exhaustive (')) return ['Bind candidate source', 'Install dependencies', 'Build',
-    name === 'Mac exhaustive (isolated)' ? 'Test complete Mac isolated suites' : 'Test complete Mac general partition', 'Upload Mac qualification'];
+  if (name.startsWith('Mac exhaustive (')) {
+    const test = name.startsWith('Mac exhaustive (isolated shard ') ? 'Test Mac isolated shard'
+      : name === 'Mac exhaustive (isolated)' ? 'Test complete Mac isolated suites' : 'Test complete Mac general partition';
+    return ['Bind candidate source', 'Install dependencies', 'Build', test, 'Upload Mac qualification'];
+  }
   if (name.startsWith('Native macOS broker')) return ['Bind candidate source', 'Check native broker formatting', 'Check native broker library', 'Lint native broker library', 'Test native broker library', 'Remove disposable Tauri sidecar fixture'];
   if (name.startsWith('Windows service authority')) return ['Bind candidate source', 'Install dependencies', 'Build hardened inventory', 'Test npm runtime snapshot authority (hermetic)', 'Test native Windows service authority (hermetic)'];
   return ['Install pinned npm', 'Verify root dependency graph installs', 'Verify Raycast dependency graph installs', 'Audit root dependencies',
@@ -299,6 +303,11 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SHA256 = new Set([
   'c2a41bf98e08fcdadba1dd4eb54547214cefc3555ceaec04def355a37989d02c',
   'a0aaa485a663c5ef4ed3d713e8adb8368fcd366ed01b35f8bcbb3d9fa8b23b2f',
 ]);
+// Both workflows use two isolated shard jobs and one combined qualification report.
+const ISOLATED_SPLIT_WORKFLOWS = [
+  '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a',
+  '5c831ce1f69eb4e111f02d35034ac001b551a190cee87719f6e0f51b5c3658f3', // advisory analysis runs on the combined lane
+];
 // The same combined topology after the diff secret scan joined Merge Gate
 // (#1128): the scan runs on every event, so a skipped or failed scan can
 // never qualify a release. Exact bytes only.
@@ -349,40 +358,24 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // change. Merge Gate, secret-shape, secret-scan and the job list match the
   // entry above. Exact bytes only.
   '19ef2f5ee3991265711ed4e810c6706f38c1e99d5a04f16c136d634f480c5bdd',
-  // master ci.yml after the Mac isolated split (the complete Mac isolated set
-  // runs as two shards, "Mac exhaustive (isolated shard N/2)", and the
-  // "Mac exhaustive (isolated)" job combines their qualification lanes).
-  // Reviewed: Merge Gate, secret-shape, secret-scan, triggers, top-level
-  // permissions and every other job are unchanged; the aggregator gains
-  // actions: read to download the shard artifacts. Exact bytes only.
-  '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a',
+  ...ISOLATED_SPLIT_WORKFLOWS,
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
 // pins absent from this map keep their derived inventory unchanged. Exact names only.
+const FULL_CI_INVENTORY = Object.freeze([
+  'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
+  'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
+  'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
+  'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
+  'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
+  'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
+  'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
+]);
+const SPLIT_CI_INVENTORY = Object.freeze([...FULL_CI_INVENTORY, ...MAC_ISOLATED_SHARD_JOBS]);
 export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly string[]> = new Map([
-  ['e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258', Object.freeze([
-    'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
-    'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
-    'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
-    'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
-    'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
-    'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
-    'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
-  ])],
-  // Mac isolated split (ci.yml 7a48de8d): a full run reports every workflow job,
-  // including skipped ones, so its inventory is the previous full-run inventory
-  // plus the two isolated shard jobs. Exact names only.
-  ['7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a', Object.freeze([
-    'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
-    'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
-    'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
-    'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
-    'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
-    'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)',
-    'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
-    'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
-  ])],
+  ['e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258', FULL_CI_INVENTORY],
+  ...ISOLATED_SPLIT_WORKFLOWS.map(hash => [hash, SPLIT_CI_INVENTORY] as const),
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;
@@ -526,7 +519,8 @@ async function successfulRun(reader: ReleasePublicReader, base: string, reposito
     throw workflow === 'ci.yml' ? new ReleaseFactsError('job_inventory_mismatch') : new Error('Unexpected qualification job inventory');
   }
   if (ancillary !== 'historical') verifyCiAncillaryJobs(jobs, id, sourceSha, ancillary);
-  for (const name of names) {
+  const requiredJobs = pin.workflowSha && ISOLATED_SPLIT_WORKFLOWS.includes(pin.workflowSha) ? [...names, ...MAC_ISOLATED_SHARD_JOBS] : names;
+  for (const name of requiredJobs) {
     const matches = jobs.filter((job) => job['name'] === name);
     if (matches.length !== 1) throw new Error('Required qualification job missing or ambiguous');
     const job = matches[0]!;

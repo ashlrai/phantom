@@ -1273,7 +1273,8 @@ echo pending=true; exit 2
   });
 
   it('keeps advisory impact shadow separate from full qualification and accepted artifacts', () => {
-    for (const id of ['ci', 'mac-general', 'mac-isolated', 'mac-isolated-shards']) {
+    expect(workflowJob('mac-isolated-shards')).not.toContain('ci-impact-shadow.mjs');
+    for (const id of ['ci', 'mac-general', 'mac-isolated']) {
       const job = workflowJob(id);
       const observations = [...job.matchAll(/^ {6}- name: (?:Observe|Upload) advisory [^\n]+\n[\s\S]*?(?=^ {6}- name:|$(?![\s\S]))/gm)].map((match) => match[0]);
       expect(observations).toHaveLength(2);
@@ -1285,7 +1286,7 @@ echo pending=true; exit 2
       expect(observations[0]).toContain('ASHLR_SHADOW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}');
       expect(observations[1]).toContain("if: success() && steps.shadow.outputs.shadow_dir != ''");
       expect(observations[1]).toContain('name: phantom-impact-shadow-');
-      const full = job.match(/^ {6}- name: Test (?:web operator console|complete Mac [^\n]+|Mac isolated shard)\n[\s\S]*?(?=^ {6}- name:)/m)?.[0] ?? '';
+      const full = job.match(/^ {6}- name: Test (?:web operator console|complete Mac [^\n]+)\n[\s\S]*?(?=^ {6}- name:)/m)?.[0] ?? '';
       expect(full).not.toBe('');
       expect(full).not.toContain('continue-on-error');
       expect(job.indexOf(observations[0])).toBeGreaterThan(job.indexOf(full));
