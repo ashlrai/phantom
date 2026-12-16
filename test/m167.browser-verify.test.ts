@@ -976,16 +976,14 @@ describe('verifyInBrowser — time-box', () => {
 
     const { spawnFn } = makeFakeServer({ neverPrint: true });
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    try {
-      const pending = startDevServer(repo, { startupTimeoutMs: 150, _spawnFn: spawnFn });
-      const assertion = expect(pending).rejects.toThrow(/did not print a URL/);
-      await vi.advanceTimersByTimeAsync(150);
-      await assertion;
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const start = Date.now();
+    await expect(
+      startDevServer(repo, { startupTimeoutMs: 150, _spawnFn: spawnFn }),
+    ).rejects.toThrow(/did not print a URL/);
+    const elapsed = Date.now() - start;
+    // Should have timed out within 150ms + 100ms grace
+    expect(elapsed).toBeLessThan(400);
+  }, 1000);
 
   it('verifyInBrowser resolves (ok:false) when server startup times out — never hangs', async () => {
     const repo = mkTmp('m167-timeout-v-');
@@ -998,19 +996,16 @@ describe('verifyInBrowser — time-box', () => {
     const { spawnFn } = makeFakeServer({ neverPrint: true });
 
     const cfg = makeCfg({ foundry: { browserVerify: true } });
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    try {
-      const pending = verifyInBrowser(repo, cfg, {
-        _spawnFn: spawnFn,
-        startupTimeoutMs: 150,
-      });
-      await vi.advanceTimersByTimeAsync(150);
-      const result = await pending;
-      expect(result.ok).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    const start = Date.now();
+    const result = await verifyInBrowser(repo, cfg, {
+      _spawnFn: spawnFn,
+      startupTimeoutMs: 150,
+    });
+    const elapsed = Date.now() - start;
+
+    expect(result.ok).toBe(false);
+    expect(elapsed).toBeLessThan(600);
+  }, 1000);
 });
 
 // ---------------------------------------------------------------------------

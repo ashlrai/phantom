@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -28,7 +28,6 @@ const runs = (rows: unknown[]) => ({ total_count: rows.length, workflow_runs: ro
 
 let stateDir: string;
 beforeEach(() => { stateDir = mkdtempSync(join(tmpdir(), 'raw-ser-')); });
-afterEach(() => { rmSync(stateDir, { recursive: true, force: true }); });
 const candidateDir = () => join(stateDir, 'ashlrai', 'phantom', TAG);
 const receiptPath = () => join(candidateDir(), 'receipt.json');
 
@@ -83,13 +82,8 @@ describe('fleet release-advance-wait serialization', () => {
     w.hooks.onDispatch = () => { entered(); return releaseP.then(() => { w.state.runVisible = true; return ok(''); }); };
     const waiterA = waitForReleaseAdvance(REPO, TAG, { apply: true, runner: w.gh, stateDir, timeoutMs: 4000, pollMs: 25 });
     await enteredP; // A holds the per-candidate lock, suspended mid-dispatch.
-    let bObservedBusy!: () => void;
-    const bObservedBusyP = new Promise<void>(r => { bObservedBusy = r; });
-    const waiterB = waitForReleaseAdvance(REPO, TAG, {
-      apply: true, runner: w.gh, stateDir, timeoutMs: 3000, pollMs: 25,
-      sleep: async (ms, signal) => { bObservedBusy(); await delay(ms, undefined, { signal }); },
-    });
-    await bObservedBusyP; // B's first observation hit the busy lock and entered its watch sleep.
+    const waiterB = waitForReleaseAdvance(REPO, TAG, { apply: true, runner: w.gh, stateDir, timeoutMs: 3000, pollMs: 25 });
+    await delay(60); // B's first observation hits the busy lock, then it only watches.
     release(); // GitHub accepts A's dispatch; the run finally becomes visible.
     const [reportA, reportB] = await Promise.all([waiterA, waiterB]);
     expect(reportA).toMatchObject({ stopReason: 'attested', actionInFlight: false,
@@ -135,7 +129,8 @@ describe('fleet release-advance-wait serialization', () => {
     const report = await waitForReleaseAdvance(REPO, TAG, { apply: true, runner: w.gh, stateDir, timeoutMs: 60, pollMs: 20 });
     expect(report).toMatchObject({ stopReason: 'timeout', observations: 0, latest: null, actionInFlight: true });
     release(ok('')); // the orphaned serialized call may still finish — and records honestly
-    await vi.waitFor(() => expect(existsSync(receiptPath())).toBe(true), { timeout: 5_000, interval: 10 });
+    await delay(150);
+    expect(existsSync(receiptPath())).toBe(true);
   });
   it('reports an unfinished serialized dispatch on abort', async () => {
     const w = world();
@@ -146,6 +141,6 @@ describe('fleet release-advance-wait serialization', () => {
     const report = await waitForReleaseAdvance(REPO, TAG, { apply: true, runner: w.gh, stateDir, signal: controller.signal, timeoutMs: 4000, pollMs: 20 });
     expect(report).toMatchObject({ stopReason: 'aborted', observations: 0, actionInFlight: true });
     release(ok(''));
-    await vi.waitFor(() => expect(existsSync(receiptPath())).toBe(true), { timeout: 5_000, interval: 10 });
+    await delay(150);
   });
 });

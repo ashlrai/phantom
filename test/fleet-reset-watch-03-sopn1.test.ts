@@ -7,7 +7,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetResetWatch } from '../src/cli/fleet-reset-watch.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import {
@@ -34,8 +34,7 @@ const cmd = async (args: string[], deps: Parameters<typeof cmdFleetResetWatch>[1
   try { return { code: await cmdFleetResetWatch(args, { emit: l => { lines.push(l); }, ...deps }), lines, stderr: stderr.join('') }; } finally { spy.mockRestore(); }
 };
 
-let root: string;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'reset-watch-')); });
+const root = mkdtempSync(join(tmpdir(), 'reset-watch-'));
 afterEach(() => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); });
 
 it('reset-watch resolves through the fleet convention without registry edits', async () => {

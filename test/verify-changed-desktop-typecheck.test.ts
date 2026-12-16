@@ -5,7 +5,7 @@ describe('desktop typecheck project selection', () => {
   it('selects desktop for desktop paths, its base config and shared manifests', () => {
     for (const path of [
       'desktop/fleet-map/fleet-node-map.ts', 'desktop/tsconfig.json', 'desktop/vitest.config.mts',
-      'src/web-ui/tsconfig.json', 'package.json', 'package-lock.json',
+      'desktop/outcome-learning-view.ts', 'src/web-ui/tsconfig.json', 'package.json', 'package-lock.json',
     ]) {
       expect(typecheckProjects([path]).desktop, path).toBe(true);
     }

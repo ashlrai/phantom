@@ -23,7 +23,7 @@
  *   - listSwarms / loadSwarm can find the completed run (persistence round-trip)
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -93,7 +93,6 @@ vi.mock('../src/core/swarm/planner.js', () => ({
 // ---------------------------------------------------------------------------
 
 const origHome = process.env.HOME;
-const origUserProfile = process.env.USERPROFILE;
 const origAshlrInSwarm = process.env.ASHLR_IN_SWARM;
 let tmpHome: string;
 
@@ -179,20 +178,15 @@ function minimalPlan(goal = 'minimal goal'): SwarmPlan {
   };
 }
 
-beforeAll(ensureImported, 30_000);
-
 beforeEach(async () => {
   tmpHome = freshTmpHome();
   process.env.HOME = tmpHome;
-  process.env.USERPROFILE = tmpHome;
   delete process.env.ASHLR_IN_SWARM;
   runGoalCalls.length = 0;
   runGoalDelay = 0;
   runGoalUsagePerTask = { tokensIn: 100, tokensOut: 50, steps: 1, estCostUsd: 0 };
   runGoalShouldFail = false;
   vi.clearAllMocks();
-  mockPlanSwarm.mockReset();
-  mockRunGoal.mockReset();
   mockRunGoal.mockImplementation(async (goal: string) => {
     const startTime = Date.now();
     runGoalCalls.push({ goal, startTime });
@@ -222,16 +216,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
-  if (origHome === undefined) {
-    delete process.env.HOME;
-  } else {
-    process.env.HOME = origHome;
-  }
-  if (origUserProfile === undefined) {
-    delete process.env.USERPROFILE;
-  } else {
-    process.env.USERPROFILE = origUserProfile;
-  }
+  process.env.HOME = origHome;
   if (origAshlrInSwarm === undefined) {
     delete process.env.ASHLR_IN_SWARM;
   } else {
@@ -746,22 +731,18 @@ describe('runSwarm — parallel task execution', () => {
     };
     mockPlanSwarm.mockResolvedValueOnce(plan);
 
-    // Hold the first build until a second build enters concurrently, so overlap
-    // detection never races a fixed sleep against saveSwarm disk persistence.
+    // Give build tasks a small delay to allow overlap detection
     let activeBuilds = 0;
     let peakBuilds = 0;
-    let releaseOverlap!: () => void;
-    const overlapObserved = new Promise<void>((resolve) => { releaseOverlap = resolve; });
-    const safetyTimer = setTimeout(releaseOverlap, 2_000);
+    runGoalDelay = 10;
     mockRunGoal.mockImplementation(async (goal: string) => {
       const isBuild = ['Build A', 'Build B', 'Build C'].some((label) => goal.includes(label));
       if (isBuild) {
         activeBuilds++;
         peakBuilds = Math.max(peakBuilds, activeBuilds);
-        if (activeBuilds >= 2) releaseOverlap();
-        await overlapObserved;
-        activeBuilds--;
       }
+      await new Promise(r => setTimeout(r, 10));
+      if (isBuild) activeBuilds--;
       return {
         id: `run-${Math.random().toString(36).slice(2)}`,
         goal, status: 'done' as const, result: `done: ${goal}`,
@@ -772,21 +753,16 @@ describe('runSwarm — parallel task execution', () => {
       } as RunState;
     });
 
-    try {
-      const result = await runSwarm(
-        { goal: 'parallel build test' },
-        makeConfig(),
-        { budget: { maxTokens: 1_000_000, maxSteps: 1000 }, parallel: 3 },
-        nullSink,
-      );
-      expect(result.status).toBe('done');
-      // Assert actual overlap rather than wall-clock proximity, which is sensitive
-      // to scheduler load when the exhaustive suite runs hundreds of test files.
-      expect(peakBuilds).toBeGreaterThanOrEqual(2);
-    } finally {
-      clearTimeout(safetyTimer);
-      releaseOverlap();
-    }
+    const result = await runSwarm(
+      { goal: 'parallel build test' },
+      makeConfig(),
+      { budget: { maxTokens: 1_000_000, maxSteps: 1000 }, parallel: 3 },
+      nullSink,
+    );
+    expect(result.status).toBe('done');
+    // Assert actual overlap rather than wall-clock proximity, which is sensitive
+    // to scheduler load when the exhaustive suite runs hundreds of test files.
+    expect(peakBuilds).toBeGreaterThanOrEqual(2);
   });
 
   it('never exceeds --parallel cap', async () => {

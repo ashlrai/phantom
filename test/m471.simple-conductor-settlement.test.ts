@@ -57,10 +57,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (originalHome === undefined) delete process.env.HOME;
-  else process.env.HOME = originalHome;
-  if (originalUserProfile === undefined) delete process.env.USERPROFILE;
-  else process.env.USERPROFILE = originalUserProfile;
+  process.env.HOME = originalHome;
+  process.env.USERPROFILE = originalUserProfile;
   rmSync(home, { recursive: true, force: true });
 });
 

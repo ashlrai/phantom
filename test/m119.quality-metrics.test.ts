@@ -368,7 +368,7 @@ function freezeDate(): void {
 
 function daysAgo(n: number): string {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() - n);
+  d.setDate(d.getDate() - n);
   return d.toISOString();
 }
 
@@ -895,12 +895,11 @@ describe('m119 decisions-ledger', () => {
 
     const dir = decisionsDir();
     fs.mkdirSync(dir, { recursive: true });
-    const ts = new Date().toISOString();
-    const today = ts.slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
     fs.appendFileSync(path.join(dir, `${today}.jsonl`), 'not-valid-json\n', 'utf8');
     fs.appendFileSync(
       path.join(dir, `${today}.jsonl`),
-      JSON.stringify({ ts, proposalId: 'prop-ok', action: 'proposed' }) + '\n',
+      JSON.stringify({ ts: new Date().toISOString(), proposalId: 'prop-ok', action: 'proposed' }) + '\n',
       'utf8',
     );
 

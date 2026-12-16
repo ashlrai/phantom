@@ -520,8 +520,8 @@ module does not enqueue them, spend, or merge.
 ## Surfaces
 
 `phm fleet outcomes` and `phm fleet outcomes route` print the view. `--json`
-is the same object the CLI and desktop read from
-`src/core/routing/outcome-learning.ts`. Route mode adds `route` (the
+is the same object the desktop imports from
+`desktop/outcome-learning-view.ts`. Route mode adds `route` (the
 `routeLearnedJob` assignment) and `seatPenalty` — the `learnedSeatPenalty`
 per-resource penalties pooled over the same (repo, jobType) cells the route
 matched, lower is better with the best resource at 0; it is `null` in

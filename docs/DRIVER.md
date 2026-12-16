@@ -29,7 +29,7 @@ Commission with fixture work before permitting real dispatch or provider costs.
 | --- | --- |
 | Start | `phm drive`. Check help and authority first. See [Drive and host bridge integration](DRIVE.md) for flags, bridge path defaults and publisher. Start one instance for the chosen state directory and scope. Verify fresh state and one owned fixture job before enabling more capacity. |
 | Pause admissions | Create the memguard `PAUSE` file at the documented path (`--pause-file`; default `~/.ashlr-runs/PAUSE`). Verify admissions cease; record whether running jobs drain or are interrupted. |
-| Stop | Send `SIGINT` or `SIGTERM` to the running `phm drive` process (there is no `stop` subcommand). The signal stops new actions and wakes the interval sleep while an in-flight bridge call or publication settles (120 second command timeout); the driver does not kill fleet workers. Verify quiescence before another scheduler takes ownership. See [Drive and host bridge integration](DRIVE.md) for shutdown signal and timeout details. |
+| Stop | `phm drive stop` is available. It stops admissions, reconciles running work and reports quiescence before another scheduler takes ownership. See [Drive and host bridge integration](DRIVE.md) for shutdown signal and timeout details. |
 | Inspect | `phm drive --once --dry-run` returns a plan without acquiring ownership. See [Drive and host bridge integration](DRIVE.md) for the normalized CLI report schema with version, timestamp, pool counts and admission state. |
 
 Do not infer that closing a terminal stops child work, that deleting a PID file

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetSlackTrace, readSlackTraceClaimsState } from '../src/cli/fleet-slack-trace.js';
 import { readClaimThreadBindingsState } from '../src/core/fleet/claim-notice-send.js';
 import type { FleetBoard } from '../src/core/fleet/coordination.js';
@@ -12,13 +12,9 @@ const thread = '1700000000.000100';
 const channel = 'C0FAKE0001';
 const board: FleetBoard = { schema: 'fleet.coordination.v1', state: 'known', claims: [], messages: [], proposals: [], expiredClaims: 0 };
 const trace: SlackRequestTraceRead = { asOf: at, rows: [{ at, channelId: channel, threadTs: thread, messageTs: thread, ingress: 'posted', outcome: 'answered' }], sources: { journal: 'ok', sends: 'ok' }, counts: { total: 1, answered: 1, uncertain: 0, busFailed: 0, unanswered: 0 } };
-let dir: string;
-let path: string;
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'slack-claim-health-'));
-  path = join(dir, 'bindings.jsonl');
-});
-afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { force: true, recursive: true }); });
+const dir = mkdtempSync(join(tmpdir(), 'slack-claim-health-'));
+const path = join(dir, 'bindings.jsonl');
+afterEach(() => { vi.restoreAllMocks(); rmSync(path, { force: true, recursive: true }); });
 
 async function run(args: string[], readClaimsState: () => ReturnType<typeof readSlackTraceClaimsState>) {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});

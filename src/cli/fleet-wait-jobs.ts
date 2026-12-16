@@ -1,4 +1,3 @@
-import { abortableSleep } from '../core/util/await-support.js';
 import { getFleetJobDetail, isFleetJobId, type FleetJobDetailV1 } from '../core/fleet/runs-job-detail.js';
 import { getFleetJobText, type FleetJobTextV1 } from '../core/fleet/runs-job-texts.js';
 
@@ -26,6 +25,15 @@ export interface FleetWaitJobsDeps {
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   signal?: AbortSignal;
   output?: (text: string) => void;
+}
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', finish); resolve(); };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener('abort', finish, { once: true });
+    if (signal.aborted) finish();
+  });
 }
 
 /** Bound the wait for a reader that cannot itself cancel filesystem I/O. */
@@ -134,7 +142,7 @@ export async function cmdFleetWaitJobs(args: string[], deps: FleetWaitJobsDeps =
       }));
       if (!outcome && rows.every(row => row.state === 'published')) stop('published');
       if (!outcome) {
-        await bounded((deps.wait ?? abortableSleep)(Math.min(interval, Math.max(0, deadline - now())), signal), signal);
+        await bounded((deps.wait ?? wait)(Math.min(interval, Math.max(0, deadline - now())), signal), signal);
         check();
       }
     }

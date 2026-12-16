@@ -235,10 +235,6 @@ export interface AshlrConfig {
     };
     /** Per-backend preferred model id (keyed by EngineId). */
     models?: Partial<Record<EngineId, string>>;
-    /** Enable self-improvement maintenance and learning passes. Default false when absent. */
-    selfImprove?: boolean;
-    /** M140: when false, TITRR skips repo test execution and proceeds as if no test command was found. */
-    realTestLoop?: boolean;
     /**
      * M320: Claude 5 generation rollout (Sonnet 5 workhorse + Fable 5
      * judge/strategist). Absent ⇒ enabled.

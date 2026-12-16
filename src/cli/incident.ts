@@ -23,10 +23,7 @@ export async function cmdIncident(args: string[]): Promise<number> {
       'target-revision': { type: 'string' },
     } });
     json = values.json === true;
-    // Usage errors exit 2 (the spec/pages/world/orient convention); domain
-    // errors (invalid signal, store failure) exit 1; success exits 0.
-    if (values.help || !verb || verb === 'help' || verb === '--help' || verb === '-h') { console.log(HELP); return verb || values.help ? 0 : 2; }
-    if (verb !== 'report' && verb !== 'receipts') { console.error(HELP); return 2; }
+    if (values.help || !verb || verb === '--help' || verb === '-h') { console.log(HELP); return verb || values.help ? 0 : 1; }
     const deps = { store: new QueueStore(values.dir), notify: telegramNotifier(loadConfig()) };
     let out: unknown, text: string;
     if (verb === 'report') {
@@ -39,18 +36,16 @@ export async function cmdIncident(args: string[]): Promise<number> {
       text = result.status === 'invalid' ? `Rejected: ${result.reason}` : result.status === 'enqueued' ? `Queued ${result.jobId} (${result.severity}${result.regression ? ', regression' : ''}).`
         : result.status === 'duplicate' ? `Already open as ${result.jobId}.` : result.status === 'plan-limit' ? `Plan limit: ${result.reason} No job queued.` : result.status === 'rate-limited' ? `Rate limited: ${result.reason}.` : `Recorded ${result.severity}; no job queued.`;
       if (result.status === 'invalid') { console.error(json ? JSON.stringify(result) : text); return 1; }
-    } else {
+    } else if (verb === 'receipts') {
       const receipts = await sendReceipts(deps);
       out = { v: 1, receipts };
       text = receipts.length ? `Sent ${receipts.length} receipt${receipts.length === 1 ? '' : 's'}.` : 'No receipts due.';
-    }
+    } else { console.error(HELP); return 1; }
     console.log(json ? JSON.stringify(out) : text);
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Incident pipeline unavailable';
     if (json) console.log(JSON.stringify({ error: message })); else console.error(message);
-    // Argument-parse failures are bad usage; everything else is a domain error.
-    const code = (error as { code?: unknown }).code;
-    return typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS') ? 2 : 1;
+    return 1;
   }
 }

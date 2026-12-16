@@ -20,7 +20,6 @@ import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { fleetUsageRunsQuery } from '../fleet-usage/fleet-usage-queries.js';
 import { rowsFromAccounts } from '../fleet-usage/usage-pane-model.js';
 import { liveAgeSeconds } from '../fleet/live-age.js';
-import { laneAvgJobMinutes } from '../fleet/runs-lanes-model.js';
 import { ageText } from '../fleet/workers-card-model.js';
 import type { PaneProps } from '../panes/pane-registry.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
@@ -30,21 +29,15 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
-import { commsRows } from './comms-rows.js';
-import { laneRows } from './lane-rows.js';
-import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
-import { lastActiveText, sortByLastActive } from './roster-activity.js';
-import { sessionEtaText } from './session-eta.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
 
 const POLL_MS = 5_000;
 const ROSTER_POLL_MS = 20_000;
 const ACCOUNTS_POLL_MS = 60_000;
-const LIST_ROW_LIMIT = 8;
 
 const agentRosterQuery: QueryDef<unknown> = {
   key: 'verse-fleet-agent-roster',
@@ -69,7 +62,6 @@ export function ObservePane({ visible, host }: PaneProps) {
   const nowMs = Date.now();
   const sessions = useMemo(() => readSessions(snapshot), [snapshot]);
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
-  const rows = useMemo(() => laneRows(lanes), [lanes]);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
   const marked = useMemo(() => markReverts(merges), [merges]);
   const revertText = revertCountText(marked);
@@ -78,8 +70,6 @@ export function ObservePane({ visible, host }: PaneProps) {
     return readGauges(rowsFromAccounts(read?.available ? projectAccountsSnapshot(read.raw) : null));
   }, [accounts.data]);
   const { comms, incidents } = useMemo(() => readComms(bus.data), [bus.data]);
-  const commsView = commsRows(comms, nowMs);
-  const commsAt = new Map(comms.map((c) => [c.id, c.at]));
   const roster = useMemo(() => rosterQuery.data === undefined ? null : readRoster(rosterQuery.data), [rosterQuery.data]);
   const generatedAt = snapshot && typeof snapshot === 'object' && 'generatedAt' in snapshot && typeof snapshot.generatedAt === 'string' ? snapshot.generatedAt : null;
   const held = heldIncidents(lanes);
@@ -92,8 +82,6 @@ export function ObservePane({ visible, host }: PaneProps) {
 
   const running = sessions.filter((s) => s.status === 'running').length;
   const openJob = (job: string) => { requestWorkerLogJob(job); host?.openPane('worker-log'); };
-  const mergeOverflow = overflowText(merges.length, LIST_ROW_LIMIT, 'merged in the last hour');
-  const incidentOverflow = overflowText(incidents.length, LIST_ROW_LIMIT, 'incidents');
 
   return <section className={styles.root} aria-label="Observe">
     <header className={styles.top}>
@@ -108,29 +96,15 @@ export function ObservePane({ visible, host }: PaneProps) {
         <thead><tr><th>Job</th><th>Lane</th><th>Status</th><th className={styles.num}>Age</th><th className={styles.num}>ETA</th><th className={styles.num}>Lane tokens/h</th></tr></thead>
         <tbody>{sessions.map((s) => {
           const age = s.ageSeconds === null || generatedAt === null ? s.ageSeconds : liveAgeSeconds(s.ageSeconds, generatedAt, nowMs);
-          const eta = s.status === 'running' || s.status === 'held' ? sessionEtaText(age, laneAvgJobMinutes(s.lane)) : null;
           return <tr key={`${s.lane}:${s.job}`} data-status={s.status} data-age-state={s.ageState}>
             <td><button type="button" className={styles.job} aria-label={`Open log for ${s.job}`} onClick={() => openJob(s.job)}>{s.job}</button><span className={styles.meta}>{s.repo}</span></td>
             <td><Tag title={s.tier}>{s.lane}</Tag></td>
             <td>{s.status}{s.ageState !== 'normal' ? ` · ${s.ageState === 'stuck' ? 'stuck?' : 'long'}` : ''}</td>
             <td className={styles.num}>{age === null ? '—' : ageText(age)}</td>
-            <td className={styles.num} title={eta?.title} data-overrun={eta?.overrun ? 'true' : undefined}>{eta?.text ?? '—'}</td>
+            <td className={styles.num} title="Typical job length for this lane, minus age">{s.etaMinutes === null ? '—' : `~${s.etaMinutes}m`}</td>
             <td className={styles.num}>{formatCount(s.laneTokensLastHour)}</td>
           </tr>;
         })}</tbody>
-      </table>}
-    </section>
-
-    <section className={styles.region} aria-label="Lanes">
-      <h3 className={styles.title}>Lanes</h3>
-      {rows.length === 0 ? <p className={styles.quiet}>No active lanes.</p> : <table className={styles.table}>
-        <thead><tr><th>Lane</th><th className={styles.num}>Running</th><th className={styles.num}>Queued</th><th>State</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.lane} data-tone={row.tone}>
-          <td>{row.lane}</td>
-          <td className={styles.num}>{row.load}</td>
-          <td className={styles.num}>{row.queued}</td>
-          <td>{row.stateText}</td>
-        </tr>)}</tbody>
       </table>}
     </section>
 
@@ -138,12 +112,11 @@ export function ObservePane({ visible, host }: PaneProps) {
       <h3 className={styles.title}>All agents</h3>
       {roster === null ? <p className={styles.quiet}>{rosterQuery.status === 'error' || rosterQuery.status === 'success' ? 'The agent roster could not be read.' : 'Reading the agent roster.'}</p> : <>
         {roster.rows.length === 0 ? <p className={styles.quiet}>No known sessions.</p> : <table className={styles.table}>
-          <thead><tr><th>Provider</th><th>Session</th><th>State</th><th>Last active</th><th>Owner</th><th className={styles.num}>Claims</th><th>Blockers</th></tr></thead>
-          <tbody>{sortByLastActive(roster.rows).map((row) => <tr key={`${row.provider}:${row.sessionId}`}>
+          <thead><tr><th>Provider</th><th>Session</th><th>State</th><th>Owner</th><th className={styles.num}>Claims</th><th>Blockers</th></tr></thead>
+          <tbody>{roster.rows.map((row) => <tr key={`${row.provider}:${row.sessionId}`}>
             <td>{row.provider}</td>
             <td>{row.sessionId}{row.title ? <span className={styles.meta}>{row.title}</span> : null}</td>
             <td>{row.state}</td>
-            <td className={styles.meta} title={row.lastActivity ?? undefined}>{lastActiveText(row.lastActivity, nowMs)}</td>
             <td>{row.ownership ?? 'unknown'}</td>
             <td className={styles.num}>{row.claims}</td>
             <td>{row.blockers || 'none'}</td>
@@ -172,22 +145,19 @@ export function ObservePane({ visible, host }: PaneProps) {
     <section className={styles.region} aria-label="Merge ticker">
       <h3 className={styles.title}>Merges</h3>
       {revertText ? <span className={styles.meta}>{revertText}</span> : null}
-      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, LIST_ROW_LIMIT).map((m) =>
+      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, 8).map((m) =>
         <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
           <span className={styles.meta}>{m.mergedAt ? formatRelative(m.mergedAt, nowMs) : '—'}</span>
           {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{m.repo} #{m.number}</a> : <span>{m.repo} #{m.number}</span>}
           {m.revert === 'revert' ? <Tag>Revert</Tag> : m.revert === 'reverted' ? <Tag>Reverted</Tag> : null}
           <span className={styles.text}>{m.revert === 'reverted' ? <s>{m.title}</s> : m.title}</span>
         </li>)}</ul>}
-      {mergeOverflow !== null ? <p className={styles.meta}>{mergeOverflow}</p> : null}
     </section>
 
     <section className={styles.region} aria-label="Agent comms">
       <h3 className={styles.title}>Agent comms</h3>
-      {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{commsView.rows.map((c) =>
-        <li key={c.id} className={styles.row}><span className={styles.text}>{c.text}</span>
-          {c.when !== null ? <time className={styles.meta} dateTime={commsAt.get(c.id)}>{c.when}</time> : null}</li>)}
-        {commsView.hidden > 0 ? <li className={styles.meta}>+{commsView.hidden} older not shown</li> : null}</ul>}
+      {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{comms.slice(0, 12).map((c) =>
+        <li key={c.id} className={styles.row}><span className={styles.text}>{c.text}</span></li>)}</ul>}
     </section>
 
     <section className={styles.region} aria-label="Incidents">
@@ -198,10 +168,9 @@ export function ObservePane({ visible, host }: PaneProps) {
           {job ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
         </li>)}
         {held.map((text) => <li key={text} className={styles.row} data-tone="danger"><span className={styles.text}>{text}</span></li>)}
-        {incidents.slice(0, LIST_ROW_LIMIT).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
+        {incidents.slice(0, 8).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
           {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}</li>)}
       </ul>}
-      {incidentOverflow !== null ? <p className={styles.meta}>{incidentOverflow}</p> : null}
     </section>
     {generatedAt ? <p className={styles.meta}>Snapshot {formatDuration(Math.max(0, nowMs - Date.parse(generatedAt)))} old</p> : null}
   </section>;

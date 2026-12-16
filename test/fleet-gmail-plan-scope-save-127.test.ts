@@ -1,12 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetGmailArchivePlan } from '../src/cli/fleet-gmail-archive-plan.js';
 import { gmailArchivePlanLatestPath, readGmailArchivePlanLatest, writeGmailArchivePlanLatest } from '../src/core/comms/gmail-archive-plan-latest.js';
 
-let root: string;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'gmail-scope-')); });
+const root = mkdtempSync(join(tmpdir(), 'gmail-scope-'));
 afterEach(() => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); });
 
 it('saves the exact printed sample scope per inbox and respects no-save', async () => {

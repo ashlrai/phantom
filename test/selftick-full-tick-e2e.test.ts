@@ -10,19 +10,14 @@ import { readStraySlots, type StrayJob, type StrayProcess } from '../src/core/fl
 import { SELF_TICK_STEP_ORDER, type SelfTickReport } from '../src/core/fleet/self-tick.js';
 
 const NOW = Date.parse('2026-11-03T12:10:00Z');
-let home: string;
-let root: string;
-let ashlrRoot: string;
+const home = mkdtempSync(join(tmpdir(), 'full-selftick-'));
+const root = join(home, '.ashlr-runs');
 const put = (path: string, data: string) => writeFileSync(join(root, path), data, { mode: 0o600 });
 const json = (path: string) => JSON.parse(readFileSync(join(root, path), 'utf8'));
 const lines = (path: string) => readFileSync(join(root, path), 'utf8').trim().split('\n').filter(Boolean);
 // Synthetic ordinary bus: ASHLR_HOME is relocated per test, never an operator root.
-beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'full-selftick-'));
-  root = join(home, '.ashlr-runs');
-  ashlrRoot = join(home, 'ashlr-home');
-  vi.stubEnv('ASHLR_HOME', ashlrRoot);
-});
+const ashlrRoot = join(home, 'ashlr-home');
+beforeEach(() => { vi.stubEnv('ASHLR_HOME', ashlrRoot); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 
 it('runs the composed tick twice, preserves recovery evidence, and continues after a thrown step', async () => {

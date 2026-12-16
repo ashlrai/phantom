@@ -13,7 +13,6 @@ const USAGE = `usage: phm desktop install [--apply]
        phm desktop update status --json
        phm desktop update sign-desktop-update --stage <id>
        phm desktop install --upgrade [--apply] [--require-app] [--to x.y.z]
-       phm desktop install --upgrade --apply --owner-confirm [--require-app] [--to x.y.z]
        phm desktop install --rollback [--apply]
        phm desktop list-apps|windows|focus|read|scroll|type|click|screenshot|doctor [--json]
 
@@ -28,29 +27,22 @@ No builds, signing keys, credentials, PATH edits or authority restart.
 --upgrade replaces a managed CLI and its verified paired app. On a compatible
 host, an unchanged active standing grant can cover unattended drain and resume.
 The manual Stop and rollback paths leave restart to the owner.
---owner-confirm lets a host with no installed grant, or a node-pool worker,
-take one manual upgrade after a Touch ID approval from this Mac's custody key.
-It needs --apply and an interactive terminal, installs no grant, never resumes
-authority, and does not apply to paused, expired or revoked grants.
 
 Operator verbs read and drive macOS apps through the desktop-operator helper.
 See docs/DESKTOP-OPERATOR.md. phm desktop <verb> --help prints operator usage.
 `;
-export function parseDesktopInstallArgs(args: readonly string[]): {apply: boolean; mode?:ConsumerUpgradeOptions['mode']; requireApp?:boolean; to?:string; ownerConfirm?:boolean} | null {
+export function parseDesktopInstallArgs(args: readonly string[]): {apply: boolean; mode?:ConsumerUpgradeOptions['mode']; requireApp?:boolean; to?:string} | null {
   if (!args.length || args.length===1 && ['help','--help','-h'].includes(args[0]!)) return null;
   const invalid=()=>{throw new Error('Invalid desktop install arguments');};
   if(args[0]!=='install')return invalid();
   const flags=new Set<string>();let to:string|undefined;
   for(let i=1;i<args.length;i++) {
-    const flag=args[i]!;if(!['--apply','--upgrade','--rollback','--require-app','--to','--owner-confirm'].includes(flag)||flags.has(flag))return invalid();flags.add(flag);
+    const flag=args[i]!;if(!['--apply','--upgrade','--rollback','--require-app','--to'].includes(flag)||flags.has(flag))return invalid();flags.add(flag);
     if(flag==='--to') {to=args[++i];if(!to||!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(to))return invalid();}
   }
-  if(flags.has('--rollback')&&(flags.has('--upgrade')||flags.has('--to')||flags.has('--require-app')||flags.has('--owner-confirm')))return invalid();
-  if(!flags.has('--upgrade')&&!flags.has('--rollback')) {if(flags.has('--to')||flags.has('--require-app')||flags.has('--owner-confirm'))return invalid();return {apply:flags.has('--apply')};}
-  // --owner-confirm asks for Touch ID, so it only makes sense on an explicit apply.
-  if(flags.has('--owner-confirm')&&!flags.has('--apply'))return invalid();
-  return {apply:flags.has('--apply'),mode:flags.has('--rollback')?'rollback':'upgrade',requireApp:flags.has('--require-app'),...(to?{to}:{}),
-    ...(flags.has('--owner-confirm')?{ownerConfirm:true}:{})};
+  if(flags.has('--rollback')&&(flags.has('--upgrade')||flags.has('--to')||flags.has('--require-app')))return invalid();
+  if(!flags.has('--upgrade')&&!flags.has('--rollback')) {if(flags.has('--to')||flags.has('--require-app'))return invalid();return {apply:flags.has('--apply')};}
+  return {apply:flags.has('--apply'),mode:flags.has('--rollback')?'rollback':'upgrade',requireApp:flags.has('--require-app'),...(to?{to}:{})};
 }
 export async function cmdDesktop(args: string[], dependencies?: ConsumerInstallDependencies,
   emit: (result: ConsumerInstallResult|ConsumerUpgradeResult)=>void|Promise<void> = value=>{console.log(JSON.stringify(value));},

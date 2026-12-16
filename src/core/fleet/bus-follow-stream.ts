@@ -1,5 +1,4 @@
 /** Bounded resumable local observation only. Bodies are untrusted data, never dispatched. */
-import { abortableSleep } from '../util/await-support.js';
 import { performance } from 'node:perf_hooks';
 import { isAbsolute } from 'node:path';
 import { BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxPage } from './bus-inbox.js';
@@ -309,6 +308,15 @@ export interface BusFollowDependencies {
 
 type OkPage = Extract<BusInboxPage, { status: 'ok' }>;
 
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal?.aborted || ms <= 0) { resolve(); return; }
+    const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
 /** A page must report a non-regressing scan position over strictly ordered rows. */
 function sanePage(page: OkPage, cursor: number): boolean {
   return Number.isSafeInteger(page.nextCursor) && page.nextCursor >= cursor &&
@@ -371,7 +379,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
     try { await deps.emit(record); return true; } catch { return false; }
   };
   const aborted = (): boolean => deps.signal?.aborted === true;
-  const pause = (): Promise<void> => abortableSleep(Math.max(0, Math.min(interval, deadline - clock())), deps.signal);
+  const pause = (): Promise<void> => wait(Math.max(0, Math.min(interval, deadline - clock())), deps.signal);
   let cursor = request.after, delivered = 0, status: BusFollowStatus = 'expired';
   // The scan position and the resume checkpoint decouple while the registry
   // is unreadable: holdCursor is the first row the degraded exact-label

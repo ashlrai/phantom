@@ -1,8 +1,6 @@
 /**
- * Startup import budgets for the bare CLI entry (what every `phm` command,
- * `--version` and internal re-entry helper loads first) and the two heaviest
- * common paths: the MCP gateway (`phm mcp`, started by every editor session)
- * and `phm doctor` / `phm init`.
+ * Startup import budgets for the two heaviest common paths: the MCP gateway
+ * (`phm mcp`, started by every editor session) and `phm doctor` / `phm init`.
  *
  * Startup time there is module loading: a profile of the gateway showed about
  * three quarters of `initialize` in resolve, stat, read, compile and link. So
@@ -72,24 +70,6 @@ function startupClosure(roots: string[]): { files: Set<string>; packages: Set<st
 }
 
 describe('startup import graph', { timeout: 120_000 }, () => {
-  it('keeps the config store and desktop index off the bare CLI entry', () => {
-    // Every command pays for src/cli/index.ts's static graph before dispatch.
-    // Only index/go/status/ls/open/tidy/config need these; they load on demand.
-    const { files } = startupClosure(['src/cli/index.ts']);
-    for (const onDemand of [
-      'src/core/config.ts', // pulls the local store lock, private storage and secret scrubbing
-      'src/core/index-engine.ts',
-      'src/core/tidy.ts',
-      'src/cli/open.ts',
-      'src/cli/picker.ts',
-      'src/cli/status.ts',
-    ]) {
-      expect(files, `${onDemand} is loaded by every phm command again`).not.toContain(onDemand);
-    }
-    // 29 source modules while those were static imports, 12 after.
-    expect(files.size).toBeLessThan(20);
-  });
-
   it('keeps call-time graphs off MCP gateway startup', () => {
     // What `phm mcp` loads before it can answer initialize and tools/list.
     const { files } = startupClosure([

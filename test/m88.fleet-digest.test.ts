@@ -101,7 +101,7 @@ import { buildFleetDigest } from '../src/core/fleet/digest.js';
 /** ISO timestamp N days ago from a reference date. */
 function daysAgo(days: number, from = new Date('2026-06-23T12:00:00.000Z')): string {
   const d = new Date(from);
-  d.setUTCDate(d.getUTCDate() - days);
+  d.setDate(d.getDate() - days);
   return d.toISOString();
 }
 

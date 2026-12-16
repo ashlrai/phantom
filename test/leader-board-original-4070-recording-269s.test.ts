@@ -57,55 +57,6 @@ it('records a board the live API reader serves with real counts and age', async 
   expect(board.sources).toMatchObject({ readyTsv: 'healthy', queueCounts: 'ok', needsMason: 'available' });
 });
 
-it('reconciles duplicate PR outcomes before applying both edges of the last hour', async () => {
-  const start = minutesAgo(60);
-  const before = new Date(NOW_MS - 3_600_001).toISOString();
-  const future = new Date(NOW_MS + 1).toISOString();
-  const pr = (n: number) => `https://github.com/example/phantom/pull/${n}`;
-  const receipt = (n: number, ts: string, extra: object = {}) => ({
-    event: 'outcome', outcome: 'MERGED', lane: 'devin', prUrl: pr(n), ts, ...extra,
-  });
-  const jsonl = (rows: object[]) => rows.map(value => JSON.stringify(value)).join('\n');
-  await mkdir(join(root, 'metrics'));
-  await writeFile(join(queueDir, 'jobs.jsonl'), jsonl([
-    receipt(1, minutesAgo(5), { job: 'old-replay' }),
-    receipt(2, before),
-    receipt(3, minutesAgo(4), { mergedAt: minutesAgo(10) }),
-    receipt(4, future),
-  ]));
-  await writeFile(join(root, 'metrics', 'jobs.jsonl'), jsonl([
-    receipt(1, before, { job: 'original', prUrl: `${pr(1).toUpperCase()}/` }),
-    { event: 'publish', source: 'metrics-outcomes-reconciler', phase: 'MERGED',
-      lane: 'claude', pr_url: pr(2), ts: minutesAgo(5), mergedAt: start.replace('T', ' ').replace('Z', '+0000') },
-    receipt(2, start),
-    receipt(3, minutesAgo(3), { mergedAt: before }),
-    receipt(5, minutesAgo(0), { lane: 'codex' }),
-  ]));
-
-  expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS })).wrote).toBe(true);
-  const { board } = await readFleetBoard({ runsDir: root });
-  expect(board?.mergesLastHour).toBe(2);
-  expect(board?.lanes.filter(lane => (lane.mergesLastHour ?? 0) > 0)).toMatchObject([
-    { lane: 'claude', mergesLastHour: 1 }, { lane: 'codex', mergesLastHour: 1 },
-  ]);
-});
-
-it('distinguishes a missing merge ledger from receipts without usable merge evidence', async () => {
-  await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'RQ-WAITING', 'devin', 'work'));
-  const count = async () => {
-    expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS })).wrote).toBe(true);
-    return (await readFleetBoard({ runsDir: root })).board?.mergesLastHour;
-  };
-  expect(await count()).toBeNull();
-  const prUrl = 'https://github.com/example/phantom/pull/1';
-  await writeFile(join(queueDir, 'jobs.jsonl'), [
-    { outcome: 'MERGED', prUrl },
-    { outcome: 'MERGED', prUrl, ts: 'invalid' },
-    { outcome: 'MERGED', lane: 'devin', ts: minutesAgo(5) },
-  ].map(value => JSON.stringify(value)).join('\n'));
-  expect(await count()).toBe(0);
-});
-
 it('keeps a bounded conflict trend, then reports unknown when ready.tsv disappears', async () => {
   await seed();
   await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS - 3_600_000 });

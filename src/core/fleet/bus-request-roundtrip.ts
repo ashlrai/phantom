@@ -1,4 +1,3 @@
-import { abortableSleep } from '../util/await-support.js';
 import { performance } from 'node:perf_hooks';
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, appendBusInbox, listBusInboxAfter, type BusInboxOptions, type BusInboxPost, type BusInboxReceipt } from './bus-inbox.js';
 import { validateBusEnvelope, type BusEnvelope } from './bus-envelope.js';
@@ -22,6 +21,15 @@ export interface RequestDependencies {
   startedAt?: number;
 }
 
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal?.aborted) { resolve(); return; }
+    const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
 /** A correlation is untrusted data: routing labels authenticate neither peer nor completion. */
 export async function requestBusRoundtrip(input: unknown, timeoutMs: number, intervalMs: number,
   options: BusInboxOptions = {}, deps: RequestDependencies = {}): Promise<RequestResult> {
@@ -40,7 +48,7 @@ export async function requestBusRoundtrip(input: unknown, timeoutMs: number, int
   const replyTo = agentRefAddressMatcher(request.from, registry);
   const deadline = start + Math.min(timeoutMs, request.ttl);
   const stopped = (): RequestOutcome | null => deps.signal?.aborted ? 'cancelled' : performance.now() >= deadline ? 'timeout' : null;
-  const pause = async (): Promise<void> => abortableSleep(Math.max(0, Math.min(intervalMs, deadline - performance.now())), deps.signal);
+  const pause = async (): Promise<void> => wait(Math.max(0, Math.min(intervalMs, deadline - performance.now())), deps.signal);
   const list = deps.list ?? listBusInboxAfter;
   let beforePost = true;
   try {

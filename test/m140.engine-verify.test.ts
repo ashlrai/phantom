@@ -314,7 +314,7 @@ function makeConfig(over: Partial<AshlrConfig> = {}): AshlrConfig {
     telemetry: {},
     tools: {},
     ...over,
-  };
+  } as AshlrConfig;
 }
 
 const tmpDirs: string[] = [];
@@ -410,19 +410,21 @@ describe('M140 TITRR — titrrTestRun detects test command', () => {
 
 describe('M140 TITRR — realTestLoop flag disables test execution', () => {
   it('realTestLoop:false is reflected as null from the gated inline call', async () => {
+    // The actual cfg flag is (cfg.foundry as any)?.realTestLoop ?? true.
     // When false, the orchestrator replaces titrrTestRun(...) with null inline.
     // Here we verify the cfg read pattern and that titrrTestRun is a callable export.
     const { titrrTestRun: ttr } = await import('../src/core/run/orchestrator.js');
     expect(typeof ttr).toBe('function');
 
-    const cfg = makeConfig({ foundry: { realTestLoop: false } });
-    const flagVal = cfg.foundry?.realTestLoop ?? true;
+    const cfg = makeConfig({ foundry: { realTestLoop: false } as any });
+    // The flag is read as: (cfg.foundry as any)?.realTestLoop ?? true
+    const flagVal = (cfg.foundry as any)?.realTestLoop ?? true;
     expect(flagVal).toBe(false);
   });
 
   it('realTestLoop defaults to true when not set', () => {
     const cfg = makeConfig();
-    const flagVal = cfg.foundry?.realTestLoop ?? true;
+    const flagVal = (cfg.foundry as any)?.realTestLoop ?? true;
     expect(flagVal).toBe(true);
   });
 
@@ -436,8 +438,8 @@ describe('M140 TITRR — realTestLoop flag disables test execution', () => {
     );
     const matches = [...src.matchAll(/realTestLoop.*titrrTestRun|titrrTestRun.*realTestLoop/g)];
     // Each TITRR path (api-model + cli-engine) should have the guard.
-    // We check for the typed flag read pattern near the call site.
-    const guardPattern = /const realTestLoop = cfg\.foundry\?\.realTestLoop \?\? true/g;
+    // We check for the flag read pattern near the call site.
+    const guardPattern = /const realTestLoop = \(cfg\.foundry as any\)\?\.realTestLoop \?\? true/g;
     const guards = [...src.matchAll(guardPattern)];
     expect(guards.length).toBeGreaterThanOrEqual(2);
     void matches;

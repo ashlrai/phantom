@@ -80,10 +80,6 @@ import type {
   ChatMessage,
   RouteDecision,
   EscalationReason,
-  GovernanceStatus,
-  GenomeEntry,
-  Playbook,
-  RecallHit,
   RunActionCounts,
   RunBudget,
   RunUsage,
@@ -348,46 +344,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isRunTaskShape(value: unknown): value is PersistedRunTask {
-  return isRecord(value) &&
-    typeof value['id'] === 'string' &&
-    typeof value['goal'] === 'string' &&
-    Array.isArray(value['deps']) &&
-    value['deps'].every((dep) => typeof dep === 'string') &&
-    (value['status'] === 'pending' ||
-      value['status'] === 'running' ||
-      value['status'] === 'done' ||
-      value['status'] === 'failed' ||
-      value['status'] === 'skipped');
-}
-
-function isPersistedRunStateShape(value: unknown): value is PersistedRunState {
-  return isRecord(value) &&
-    typeof value['id'] === 'string' &&
-    typeof value['goal'] === 'string' &&
-    typeof value['engine'] === 'string' &&
-    typeof value['provider'] === 'string' &&
-    typeof value['createdAt'] === 'string' &&
-    typeof value['updatedAt'] === 'string' &&
-    isRecord(value['budget']) &&
-    typeof value['budget']['maxTokens'] === 'number' &&
-    typeof value['budget']['maxSteps'] === 'number' &&
-    typeof value['budget']['allowCloud'] === 'boolean' &&
-    isRecord(value['usage']) &&
-    typeof value['usage']['tokensIn'] === 'number' &&
-    typeof value['usage']['tokensOut'] === 'number' &&
-    typeof value['usage']['steps'] === 'number' &&
-    typeof value['usage']['estCostUsd'] === 'number' &&
-    Array.isArray(value['tasks']) &&
-    value['tasks'].every(isRunTaskShape) &&
-    Array.isArray(value['steps']) &&
-    value['steps'].every(isRecord) &&
-    (value['status'] === 'running' ||
-      value['status'] === 'done' ||
-      value['status'] === 'aborted' ||
-      value['status'] === 'failed');
-}
-
 function parsePersistedRun(raw: string, expectedId: string): RunState | null {
   const parsed: unknown = JSON.parse(raw);
   if (!isRecord(parsed)) return null;
@@ -395,12 +351,13 @@ function parsePersistedRun(raw: string, expectedId: string): RunState | null {
   if (
     persisted.record['id'] !== expectedId ||
     !Array.isArray(persisted.record['tasks']) ||
-    !persisted.record['tasks'].every(isRecord) ||
-    !isPersistedRunStateShape(persisted.record)
+    !persisted.record['tasks'].every(isRecord)
   ) {
     return null;
   }
-  const state = rehydrateRunStateFromPersistence(persisted.record);
+  const state = rehydrateRunStateFromPersistence(
+    persisted.record as unknown as PersistedRunState,
+  );
   bindPersistenceSnapshot(state, raw, persisted.revision);
   return state;
 }
@@ -1351,9 +1308,8 @@ export function saveRun(s: RunState): void {
       currentRevision = stripPersistenceMarker(parsed).revision;
     }
     const revision = currentRevision + 1;
-    const persistenceRecord: Record<string, unknown> = { ...semantic };
     const payload = JSON.stringify(addPersistenceMarker(
-      persistenceRecord,
+      semantic as unknown as Record<string, unknown>,
       revision,
     ), null, 2);
     if (Buffer.byteLength(payload, 'utf8') > MAX_PERSISTED_RUN_BYTES) {
@@ -1421,9 +1377,11 @@ function generateRunId(): string {
  */
 async function buildAntiPlaybookBlock(cfg: AshlrConfig): Promise<string> {
   try {
-    if (cfg.foundry?.selfImprove !== true) return '';
-    const storeMod: Partial<GenomeStoreModule> = await import('../genome/store.js');
-    const improveMod: Partial<SelfImproveModule> = await import('../fleet/self-improve.js');
+    if ((cfg.foundry as Record<string, unknown> | undefined)?.['selfImprove'] !== true) return '';
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const storeMod = await import('../genome/store.js') as any;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const improveMod = await import('../fleet/self-improve.js') as any;
     if (
       typeof storeMod.loadGenome !== 'function' ||
       typeof improveMod.curateAntiPlaybooks !== 'function'
@@ -1447,12 +1405,16 @@ async function buildAntiPlaybookBlock(cfg: AshlrConfig): Promise<string> {
 async function buildMemoryBlock(goal: string, cfg: AshlrConfig): Promise<string> {
   try {
     // Dynamic import: tolerates the module being absent (pre-M7 build).
-    const recallMod: Partial<RecallModule> = await import('../genome/recall.js');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const recallMod = await import('../genome/recall.js') as any;
 
     if (typeof recallMod.recall !== 'function') return '';
 
     const limit = cfg.genome?.maxRecall ?? 3;
-    const hits = await recallMod.recall(goal, cfg, { limit });
+    const hits: Array<{
+      entry: { title: string; text: string; project: string | null };
+      score: number;
+    }> = await recallMod.recall(goal, cfg, { limit });
 
     if (!Array.isArray(hits) || hits.length === 0) return '';
 
@@ -1507,39 +1469,6 @@ interface RouterModule {
   cloudKeyAvailable(provider: string): boolean;
 }
 
-interface GenomeStoreModule {
-  loadGenome(cfg: AshlrConfig): GenomeEntry[];
-}
-
-interface SelfImproveModule {
-  curateAntiPlaybooks(entries: GenomeEntry[]): GenomeEntry[];
-}
-
-interface RecallModule {
-  recall(
-    goal: string,
-    cfg: AshlrConfig,
-    opts: { limit: number },
-  ): Promise<RecallHit[]>;
-}
-
-interface GovernanceModule {
-  evalGovernance(cfg: AshlrConfig): GovernanceStatus;
-}
-
-interface PlaybookModule {
-  buildPlaybook(
-    goal: string,
-    cfg: AshlrConfig,
-    opts?: { selectedOutcomeAdmission?: () => boolean },
-  ): Promise<Playbook>;
-  playbookText(playbook: Playbook, maxChars: number): string;
-}
-
-interface CaptureModule {
-  captureFromRun(run: RunState, cfg: AshlrConfig): void;
-}
-
 /** Cached router module reference (loaded once, null when unavailable). */
 let _routerMod: RouterModule | null | undefined = undefined; // undefined = not yet tried
 
@@ -1551,12 +1480,10 @@ let _routerMod: RouterModule | null | undefined = undefined; // undefined = not 
 async function loadRouter(): Promise<RouterModule | null> {
   if (_routerMod !== undefined) return _routerMod;
   try {
-    const mod: Partial<RouterModule> = await import('./router.js');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mod = await import('./router.js') as any;
     if (typeof mod.chooseRoute === 'function' && typeof mod.cloudKeyAvailable === 'function') {
-      _routerMod = {
-        chooseRoute: mod.chooseRoute,
-        cloudKeyAvailable: mod.cloudKeyAvailable,
-      };
+      _routerMod = mod as RouterModule;
     } else {
       _routerMod = null;
     }
@@ -2099,9 +2026,10 @@ async function fireEmitRun(state: RunState, cfg: AshlrConfig): Promise<void> {
  */
 async function checkGovernance(cfg: AshlrConfig, overBudgetFlag: boolean): Promise<string | null> {
   try {
-    const govMod: Partial<GovernanceModule> = await import('../observability/governance.js');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const govMod = await import('../observability/governance.js') as any;
     if (typeof govMod.evalGovernance !== 'function') return null;
-    const verdict = govMod.evalGovernance(cfg);
+    const verdict = govMod.evalGovernance(cfg) as import('../types.js').GovernanceStatus;
     if (verdict.level === 'over') {
       process.stderr.write(`\n[ashlr run] SPEND GOVERNANCE OVER-CAP: ${verdict.message}\n\n`);
       if (cfg.telemetry?.govAction === 'block' && !overBudgetFlag) {
@@ -2829,7 +2757,8 @@ async function runGoalInternal(
 
                 // M140: realTestLoop flag (default true). When false, skip test execution
                 // and treat as if no test command was found (propose immediately).
-                const realTestLoop = cfg.foundry?.realTestLoop ?? true;
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any -- m140 pins this exact source text
+                const realTestLoop = (cfg.foundry as any)?.realTestLoop ?? true;
                 const titrrResult = realTestLoop
                   ? await titrrTestRun(titrrSandbox.worktreePath, cfg, opts.signal)
                   : null;
@@ -3231,7 +3160,8 @@ async function runGoalInternal(
               // skip the test step entirely and proceed to propose (graceful degrade).
               // M140: realTestLoop flag (default true). When false, behave as if no
               // test command was found — skip test execution entirely (reversible flag).
-              const realTestLoop = cfg.foundry?.realTestLoop ?? true;
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any -- m140 pins this exact source text
+              const realTestLoop = (cfg.foundry as any)?.realTestLoop ?? true;
               const testRoot = titrrSandbox?.worktreePath ?? cwd;
               if (realTestLoop) {
                 emit(sink, {
@@ -3963,19 +3893,14 @@ async function runGoalInternal(
     if (playbookOnRun) {
       try {
         // Dynamic import: tolerates the module being absent (pre-M16 build).
-        const pbMod: Partial<PlaybookModule> = await import('../genome/playbook.js');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const pbMod = await import('../genome/playbook.js') as any;
         if (
           typeof pbMod.buildPlaybook === 'function' &&
           typeof pbMod.playbookText === 'function'
         ) {
-          const playbook = await pbMod.buildPlaybook(
-            goal,
-            cfg,
-            ...(opts.selectedOutcomeAdmission
-              ? [{ selectedOutcomeAdmission: opts.selectedOutcomeAdmission }]
-              : []),
-          );
-          const pbText = pbMod.playbookText(playbook, GENOME_INJECT_CHAR_CAP);
+          const playbook = await pbMod.buildPlaybook(goal, cfg, ...(opts.selectedOutcomeAdmission ? [{ selectedOutcomeAdmission: opts.selectedOutcomeAdmission }] : []));
+          const pbText: string = pbMod.playbookText(playbook, GENOME_INJECT_CHAR_CAP);
           if (pbText && pbText.length > 0) {
             memoryContext = pbText;
             playbookInjected = true;
@@ -4632,7 +4557,8 @@ async function runGoalInternal(
     if (!noCaptureAbort && !cancelledAbort) {
       void (async () => {
         try {
-          const capMod: Partial<CaptureModule> = await import('../genome/capture.js');
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const capMod = await import('../genome/capture.js') as any;
           if (typeof capMod.captureFromRun === 'function') {
             capMod.captureFromRun(state, cfg);
           }
@@ -4729,7 +4655,8 @@ async function runGoalInternal(
     // Wrap in void + try to guarantee fire-and-forget with zero blocking.
     void (async () => {
       try {
-        const capMod: Partial<CaptureModule> = await import('../genome/capture.js');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const capMod = await import('../genome/capture.js') as any;
         if (typeof capMod.captureFromRun === 'function') {
           capMod.captureFromRun(state, cfg);
         }

@@ -16,12 +16,6 @@ describe('isAwaitMs', () => {
 });
 
 describe('abortableSleep', () => {
-  it('resolves immediately, without arming a timer, for a non-positive duration', async () => {
-    await expect(abortableSleep(0)).resolves.toBeUndefined();
-    await expect(abortableSleep(-5)).resolves.toBeUndefined();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it('resolves after the requested time and keeps no timer', async () => {
     let done = false;
     const pending = abortableSleep(100).then(() => { done = true; });

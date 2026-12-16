@@ -1641,6 +1641,7 @@ matching — so the fleet read narrows to one addressee without a
 per-identity pass: `wakes --all --to leaders` answers "which hints are
 pending for leaders" and `--to group:<room>:<topic>` isolates the hints
 addressed to one room topic, while on a per-agent read it narrows the
+already addressee-scoped page to the matching address form. `--channel` keeps only hints addressed to
 already addressee-scoped page to the matching address form. `--channel`
 keeps only hints addressed to
 `group:<name>:*` of one channel — the same room prefix `inbox --channel`,

@@ -37,7 +37,6 @@ describe('remote runtime Telegram fan-out', () => {
     mkdirSync(join(root, 'next'));
     writeFileSync(join(root, 'next', 'index.html'), 'phone');
     const path = join(root, 'remote.json');
-    // Both listeners and fetch are mocked, so the fixture needs no free port.
     writeFileSync(path, JSON.stringify({ gatewayPort: 3201, access: {
       publicOrigin: 'https://phone.example.com', teamDomain: 'https://team.cloudflareaccess.com',
       audience: 'a'.repeat(64), allowedSubjects: ['fake-user-123'],
@@ -50,7 +49,7 @@ describe('remote runtime Telegram fan-out', () => {
     vi.useFakeTimers();
     let runtime: Awaited<ReturnType<typeof startRemoteRuntime>> | undefined;
     try {
-      runtime = await startRemoteRuntime(path, { port: 3200, readToken: 'fake-read', token: 'fake-token' }, { root, gatewayPort: 0 });
+      runtime = await startRemoteRuntime(path, { port: 3200, readToken: 'fake-read', token: 'fake-token' });
       await vi.advanceTimersByTimeAsync(0);
       held = true;
       await vi.advanceTimersByTimeAsync(15_000);

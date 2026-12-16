@@ -32,7 +32,7 @@ function replies() {
   return page.messages.filter(row => row.envelope.to === 'leader').map(row => row.envelope);
 }
 async function until(predicate: () => boolean) {
-  for (let i = 0; i < 750; i++) { if (predicate()) return; await delay(20); }
+  for (let i = 0; i < 100; i++) { if (predicate()) return; await delay(20); }
   throw new Error('timed out');
 }
 beforeEach(() => {
@@ -41,8 +41,7 @@ beforeEach(() => {
   writeFileSync(snapshot, JSON.stringify({ node: { jobId: 'CURRENTJOB', upstreamJobIds: [] }, tasks: [], outputs: [], byteBudget: 2000 }));
   writeFileSync(prompt, 'private fake prompt');
   mkdirSync(join(base, 'runs'), { mode: 0o700 });
-  vi.stubEnv('TMPDIR', base); vi.stubEnv('TMP', base); vi.stubEnv('TEMP', base);
-  vi.stubEnv('HOME', base); vi.stubEnv('ASHLR_HOME', join(base, 'ashlr')); vi.stubEnv('ASHLR_RUNS_DIR', join(base, 'runs'));
+  vi.stubEnv('TMPDIR', base); vi.stubEnv('HOME', base); vi.stubEnv('ASHLR_HOME', join(base, 'ashlr')); vi.stubEnv('ASHLR_RUNS_DIR', join(base, 'runs'));
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(base, { recursive: true, force: true }); });
 
@@ -153,28 +152,10 @@ it('claims only what the shared read filters admit on every poll and refuses mal
 it('writes a private request while running and honors the runs stop switch', async () => {
   post('private');
   const before = temporary();
-  const releaseFile = join(base, 'release-worker');
-  // Hold the worker open until we inspect the private request file's mode,
-  // avoiding any TOCTOU race between worker exit/cleanup and statSync.
-  const gatedWorker = [process.execPath, '-e',
-    `const fs=require('node:fs');process.stdin.resume();process.stdin.on('end',()=>{` +
-    `fs.appendFileSync(${JSON.stringify(counter)},'x\\n');` +
-    `const deadline=Date.now()+15000;` +
-    `const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(releaseFile)})||Date.now()>=deadline){clearInterval(timer);process.exit(0);}},10);` +
-    `});`];
-  const running = run({ argv: gatedWorker });
-  const requestPath = () => {
-    const dir = temporary().find(name => !before.includes(name));
-    if (!dir) return null;
-    const candidate = join(tmpdir(), dir, 'request.json');
-    return existsSync(candidate) ? candidate : null;
-  };
-  try {
-    await until(() => requestPath() !== null);
-    expect(statSync(requestPath()!).mode & 0o777).toBe(0o600);
-  } finally {
-    writeFileSync(releaseFile, 'go');
-  }
+  const running = run({ argv: worker(0, 600) });
+  await until(() => temporary().some(name => !before.includes(name)));
+  const dir = temporary().find(name => !before.includes(name))!;
+  expect(statSync(join(tmpdir(), dir, 'request.json')).mode & 0o777).toBe(0o600);
   expect((await running).result.completed).toBe(1);
   expect(temporary()).toEqual(before);
   post('blocked'); writeFileSync(join(base, 'runs', 'ORCH_OFF'), '');

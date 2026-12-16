@@ -37,6 +37,7 @@ The hand-off file a worker writes at the worktree root: summary, commands run, t
 ## Merge Gate
 
 The one required CI check before a pull request can merge. On a pull request it includes secret scans, generated-file checks and the fast gate: typecheck plus tests selected from the change. Full suites and lint run on the scheduled `master` run. See [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md).
+The one required CI check before a pull request can merge. On a pull request it runs the fast gate: static checks plus the tests related to the change. The full suites run on the scheduled `master` run. See [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md).
 
 ## Runs directory
 

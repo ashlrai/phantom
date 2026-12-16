@@ -6,7 +6,7 @@
  * REAL-IO: real lock files under an isolated tmp HOME, and real tsx child
  * processes for the cross-process cases (see test/helpers/throughput-310b.ts).
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -133,10 +133,11 @@ describe('execution leases (shared, in-process)', () => {
         return stop;
       },
     });
-    await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(2), { timeout: 2_000, interval: 10 });
+    await sleep(60);
     expect(probed.signal.aborted).toBe(false);
     stop = 'kill switch armed';
-    await vi.waitFor(() => expect(probed.signal.aborted).toBe(true), { timeout: 2_000, interval: 10 });
+    await sleep(60);
+    expect(probed.signal.aborted).toBe(true);
     expect(probed.abortReason()).toBe('kill switch armed');
   });
 
@@ -277,14 +278,9 @@ describe('verification slots', () => {
 
   it('fails closed with a typed error when no slot comes free', async () => {
     home();
-    let entered!: () => void;
-    const enteredP = new Promise<void>((resolve) => { entered = resolve; });
     let release!: () => void;
-    const blocker = withVerificationSlot('/repo/a', () => {
-      entered();
-      return new Promise<void>((resolve) => { release = resolve; });
-    });
-    await enteredP;
+    const blocker = withVerificationSlot('/repo/a', () => new Promise<void>((resolve) => { release = resolve; }));
+    await sleep(30);
     const refused = withVerificationSlot('/repo/a', async () => 'ran', { waitMs: 100, pollMs: 10 });
     await expect(refused).rejects.toBeInstanceOf(VerificationCapacityError);
     await expect(refused).rejects.toMatchObject({ kind: 'timeout' });

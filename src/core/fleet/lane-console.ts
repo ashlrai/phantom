@@ -669,8 +669,8 @@ function prIdentity(value: string | null): string | null {
 // dispatchd writes basic-format offsets (`-0500`, no colon); both spellings
 // name the same unambiguous zone, so the colon is optional.
 function eventTimestamp(value: string | null | undefined): number | null {
-  if (!value || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/i.test(value)) return null;
-  const timestamp = Date.parse(value.replace(' ', 'T'));
+  if (!value || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/i.test(value)) return null;
+  const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
@@ -695,7 +695,7 @@ export function parseJobsJsonl(text: string): { events: LaneLedgerEvent[]; dropp
     const poolRaw = pick('pool', 'lane', 'account');
     const pool = poolRaw && LANE_ID.test(poolRaw) ? poolRaw : null;
     const at = pick('ts', 'at', 'time', 'timestamp', 'landedAt', 'mergedAt', 'completedAt', 'recordedAt', 'updatedAt');
-    const transition = pick('outcome', 'to', 'status', 'state', 'next', 'newStatus', 'phase', 'result', 'conclusion');
+    const transition = pick('outcome', 'to', 'status', 'state', 'next', 'newStatus');
     const eventName = pick('event', 'type', 'transition', 'action', 'verb', 'kind');
     const merge =
       (transition !== null && MERGE_WORDS.has(transition.toLowerCase())) ||
@@ -1097,37 +1097,32 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
 
   const mergeCounts = new Map<string, number>();
   const candidates: Array<{ pool: string | null; job: string | null; pr: string | null }> = [];
-  // Reconcile each PR before applying the cutoff. Prefer explicit merge times,
-  // then use the earliest receipt time so replays cannot move a PR into the hour.
-  const firstMergeByPr = new Map<string, { at: number; explicit: boolean }>();
+  // Index explicit merge times before filtering by window. Legacy receipts
+  // may arrive much later and must not move the same merge into this window.
+  const timedPrs = new Set<string>();
   const timedJobs = new Set<string>();
   const receiptPools = new Map<string, string>();
   for (const event of ledgerEvents) {
     const mergedAt = eventTimestamp(event.mergedAt);
-    const receiptAt = mergedAt ?? eventTimestamp(event.at);
-    if (!event.merge || receiptAt === null || receiptAt > now.getTime()) continue;
-    const explicit = mergedAt !== null;
-    if (event.pr !== null) {
-      const prior = firstMergeByPr.get(event.pr);
-      if (!prior || (explicit && !prior.explicit) || (explicit === prior.explicit && receiptAt < prior.at)) {
-        firstMergeByPr.set(event.pr, { at: receiptAt, explicit });
-      }
-    }
-    if (explicit && event.job !== null) timedJobs.add(event.job);
+    if (mergedAt !== null && mergedAt > now.getTime()) continue;
     const identity = event.pr ? `pr:${event.pr}` : event.job ? `job:${event.job}` : null;
-    if (identity && event.pool && !receiptPools.has(identity)) receiptPools.set(identity, event.pool);
+    const receiptAt = mergedAt ?? eventTimestamp(event.at);
+    if (event.merge && identity && event.pool && receiptAt !== null && receiptAt <= now.getTime() && !receiptPools.has(identity)) {
+      receiptPools.set(identity, event.pool);
+    }
+    if (mergedAt === null) continue;
+    if (event.pr !== null) timedPrs.add(event.pr);
+    if (event.job !== null) timedJobs.add(event.job);
   }
   for (const event of ledgerEvents) {
-    if (!event.merge || (event.pr === null && event.job === null)) continue;
-    const firstMerge = event.pr === null ? undefined : firstMergeByPr.get(event.pr);
-    if (firstMerge && firstMerge.at < cutoff) continue;
-    const hasTimedReceipt = event.pr !== null ? firstMerge?.explicit : event.job !== null && timedJobs.has(event.job);
+    const hasTimedReceipt = event.pr !== null ? timedPrs.has(event.pr) : event.job !== null && timedJobs.has(event.job);
     if (event.mergedAt === undefined && hasTimedReceipt) continue;
     const at = eventTimestamp(event.mergedAt ?? event.at);
-    if (at === null || at > now.getTime() || at < cutoff) continue;
+    if (!event.merge || at === null || at > now.getTime() || at < cutoff) continue;
     const receiptPool = event.mergedAt === undefined ? undefined :
       (event.pr ? receiptPools.get(`pr:${event.pr}`) : undefined) ?? (event.job ? receiptPools.get(`job:${event.job}`) : undefined);
     const pool = event.pool ?? receiptPool ?? (event.job ? queueState?.jobPool.get(event.job) ?? readyPoolOf(queueRows, event.job) ?? ledgerJobPool.get(event.job) : undefined);
+    if (!pool && !event.job && !event.pr) continue;
     candidates.push({ pool: pool ?? null, job: event.job, pr: event.pr });
   }
   // ready.tsv LAND rows with their own timestamps count too — some routers
