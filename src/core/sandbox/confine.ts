@@ -104,7 +104,6 @@ import { CUSTODY_DATA_DIR_RELATIVE, CUSTODY_HELPER_PATH } from '../authority/cus
 import {
   autonomousEngineClass,
   buildAutonomousEnvOverlay,
-  type AutonomousEngineClass,
   type AutonomousEnvOverlay,
 } from './autonomous-env.js';
 
@@ -1056,11 +1055,6 @@ function runConfinementProbe(checkedAt: string): AutonomousConfinementProbe {
   }
 }
 
-/** TEST SEAM: forget the cached probe result. */
-export function _resetConfinementProbeForTest(): void {
-  probeCache = null;
-}
-
 // ---------------------------------------------------------------------------
 // V3.10: recognizing a violation (for `sandbox:violation` ledger rows)
 // ---------------------------------------------------------------------------
@@ -1145,11 +1139,6 @@ export function sandboxViolationsFromKernel(
  */
 export function isSandboxTripwireKill(exit: { signal: string | null; killedByDaemon: boolean }): boolean {
   return exit.signal === 'SIGKILL' && !exit.killedByDaemon;
-}
-
-/** The confinement class of `engine` (re-exported for callers that only import confine.ts). */
-export function confinementEngineClass(engine: string): AutonomousEngineClass {
-  return autonomousEngineClass(engine);
 }
 
 // ---------------------------------------------------------------------------

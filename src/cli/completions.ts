@@ -65,6 +65,8 @@ export const TOP_LEVEL_COMMANDS: string[] = [
   'trail',
   // Estate cards and daily CI metrics (RQ-ESTATES, RQ-CIMETRICS).
   'estates', 'ci', 'ci-metrics', 'daily-fix', 'main',
+  // Recurring failure library (RQ-PHX-FAILURE-LIBRARY).
+  'failures',
   // Read-only disk report for agent worktrees (RQ-DISKFLOW).
   'disk',
   // What is loading this computer, by group (RQ-HOSTLOADN18PQ8).
@@ -217,6 +219,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   estates: ['--repo', '--json', '--help'],
   'ci': ['baseline', 'reruns', 'risk-tier', '--repo', '--json', '--queue', '--queue-file', '--apply', '--help'],
   'ci-metrics': ['--json', '--help'],
+  failures: ['scan', 'library', 'verify', 'propose', '--runs-dir', '--ci-dir', '--ci-runs', '--repo', '--days', '--min-traces', '--write', '--json', '--help'],
   main: ['blame', '--repo', '--good', '--bad', '--check', '--timeout-ms', '--json', '--help'],
   'daily-fix': ['validate', 'filter', 'dispatch', 'parse-fixup', '--json', '--help'],
   recovery: ['list', 'inspect', 'attest', 'abandon'],

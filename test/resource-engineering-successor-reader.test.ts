@@ -106,21 +106,29 @@ describe('independent successor journal read worker', () => {
     const f = fixture(); const reader = f.create(); await reader.read();
     const lock = acquireLocalStoreLock(join(f.directory, 'events', '.records.lock'), 0, { anchorPath: f.directory, exactPrivateStorage: true });
     expect(lock).not.toBeNull(); if (!lock) throw new Error('Fixture writer lease unavailable');
-    let released = false; let afterPublication: unknown; let timer: ReturnType<typeof setTimeout> | undefined;
+    let released = false; let afterPublication: unknown;
     try {
       try { projectEngineeringSuccessorJournal(f.scope); throw new Error('Writer observation unexpectedly accepted'); }
       catch (error) { expect(error).toMatchObject({ canRetry: true }); }
-      timer = setTimeout(() => {
-        f.put(f.intent);
-        if (changed) writeFileSync(f.configFile, canonical({ ...f.config, maxSuccessors: 1 }), { mode: 0o600 });
-        released = releaseLocalStoreLock(lock); afterPublication = files(f.root);
-      }, 30);
+      // Release from a worker thread, not this thread's timers: the reader retries a
+      // writer-locked journal for under ~250 ms, and on a loaded runner this thread's
+      // 30 ms timer could fire after that window (Ubuntu 2/3, run 49918879626).
+      const releaseSignal = new Int32Array(new SharedArrayBuffer(8));
+      const releaser = new Worker(`const { workerData } = require('node:worker_threads');
+        const signal = new Int32Array(workerData);
+        Atomics.wait(signal, 0, 0, 30);
+        Atomics.store(signal, 1, 1); Atomics.notify(signal, 1);`, { eval: true, workerData: releaseSignal.buffer });
+      workers.push(releaser);
       const start = performance.now(); const pending = reader.read();
+      Atomics.wait(releaseSignal, 1, 0);
+      f.put(f.intent);
+      if (changed) writeFileSync(f.configFile, canonical({ ...f.config, maxSuccessors: 1 }), { mode: 0o600 });
+      released = releaseLocalStoreLock(lock); afterPublication = files(f.root);
       if (changed) await expect(pending).rejects.toThrow();
       else expect((await pending).snapshot.entries[0]).toMatchObject({ state: 'intent-recorded', proposalTaskId: f.intent.task.id });
       expect(performance.now() - start).toBeLessThan(2000);
       expect(released).toBe(true); expect(files(f.root)).toEqual(afterPublication);
-    } finally { clearTimeout(timer); if (!released) releaseLocalStoreLock(lock); }
+    } finally { if (!released) releaseLocalStoreLock(lock); }
   });
 
   it('bounds a persistent genuine writer lease without removing it or returning old healthy evidence', async () => {
