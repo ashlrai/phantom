@@ -13,6 +13,7 @@ import { humanStepAnswerLabel, humanStepAnswerPrefill } from './human-step-answe
 import { humanStepRows } from './human-steps-model.js';
 import { mergeBarHeights } from './merge-bars.js';
 import { observeQuery } from './observe-queries.js';
+import { releaseStageTellPrefill, stageNeedsTell } from './release-stage-tell.js';
 import { summarizeReleaseStages } from './release-stages.js';
 import { noHeadroomCount, orderResourceItems } from './resource-rows.js';
 import { rosterDetailText, rosterTellPrefill } from './roster-detail.js';
@@ -169,7 +170,18 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
       <h3 className={styles.title}>Release pipeline</h3>
       <p role="status" data-tone={release.tone}>{release.text}</p>
       {snapshot.graph.stages.length > 0 && <ol className={styles.pipeline}>{snapshot.graph.stages.map((stage) =>
-        <li key={stage.id} className={styles.stage} data-state={stage.state === 'blocked' ? 'blocked' : stage.state} aria-current={stage.id === release.blockedId ? 'step' : undefined}>{stage.label}: {stage.detail ?? stage.state}</li>)}</ol>}
+        <li key={stage.id} className={styles.stage} data-state={stage.state === 'blocked' ? 'blocked' : stage.state} aria-current={stage.id === release.blockedId ? 'step' : undefined}>
+          {stage.label}: {stage.detail ?? stage.state}
+          {stageNeedsTell(stage) && <>
+            {' '}
+            <button
+              type="button"
+              className={styles.job}
+              aria-label={`Tell the leaders about ${stage.label}`}
+              onClick={() => openInterjectDialog({ prefill: releaseStageTellPrefill(stage, snapshot.graph.bottleneck) })}
+            >Tell the leaders</button>
+          </>}
+        </li>)}</ol>}
       {snapshot.graph.bottleneck && <p className={styles.quiet}>Bottleneck: {snapshot.graph.bottleneck.reason}</p>}
     </section>
   </div>;
