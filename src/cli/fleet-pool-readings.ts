@@ -59,14 +59,27 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return usageFail(reason, `error: ${reason}\n${usage}`);
   }
   let result: { readings: PoolReadingView[]; staleAfterSeconds: number };
-  try {
-    result = await read(pool);
-  } catch {
-    // --json still answers with the report envelope so a script never parses
-    // prose on stderr for the failure verdict.
+  // --json still answers with the report envelope so a script never parses
+  // prose on stderr for the failure verdict; reader detail never crosses.
+  const unavailable = (): number => {
     if (json) console.log(JSON.stringify({ schema: 'fleet.pool-readings.v1', readOnly: true, error: 'pool readings unavailable' }));
     console.error('error: pool readings unavailable');
     return 1;
+  };
+  try {
+    result = await read(pool);
+  } catch {
+    return unavailable();
+  }
+  // The evidence boundary refuses stale-age metadata that cannot survive the
+  // receipt: JSON.stringify renders a nonfinite age or threshold as null —
+  // the same shape as the legitimate missing-reading age — while the fresh
+  // verdict trusts view.stale alone. A measured zero age and a null
+  // missing-reading age stay valid.
+  if (!Number.isFinite(result.staleAfterSeconds) || result.staleAfterSeconds <= 0
+    || result.readings.some(view => view.ageSeconds !== null
+      && (!Number.isFinite(view.ageSeconds) || view.ageSeconds < 0))) {
+    return unavailable();
   }
   const exitCode = (pool !== undefined && result.readings.length === 0)
     || result.readings.some(view => !view.reading || view.stale) ? 1 : 0;
