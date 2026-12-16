@@ -40,7 +40,10 @@ export const PR_DRAIN: ScriptTemplate = {
     {
       when: [{
         step: 'carry', op: 'some',
-        where: { state: { eq: 'MERGED' }, title: { re: 'DRAIN[A-Za-z0-9-]*?{pr}([^0-9]|$)' } },
+        where: {
+          state: { eq: 'MERGED' }, number: { gt: '{pr}' },
+          title: { re: '\\bDRAIN(?:[A-Za-z]*|-[A-Za-z0-9._-]+-){pr}([^0-9]|$)' },
+        },
         capture: { name: 'carry', field: 'number' },
       }],
       outcome: 'noop',
