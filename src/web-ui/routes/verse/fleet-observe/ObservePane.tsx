@@ -10,7 +10,7 @@
  * person does.
  */
 import { useMemo, useState } from 'react';
-import { SkeletonLine, Tag } from '../../../components/primitives/index.js';
+import { Button, SkeletonLine, Tag } from '../../../components/primitives/index.js';
 import { apiGet } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
@@ -19,6 +19,7 @@ import { agentBusFeedQuery } from '../fleet-events/agent-bus-feed-query.js';
 import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { fleetUsageRunsQuery } from '../fleet-usage/fleet-usage-queries.js';
 import { rowsFromAccounts } from '../fleet-usage/usage-pane-model.js';
+import { openInterjectDialog } from '../fleet/interject-dialog-store.js';
 import { liveAgeSeconds } from '../fleet/live-age.js';
 import { laneAvgJobMinutes } from '../fleet/runs-lanes-model.js';
 import { ageText } from '../fleet/workers-card-model.js';
@@ -32,6 +33,7 @@ import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
+import { incidentTellPrefill } from './incident-tell.js';
 import { laneRows } from './lane-rows.js';
 import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
 import { overflowText } from './list-overflow.js';
@@ -216,10 +218,24 @@ export function ObservePane({ visible, host }: PaneProps) {
         {stuck.map(({ job, lane, text }) => <li key={`${lane}:${job}`} className={styles.row} data-tone="warn">
           <span className={styles.text}>{text}</span>
           {job ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
+          <Button size="sm" variant="ghost" aria-label={`Tell the leaders about ${job || text}`}
+            onClick={() => openInterjectDialog({ prefill: incidentTellPrefill({ kind: 'stuck', job: job || null, lane, text }) })}>Tell the leaders</Button>
         </li>)}
-        {held.map((text) => <li key={text} className={styles.row} data-tone="danger"><span className={styles.text}>{text}</span></li>)}
-        {incidents.slice(0, LIST_ROW_LIMIT).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
-          {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}</li>)}
+        {held.map((text) => <li key={text} className={styles.row} data-tone="danger">
+          <span className={styles.text}>{text}</span>
+          <Button size="sm" variant="ghost" aria-label={`Tell the leaders about ${text}`}
+            onClick={() => openInterjectDialog({ prefill: incidentTellPrefill({ kind: 'held', text }) })}>Tell the leaders</Button>
+        </li>)}
+        {incidents.slice(0, LIST_ROW_LIMIT).map((i, index, shown) => {
+          const subject = shown.findIndex((incident) => incident.text === i.text) === index
+            ? i.text : `${i.text} (incident ${index + 1})`;
+          return <li key={i.id} className={styles.row} data-tone="danger">
+            <span className={styles.text}>{i.text}</span>
+            {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}
+            <Button size="sm" variant="ghost" aria-label={`Tell the leaders about ${subject}`}
+              onClick={() => openInterjectDialog({ prefill: incidentTellPrefill({ kind: 'ci', text: i.text, url: i.url }) })}>Tell the leaders</Button>
+          </li>;
+        })}
       </ul>}
       {incidentOverflow !== null ? <p className={styles.meta}>{incidentOverflow}</p> : null}
     </section>
