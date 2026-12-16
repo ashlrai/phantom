@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 import {
@@ -6,7 +7,7 @@ import {
   type PoolReadingView,
 } from '../core/usage/pool-reading.js';
 
-const usage = 'Usage: phm fleet pool-readings [<pool>] [--json]';
+const usage = 'Usage: phm fleet pool-readings [<pool>] [--runs-dir <absolute-path>] [--json]';
 const HELP = `${usage}
 Reports the last measured usage sample recorded per pool: used percent, record
 age, provider reset time and source label. READ-ONLY: recorded metadata is
@@ -14,6 +15,10 @@ opened without following links, never refreshed, re-measured or mutated, and an
 old or expired record stays an explicitly stale measurement. Absent or invalid
 records report unknown; a measured zero is a measured zero. Nothing here
 changes lanes, holds or reserves, and nothing infers remaining entitlement.
+--runs-dir <absolute-path> reads that runs directory instead of this host's
+ASHLR_RUNS_DIR or ~/.ashlr-runs — a standby snapshot or a copy from another
+machine — under the same read-only rules. It must be one absolute path outside
+~/.codex, and the path itself is never echoed in output or errors.
 --json prints one document: schema "fleet.pool-readings.v1" and readOnly true
 always, plus readings and staleAfterSeconds when read or error when refused.
 Exit 0 for fresh readings or an empty inventory; 1 for unreadable, missing or
@@ -24,6 +29,9 @@ export type FleetPoolReadingsReader = (pool?: string, root?: string) =>
   Promise<{ readings: PoolReadingView[]; staleAfterSeconds: number }>;
 const readReadings: FleetPoolReadingsReader = (pool, root) => showPoolReadings(pool, root);
 
+/** A runs directory may never sit inside ~/.codex, the same boundary resources plan draws for its --runs-dir. */
+const CODEX_SEGMENT = /(?:^|[/\\])\.codex[^/\\]*(?:[/\\]|$)/;
+
 /** Recorded pool names, source labels and error text are externally supplied: strip control/format characters, collapse whitespace, scrub secrets, cap length. */
 function oneLine(value: string): string {
   return scrubSecrets(value.replace(/[\p{Cc}\p{Cf}]/gu, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -32,6 +40,7 @@ function oneLine(value: string): string {
 export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadingsReader = readReadings): Promise<number> {
   let json = false;
   let pool: string | undefined;
+  let runsDir: string | undefined;
   // --json can sit after the flag that fails, so the usage refusal reads it
   // off raw argv — the same rule fleet supply's work mode follows. The report
   // envelope is the one the readings-read failure already emits.
@@ -40,7 +49,8 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     console.error(stderrText);
     return 2;
   };
-  for (const arg of args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
     // Help answers only a standalone invocation; beside a status probe, pool
     // or another flag it is the same usage refusal as any bad argv, so a
     // failed probe can never hide behind a successful help exit.
@@ -50,6 +60,28 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
       return usageFail(reason, `error: ${reason}\n${usage}`);
     }
     if (arg === '--json') { if (json) return usageFail('duplicate --json', usage); json = true; continue; }
+    // --runs-dir names a private path, so every refusal states the rule and
+    // never repeats the supplied value; the --runs-dir=<text> spelling is
+    // refused outright for the same reason before unknown-option could echo it.
+    if (arg === '--runs-dir') {
+      if (runsDir !== undefined) { const reason = 'duplicate --runs-dir'; return usageFail(reason, `error: ${reason}\n${usage}`); }
+      const value = args[i + 1];
+      if (value === undefined || value.startsWith('-') || !isAbsolute(value)) {
+        const reason = '--runs-dir requires an absolute path';
+        return usageFail(reason, `error: ${reason}\n${usage}`);
+      }
+      if (CODEX_SEGMENT.test(value)) {
+        const reason = '--runs-dir must not point inside ~/.codex';
+        return usageFail(reason, `error: ${reason}\n${usage}`);
+      }
+      runsDir = value;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--runs-dir=')) {
+      const reason = '--runs-dir takes its path as a separate argument';
+      return usageFail(reason, `error: ${reason}\n${usage}`);
+    }
     if (arg.startsWith('-')) { const reason = `unknown option ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
     if (pool !== undefined) { const reason = `expected at most one pool, got ${oneLine(pool)} and ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
     pool = arg;
@@ -67,7 +99,10 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     return 1;
   };
   try {
-    result = await read(pool);
+    // An explicit --runs-dir forwards verbatim; without it the one-argument
+    // call keeps the reader's own default root (ASHLR_RUNS_DIR, then
+    // ~/.ashlr-runs) untouched.
+    result = await (runsDir === undefined ? read(pool) : read(pool, runsDir));
   } catch {
     return unavailable();
   }
