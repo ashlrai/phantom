@@ -807,6 +807,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -824,6 +825,7 @@ jobs:
         run: node .github/scripts/ci-site-lane.mjs
       - name: Classify OS-sensitive paths
         id: os
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -842,6 +844,7 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       - name: Select daily Mac rotation
         id: mac
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           EVENT_NAME: ${{ github.event_name }}
           MAC_SHARD_INPUT: ${{ github.event.inputs.mac_shard }}

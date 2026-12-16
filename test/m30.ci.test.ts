@@ -117,8 +117,11 @@ describe('M30 CI workflow', () => {
     expect(classifier).toContain('run: node .github/scripts/ci-site-lane.mjs');
     expect(classifier).toContain('run: node .github/scripts/ci-source-binding.mjs');
     expect(classifier).toContain('fetch-depth: 1');
+    expect(classifier).toContain("- name: Fetch the candidate range\n        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'");
     expect(classifier).toContain('node .github/scripts/ci-fetch-range.mjs');
     expect(classifier).toContain('filter: blob:none');
+    expect(classifier).toContain("- name: Classify OS-sensitive paths\n        id: os\n        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+    expect(classifier).toContain("- name: Select daily Mac rotation\n        id: mac\n        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
     expect(site).toContain('run: node .github/scripts/ci-source-binding.mjs');
     expect(site).toContain('run: node --test .github/tests/ci-site-lane.test.mjs');
     expect(site).toContain('run: npm run test:ci -- test/site-ecosystem-smoke.test.ts');
@@ -1330,6 +1333,8 @@ echo pending=true; exit 2
     });
     expect(jobs.classify?.needs).toBeUndefined();
     expect(jobs.classify?.if).toBeUndefined();
+    expect(jobs.classify?.steps.find((step) => step.name === 'Classify OS-sensitive paths')?.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+    expect(jobs.classify?.steps.find((step) => step.name === 'Select daily Mac rotation')?.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
     expect(jobs.site?.needs).toBe('classify');
     expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')");
     expect(shared, 'shared Mac still requires its own complete named gate').toBeDefined();
