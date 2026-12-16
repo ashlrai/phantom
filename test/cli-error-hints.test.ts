@@ -74,4 +74,51 @@ describe('cliErrorMessage hints', () => {
     e.message += '\n    at foo (bar.js:1:1)';
     expect(cliErrorMessage(e)).not.toContain('at foo');
   });
+  it('names the busy port from the listen error', () => {
+    const err = errno('EADDRINUSE');
+    err.message = 'listen EADDRINUSE: address already in use :::7777';
+    const msg = cliErrorMessage(err);
+    expect(msg).toContain('port 7777');
+    expect(msg).toContain('lsof -i :7777');
+  });
+
+  it.each([
+    ['ERR_PARSE_ARGS_UNKNOWN_OPTION', 'phm <command> --help'],
+    ['ERR_PARSE_ARGS_INVALID_OPTION_VALUE', 'phm <command> --help'],
+  ])('%s points at --help', (code, fix) => {
+    expect(cliErrorMessage(errno(code))).toContain(fix);
+  });
+
+  it('explains a missing path argument but not other argument type errors', () => {
+    const missing = errno('ERR_INVALID_ARG_TYPE');
+    missing.message = 'The "path" argument must be of type string. Received undefined';
+    expect(cliErrorMessage(missing)).toContain('required path argument');
+    const other = errno('ERR_INVALID_ARG_TYPE');
+    other.message = 'The "id" argument must be of type number. Received a string';
+    expect(cliErrorMessage(other)).not.toContain('\nFix: ');
+  });
+
+  it.each([
+    ["fatal: Unable to create '/r/.git/index.lock': File exists.", 'rm -f .git/index.lock'],
+    ['git@github.com: Permission denied (publickey).', 'gh auth login'],
+    ['fatal: Authentication failed for https://github.com/x/y.git', 'gh auth login'],
+    ['fatal: unable to access: Could not resolve host: github.com', 'ping -c1 github.com'],
+    ['! [rejected] main -> main (non-fast-forward)\nerror: failed to push some refs', 'git pull --rebase'],
+    ['error: Your local changes to the following files would be overwritten by merge:', 'git stash push'],
+    ['request failed: HTTP 401 Unauthorized', 'gh auth login'],
+    ['request failed: 403 Forbidden', 'gh auth status'],
+    ['request failed: 429 Too Many Requests', 'phm doctor'],
+    ['upstream returned status 503', 'provider status page'],
+    ['SqliteError: database is locked', 'phm daemon stop'],
+  ])('message %j gets an actionable fix', (text, fix) => {
+    const msg = cliErrorMessage(new Error(text));
+    expect(msg).toContain('\nWhy: ');
+    expect(msg).toContain(fix);
+  });
+
+  it('keeps stack frames out of message-matched hints', () => {
+    const msg = cliErrorMessage(new Error('HTTP 429 rate limit\n    at fetch (x.js:1:1)'));
+    expect(msg).toContain('rate limiting');
+    expect(msg).not.toContain('at fetch');
+  });
 });
