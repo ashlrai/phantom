@@ -12,6 +12,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   sourceBinding,
   inspectCommissionedManualPublication,
@@ -149,7 +150,7 @@ export async function inspectDesktopReleasePublication(input, dependencies) {
 
 const FEED_RECHECK_INTERVAL_MS = 15_000;
 const FEED_RECHECK_TOTAL_MS = 5 * 60_000;
-const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const defaultSleep = ms => delay(ms);
 
 /**
  * The CDN can serve the previous feed for minutes after the PATCH (v4.0.6
