@@ -5,9 +5,10 @@ import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { validCap, validId } from '../core/drive/nodes/state.js';
 import { readNodeCapacity } from '../core/drive/nodes/capacity.js';
 import { ashlrHome } from '../core/cloud/store.js';
-import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
+import { callPool, configurePool, poolDirectory, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
+import { nextWorkerBackoff, pendingWorkerBackoffMs, recordWorkerCycle, waitWorkerBackoff, workerCycleProductive, type WorkerBackoffStep } from '../core/drive/nodes/worker-backoff.js';
 import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
 import { poolJoinCapsHint, poolJoinCapsNote, poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
 import { rememberPoolNode } from '../core/pools/nodes.js';
@@ -313,7 +314,19 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       const f = flags(args, ['--runner'], ['--light']);
       const runner = f.get('--runner');
       if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner — a reviewed, host-owned wrapper; build it per docs/NODES.md (Reference runner).');
-      emit({ schemaVersion: 1, ...await runNodeWorker(config, runner, f.has('--light')) });
+      // Unproductive cycles (pool unreachable, join refused, empty queue, host
+      // held) make the next cycle wait before it joins, so a host restart loop
+      // cannot spin. A worker started from a terminal reports the streak but
+      // never sleeps.
+      const backoffDir = (() => { try { return poolDirectory(); } catch { return null; } })();
+      if (backoffDir !== null && !process.stdout.isTTY) await waitWorkerBackoff(pendingWorkerBackoffMs(backoffDir));
+      const record = (productive: boolean): WorkerBackoffStep =>
+        backoffDir === null ? nextWorkerBackoff(0, productive) : recordWorkerCycle(backoffDir, productive);
+      let result: Record<string, unknown>;
+      try { result = await runNodeWorker(config, runner, f.has('--light')); }
+      catch (error) { record(false); throw error; }
+      const step = record(workerCycleProductive(result));
+      emit({ schemaVersion: 1, ...result, ...(step.delayMs ? { backoffMs: step.delayMs, idleCycles: step.idleCycles } : {}) });
       return 0;
     }
     // An explicit join (--caps/--slots bypassed enrollment above) is the

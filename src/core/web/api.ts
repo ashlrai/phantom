@@ -124,6 +124,7 @@ import { buildHostSummary, HOST_SUMMARY_PATH } from './host-summary.js';
 import { handleUiSettingsApi, UI_SETTINGS_PATH } from './ui-settings-api.js';
 import { handleVerseApi, isVerseApiPath, verseSessionsDigest, verseSessionsSnapshot, verseAccountReadingsDigest } from '../verse/verse-api.js';
 import { fleetBoardDigest } from '../fleet/leader-journal.js';
+import { createSsePollHub, type SsePollFrame, type SsePollHub, type SsePollSubscriber } from './sse-poll-hub.js';
 import { handleIdeasDraftApi, isIdeasDraftPath } from './ideas-draft-route.js';
 // V2 autonomy control plane (mounted BEFORE handleVerseApi — see handleApi).
 import { handleVerseControlApi, isVerseControlPath } from '../verse/control-api.js';
@@ -203,6 +204,14 @@ export function drainSseSession(sessionId: string): void {
 
 const SSE_POLL_MS = 1500;
 const SSE_HISTORY_CACHE_MS = 1000;
+/**
+ * Slowest shared poll while nothing in the polled groups changes (or their
+ * reads keep failing): the hub doubles 1.5 → 3 → 6 → 12 s and returns to
+ * SSE_POLL_MS on the first change, a new client, or a mutation.
+ */
+const SSE_IDLE_MAX_POLL_MS = 12_000;
+/** An unchanged polled frame is still re-sent to a client this often. */
+const SSE_UNCHANGED_RESEND_MS = 15_000;
 
 /**
  * Maximum concurrent SSE connections. Each connection holds a socket + a
@@ -310,6 +319,9 @@ function buildCachedSnapshot(
 export function invalidateWebReadCaches(cfg: AshlrConfig): void {
   snapshotCache.delete(cfg);
   sseHistoryProjection = null;
+  // The operator's own change should reach open streams on the next tick,
+  // not after an idle backoff.
+  for (const hub of sseHubs.get(cfg)?.values() ?? []) hub.requestPoll({ reset: true });
 }
 
 function legacyDaemonProjection(
@@ -841,17 +853,175 @@ async function cachedSseHistoryProjection(projections?: ReadProjectionReader): P
   return sseHistoryProjection;
 }
 
+/** One NAMED SSE frame, sanitised for the public wire. */
+function serializeSseFrame(event: string, payload: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(sanitizePublicJson(payload))}\n\n`;
+}
+
+/**
+ * The leader-board fingerprint, sampled at most once per half tick for every
+ * open stream together (each stream used to open+fstat+close the file itself
+ * on its own timer).
+ */
+let fleetBoardDigestShared: { at: number; value: Promise<string | null> } | null = null;
+function sharedFleetBoardDigest(): Promise<string | null> {
+  const now = Date.now();
+  if (fleetBoardDigestShared && now - fleetBoardDigestShared.at < SSE_POLL_MS / 2) return fleetBoardDigestShared.value;
+  const value = fleetBoardDigest();
+  fleetBoardDigestShared = { at: now, value };
+  return value;
+}
+
+/**
+ * Emit the polled /api/events frames for the union of the open streams'
+ * topics, in the historical per-tick order, each as soon as it is read. Runs
+ * once per shared poll, not once per client.
+ */
+async function pollSseFrames(
+  cfg: AshlrConfig,
+  allowDispatch: boolean,
+  projections: ReadProjectionReader | undefined,
+  topics: ReadonlySet<SseTopic>,
+  emit: (frame: SsePollFrame<SseTopic>) => void,
+): Promise<void> {
+  const wantsHistory = topics.has('runs') || topics.has('swarms');
+  const wantsDaemon = topics.has('daemon') || topics.has('fleet-activity') || topics.has('snapshot');
+  if (wantsHistory) {
+    try {
+      const history = await cachedSseHistoryProjection(projections);
+      if (topics.has('runs')) emit({ topic: 'runs', event: 'runs', payload: history.runs });
+      if (topics.has('swarms')) emit({ topic: 'swarms', event: 'swarms', payload: history.swarms });
+    } catch { /* Keep sending explicit daemon provenance if history is unavailable. */ }
+  }
+  // M32: live inbox + daemon state for the web command center. Metadata
+  // only — the inbox event carries id/title/kind, never diffs.
+  if (topics.has('inbox')) {
+    try {
+      const pending = projections
+        ? (await projections.read('proposals')).filter((proposal) => proposal.status === 'pending')
+        : listProposals({ status: 'pending' });
+      emit({
+        topic: 'inbox',
+        event: 'inbox',
+        payload: {
+          pending: pending.length,
+          proposals: pending.slice(0, 20).map((p) => ({
+            id: p.id,
+            title: p.title,
+            kind: p.kind,
+            repo: p.repo,
+            origin: p.origin,
+            createdAt: p.createdAt,
+          })),
+        },
+      });
+    } catch { /* inbox slice is best-effort */ }
+  }
+  if (!wantsDaemon) return;
+  let snap: DashboardSnapshotWithSourceQuality | null = null;
+  if (topics.has('snapshot')) {
+    try {
+      snap = await buildCachedSnapshot(cfg, projections);
+    } catch {
+      // Keep the event stream alive with explicit unavailable provenance.
+    }
+  }
+  const daemon = await readFreshDaemonObservation(projections);
+  if (topics.has('daemon')) {
+    emit({ topic: 'daemon', event: 'daemon', payload: legacyDaemonProjection(daemon) });
+    emit({ topic: 'daemon', event: 'daemon-observation', payload: daemon });
+  }
+  // M90: fleet-activity liveness pulse — carry daemon tick count so the
+  // Fleet Activity tab can update its "last tick" indicator in real-time
+  // without a full /api/fleet-activity poll.
+  if (topics.has('fleet-activity')) {
+    emit({
+      topic: 'fleet-activity',
+      event: 'fleet-activity-ping',
+      payload: {
+        running: daemon.running === true,
+        lastTickAt: daemon.lastTickAt,
+        tickCount: Array.isArray(daemon.ticks) ? daemon.ticks.length : 0,
+      },
+    });
+    emit({
+      topic: 'fleet-activity',
+      event: 'fleet-activity-observation',
+      payload: {
+        runtimeState: daemon.runtimeState,
+        sourceQuality: daemon.sourceQuality,
+        running: daemon.running,
+        lastTickAt: daemon.lastTickAt,
+        tickCount: Array.isArray(daemon.ticks) ? daemon.ticks.length : null,
+      },
+    });
+  }
+  // M213: dashboard snapshot push — lets fleet-dashboard update without polling.
+  if (snap) {
+    emit({
+      topic: 'snapshot',
+      event: 'snapshot',
+      payload: { ...withFreshDaemonObservation(snap, daemon), dispatchEnabled: allowDispatch },
+    });
+  }
+}
+
+/**
+ * One shared poll hub per (config, dispatch flag, read-projection reader):
+ * the snapshot carries `dispatchEnabled` and the reader decides where reads
+ * run, so streams that differ in either cannot share frames. A hub exists
+ * only while it has a subscriber.
+ */
+const sseHubs = new WeakMap<AshlrConfig, Map<string, SsePollHub<SseTopic>>>();
+const sseProjectionIds = new WeakMap<ReadProjectionReader, number>();
+let nextSseProjectionId = 1;
+
+function sseHubFor(cfg: AshlrConfig, allowDispatch: boolean, projections: ReadProjectionReader | undefined): SsePollHub<SseTopic> {
+  let projectionId = 0;
+  if (projections) {
+    projectionId = sseProjectionIds.get(projections) ?? 0;
+    if (projectionId === 0) {
+      projectionId = nextSseProjectionId++;
+      sseProjectionIds.set(projections, projectionId);
+    }
+  }
+  const key = `${allowDispatch ? 1 : 0}:${projectionId}`;
+  let byKey = sseHubs.get(cfg);
+  if (!byKey) {
+    byKey = new Map();
+    sseHubs.set(cfg, byKey);
+  }
+  const existing = byKey.get(key);
+  if (existing) return existing;
+  const owner = byKey;
+  const hub = createSsePollHub<SseTopic>({
+    baseMs: SSE_POLL_MS,
+    maxIntervalMs: SSE_IDLE_MAX_POLL_MS,
+    quietResendMs: SSE_UNCHANGED_RESEND_MS,
+    poll: (topics, emit) => pollSseFrames(cfg, allowDispatch, projections, topics, emit),
+    serialize: (frame) => serializeSseFrame(frame.event, frame.payload),
+    onIdle: () => { if (owner.get(key) === hub) owner.delete(key); },
+  });
+  byKey.set(key, hub);
+  return hub;
+}
+
 /**
  * Handle GET /api/events: stream run/swarm/snapshot updates as Server-Sent Events (M213).
  *
- * On each poll tick, re-reads listRuns() + listSwarms() and emits NAMED SSE
+ * On each shared poll, re-reads listRuns() + listSwarms() and emits NAMED SSE
  * events — `event: runs` and `event: swarms` — each carrying its own JSON
  * payload. The named events match the client's EventSource listeners
  * (es.addEventListener('runs'|'swarms', ...)) so live burndown patches the
  * views without a full reload. (An unnamed `data:` frame would dispatch only
  * to es.onmessage, which the client does not register.)
  *
- * The poll timer is bounded (SSE_POLL_MS) and cleared on:
+ * Every stream subscribes to ONE shared poll (sse-poll-hub.ts): runs, swarms,
+ * inbox, daemon and snapshot frames are read, sanitised and serialised once
+ * per poll for all clients; a client is not re-sent a frame it already has
+ * (except every SSE_UNCHANGED_RESEND_MS); the poll backs off from SSE_POLL_MS
+ * to SSE_IDLE_MAX_POLL_MS while nothing changes; and it stops when the last
+ * stream leaves. A stream leaves on:
  *   (a) client disconnect (req 'close' event)
  *   (b) server shutdown (drainSseConnections())
  *
@@ -867,9 +1037,6 @@ function handleSseEvents(
   projections?: ReadProjectionReader,
 ): void {
   const topics = parseSseTopics(getQueryParam(req.url ?? '', 'topics'));
-  const wantsHistory = topics.has('runs') || topics.has('swarms');
-  const wantsDaemon = topics.has('daemon') || topics.has('fleet-activity') || topics.has('snapshot');
-  const wantsAnyPolled = wantsHistory || topics.has('inbox') || wantsDaemon;
 
   // Cap concurrent SSE connections to bound timer/socket growth.
   if (_sseCleanups.size >= SSE_MAX_CONNECTIONS) {
@@ -898,14 +1065,15 @@ function handleSseEvents(
     return; // Socket already gone.
   }
 
-  // Helper: send one NAMED SSE event so the client's per-name listeners fire.
+  // Helper: write one SSE frame / NAMED event so the client's per-name
+  // listeners fire. A full socket buffer pauses this stream (and the shared
+  // poll then skips it) until 'drain'; 10 s without drain closes it.
   let backpressured = false;
   let backpressureTimer: ReturnType<typeof setTimeout> | undefined;
   let cleaned = false;
-  function sendNamed(event: string, payload: unknown): void {
-    if (cleaned || backpressured) return;
+  function writeFrame(line: string): boolean {
+    if (cleaned || backpressured) return false;
     try {
-      const line = `event: ${event}\ndata: ${JSON.stringify(sanitizePublicJson(payload))}\n\n`;
       if (!res.write(line)) {
         backpressured = true;
         // Resolve cleanup when the timer fires; the initial snapshot can
@@ -917,14 +1085,18 @@ function handleSseEvents(
           backpressureTimer = undefined;
         });
       }
+      return true;
     } catch {
       // Socket closed; cleanup will be triggered by 'close' event.
+      return false;
     }
   }
-
-  // A slow snapshot must not let the interval accumulate concurrent full
-  // fleet reads. One connection gets at most one in-flight update.
-  let updateInFlight = false;
+  function sendNamed(event: string, payload: unknown): void {
+    if (cleaned || backpressured) return;
+    let line: string;
+    try { line = serializeSseFrame(event, payload); } catch { return; }
+    writeFrame(line);
+  }
 
   // Verse: per-connection digest of the session list so `verse-sessions` is
   // pushed only when something changed (the sidebar refreshes on it). Starts
@@ -934,8 +1106,8 @@ function handleSseEvents(
 
   // Verse session list (src/core/verse/verse-api.ts). Metadata only —
   // VerseSession records carry no launcher/env. Synchronous and cheap, so it
-  // runs OUTSIDE the in-flight guard below: a slow snapshot build must never
-  // hold the sidebar back (it used to, for up to 14 s).
+  // runs on every base tick, OUTSIDE the shared poll: a slow snapshot build
+  // must never hold the sidebar back (it used to, for up to 14 s).
   function pushVerseSessionsIfChanged(): void {
     if (cleaned || !topics.has('verse-sessions')) return;
     try {
@@ -970,13 +1142,13 @@ function handleSseEvents(
   // already holds the current board, so an immediate invalidation would only
   // force a duplicate read. undefined = not yet sampled; null is a real
   // digest state (absent/unreadable board) and diffs against it push like any
-  // other change.
+  // other change. The stat itself is shared by every stream in a tick.
   let fleetBoardDigestState: string | null | undefined;
   let fleetBoardDigestInFlight = false;
   function pushFleetBoardIfChanged(): void {
     if (cleaned || backpressured || fleetBoardDigestInFlight || !topics.has('fleet-board')) return;
     fleetBoardDigestInFlight = true;
-    void fleetBoardDigest()
+    void sharedFleetBoardDigest()
       .then((digest) => {
         if (cleaned || backpressured) return;
         if (fleetBoardDigestState !== undefined && digest !== fleetBoardDigestState) {
@@ -988,86 +1160,6 @@ function handleSseEvents(
       .finally(() => { fleetBoardDigestInFlight = false; });
   }
 
-  // Emit one full update (runs, swarms, inbox, daemon slices) for the
-  // subscribed topics.
-  async function emitUpdate(): Promise<void> {
-    if (updateInFlight || backpressured || !wantsAnyPolled) return;
-    updateInFlight = true;
-    try {
-      if (wantsHistory) {
-        try {
-          const history = await cachedSseHistoryProjection(projections);
-          if (cleaned) return;
-          if (topics.has('runs')) sendNamed('runs', history.runs);
-          if (topics.has('swarms')) sendNamed('swarms', history.swarms);
-        } catch { /* Keep sending explicit daemon provenance if history is unavailable. */ }
-      }
-      // M32: live inbox + daemon state for the web command center. Metadata
-      // only — the inbox event carries id/title/kind, never diffs.
-      if (topics.has('inbox')) {
-        try {
-          const pending = projections
-            ? (await projections.read('proposals')).filter((proposal) => proposal.status === 'pending')
-            : listProposals({ status: 'pending' });
-          if (cleaned) return;
-          sendNamed('inbox', {
-            pending: pending.length,
-            proposals: pending.slice(0, 20).map((p) => ({
-              id: p.id,
-              title: p.title,
-              kind: p.kind,
-              repo: p.repo,
-              origin: p.origin,
-              createdAt: p.createdAt,
-            })),
-          });
-        } catch { /* inbox slice is best-effort */ }
-      }
-      if (!wantsDaemon) return;
-      let snap: DashboardSnapshotWithSourceQuality | null = null;
-      if (topics.has('snapshot')) {
-        try {
-          snap = await buildCachedSnapshot(cfg, projections);
-        } catch {
-          // Keep the event stream alive with explicit unavailable provenance.
-        }
-      }
-      if (cleaned) return;
-      const daemon = await readFreshDaemonObservation(projections);
-      if (cleaned) return;
-      if (topics.has('daemon')) {
-        sendNamed('daemon', legacyDaemonProjection(daemon));
-        sendNamed('daemon-observation', daemon);
-      }
-      // M90: fleet-activity liveness pulse — carry daemon tick count so the
-      // Fleet Activity tab can update its "last tick" indicator in real-time
-      // without a full /api/fleet-activity poll.
-      if (topics.has('fleet-activity')) {
-        sendNamed('fleet-activity-ping', {
-          running: daemon.running === true,
-          lastTickAt: daemon.lastTickAt,
-          tickCount: Array.isArray(daemon.ticks) ? daemon.ticks.length : 0,
-        });
-        sendNamed('fleet-activity-observation', {
-          runtimeState: daemon.runtimeState,
-          sourceQuality: daemon.sourceQuality,
-          running: daemon.running,
-          lastTickAt: daemon.lastTickAt,
-          tickCount: Array.isArray(daemon.ticks) ? daemon.ticks.length : null,
-        });
-      }
-      // M213: dashboard snapshot push — lets fleet-dashboard update without polling.
-      if (snap) {
-        sendNamed('snapshot', {
-          ...withFreshDaemonObservation(snap, daemon),
-          dispatchEnabled: allowDispatch,
-        });
-      }
-    } finally {
-      updateInFlight = false;
-    }
-  }
-
   // Leader thread: written by other processes (leader tick, Telegram, iMessage),
   // so the file system says when it changed. No message bodies: the client
   // refetches through the authenticated thread route.
@@ -1076,42 +1168,37 @@ function handleSseEvents(
     : () => {};
   let lastComputePulse = 0;
 
-  // Send an initial snapshot immediately.
+  // Send the Verse slice immediately; the shared hub polls the rest
+  // (runs, swarms, inbox, daemon, snapshot) right away for a new subscriber.
   pushVerseSessionsIfChanged();
   pushAccountReadingsIfChanged();
-  try {
-    void emitUpdate().catch(() => { /* A failed read must not reject outside the stream. */ });
-  } catch {
-    // If the initial read fails, the client gets no data until the next tick.
-  }
 
-  // Poll on a bounded interval (unchanged cadence). The Verse list check is
-  // also a push target for notifyVerseSessionsChanged().
+  // The Verse list check is also a push target for notifyVerseSessionsChanged().
   verseSessionPushers.add(pushVerseSessionsIfChanged);
-  const intervalId = setInterval(() => {
-    pushVerseSessionsIfChanged();
-    pushAccountReadingsIfChanged();
-    pushFleetBoardIfChanged();
-    // External dispatchd and node workers don't share this process. The
-    // console resamples its local observations on this bounded cadence.
-    if (topics.has('fleet-compute') && !cleaned && !backpressured && Date.now() - lastComputePulse >= 3 * SSE_POLL_MS) {
-      lastComputePulse = Date.now();
-      sendNamed('fleet-compute', { refresh: true });
-    }
-    try {
-      void emitUpdate().catch(() => { /* Retry a failed read on the next bounded tick. */ });
-    } catch {
-      // Socket may be gone; 'close' event will clean up.
-    }
-  }, SSE_POLL_MS);
+  const subscriber: SsePollSubscriber<SseTopic> = {
+    topics,
+    write: (frame) => writeFrame(frame),
+    tick: () => {
+      pushVerseSessionsIfChanged();
+      pushAccountReadingsIfChanged();
+      pushFleetBoardIfChanged();
+      // External dispatchd and node workers don't share this process. The
+      // console resamples its local observations on this bounded cadence.
+      if (topics.has('fleet-compute') && !cleaned && !backpressured && Date.now() - lastComputePulse >= 3 * SSE_POLL_MS) {
+        lastComputePulse = Date.now();
+        sendNamed('fleet-compute', { refresh: true });
+      }
+    },
+  };
+  const unsubscribe = sseHubFor(cfg, allowDispatch, projections).subscribe(subscriber);
 
-  // Cleanup: clear the interval and end the response.
+  // Cleanup: leave the shared poll and end the response.
   cleanup = (): void => {
     if (cleaned) return;
     cleaned = true;
     verseSessionPushers.delete(pushVerseSessionsIfChanged);
     unwatchLeaderThread();
-    clearInterval(intervalId);
+    unsubscribe();
     if (backpressureTimer) clearTimeout(backpressureTimer);
     if (expiryTimer) clearTimeout(expiryTimer);
     deregisterSse(sseId);
