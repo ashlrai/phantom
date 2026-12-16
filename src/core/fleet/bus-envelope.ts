@@ -6,6 +6,19 @@ import { isProxy } from 'node:util/types';
 
 export const BUS_PRIORITIES = ['P0', 'P1', 'P2', 'P3'] as const;
 export type BusPriority = typeof BUS_PRIORITIES[number];
+
+/**
+ * `15m`, `2h`, `1d`, epoch ms or an ISO time → epoch ms; null when unparseable.
+ * Lives in this import-free module so `phm bus post|tail|ack` can parse `--since`
+ * without loading the message reader (130+ modules, zod, smol-toml).
+ */
+export function parseSince(value: string, now = Date.now()): number | null {
+  const rel = /^([1-9][0-9]{0,6})(s|m|h|d)$/.exec(value);
+  if (rel) return now - Number(rel[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[rel[2] as 's' | 'm' | 'h' | 'd'];
+  if (/^[0-9]{1,16}$/.test(value)) return Number.isSafeInteger(Number(value)) ? Number(value) : null;
+  const at = /^\d{4}-\d{2}-\d{2}/.test(value) ? Date.parse(value) : NaN;
+  return Number.isFinite(at) ? at : null;
+}
 export const MAX_BUS_ENVELOPE_BYTES = 64 * 1024;
 /** Root envelope is depth 0; body is depth 1. */
 export const MAX_BUS_ENVELOPE_DEPTH = 32;

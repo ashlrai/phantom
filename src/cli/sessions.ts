@@ -10,6 +10,7 @@
  */
 import { parseArgs } from 'node:util';
 import { frameSessionTranscript, getBusCliAdapter, type BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
+import { BUS_CLIS } from '../core/agents/bus-identity.js';
 import { listGatewaySessions, revokeGatewaySession } from '../core/gateway-sessions.js';
 import {
   AgentSessionError, createAgentSession, getAgentSession, listAgentSessions, resumeAgentSession, terminateAgentSession,
@@ -24,6 +25,8 @@ import { renderSessionThreadsText, type SessionThreadsV1 } from '../core/fleet/s
 import { readSessionFind, readSessionThreads } from '../core/fleet/session-threads-read.js';
 import { FIND_QUERY_CHARS, findWords, renderSessionFindText, type SessionFindV1 } from '../core/fleet/session-find.js';
 import { reconcileSessions, renderSessionReconciliation } from '../core/fleet/session-reconciliation.js';
+import { scrubSecrets } from '../core/util/scrub-secrets.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const USAGE = `Usage:
   phm sessions [--lane <lane>] [--repo <repo>] [--json] [--live] [--frame <cli>]
@@ -86,17 +89,50 @@ const AGENT_VERBS: Record<string, string[]> = {
   terminate: ['reason'],
 };
 
+function sessionUsageError(message: string, command: string, error?: unknown): 2 {
+  reportCliError(scrubSecrets(`${message}\nFix: ${command}`), error);
+  return 2;
+}
+
+function sessionParseError(command: string, error: unknown): 2 {
+  // Node may quote caller-supplied arguments in the first line.
+  const reason = error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : 'Invalid arguments.';
+  return sessionUsageError(reason, `Run \`phm ${command} --help\` for the accepted arguments.`, error);
+}
+
+function validateSessionFilters(command: string, values: { lane?: string; repo?: string }): boolean {
+  for (const [key, example] of [['lane', 'claude'], ['repo', 'phantom']] as const) {
+    const value = values[key];
+    if (value !== undefined && !SESSION_FILTER_RE.test(value)) {
+      sessionUsageError(
+        `--${key} needs a name starting with a letter or digit, using at most 80 letters, digits, dots, underscores or hyphens.`,
+        `Use a name, for example \`phm ${command} --${key} ${example}\`.`,
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * `--frame <cli>` resolves through the same adapter table every bus read uses.
  * parseArgs keeps only the last value on a repeat, so the raw args are counted
  * here; a repeated flag or an unknown cli name is a usage error decided before
  * any store read. `adapter` stays undefined when the flag is absent.
  */
-function resolveSessionFrame(args: readonly string[], frame: string | undefined): { ok: true; adapter?: BusCliAdapter } | { ok: false } {
-  if (args.filter(arg => arg === '--frame' || arg.startsWith('--frame=')).length > 1) return { ok: false };
+function resolveSessionFrame(command: string, args: readonly string[], frame: string | undefined): { ok: true; adapter?: BusCliAdapter } | { ok: false } {
+  const fix = `Pass one supported CLI, for example \`phm ${command} --frame codex\`.`;
+  if (args.filter(arg => arg === '--frame' || arg.startsWith('--frame=')).length > 1) {
+    sessionUsageError('--frame was passed more than once. Each transcript uses one CLI format.', fix);
+    return { ok: false };
+  }
   if (frame === undefined) return { ok: true };
   const adapter = getBusCliAdapter(frame);
-  return adapter === undefined ? { ok: false } : { ok: true, adapter };
+  if (adapter === undefined) {
+    sessionUsageError(`Unsupported --frame value. Supported CLIs are ${BUS_CLIS.join(', ')}.`, fix);
+    return { ok: false };
+  }
+  return { ok: true, adapter };
 }
 
 function sessionLine(s: AgentSession): string {
@@ -115,15 +151,17 @@ async function runAgentVerb(verb: string, args: string[], json: boolean): Promis
       options: { json: { type: 'boolean' }, ...Object.fromEntries(AGENT_VERBS[verb].map(key => [key, { type: 'string' as const }])) },
     }));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : 'Invalid arguments'}\n${USAGE}`);
-    return 2;
+    return sessionParseError(`sessions ${verb}`, error);
   }
-  if (positionals.length !== (verb === 'create' ? 0 : 1)) { process.stderr.write(USAGE); return 2; }
+  if (positionals.length !== (verb === 'create' ? 0 : 1)) {
+    if (verb === 'create') return sessionUsageError('The create verb takes named options for the agent, environment and job.', 'Run `phm sessions create --help` for the required flags.');
+    return sessionUsageError(`The ${verb} verb needs exactly one agent session ID.`, 'Run `phm sessions list` and pass one of the sesn_ IDs.');
+  }
   const str = (key: string): string | undefined => (typeof values[key] === 'string' ? values[key] as string : undefined);
   try {
     if (verb === 'create') {
       const missing = ['agent', 'agent-version', 'environment', 'job'].filter(key => !str(key)?.trim());
-      if (missing.length) throw new AgentSessionError('invalid', `Required: ${missing.map(key => `--${key}`).join(' ')}`);
+      if (missing.length) throw new AgentSessionError('invalid', `Session creation needs values for ${missing.map(key => `--${key}`).join(', ')}.`);
       const version = str('agent-version')!;
       const session = await createAgentSession({
         agentId: str('agent')!, agentVersion: /^\d+$/.test(version) ? Number(version) : NaN,
@@ -156,9 +194,15 @@ async function runAgentVerb(verb: string, args: string[], json: boolean): Promis
     return 0;
   } catch (error) {
     const code: SessionErrorCode | 'error' = error instanceof AgentSessionError ? error.code : 'error';
-    const message = error instanceof Error ? error.message : 'Agent session operation failed';
+    const message = cliErrorMessage(error);
     if (json) console.log(JSON.stringify({ ok: false, reason: code, error: message }));
-    else process.stderr.write(`${message}\n`);
+    else {
+      let fix = '';
+      if (code === 'invalid-id') fix = 'Run `phm sessions list` and pass one of the sesn_ IDs.';
+      if (code === 'invalid' && verb === 'create') fix = 'Run `phm sessions create --help` for the required values.';
+      if (code === 'running' && verb === 'resume') fix = `Check the current turn with \`phm sessions show ${positionals[0]}\` before retrying.`;
+      reportCliError(fix ? `${message}\nFix: ${fix}` : message, error);
+    }
     return code === 'error' ? 1 : exitFor(code);
   }
 }
@@ -171,17 +215,11 @@ export async function cmdLiveSessions(args: string[], read: typeof readLiveSessi
     ({ values } = parseArgs({ args, strict: true, allowPositionals: false,
       options: { json: { type: 'boolean' }, live: { type: 'boolean' }, lane: { type: 'string' }, repo: { type: 'string' }, frame: { type: 'string' } } }));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : 'Invalid arguments'}\n${USAGE}`);
-    return 2;
+    return sessionParseError('sessions', error);
   }
-  for (const key of ['lane', 'repo'] as const) {
-    if (values[key] !== undefined && !SESSION_FILTER_RE.test(values[key])) {
-      process.stderr.write(`--${key} takes a ${key} name such as claude or phantom.\n${USAGE}`);
-      return 2;
-    }
-  }
-  const frame = resolveSessionFrame(args, values.frame);
-  if (!frame.ok) { process.stderr.write(`${USAGE}\n`); return 2; }
+  if (!validateSessionFilters('sessions', values)) return 2;
+  const frame = resolveSessionFrame('sessions', args, values.frame);
+  if (!frame.ok) return 2;
   const list = await read({ lane: values.lane ?? null, repo: values.repo ?? null, ...(values.live ? { live: true } : {}) });
   if (frame.adapter !== undefined) {
     const framed = frameSessionTranscript(frame.adapter.cli, renderLiveSessionsText(list).split('\n'));
@@ -202,16 +240,14 @@ export async function cmdSessionThread(args: string[],
   try {
     ({ values, positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: { json: { type: 'boolean' }, all: { type: 'boolean' }, frame: { type: 'string' } } }));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : 'Invalid arguments'}\n${USAGE}`);
-    return 2;
+    return sessionParseError('sessions thread', error);
   }
   const id = positionals[0];
   if (positionals.length !== 1 || id === undefined || !SESSION_ID_RE.test(id)) {
-    process.stderr.write('Usage: phm sessions thread <id> [--all] [--json] [--frame <cli>]. The id is leader, a job id or a subagent id from `phm sessions`.\n');
-    return 2;
+    return sessionUsageError('The thread verb needs one valid session ID.', 'Run `phm sessions` for IDs, or run `phm sessions thread leader` for the leader.');
   }
-  const frame = resolveSessionFrame(args, values.frame);
-  if (!frame.ok) { process.stderr.write(`${USAGE}\n`); return 2; }
+  const frame = resolveSessionFrame('sessions thread leader', args, values.frame);
+  if (!frame.ok) return 2;
   const thread = values.all ? await read(id, 'full') : await read(id);
   if (frame.adapter !== undefined) {
     const framed = frameSessionTranscript(frame.adapter.cli, renderSessionThreadText(thread).split('\n'));
@@ -225,8 +261,6 @@ export async function cmdSessionThread(args: string[],
   return unreadable ? 1 : 2;
 }
 
-const THREADS_USAGE = 'Usage: phm sessions threads [--lane <lane>] [--repo <repo>] [--live] [--json] [--frame <cli>]\n';
-
 /** `phm sessions threads [--lane L] [--repo R] [--live] [--json]`: every session as a short conversation. Exit 0 read, 1 sessions unreadable, 2 usage. */
 export async function cmdSessionThreads(args: string[],
   read: (filter: { lane: string | null; repo: string | null; live?: boolean }) => Promise<SessionThreadsV1> = filter => readSessionThreads(filter)): Promise<number> {
@@ -235,17 +269,11 @@ export async function cmdSessionThreads(args: string[],
     ({ values } = parseArgs({ args, strict: true, allowPositionals: false,
       options: { json: { type: 'boolean' }, live: { type: 'boolean' }, lane: { type: 'string' }, repo: { type: 'string' }, frame: { type: 'string' } } }));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : 'Invalid arguments'}\n${THREADS_USAGE}`);
-    return 2;
+    return sessionParseError('sessions threads', error);
   }
-  for (const key of ['lane', 'repo'] as const) {
-    if (values[key] !== undefined && !SESSION_FILTER_RE.test(values[key])) {
-      process.stderr.write(`--${key} takes a ${key} name such as claude or phantom.\n${THREADS_USAGE}`);
-      return 2;
-    }
-  }
-  const frame = resolveSessionFrame(args, values.frame);
-  if (!frame.ok) { process.stderr.write(`${THREADS_USAGE}`); return 2; }
+  if (!validateSessionFilters('sessions threads', values)) return 2;
+  const frame = resolveSessionFrame('sessions threads', args, values.frame);
+  if (!frame.ok) return 2;
   const threads = await read({ lane: values.lane ?? null, repo: values.repo ?? null, ...(values.live ? { live: true } : {}) });
   const unreadable = threads.sources.sessions === 'unavailable';
   if (frame.adapter !== undefined) {
@@ -256,8 +284,6 @@ export async function cmdSessionThreads(args: string[],
   else console.log(renderSessionThreadsText(threads));
   return unreadable ? 1 : 0;
 }
-
-const FIND_USAGE = 'Usage: phm sessions find <words> [--lane <lane>] [--repo <repo>] [--live] [--json] [--frame <cli>]\n';
 
 /**
  * `phm sessions find <words> [--lane L] [--repo R] [--live] [--json]`: the sessions whose whole conversation holds every word.
@@ -270,22 +296,18 @@ export async function cmdSessionFind(args: string[],
     ({ values, positionals } = parseArgs({ args, strict: true, allowPositionals: true,
       options: { json: { type: 'boolean' }, live: { type: 'boolean' }, lane: { type: 'string' }, repo: { type: 'string' }, frame: { type: 'string' } } }));
   } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : 'Invalid arguments'}\n${FIND_USAGE}`);
-    return 2;
+    return sessionParseError('sessions find', error);
   }
   const query = positionals.join(' ');
-  if (query.length > FIND_QUERY_CHARS || findWords(query).length === 0) {
-    process.stderr.write(`Give the words to look for: each two characters or more, ${FIND_QUERY_CHARS} characters in all.\n${FIND_USAGE}`);
-    return 2;
+  if (query.length > FIND_QUERY_CHARS) {
+    return sessionUsageError(`The search query exceeds ${FIND_QUERY_CHARS} characters.`, 'Retry with fewer words, for example `phm sessions find rebase`.');
   }
-  for (const key of ['lane', 'repo'] as const) {
-    if (values[key] !== undefined && !SESSION_FILTER_RE.test(values[key])) {
-      process.stderr.write(`--${key} takes a ${key} name such as claude or phantom.\n${FIND_USAGE}`);
-      return 2;
-    }
+  if (findWords(query).length === 0) {
+    return sessionUsageError('The search needs at least one word of two or more characters.', 'Try `phm sessions find rebase`, replacing rebase with your search term.');
   }
-  const frame = resolveSessionFrame(args, values.frame);
-  if (!frame.ok) { process.stderr.write(`${FIND_USAGE}`); return 2; }
+  if (!validateSessionFilters('sessions find rebase', values)) return 2;
+  const frame = resolveSessionFrame('sessions find rebase', args, values.frame);
+  if (!frame.ok) return 2;
   const found = await read(query, { lane: values.lane ?? null, repo: values.repo ?? null, ...(values.live ? { live: true } : {}) });
   const unreadable = found.sources.sessions === 'unavailable';
   if (frame.adapter !== undefined) {
@@ -301,7 +323,7 @@ export async function cmdReconcileSessions(args: string[], read: typeof getFleet
   let values;
   try {
     ({ values } = parseArgs({ args, strict: true, allowPositionals: false, options: { json: { type: 'boolean' } } }));
-  } catch { process.stderr.write(USAGE); return 2; }
+  } catch (error) { return sessionParseError('sessions reconcile', error); }
   const report = reconcileSessions(await read());
   console.log(values.json ? JSON.stringify(report, null, 2) : renderSessionReconciliation(report));
   return 0;
@@ -343,9 +365,9 @@ export async function cmdSessions(args: string[]): Promise<number> {
   if (sub === 'revoke' && more.length === 1) {
     const result = revokeGatewaySession(more[0]);
     if (!result.ok) {
-      const message = result.reason === 'invalid-id' ? `"${more[0].slice(0, 40)}" is not a session id (looks like gs_ plus 12 hex digits)` : `No session ${more[0]}. See: phm sessions list`;
       if (json) console.log(JSON.stringify({ ok: false, reason: result.reason }));
-      else process.stderr.write(`${message}\n`);
+      else if (result.reason === 'invalid-id') return sessionUsageError('Revoking a gateway session needs a gs_ ID followed by 12 hexadecimal digits.', 'Run `phm sessions list` and pass one of the gs_ IDs.');
+      else process.stderr.write(`No session ${more[0]}. See: phm sessions list\n`);
       return result.reason === 'invalid-id' ? 2 : 1;
     }
     if (json) console.log(JSON.stringify({ ok: true, alreadyRevoked: result.alreadyRevoked, session: result.session }));
@@ -355,6 +377,7 @@ export async function cmdSessions(args: string[]): Promise<number> {
 
   if (Object.hasOwn(AGENT_VERBS, sub)) return runAgentVerb(sub, rest.slice(1), json);
 
-  process.stderr.write(USAGE);
-  return 2;
+  if (sub === 'revoke') return sessionUsageError('The revoke verb needs exactly one gateway session ID.', 'Run `phm sessions list` and pass one of the gs_ IDs.');
+  if (sub === 'list') return sessionUsageError('The list verb accepts only the --json option.', 'Run `phm sessions list` or `phm sessions list --json`.');
+  return sessionUsageError(`Unknown sessions command: ${JSON.stringify(sub)}.`, 'Run `phm sessions --help` for the available commands.');
 }

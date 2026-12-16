@@ -14,11 +14,12 @@ import { execTailscaleAware, sanitizeIdentityText, UNKNOWN } from './runtime-ide
 
 /** Never report more peers than this; the rest are summarized in reasons[]. */
 export const TAILNET_PEER_LIMIT = 64;
+export const UNIDENTIFIED_PEER = 'peers: status has an unidentified peer';
 const TEXT_CAP = 120;
 /** Tailscale's zero-value LastSeen: a never-seen peer, reported as unknown. */
 const ZERO_LAST_SEEN_MS = Date.parse('0001-01-01T00:00:00Z');
 /** Named Tailscale states that may appear in a reason. Anything else is unknown. */
-const EXPLICIT_BACKEND_STATES = ['Stopped', 'Starting', 'NeedsLogin', 'NoState', 'UnknownState'];
+const EXPLICIT_BACKEND_STATES = ['Stopped', 'Starting', 'NeedsLogin', 'NeedsMachineAuth', 'NoState', 'UnknownState'];
 
 /**
  * Classify BackendState. Only exact "Running" trusts Online=true. An absent,
@@ -34,17 +35,11 @@ function classifyBackendState(state: unknown, home: string): { running: boolean;
     return code > 0x1f && code !== 0x7f;
   }).join('');
   const sanitized = sanitizeIdentityText(stripped, home).slice(0, TEXT_CAP).trim();
-  if (sanitized === '' || sanitized === 'Running') {
-    return sanitized === 'Running'
-      ? { running: true, suffix: null, dropOnline: false }
-      : { running: false, suffix: UNKNOWN, dropOnline: false };
-  }
   if (sanitized.includes('~') || sanitized.includes('/') || sanitized.includes('\\') || sanitized.includes('[ip]')) {
     return { running: false, suffix: '[ip]', dropOnline: true };
   }
-  if (EXPLICIT_BACKEND_STATES.some(known => sanitized === known || sanitized.startsWith(known))) {
-    return { running: false, suffix: sanitized, dropOnline: true };
-  }
+  const known = EXPLICIT_BACKEND_STATES.find(prefix => sanitized.startsWith(prefix));
+  if (known) return { running: false, suffix: known, dropOnline: true };
   return { running: false, suffix: UNKNOWN, dropOnline: false };
 }
 
@@ -146,20 +141,21 @@ export function parseTailnetStatus(raw: string, now: Date, home: string): Tailne
   }
 
   const peers: TailnetPeer[] = [];
+  let unidentified = false;
   for (const value of Object.values(peerMap)) {
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      const peer = toPeer(value as Record<string, unknown>, nowMs, home);
-      // A retained Online=true claim is not current reachability without a
-      // proven Running backend: an explicit non-running state drops the claim
-      // (existing stopped behavior), while an absent, blank or malformed state
-      // keeps the identity/lastSeen evidence but reports connectivity unknown.
-      if (!backendRunning && peer.online === true) {
-        if (backend.dropOnline) continue;
-        peer.online = UNKNOWN;
-      }
-      peers.push(peer);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      unidentified = true;
+      continue;
     }
+    const peer = toPeer(value as Record<string, unknown>, nowMs, home);
+    if (peer.name === UNKNOWN) unidentified = true;
+    if (!backendRunning && peer.online === true) {
+      if (backend.dropOnline) continue;
+      peer.online = UNKNOWN;
+    }
+    peers.push(peer);
   }
+  if (unidentified) reasons.push(UNIDENTIFIED_PEER);
   peers.sort(byOnlineThenName);
   if (peers.length > TAILNET_PEER_LIMIT) {
     reasons.push(`peers: truncated to ${TAILNET_PEER_LIMIT} of ${peers.length}`);

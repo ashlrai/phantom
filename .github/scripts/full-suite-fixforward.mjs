@@ -24,6 +24,9 @@ export function classifyRun(run, jobs) {
   const failed = jobs.filter(job => job.conclusion === 'failure' || job.conclusion === 'cancelled' || job.conclusion === 'timed_out')
     .map(job => ({ name: job.name, conclusion: job.conclusion }));
   if (run.conclusion === 'success' && failed.length === 0) return { kind: 'green' };
+  // A run cancelled before any job failed (for example replaced by a newer full
+  // run in ci-full-dispatch-master) is not evidence of a red suite.
+  if (run.conclusion === 'cancelled' && !jobs.some(job => job.conclusion === 'failure' || job.conclusion === 'timed_out')) return { kind: 'ignore' };
   return { kind: 'red', failed };
 }
 
@@ -33,14 +36,22 @@ export function fixupLines(run, failed) {
   return failed.map((job, i) => `- READY RQ-FIXUP-PHANTOM-${sha7}-${i + 1} (P0, pool=any, tier=work, repo=phantom, lead=CI-Efficiency, owner=ci-efficiency, job=${job.name}, result=${job.conclusion}, run=${url}, sha=${sha7}): full suite job concluded ${job.conclusion}; fix forward, does not block release (RELEASE-GATE-SPLIT-1).`);
 }
 
-// One open issue per failing SHA: same SHA -> comment, new SHA -> new issue.
+// One open P0 fix-forward issue at a time: any open "[P0 fix-forward] full suite
+// red" issue (oldest first) gets a comment; a new issue is opened only when none
+// is open. Same SHA -> comment, as before.
 export function planRed(run, failed, openIssues) {
   const sha7 = run.head_sha.slice(0, 7);
   const title = `${TITLE_PREFIX} ${sha7}`;
   const body = [`Full suite run ${run.id} attempt ${run.run_attempt} on master ${run.head_sha} is red.`,
     'This does not block Auto-tag in split mode. Fix forward:', '', ...fixupLines(run, failed)].join('\n');
-  const same = openIssues.find(issue => issue.title === title);
-  return same ? { action: 'comment', number: same.number, body } : { action: 'create', title, body };
+  const open = openIssues.filter(issue => issue.title?.startsWith(TITLE_PREFIX))
+    .sort((a, b) => a.number - b.number);
+  const same = open.find(issue => issue.title === title) ?? open[0];
+  if (!same) return { action: 'create', title, body };
+  const note = same.title === title ? '' : `Full suite red again on master ${sha7}; updating the open P0 fix-forward issue #${same.number} instead of opening a new one.
+
+`;
+  return { action: 'comment', number: same.number, body: note + body };
 }
 
 export function planGreen(run, openIssues) {
@@ -67,7 +78,7 @@ async function main() {
     .flatMap(page => page.jobs ?? []);
   const verdict = classifyRun(run, jobs);
   if (verdict.kind === 'ignore') { console.log('not a full attempt; nothing to file'); return; }
-  const open = JSON.parse(gh(['api', `repos/${repo}/issues?state=open&labels=${LABEL}&per_page=100`]))
+  const open = JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/issues?state=open&labels=${LABEL}&per_page=100`])).flat()
     .filter(issue => !issue.pull_request);
   const plans = verdict.kind === 'red' ? [planRed(run, verdict.failed, open)] : planGreen(run, open);
   for (const plan of plans) {

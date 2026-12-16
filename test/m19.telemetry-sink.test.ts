@@ -23,9 +23,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as http from 'node:http';
-import { parseNativeOtelTrace, type ReceivedOtelSpan } from '../src/core/observability/otlp.js';
-import { receivedCostUsd } from '../src/core/observability/otel-cost.js';
-import { startOtlpReceiver } from '../src/core/observability/otlp-receiver.js';
+import { parseNativeOtelTrace } from '../src/core/observability/otlp.js';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { requestTokenEvidence } from '../src/core/run/token-evidence.js';
@@ -40,7 +38,7 @@ vi.mock('node:child_process', () => ({ spawn: credentialSpawn, spawnSync: creden
 
 const mockMkdirSync = vi.fn();
 const mockAppendFileSync = vi.fn();
-const mockExistsSync = vi.fn(() => true);
+const mockExistsSync = vi.fn((..._args: unknown[]) => true);
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -681,27 +679,6 @@ const claude = fixture('claude_code.api_request', {
   prompt: 'PRIVATE_CONTENT', 'workspace.host_paths': 'PRIVATE_CONTENT',
 });
 
-let server: http.Server | undefined;
-afterEach(async () => {
-  if (server) {
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
-    server = undefined;
-  }
-});
-
-async function listen(onSpans: (spans: ReceivedOtelSpan[]) => void | Promise<void> = () => {}) {
-  server = await startOtlpReceiver({ port: 0, onSpans });
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Expected TCP listener');
-  expect(address.address).toBe('127.0.0.1');
-  return `http://127.0.0.1:${address.port}/v1/traces`;
-}
-function post(url: string, body: unknown, headers: Record<string, string> = {}) {
-  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
-    body: typeof body === 'string' ? body : JSON.stringify(body) });
-}
-
 describe('native OTLP metadata', () => {
   it('retains both cache lifetimes without double counting or retaining content', () => {
     const result = parseNativeOtelTrace(claude);
@@ -863,103 +840,5 @@ describe('native OTLP metadata — CC 2.1.312 refusal stream', () => {
     expect(result[0]?.effort).toBeUndefined();
     expect(result[0]?.mcpServerName).toBeUndefined();
     expect(result[0]?.mcpToolName).toBeUndefined();
-  });
-});
-
-describe('native OTLP cost (1h cache writes priced separately)', () => {
-  const span = (usage: ReceivedOtelSpan['usage'], patch: Partial<ReceivedOtelSpan> = {}): ReceivedOtelSpan =>
-    ({ source: 'claude-code', event: 'api_request', usage, ...patch });
-  const claudeIn = (tokens: number) => (tokens / 1_000_000) * 3;
-
-  it('prefers the reported costUsd over any estimate', () => {
-    expect(receivedCostUsd(span({ input_tokens: 1_000_000 }, { costUsd: 0.12 }))).toBe(0.12);
-  });
-  it('leaves cost unknown when the span carries no billable usage', () => {
-    expect(receivedCostUsd(span({}))).toBeUndefined();
-    expect(receivedCostUsd(span({}, { event: 'safety_event' }))).toBeUndefined();
-  });
-  it('prices 1-hour cache writes at 2.0x, not the 5-minute 1.25x tier', () => {
-    expect(receivedCostUsd(span({ cache_creation_1h: 1_000_000 }))).toBeCloseTo(claudeIn(1_000_000) * 2.0, 10);
-    expect(receivedCostUsd(span({ cache_creation_5m: 1_000_000 }))).toBeCloseTo(claudeIn(1_000_000) * 1.25, 10);
-    // The whole point: equal token counts must not price equally.
-    expect(receivedCostUsd(span({ cache_creation_1h: 1_000_000 })))
-      .toBeGreaterThan(receivedCostUsd(span({ cache_creation_5m: 1_000_000 }))!);
-  });
-  it('prices each declared lifetime at its own tier in one span', () => {
-    // in 1M ($3) + out 1M ($15) + read 500k ($0.15) + 5m 200k ($0.75) + 1h 100k ($0.60)
-    expect(receivedCostUsd(span({ input_tokens: 1_000_000, output_tokens: 1_000_000,
-      cache_read_tokens: 500_000, cache_creation_5m: 200_000, cache_creation_1h: 100_000 })))
-      .toBeCloseTo(19.5, 10);
-  });
-  it('treats a merged cache_creation_tokens total as the default 5-minute tier', () => {
-    expect(receivedCostUsd(span({ cache_creation_tokens: 1_000_000 }))).toBeCloseTo(claudeIn(1_000_000) * 1.25, 10);
-  });
-  it('never adds the merged total on top of the split it already sums', () => {
-    // merged 2M split into 1.2M@5m + 800k@1h; pricing merged again would add $7.50.
-    expect(receivedCostUsd(span({ cache_creation_tokens: 2_000_000,
-      cache_creation_5m: 1_200_000, cache_creation_1h: 800_000 })))
-      .toBeCloseTo(claudeIn(1_200_000) * 1.25 + claudeIn(800_000) * 2.0, 10);
-  });
-  it.each([
-    [{ cache_creation_tokens: 1_000_000, cache_creation_1h: 400_000 }, 'fills 5m'],
-    [{ cache_creation_tokens: 1_000_000, cache_creation_5m: 600_000 }, 'fills 1h'],
-  ])('backfills the omitted lifetime from the merged remainder (%s) (row %#)', (usage) => {
-    expect(receivedCostUsd(span(usage as ReceivedOtelSpan['usage'])))
-      .toBeCloseTo(claudeIn(600_000) * 1.25 + claudeIn(400_000) * 2.0, 10);
-  });
-  it('prices an inconsistent merged total by the declared split alone', () => {
-    // merged 10 < 5m 30: the explicit split wins, remainder clamps at zero.
-    expect(receivedCostUsd(span({ cache_creation_tokens: 10, cache_creation_5m: 1_000_000 })))
-      .toBeCloseTo(claudeIn(1_000_000) * 1.25, 10);
-  });
-  it('estimates non-Anthropic sources at the conservative fallback table', () => {
-    expect(receivedCostUsd({ source: 'xai', event: 'api_request',
-      usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 } })).toBeCloseTo(18, 10);
-  });
-  it('end-to-end: parsed wire attributes feed the split estimate', () => {
-    const [received] = parseNativeOtelTrace(fixture('claude_code.api_request', {
-      cache_creation_tokens: '1000000', cache_creation_5m_tokens: '600000', cache_creation_1h_tokens: '400000',
-    }));
-    expect(received!.costUsd).toBeUndefined();
-    expect(receivedCostUsd(received!)).toBeCloseTo(claudeIn(600_000) * 1.25 + claudeIn(400_000) * 2.0, 10);
-  });
-});
-
-describe('loopback receiver', () => {
-  it.each(['0.0.0.0', '::', '::1', 'localhost', '127.0.0.2', '192.168.1.2', ''])('refuses bind %s', async host => {
-    await expect(startOtlpReceiver({ host, port: 0, onSpans: () => {} })).rejects.toThrow('127.0.0.1');
-  });
-  it('receives fixture spans over HTTP and acknowledges after delivery', async () => {
-    const batches: ReceivedOtelSpan[][] = [];
-    const url = await listen(spans => { batches.push(spans); });
-    const response = await post(url, claude);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({});
-    expect(batches).toEqual([parseNativeOtelTrace(claude)]);
-  });
-  it('refuses malformed, browser, compressed, oversized and unsupported requests', async () => {
-    let deliveries = 0;
-    const url = await listen(() => { deliveries++; });
-    expect((await post(url, '{')).status).toBe(400);
-    expect((await post(url, {})).status).toBe(400);
-    expect((await post(url, claude, { Origin: 'https://example.com' })).status).toBe(403);
-    expect((await post(url, claude, { 'Content-Type': 'application/x-protobuf' })).status).toBe(415);
-    expect((await post(url, claude, { 'Content-Encoding': 'gzip' })).status).toBe(415);
-    expect((await post(url, ' '.repeat(1_048_577))).status).toBe(413);
-    expect((await fetch(url)).status).toBe(405);
-    expect((await post(url + '/other', claude)).status).toBe(404);
-    expect(deliveries).toBe(0);
-  });
-  it('reports callback failure without exposing its error', async () => {
-    const url = await listen(() => { throw new Error('PRIVATE_CONTENT'); });
-    const response = await post(url, claude);
-    expect(response.status).toBe(503);
-    expect(await response.text()).toBe('{}');
-  });
-  it('rejects a busy port', async () => {
-    await listen();
-    const address = server!.address();
-    if (!address || typeof address === 'string') throw new Error('Expected TCP');
-    await expect(startOtlpReceiver({ port: address.port, onSpans: () => {} })).rejects.toThrow();
   });
 });

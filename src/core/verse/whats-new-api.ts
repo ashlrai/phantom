@@ -6,7 +6,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFleetShipped } from '../fleet/shipped.js';
 import { readHourShipped } from '../fleet/shipped-hour.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { packageRoot, readInstalledChangelog, WHATS_NEW_VERSION } from './changelog-read.js';
 import { buildShipped, gitShippedSource, type ShippedReport, type ShippedSource } from '../release/shipped.js';
 

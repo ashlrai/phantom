@@ -94,20 +94,6 @@ export function parseNativeOtelTrace(payload: unknown): ReceivedOtelSpan[];
   `cache_creation_tokens` stays the merged total. Reported cost resolves in
   order `cost_in_usd_ticks` (xAI) -> `cost_usd` -> `cost_usd_micros`.
 
-### `src/core/observability/otel-cost.ts`
-```ts
-import type { ReceivedOtelSpan } from './otlp.js';
-
-export function receivedCostUsd(span: ReceivedOtelSpan): number | undefined;
-```
-- Best USD figure for a received span: `costUsd` when the sender reported it,
-  else a static-table estimate via `estCostUsd`. `cache_creation_1h` prices at
-  the 1-hour tier (2.0x input), `cache_creation_5m` at the 5-minute tier
-  (1.25x); a merged `cache_creation_tokens` total fills only an omitted
-  lifetime (remainder) and never adds on top of the split. `undefined` when
-  the span carries neither reported cost nor billable usage — unknown stays
-  unknown, never fabricated as $0.
-
 ### `src/core/observability/telemetry-sink.ts`
 ```ts
 import type { AshlrConfig, GenAiSpan, TelemetryEmitResult } from '../types.js';

@@ -12,12 +12,12 @@ import { PACE_POOLS, readDispatchStatus } from './pace.js';
 import {
   asUsageRecord,
   formatDurationMinutes,
-  isFiniteNumber,
   isUsageRecord,
   parseDispatchStatus,
   parseEpochOrIsoMs,
   roundTo,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 
 export { readDispatchStatus } from './pace.js';
 
@@ -92,10 +92,18 @@ function percentRow(pool: string, lane: Record<string, unknown>, fresh: boolean,
   if (reason !== null) return blank(pool, 'percent', reason);
   const used = pace.used_pct as number; const burn = pace.burn_pct_per_hour as number;
   const hours = (reset - now) / HOUR_MS;
-  const unused = Math.max(0, 100 - used - burn * hours);
+  const burnHours = burn * hours;
+  // Extreme recorded burn can overflow burn * hours; only a settled used-up
+  // reading keeps its verdict, the rest report unknown rather than Infinity math.
+  if (!Number.isFinite(burnHours) && used < 100) {
+    return { ...blank(pool, 'percent', 'projection out of range'), usedPercent: used,
+      resetAt: new Date(reset).toISOString(), hoursLeft: hours, burnPerHour: burn,
+      resetsIn: spendCountdown(hours) };
+  }
+  const unused = Math.max(0, 100 - used - burnHours);
   const verdict: SpendVerdict = used >= 100 ? 'used-up' : Math.round(unused) >= 1 ? 'behind' : 'on-pace';
   return { ...blank(pool, 'percent', ''), reason: null, usedPercent: used, resetAt: new Date(reset).toISOString(), hoursLeft: hours,
-    burnPerHour: burn, projectedUnusedPercent: unused, projectedUsedPercent: Math.min(100, used + burn * hours), verdict,
+    burnPerHour: burn, projectedUnusedPercent: unused, projectedUsedPercent: Math.min(100, used + burnHours), verdict,
     status: verdict === 'used-up' ? 'exhausted' : verdict,
     summary: verdict === 'behind' ? `behind: ${Math.round(unused)}% would go unused` : verdict === 'used-up' ? 'used up' : 'on pace',
     resetsIn: spendCountdown(hours) };
@@ -124,10 +132,18 @@ function giftRow(pool: string, gift: Record<string, unknown>, fresh: boolean, no
   const dated = { ...known, resetAt: new Date(expires).toISOString(), hoursLeft: hours, resetsIn: spendCountdown(hours) };
   const burn = usd(gift.usd_burn_per_hour);
   if (burn === null) return { ...dated, reason: 'no spend rate', summary: 'unknown: no spend rate' };
-  const unusedUsd = Math.max(0, remaining - burn * hours);
+  const burnHours = burn * hours;
+  if (!Number.isFinite(burnHours)) {
+    return { ...dated, reason: 'projection out of range', burnPerHour: burn,
+      summary: 'unknown: projection out of range' };
+  }
+  const unusedUsd = Math.max(0, remaining - burnHours);
   const behind = unusedUsd >= 1;
   const unusedPct = granted === null ? null : unusedUsd / granted * 100;
-  return { ...dated, reason: null, burnPerHour: burn, projectedUnusedUsd: roundTo(unusedUsd, 1), projectedUnusedPercent: unusedPct,
+  const roundedUnusedUsd = roundTo(unusedUsd, 1);
+  // roundTo's factor multiply overflows past ~1.8e307; the raw value stays finite.
+  const projectedUnusedUsd = Number.isFinite(roundedUnusedUsd) ? roundedUnusedUsd : unusedUsd;
+  return { ...dated, reason: null, burnPerHour: burn, projectedUnusedUsd, projectedUnusedPercent: unusedPct,
     projectedUsedPercent: unusedPct === null ? null : 100 - unusedPct, verdict: behind ? 'behind' : 'on-pace',
     status: behind ? 'behind' : 'on-pace',
     summary: behind ? `behind: ${Math.round(unusedUsd)} USD would go unused` : 'on pace' };

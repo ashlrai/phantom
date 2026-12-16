@@ -9,8 +9,6 @@ import { join, resolve } from 'node:path';
 import { canonicalJson } from '../authority/canonical-json.js';
 
 export const DESKTOP_METADATA_SIGNER = '0EA409C87A3CDE7B6E26015581E575D831698B23';
-export const DESKTOP_METADATA_FLAG = '--_phantom-native-metadata-launch';
-export const DESKTOP_METADATA_TICKET_ENV = 'PHANTOM_NATIVE_METADATA_TICKET';
 export interface DesktopPairBuildIdentity { schemaVersion: 1; revision: string; tree: string; version: string }
 export interface DesktopFileStamp { dev: string; ino: string; size: string; mtimeNs: string; ctimeNs: string; mode: string; uid: string; nlink: string }
 export interface DesktopImage { path: string; sha256: string; stamp: DesktopFileStamp }

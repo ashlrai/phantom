@@ -1,7 +1,7 @@
 /** Read-only desktop review pick. Requests select only a repository; all
  * evidence locations remain server-owned. Failed or late reads prove no pick. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readReviewPick, REVIEW_PICK_SCHEMA, type ReviewPickReport } from '../fleet/review-pick.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 

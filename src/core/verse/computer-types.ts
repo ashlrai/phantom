@@ -38,6 +38,7 @@
  * BROWSER-SAFE: imported by the web bundle, the sidecar and tests. Plain data
  * and pure functions only — no node: modules.
  */
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Routes (sidecar ↔ Verse window)
@@ -304,7 +305,7 @@ export const COMPUTER_SENSITIVE_WORDS: readonly string[] = [
 ];
 
 const SENSITIVE_RE = new RegExp(
-  `(^|[^a-z])(${[...COMPUTER_SENSITIVE_WORDS].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})([^a-z]|$)`,
+  `(^|[^a-z])(${[...COMPUTER_SENSITIVE_WORDS].sort((a, b) => b.length - a.length).map((w) => escapeRegExp(w).replace(/ /g, '\\s+')).join('|')})([^a-z]|$)`,
   'i',
 );
 

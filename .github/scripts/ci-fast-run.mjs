@@ -4,7 +4,7 @@
 // through scripts/test-ci.mjs (hermetic HOME, watchdog). Fallback shards still
 // select the same tests, but run in one worker pool. Failing files are written for merge-group
 // attribution. No reruns: a failure fails the job.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
@@ -377,6 +377,18 @@ export function commandsFor(plan, cpus = availableParallelism(), shardSpec = nul
 }
 
 export async function main(planPath, outPath, shardSpec = process.env.CI_SHARD) {
+  // Duplicate test names (MAS-31): check-test-names only ran in the full suite,
+  // so #14349's it.each titles that collide under %j merged and broke master.
+  // Run it here, where node_modules (typescript) exists; about 10 s locally.
+  {
+    const names = spawnSync(process.execPath, [resolve(REPO_ROOT, 'scripts/check-test-names.mjs')], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (names.status !== 0) {
+      console.error('check-test-names failed in the Fast gate:\n' + ((names.stdout ?? '') + (names.stderr ?? '')).trimEnd());
+      writeFileSync(outPath, JSON.stringify({ failed: [], ok: false, checkTestNames: false }, null, 2));
+      return 1;
+    }
+    console.log('check-test-names ok');
+  }
   if (reusedPriorGreen()) {
     writeFileSync(outPath, JSON.stringify({ failed: [], ok: true, reused: true }, null, 2));
     console.log('reused a prior green affected-test result');
