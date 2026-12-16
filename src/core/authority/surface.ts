@@ -52,7 +52,7 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { probeAutonomousConfinement } from '../sandbox/confine.js';
@@ -394,11 +394,6 @@ export function installedPackageRoot(): string | null {
   }
 }
 
-/** Resolve a target to a package root, or explain why there is none. */
-export function surfacePackageRoot(target: SurfaceTarget): string | null {
-  return target === 'running' ? runningPackageRoot() : installedPackageRoot();
-}
-
 /**
  * Verify the authority surface for `target`. `installed` falls back to the
  * running release when no installed release exists (a dev machine that runs
@@ -650,9 +645,4 @@ export function confinementAvailable(): ConfinementProbe {
 export function resetSurfaceCachesForTest(): void {
   hashCache.clear();
   hostBindingCache = null;
-}
-
-/** For callers that want an absolute manifest path (diagnostics). */
-export function surfaceManifestPath(packageRoot: string): string {
-  return resolve(packageRoot, AUTHORITY_SURFACE_MANIFEST);
 }
