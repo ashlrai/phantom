@@ -174,6 +174,12 @@ in `queue/disk-growth.json` with `queue/disk-growth-history.json`, produced by
 an earlier drop. Missing history leaves attribution unknown; preserve active
 work and protected files while collecting evidence.
 
+For the separate lightweight retention guardrail, `phm steward disk` only
+sweeps the bounded supervisor log root under `~/.ashlr-runs/supervisor`; it
+never treats `~/.ashlr-runs` as a whole delete target, so worktrees, queue
+state, metrics and other protected run-state stay outside that generic
+retention pass.
+
 ### Forecast the 150 GB free-space line
 
 Run `phm fleet disk-forecast --json` for a read-only, typed
