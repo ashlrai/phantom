@@ -887,6 +887,34 @@ function migratableMode(stat: FileStat): boolean {
   return process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0;
 }
 
+/**
+ * Refusal for a config path that fails the ownership/link/mode checks. Says
+ * what the check requires and the command to inspect or repair it; chmod is
+ * only offered where the mode check applies (not on Windows).
+ */
+function unsafeConfigPathError(kind: 'directory' | 'file', verb: 'use' | 'replace', path: string): Error {
+  const quoted = configShellPath(path);
+  const inspect = process.platform === 'win32' ? `Get-Item -LiteralPath ${quoted}` : `ls -ld ${quoted}`;
+  const repair = process.platform === 'win32' ? '' : `; if it is yours, run \`chmod ${kind === 'directory' ? '700' : '600'} ${quoted}\``;
+  const shape = kind === 'directory' ? 'a real directory' : 'a regular file with one link';
+  return new Error(
+    `[ashlr] Refusing to ${verb} unsafe config ${kind}: ${path}. It must be ${shape}, owned by you, not a symlink, ` +
+    `and not writable by group or others. Inspect it with \`${inspect}\`${repair}; ` +
+    'if it is not yours, move it aside and re-run so Phantom recreates it.',
+  );
+}
+
+/**
+ * Refusal for a save that saw the config path change underneath it (another
+ * program replaced or relinked it). Nothing was written, so retrying is safe.
+ */
+function configChangedError(what: string, path: string): Error {
+  return new Error(
+    `[ashlr] ${what}: ${path}. Another program changed it mid-save, so nothing was written. ` +
+    `Re-run the command; if it repeats, check for symlinks or another tool writing there with \`ls -la ${configShellPath(path)}\`.`,
+  );
+}
+
 function directoryOpenFlags(): number {
   return fsConstants.O_RDONLY |
     (process.platform === 'win32' ? 0 : fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
@@ -901,7 +929,7 @@ function secureConfigDirectory(configDir: string): { fd?: number; stat: FileStat
     !ownedByCurrentUser(before.uid) ||
     !migratableMode(before)
   ) {
-    throw new Error(`[ashlr] Refusing to use unsafe config directory: ${configDir}`);
+    throw unsafeConfigPathError('directory', 'use', configDir);
   }
 
   // Node cannot open directories as file descriptors on every supported
@@ -913,7 +941,7 @@ function secureConfigDirectory(configDir: string): { fd?: number; stat: FileStat
   try {
     const opened = fstatSync(fd);
     if (!opened.isDirectory() || !sameFile(before, opened)) {
-      throw new Error(`[ashlr] Config directory changed while opening it: ${configDir}`);
+      throw configChangedError('Config directory changed while opening it', configDir);
     }
     fchmodSync(fd, 0o700);
     const after = fstatSync(fd);
@@ -925,7 +953,7 @@ function secureConfigDirectory(configDir: string): { fd?: number; stat: FileStat
       !ownedByCurrentUser(after.uid) ||
       !privateMode(after)
     ) {
-      throw new Error(`[ashlr] Config directory changed while securing it: ${configDir}`);
+      throw configChangedError('Config directory changed while securing it', configDir);
     }
     return { fd, stat: after };
   } catch (err) {
@@ -950,7 +978,7 @@ function secureExistingConfig(configPath: string): FileStat | undefined {
     !ownedByCurrentUser(before.uid) ||
     !migratableMode(before)
   ) {
-    throw new Error(`[ashlr] Refusing to replace unsafe config file: ${configPath}`);
+    throw unsafeConfigPathError('file', 'replace', configPath);
   }
 
   if (process.platform === 'win32') return before;
@@ -959,7 +987,7 @@ function secureExistingConfig(configPath: string): FileStat | undefined {
   try {
     const opened = fstatSync(fd);
     if (!opened.isFile() || !sameFile(before, opened)) {
-      throw new Error(`[ashlr] Config file changed while opening it: ${configPath}`);
+      throw configChangedError('Config file changed while opening it', configPath);
     }
     const after = fstatSync(fd);
     const namedAfter = lstatSync(configPath);
@@ -971,7 +999,7 @@ function secureExistingConfig(configPath: string): FileStat | undefined {
       !ownedByCurrentUser(after.uid) ||
       !migratableMode(after)
     ) {
-      throw new Error(`[ashlr] Config file changed while securing it: ${configPath}`);
+      throw configChangedError('Config file changed while securing it', configPath);
     }
     return after;
   } finally {
@@ -983,7 +1011,9 @@ function writeAll(fd: number, bytes: Buffer): void {
   let offset = 0;
   while (offset < bytes.length) {
     const written = writeSync(fd, bytes, offset, bytes.length - offset);
-    if (written <= 0) throw new Error('[ashlr] Config write made no progress');
+    if (written <= 0) {
+      throw new Error('[ashlr] Config write made no progress, so the existing config was kept. The disk may be full: check free space with `df -h`, then re-run.');
+    }
     offset += written;
   }
 }
@@ -1059,7 +1089,10 @@ export function saveConfig(c: AshlrConfig): void {
   const lock = acquireLocalStoreLock(join(configDir, '.config-write.lock'));
   if (!lock) {
     if (directoryFd !== undefined) closeSync(directoryFd);
-    throw new Error('[ashlr] Config is being updated by another process');
+    throw new Error(
+      '[ashlr] Config is being updated by another process, so this change was not saved. ' +
+      'Wait for the other phm command to finish, then re-run this one.',
+    );
   }
   let tempFd: number | undefined;
   let tempPath: string | undefined;
@@ -1097,7 +1130,7 @@ export function saveConfig(c: AshlrConfig): void {
       !privateMode(currentDirectory) ||
       !currentConfigMatches(configPath, existingConfig)
     ) {
-      throw new Error('[ashlr] Config paths changed during save');
+      throw configChangedError('Config paths changed during save', configDir);
     }
 
     closeSync(tempFd);
@@ -1114,7 +1147,13 @@ export function saveConfig(c: AshlrConfig): void {
       !privateMode(installed) ||
       !sameFile(directory, directoryAfterRename)
     ) {
-      throw new Error('[ashlr] Config installation identity check failed');
+      // The rename already happened, so unlike the earlier checks this one
+      // cannot promise nothing was written.
+      throw new Error(
+        `[ashlr] Config installation identity check failed: ${configPath}. The new config was moved into place, ` +
+        'but the installed file is not the one just written, so another program may have replaced it. ' +
+        `Inspect it with \`ls -la ${configShellPath(configPath)}\`, then re-run the command.`,
+      );
     }
     tempPath = undefined;
 
