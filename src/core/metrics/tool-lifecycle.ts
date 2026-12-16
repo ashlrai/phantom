@@ -46,10 +46,10 @@
  *     makes stale misses immaterial.
  */
 import { readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
+import { defaultVerseRoot } from '../verse/preferences.js';
 import { isValidSessionId, readOutcomeManagerSessionMetadata } from '../verse/session-store.js';
 import { isPlainRecord, parseLedgerTs } from './loop.js';
 import {
@@ -272,7 +272,7 @@ function listEventLogs(sessionsDir: string, maxFiles: number): { files: LogFile[
 export async function syncToolCallTelemetry(
   opts: ToolTelemetrySyncOptions = {},
 ): Promise<ToolTelemetrySyncResult> {
-  const verseDir = opts.verseDir ?? join(homedir(), '.ashlr', 'verse');
+  const verseDir = opts.verseDir ?? defaultVerseRoot();
   const sessionsDir = join(verseDir, SESSIONS_DIR);
   const maxFiles = Math.max(1, opts.maxLogFiles ?? TOOL_TELEMETRY_MAX_LOG_FILES);
   const tailBytes = Math.max(1024, opts.tailBytes ?? TOOL_TELEMETRY_LOG_TAIL_BYTES);

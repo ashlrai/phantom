@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { createAppsWatchPublisher, type AppsWatchEvent, type AppsWatchDiagnostic } from '../core/fleet/apps-watch-bus.js';
 import { FLEET_APPS } from '../core/fleet/app-await.js';
 import { selfCliPrefix, type AppsEnsureChildRunner } from './fleet-apps-ensure.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const execFileAsync = promisify(execFile);
 const usage = 'Usage: ashlr fleet apps-watch <app>... --duration-ms <1..300000> [--interval-ms <100..60000>] [--attempt-timeout-ms <1..300000>] [--root <dir>] [--stop-file <path>] [--max-consecutive-failures <1..10>] [--max-recoveries <1..1000>] [--bus] [--json | --jsonl]';
@@ -153,11 +154,7 @@ export async function watchFleetApps(
   const start = now(), wallStart = performance.now();
   const remaining = (): number => Math.max(0, duration - Math.max(0, now() - start, performance.now() - wallStart));
   const signal = deps.signal;
-  const sleep = deps.sleep ?? ((ms: number, s: AbortSignal) => new Promise<void>(resolve => {
-    const done = (): void => { clearTimeout(timer); s.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, ms);
-    s.addEventListener('abort', done, { once: true });
-  }));
+  const sleep = deps.sleep ?? abortableSleep;
   let fileStopped = false, fileError = false;
   const bounded = async <T>(ms: number, operation: (s: AbortSignal) => Promise<T>, attempt = false): Promise<{ stopped: boolean; cause?: 'attempt' | 'duration' | 'cancelled' | 'file'; value?: T; settled?: Promise<void> }> => {
     const controller = new AbortController();

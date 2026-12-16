@@ -1,6 +1,7 @@
 import { isAbsolute, parse, resolve } from 'node:path';
 import { cmdFleetGuardianContinue } from './fleet-guardian-continue.js';
 import { readReceiptFile } from './fleet-self-loop-await.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 type Delegate = typeof cmdFleetGuardianContinue;
 export interface GuardianWaitContinueDependencies {
@@ -66,7 +67,7 @@ export async function cmdFleetGuardianWaitContinue(args: string[], deps: Guardia
   if (path === undefined || wait === undefined || (pollSeen && poll === undefined)) return fail('invalid arguments', 2);
 
   const now = deps.now ?? (() => performance.now());
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(done => setTimeout(done, ms)));
+  const sleep = deps.sleep ?? abortableSleep;
   const read = deps.read ?? readReceiptFile;
   const deadline = now() + wait;
   const interval = poll ?? Math.min(DEFAULT_POLL_MS, wait);

@@ -19,6 +19,7 @@ import { chmod, lstat, mkdir, open, rename, rm, stat, unlink } from 'node:fs/pro
 import { basename, dirname, join } from 'node:path';
 
 import { ashlrHome } from '../cloud/store.js';
+import { abortableSleep } from '../util/await-support.js';
 import { AutomationInputError, normaliseAutomation } from './validate.js';
 import {
   AUTOMATION_FIRING_ID_PATTERN,
@@ -120,8 +121,6 @@ async function writePrivateAtomic(target: string, content: string): Promise<void
 
 let chain: Promise<unknown> = Promise.resolve();
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
-
 async function acquireFileLock(): Promise<string> {
   const dir = await ensureAutomationsDir();
   const path = join(dir, LOCK_FILE);
@@ -144,7 +143,7 @@ async function acquireFileLock(): Promise<string> {
       }
     } catch { /* vanished between open and stat: retry */ }
     if (Date.now() > deadline) throw new Error('The automations store is busy (another ashlr process holds its lock).');
-    await sleep(25);
+    await abortableSleep(25);
   }
 }
 

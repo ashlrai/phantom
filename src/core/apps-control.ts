@@ -15,6 +15,7 @@ import { isPaused } from './comms/pause.js';
 import { computerAppPolicy } from './verse/computer-types.js';
 import { ACCESSIBILITY_PANE } from './desktop/operator-policy.js';
 import { findKnownApp, ownerBrowserQuitReason, protectedQuitReason, readMacApps, type KnownApp, type MacAppsProbe } from './apps-known.js';
+import { abortableSleep } from './util/await-support.js';
 
 export const APP_ACTIONS = ['open', 'quit', 'focus', 'status', 'restart'] as const;
 /** How long a quit may take before the app's state is reported as unknown. */
@@ -323,7 +324,7 @@ export async function runAppsControl(input: AppsRequest, deps: AppsControlDeps =
       // Pressing Quit is a request, not proof. Watch the app list until it is gone or the budget runs out.
       const target = resolvedQuitApp;
       const waitMs = deps.quitWaitMs ?? QUIT_WAIT_MS;
-      const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+      const sleep = deps.sleep ?? abortableSleep;
       let gone = false;
       for (let waited = 0; ; waited += QUIT_POLL_MS) {
         const live = await control.list();

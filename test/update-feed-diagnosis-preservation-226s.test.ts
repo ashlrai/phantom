@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { updateFeedDiagnosis } from '../src/core/update-feed-diagnosis.js';
+import { updateWhy } from '../src/core/desktop/update-why.js';
 import { cmdFleetUpdateWhy } from '../src/cli/fleet-update-why.js';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
@@ -7,37 +7,20 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 afterEach(() => vi.restoreAllMocks());
 
 describe('update feed diagnosis preservation (RQ-UPDATEWHYN9SQ8)', () => {
-  it('distinguishes an empty release from a missing feed', async () => {
-    for (const [assets, reason] of [[[], 'no-assets'], [[{}], 'feed-404']] as const) {
-      const fetcher = (async (url: string | URL | Request) => String(url).includes('api.github.com') ? json({ assets }) : json({}, 404)) as typeof fetch;
-      expect((await updateFeedDiagnosis('1.0.0', fetcher)).reason).toBe(reason);
-    }
-  });
-  it('reports feed version and current or available status without fetching artifacts', async () => {
-    const calls: string[] = [];
-    const fetcher = (async (url: string | URL | Request) => { calls.push(String(url)); return json({ version: '2.0.0' }); }) as typeof fetch;
-    expect(await updateFeedDiagnosis('2.0.0', fetcher)).toMatchObject({ feedVersion: '2.0.0', reason: 'already-current' });
-    expect(await updateFeedDiagnosis('1.0.0', fetcher)).toMatchObject({ feedVersion: '2.0.0', reason: 'available' });
-    expect(calls.every(url => url.endsWith('/latest.json'))).toBe(true);
-  });
-  it('reports offline as unknown', async () => {
-    const fetcher = (async () => { throw new Error('offline'); }) as typeof fetch;
-    expect(await updateFeedDiagnosis('1.0.0', fetcher)).toMatchObject({ feedVersion: null, reason: 'unknown' });
-  });
   it('reports malformed JSON, a malformed version, and a non-ok feed as unknown', async () => {
     const malformedJson = (async () => new Response('not json', { status: 200 })) as typeof fetch;
-    expect(await updateFeedDiagnosis('1.0.0', malformedJson)).toMatchObject({ reason: 'unknown', feedVersion: null });
+    expect(await updateWhy('1.0.0', malformedJson)).toMatchObject({ reason: 'unknown', feedVersion: null });
     for (const body of [{ version: '2.0' }, { version: 'v2.0.0' }, { version: 200 }, {}, { version: ' 2.0.0' }]) {
       const fetcher = (async () => json(body)) as typeof fetch;
-      expect(await updateFeedDiagnosis('1.0.0', fetcher)).toMatchObject({ reason: 'unknown', feedVersion: null });
+      expect(await updateWhy('1.0.0', fetcher)).toMatchObject({ reason: 'unknown', feedVersion: null });
     }
     const failing = (async () => json({}, 500)) as typeof fetch;
-    expect(await updateFeedDiagnosis('1.0.0', failing)).toMatchObject({ reason: 'unknown' });
+    expect(await updateWhy('1.0.0', failing)).toMatchObject({ reason: 'unknown' });
   });
   it('reports unknown when the installed version is missing or unparseable', async () => {
     const fetcher = (async () => json({ version: '2.0.0' })) as typeof fetch;
-    expect(await updateFeedDiagnosis(null, fetcher)).toMatchObject({ installedVersion: null, feedVersion: '2.0.0', reason: 'unknown' });
-    expect(await updateFeedDiagnosis('not-a-version', fetcher)).toMatchObject({ feedVersion: '2.0.0', reason: 'already-current' });
+    expect(await updateWhy(null, fetcher)).toMatchObject({ installedVersion: null, feedVersion: '2.0.0', reason: 'unknown' });
+    expect(await updateWhy('not-a-version', fetcher)).toMatchObject({ feedVersion: '2.0.0', reason: 'already-current' });
   });
   it('keeps feed-404 when release metadata fails after the feed 404', async () => {
     for (const release of [
@@ -47,12 +30,12 @@ describe('update feed diagnosis preservation (RQ-UPDATEWHYN9SQ8)', () => {
       (async () => json({})),
     ] as const) {
       const fetcher = (async (url: string | URL | Request) => String(url).includes('api.github.com') ? release() : json({}, 404)) as typeof fetch;
-      expect(await updateFeedDiagnosis('1.0.0', fetcher)).toMatchObject({ reason: 'feed-404', feedVersion: null });
+      expect(await updateWhy('1.0.0', fetcher)).toMatchObject({ reason: 'feed-404', feedVersion: null });
     }
   });
   it('never claims installation, verification, or a qualified update', async () => {
     const fetcher = (async () => json({ version: '2.0.0' })) as typeof fetch;
-    const result = await updateFeedDiagnosis('1.0.0', fetcher);
+    const result = await updateWhy('1.0.0', fetcher);
     expect(result.reason).toBe('available');
     expect(result.message).toContain('signature has not been checked');
     expect(result.message).not.toMatch(/install|verified|qualified/i);

@@ -1083,6 +1083,7 @@
 /test/knowledge-index-vector-31q.test.ts @masonwyatt23
 /test/l1-core-fixes-310.test.ts @masonwyatt23
 /test/l1-seat-threading-310.test.ts @masonwyatt23
+/test/lane-admission-and-self-heal-trust.test.ts @masonwyatt23
 /test/lane-route-eligibility.test.ts @masonwyatt23
 /test/leader-api-310b.test.ts @masonwyatt23
 /test/leader-apply-310b.test.ts @masonwyatt23
@@ -1891,6 +1892,7 @@
 /test/universe-value-allocation-store.test.ts @masonwyatt23
 /test/universe-value-allocation.test.ts @masonwyatt23
 /test/update-doctor.test.ts @masonwyatt23
+/test/update-feed-diagnosis-preservation-226s.test.ts @masonwyatt23
 /test/update-why.test.ts @masonwyatt23
 /test/usage-sensors.test.ts @masonwyatt23
 /test/verify-changed-custody-check.test.ts @masonwyatt23

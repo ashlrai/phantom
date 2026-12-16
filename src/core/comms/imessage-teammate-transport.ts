@@ -1,12 +1,10 @@
 /** Team-only native transport. Owner-only sendIMessage remains unchanged. */
 import { execFile } from 'node:child_process';
-import { join } from 'node:path';
-import { realHome } from '../real-home.js';
 import type { AshlrConfig } from '../types.js';
 import { chatDbPath, imessageAllowlist, isSelfIMessageHandle, readOnlyUri } from '../integrations/imessage.js';
-import { checkSendPolicy, parseCommsConfirmation, parseTeamIdentities } from '../agents/channel-policy.js';
+import { checkSendPolicy } from '../agents/channel-policy.js';
+import { readLocalSendPolicy } from '../agents/send-gate.js';
 import { killSwitchOn } from '../sandbox/policy.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
 import { isPaused } from './pause.js';
 import { senderIdFor } from './imessage-teammate-inbox.js';
 
@@ -18,21 +16,14 @@ async function currentConfig(options: TeamTransportOptions): Promise<AshlrConfig
   catch { return null; }
 }
 
-function readConfig(name: string, options: TeamTransportOptions): string {
-  const home = realHome();
-  const dir = options.configDir ?? join(home ?? '/owner-home-unavailable', '.ashlr');
-  const result = readStableRegularFile(join(dir, name), { anchorPath: dir, maxFileBytes: 65536, remainingBytes: 65536 });
-  return result.ok ? result.text : '';
-}
-
 /** Raw handles are resolved only from local configuration, never a message body. */
 export function approvedTeammateHandle(senderId: string, cfg: AshlrConfig, options: TeamTransportOptions = {}): string | null {
   if (cfg.comms?.enabled !== true || isPaused() || killSwitchOn()) return null;
   const handle = imessageAllowlist(cfg).find(value => senderIdFor(value) === senderId && !isSelfIMessageHandle(value, cfg));
   if (!handle) return null;
+  const { teamIdentities, confirmedByMason } = readLocalSendPolicy(options.configDir);
   const decision = checkSendPolicy({ channel: 'imessage', recipients: [senderId], external: false,
-    teamIdentities: parseTeamIdentities(readConfig('agent-network.toml', options)),
-    confirmedByMason: parseCommsConfirmation(readConfig('comms.toml', options)) });
+    teamIdentities, confirmedByMason });
   return decision.status === 'sent' ? handle : null;
 }
 
