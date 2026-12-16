@@ -21,10 +21,10 @@
  * an unreadable keep list reads as empty and a missing receipt reads as
  * no RESULT line, never as a guessed exemption.
  */
-import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { probeIsDirectory, probeReadText } from './probe-io.js';
 import { publishResultLine } from './ready-dead.js';
 
 /** The reason code the market replay records for a finished-worktree deferral. */
@@ -45,24 +45,6 @@ export interface ReadyWorktreeOptions {
   /** The home dispatchd's H expands to; defaults to os.homedir(). */
   home?: string;
   io?: ReadyWorktreeIo;
-}
-
-async function probeIsDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**

@@ -37,7 +37,7 @@ import {
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { verifySourceBaseDigest } from './source-base-digest.js';
 import { verifyScannerObservationDigest } from './scanner-observation-digest.js';
-import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { privateDirectory, privateFile, sameNode } from '../util/stat-guards.js';
 
 const SCANNER_ID = 'merge-verify-contract';
 const MAX_STATE_BYTES = 512 * 1024;
@@ -158,20 +158,6 @@ function safeInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
-
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
 
 function ensurePrivateDirectories(): { path: string; stat: Stats } {
   const ashlr = join(homedir(), '.ashlr');

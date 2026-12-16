@@ -42,11 +42,11 @@
  * live-verified terminal verdict the bounded ledger evidence missed still
  * keeps the row out of feedable and launchable supply.
  */
-import { readFile } from 'node:fs/promises';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { probeReadPrompt } from './probe-io.js';
 import { repairTargetIdent } from './duplicate-request.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
 
@@ -356,18 +356,6 @@ export function terminalNoopRecords(
     }
   }
   return verdicts;
-}
-
-/** rd() semantics for one prompt cell: strict UTF-8 text with the BOM
- * retained (matching Python's open(..., encoding='utf-8')), '' on any
- * failure. */
-async function probeReadPrompt(path: string): Promise<string> {
-  try {
-    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-    return decoder.decode(await readFile(path)).replace(/\r\n?/g, '\n');
-  } catch {
-    return '';
-  }
 }
 
 export interface TerminalReadOptions {

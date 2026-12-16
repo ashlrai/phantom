@@ -48,10 +48,10 @@
  * file as {} and a malformed one never survives its own json.loads — so
  * the gate is inert and the result is an empty set, not undefined.
  */
-import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { probeIsDirectory, probeReadText } from './probe-io.js';
 import { recoveryRelations } from './ready-dead.js';
 
 /** The reason code the market replay records for a parent-active deferral. */
@@ -84,24 +84,6 @@ export interface ReadyRecoveryWaitOptions {
   /** The home dispatchd's WTROOT expands to; defaults to os.homedir(). */
   home?: string;
   io?: ReadyRecoveryWaitIo;
-}
-
-async function probeIsDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**

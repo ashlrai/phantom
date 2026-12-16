@@ -28,6 +28,8 @@ import {
   releaseLocalStoreLock,
 } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { privateDirectory, privateFile, sameNode } from '../util/stat-guards.js';
 
 const SCHEMA_VERSION = 1 as const;
 const RECORD_DOMAIN = 'ashlr:automerge-canary-revision:v1';
@@ -345,23 +347,9 @@ export function automergeCanarySigningKeyPath(): string {
 }
 
 
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function privatePublicationFile(stat: Stats, links: 1 | 2): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === links && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function sameSnapshot(left: Stats, right: Stats): boolean {
@@ -372,12 +360,6 @@ function sameSnapshot(left: Stats, right: Stats): boolean {
 
 function exactKeys(value: Record<string, unknown>, expected: string[]): boolean {
   return Object.keys(value).sort().join(',') === expected.join(',');
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function safeInteger(value: unknown, maximum: number): value is number {

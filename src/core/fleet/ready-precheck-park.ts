@@ -45,10 +45,10 @@
  * `readReadyParks` returns the verdict map, undefined without ready
  * text.
  */
-import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { parseReadyMarketRows, readyEnvelopeSpec } from './unfed-market.js';
+import { probeReadPrompt, probeReadText } from './probe-io.js';
 
 /** The market reason code the replay records for a live precheck park. */
 export const PRECHECK_PARKED = 'precheck_parked';
@@ -321,28 +321,6 @@ export interface PrecheckParkReadOptions {
   /** Evaluation instant in epoch ms; dispatchd's retry_at compares in seconds. */
   now?: number;
   io?: PrecheckParkIo;
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-/** rd() semantics: text mode, strict decode, UTF-8 BOM retained (matching
- * Python's open(..., encoding='utf-8')), \r\n and \r collapse to \n,
- * whole file, '' on any failure — the same probe launch-hold applies. */
-async function probeReadPrompt(path: string): Promise<string> {
-  try {
-    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-    return decoder.decode(await readFile(path)).replace(/\r\n?/g, '\n');
-  } catch {
-    return '';
-  }
 }
 
 /**

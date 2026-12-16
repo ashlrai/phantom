@@ -25,12 +25,12 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
+import { probeIsDirectory, probeReadPrompt, probeReadTail, probeStatFile } from './probe-io.js';
 import { MARKET_REASON_CODE, parseReadyMarketRows } from './unfed-market.js';
 
 const execFileAsync = promisify(execFile);
@@ -237,59 +237,6 @@ export interface EmptyRetryReadOptions {
   /** Evaluation instant (epoch ms); defaults to Date.now. */
   now?: number;
   io?: EmptyRetryIo;
-}
-
-async function probeIsDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function probeStatFile(path: string): Promise<{ mtimeMs: number; size: number } | null> {
-  try {
-    const info = await stat(path);
-    return info.isFile() ? { mtimeMs: info.mtimeMs, size: info.size } : null;
-  } catch {
-    return null;
-  }
-}
-
-/** rd() semantics: dispatchd reads the prompt in text mode — strict decode,
- * UTF-8 BOM retained (matching Python's open(..., encoding='utf-8')),
- * universal newlines (\r\n and \r collapse to \n), whole file, no bound —
- * and '' on any failure. The newline translation matters: the ledger's
- * prompt_hash was computed over the translated text, so hashing raw bytes
- * would never match a CRLF prompt; the BOM matters the same way — rd()
- * keeps the leading \uFEFF and so must this read. */
-async function probeReadPrompt(path: string): Promise<string> {
-  try {
-    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-    return decoder.decode(await readFile(path)).replace(/\r\n?/g, '\n');
-  } catch {
-    return '';
-  }
-}
-
-/** Raw tail bytes decoded utf8-lossy — Python's decode('utf-8', 'replace'). */
-async function probeReadTail(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile()) return null;
-    const handle = await open(path, 'r');
-    try {
-      const size = (await handle.stat()).size;
-      const length = Math.min(maxBytes, size);
-      const buf = Buffer.alloc(length);
-      const { bytesRead } = await handle.read(buf, 0, length, size - length);
-      return buf.toString('utf8', 0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return null;
-  }
 }
 
 /** attempt_identity's runner: one bounded local rev-parse, no fetch. */

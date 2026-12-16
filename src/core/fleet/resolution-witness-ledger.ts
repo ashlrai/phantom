@@ -5,7 +5,7 @@
  * consumer. It records independently observed facts for later inspection only.
  */
 
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -26,6 +26,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { loadOrCreateKey } from '../foundry/provenance.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { equalDigest } from '../util/equal-digest.js';
+import { privateDirectory, sameNode } from '../util/stat-guards.js';
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_ROWS = 25_000;
@@ -127,12 +130,6 @@ function safeItemId(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= 240 && noControlCharacters(value);
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 type ResolutionIdentity = Pick<
   ResolutionWitness,
   | 'decision'
@@ -175,13 +172,6 @@ function witnessAttestationDigest(resolutionDigest: string, decidedAt: string): 
   } catch {
     return null;
   }
-}
-
-function equalDigest(left: string, right: string): boolean {
-  if (!SHA256_RE.test(left) || !SHA256_RE.test(right)) return false;
-  const leftBytes = Buffer.from(left, 'hex');
-  const rightBytes = Buffer.from(right, 'hex');
-  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
 function reconstructWitness(value: unknown, requireExactKeys: boolean): ResolutionWitness | null {
@@ -256,15 +246,6 @@ function exactFingerprint(witness: ResolutionWitness): string {
 interface PrivatePathState {
   ashlr: Stats;
   fleet: Stats;
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
-    && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateLedger(stat: Stats): boolean {

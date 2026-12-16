@@ -7,7 +7,7 @@
  * grant no verification, merge, rollback, deployment, routing, or policy authority.
  */
 
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -39,6 +39,8 @@ import {
   readDetachedPostMergeVerificationCohorts,
   type DetachedPostMergeVerificationReadResult,
 } from './detached-post-merge-verification.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { equalDigest } from '../util/equal-digest.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^[a-f0-9]{40}$/;
@@ -247,22 +249,9 @@ function hmac(key: Buffer, domain: string, value: unknown): string {
   return createHmac('sha256', key).update(JSON.stringify([domain, value]), 'utf8').digest('hex');
 }
 
-function equalDigest(left: string, right: string): boolean {
-  if (!SHA256_RE.test(left) || !SHA256_RE.test(right)) return false;
-  const a = Buffer.from(left, 'hex');
-  const b = Buffer.from(right, 'hex');
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
   const keys = Object.keys(value);
   return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function canonicalRepo(value: unknown): string | null {

@@ -4,14 +4,9 @@ import { resolve } from 'node:path';
 import type { ScannerObservation } from '../types.js';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
 import { verifySourceBaseDigest } from './source-base-digest.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
 
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
 
 function boundedString(value: unknown, maxLength: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength;

@@ -92,6 +92,7 @@ import { isAbsolute, join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
 
 /** The cell is singular — every unclean exit is the same phenomenon; the cap only bounds surprises. */
 export const DAEMON_ACTIVITY_BACKLOG_MAX_ITEMS = 4;
@@ -162,13 +163,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** The writer's canonicalTimestamp: parses and round-trips through toISOString. */
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
 
 /**
  * Pure: validate one parsed partition line against the writer's row

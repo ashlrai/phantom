@@ -63,8 +63,8 @@
  * surviving candidate, the verdict set is an empty map: modelled and
  * clean, never unmodelled.
  */
-import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { probeReadText } from './probe-io.js';
 import { drainTargetPr, publishResultLine } from './ready-dead.js';
 import { reapingJobIds } from './ready-recovery-wait.js';
 import { parseReadyMarketRows } from './unfed-market.js';
@@ -119,16 +119,6 @@ export interface ReadyTargetInflightIo {
 
 export interface ReadyTargetInflightOptions {
   io?: ReadyTargetInflightIo;
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**

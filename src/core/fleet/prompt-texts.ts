@@ -6,31 +6,10 @@
  * files the dispatcher reads, so their blocked/launchable verdicts can
  * never disagree about a size-gated rejection.
  */
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, join, sep } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
-
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
-
-async function readBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) throw new Error('unreadable or over read bound');
-    return await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
-/** Optional file read: any failure degrades to null, never to a wrong answer. */
-async function readOptional(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
-  try {
-    return await readBounded(path, maxBytes);
-  } catch {
-    return null;
-  }
-}
+import { readOptional, realpathNonStrict } from './probe-io.js';
 
 /** The read seams a caller may substitute; both default to the bounded local reads. */
 export interface PromptTextIo {
@@ -38,35 +17,6 @@ export interface PromptTextIo {
   read?: (path: string) => Promise<string | null>;
   /** Canonical path resolution for the queue/prompts realpath check. */
   realpath?: (path: string) => Promise<string>;
-}
-
-/**
- * os.path.realpath is non-strict: a missing tail resolves through its deepest
- * existing ancestor. Node's realpath rejects nonexistent paths outright, so
- * the dispatchd prompts-prefix check needs the walk for prompt cells naming
- * files not yet written — otherwise a missing custom prompt would compare
- * literal and wrongly keep the row's own path.
- */
-async function realpathNonStrict(
-  path: string,
-  resolveReal: (p: string) => Promise<string>,
-): Promise<string> {
-  try {
-    return await resolveReal(path);
-  } catch {
-    let dir = dirname(path);
-    let tail = basename(path);
-    for (;;) {
-      try {
-        return join(await resolveReal(dir), tail);
-      } catch {
-        const parent = dirname(dir);
-        if (parent === dir) return path;
-        tail = join(basename(dir), tail);
-        dir = parent;
-      }
-    }
-  }
 }
 
 /**

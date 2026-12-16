@@ -26,6 +26,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { privateDirectory, privateFile, sameNode } from '../util/stat-guards.js';
 
 const DATE_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DEFAULT_EVENT_LIMIT = 10_000;
@@ -177,28 +178,14 @@ function lockPath(): string {
 }
 
 
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function migratableDirectory(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022) === 0);
 }
 
-function privateFile(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function migratableFile(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 interface DirectoryState {

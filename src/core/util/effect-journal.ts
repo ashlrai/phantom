@@ -33,6 +33,8 @@ import {
 } from '../foundry/provenance.js';
 import { assurePrivateStoragePath, assurePrivateStoragePaths } from './private-storage.js';
 import { ownedByCurrentUser } from './stable-file-read.js';
+import { canonicalTimestamp } from './canonical-timestamp.js';
+import { equalDigest } from './equal-digest.js';
 
 const SCHEMA_VERSION = 1 as const;
 const EFFECT_DOMAIN = 'ashlr:tool-effect:v1';
@@ -224,12 +226,6 @@ function boundedOpaqueId(value: unknown, maxBytes = 4_096): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= maxBytes;
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function canonicalArguments(value: unknown): string | null {
   let nodes = 0;
   let bytes = 0;
@@ -361,13 +357,6 @@ function recordAttestation(
   suppliedKey?: Buffer,
 ): string | null {
   return domainAttestation(ATTESTATION_DOMAIN, record, createKey, suppliedKey);
-}
-
-function equalDigest(left: string, right: string): boolean {
-  if (!SHA256_RE.test(left) || !SHA256_RE.test(right)) return false;
-  const a = Buffer.from(left, 'hex');
-  const b = Buffer.from(right, 'hex');
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function expectedKeys(phase: EffectRecord['phase']): string[] {

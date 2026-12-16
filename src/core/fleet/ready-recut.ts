@@ -47,9 +47,9 @@
  * or malformed lines) yields no identities and an empty verdict map —
  * never a guessed admission.
  */
-import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { probeReadText } from './probe-io.js';
 import { foldTerminalLedger } from './ready-terminal.js';
 
 /** The market reason code the replay records for a merged recut key. */
@@ -113,16 +113,6 @@ export interface RecutReadIo {
 
 export interface RecutReadOptions {
   io?: RecutReadIo;
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**
