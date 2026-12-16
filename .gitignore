@@ -5,7 +5,6 @@ src/raycast/node_modules/
 # Build output
 # bun build --compile temp output
 *.bun-build
-*.tsbuildinfo
 dist/
 
 # Test coverage
@@ -94,5 +93,3 @@ site/docs/
 /pr-clear-*-evidence/
 /[0-9]*-*.patch
 /phmdev-*.patch
-/fast-gate-plan.json
-/build/goal.json
