@@ -246,7 +246,7 @@ function isRunBudgetShape(value: unknown): value is RunBudget {
     isRecord(value) &&
     typeof value['maxTokens'] === 'number' &&
     typeof value['maxSteps'] === 'number' &&
-    typeof value['allowCloud'] === 'boolean'
+    (value['allowCloud'] === undefined || typeof value['allowCloud'] === 'boolean')
   );
 }
 
@@ -276,9 +276,9 @@ function isSwarmTaskSpecShape(value: unknown): value is SwarmTaskSpec {
     isRecord(value) &&
     typeof value['id'] === 'string' &&
     isSwarmPhase(value['phase']) &&
-    typeof value['goal'] === 'string' &&
-    Array.isArray(value['deps']) &&
-    value['deps'].every((dep) => typeof dep === 'string')
+    (value['goal'] === undefined || typeof value['goal'] === 'string') &&
+    (value['deps'] === undefined ||
+      (Array.isArray(value['deps']) && value['deps'].every((dep) => typeof dep === 'string')))
   );
 }
 
