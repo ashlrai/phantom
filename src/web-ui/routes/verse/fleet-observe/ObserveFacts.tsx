@@ -9,6 +9,7 @@ import { useQuery } from '../../../data/hooks.js';
 import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/types.js';
 import { openInterjectDialog } from '../fleet/interject-dialog-store.js';
 import { bottleneckChange, bottleneckRowText } from './bottleneck-rows.js';
+import { humanStepAnswerLabel, humanStepAnswerPrefill } from './human-step-answer.js';
 import { humanStepRows } from './human-steps-model.js';
 import { mergeBarHeights } from './merge-bars.js';
 import { observeQuery } from './observe-queries.js';
@@ -135,8 +136,19 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
       <h3 className={styles.title}>Human steps</h3>
       <p className={styles.quiet}>{snapshot.humans.stepsRemaining === null ? 'Steps remaining: unknown' : `${snapshot.humans.stepsRemaining} steps remaining`}</p>
       {humanSteps.length > 0 && <p className={styles.quiet}>{pendingSteps > 0 ? `${pendingSteps} waiting on you` : 'Nothing waiting on you'}</p>}
-      <ul className={styles.list}>{humanSteps.map(({ id, label, status, pending, when }) =>
-        <li key={id} data-pending={pending} title={humanStepTimes.get(id)}>{label} ({status}) · {when}</li>)}</ul>
+      <ul className={styles.list}>{humanSteps.map((row) =>
+        <li key={row.id} data-pending={row.pending} title={humanStepTimes.get(row.id)}>
+          {row.label} ({row.status}) · {row.when}
+          {row.pending && <>
+            {' '}
+            <button
+              type="button"
+              className={styles.job}
+              aria-label={humanStepAnswerLabel(row)}
+              onClick={() => openInterjectDialog({ prefill: humanStepAnswerPrefill(row) })}
+            >Answer</button>
+          </>}
+        </li>)}</ul>
     </section>
     <section className={styles.region} aria-label="Roster">
       <h3 className={styles.title}>Roster</h3>
