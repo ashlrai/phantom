@@ -1,4 +1,6 @@
 import { scrubSecrets } from '../core/util/scrub-secrets.js';
+import { rejectUnknownOptions, type AllowedOptions } from './args.js';
+import { didYouMean } from './completions.js';
 import { isTty, makeColors } from './ui.js';
 
 const STACK_FRAME = /^\s+at /;
@@ -122,7 +124,8 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
 }
 
 /** Message-shaped failures (git, HTTP, SQLite) that carry no errno code. First match wins. */
-const MESSAGE_HINTS: Array<[RegExp, { why: string; fix: string }]> = [
+type Hint = { why: string; fix: string };
+const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> = [
   [/not a git repository/i, { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' }],
   [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
     { why: 'another git process is running here, or one crashed and left a lock file.',
@@ -147,15 +150,16 @@ const MESSAGE_HINTS: Array<[RegExp, { why: string; fix: string }]> = [
   [/not logged into any GitHub hosts|To get started with GitHub CLI/i,
     { why: 'the GitHub CLI is not signed in.', fix: 'Run `gh auth login`, then `gh auth status` to confirm.' }],
   [/model[^\n]*(?:not[_ ]found|does not exist|is not supported)|not_found_error[^\n]*model/i,
-    { why: 'the configured model name is unknown to the provider or your plan.', fix: 'Pick a valid model with `phm doctor` (lists configured providers), or pass `--model <id>` explicitly.' }],
+    { why: 'the configured model name is unknown to the provider or your plan.', fix: 'List the model ids you can use with `phm router models`, then pass one with `--model <id>`.' }],
   [/Could not resolve to a Repository|\b404\b[^\n]*not found|\b(?:HTTP|status)[ :]+404\b/i,
     { why: 'the repository or resource does not exist, or your token cannot see it.', fix: 'Check the owner/name with `gh repo view <owner>/<repo>` and your access with `gh auth status`.' }],
   [/\b([A-Z][A-Z0-9_]*_API_KEY|[A-Z][A-Z0-9_]*_TOKEN)\b[^\n]*(?:not set|is missing|missing|required|undefined|not found)/,
-    { why: 'a provider key this command needs is not set in your environment.', fix: 'Run `phm doctor` to see which key is missing, then `export <NAME>=...` in this shell (never paste keys into chat or commit them).' }],
+    // `phm doctor` does not report cloud keys, so name the variable from the error itself.
+    (m) => ({ why: `the provider key ${m[1]} is not set in this shell.`, fix: `Run \`export ${m[1]}=<your key>\` in this shell, then retry (never paste keys into chat or commit them).` })],
   [/credit balance is too low|insufficient[_ ]quota|exceeded your current quota|billing[^\n]*(?:hard limit|inactive)/i,
-    { why: 'the provider account is out of credit or over its spend limit.', fix: 'Add credit or raise the limit in the provider billing page, or switch providers with `phm doctor`.' }],
+    { why: 'the provider account is out of credit or over its spend limit.', fix: 'Add credit or raise the limit on the provider billing page, or use another model now: `phm router models`, then `--model <lane:model>`.' }],
   [/overloaded_error|\b(?:HTTP|status)[ :]+529\b|\boverloaded\b/i,
-    { why: 'the model provider is overloaded right now.', fix: 'Retry in a minute; no work is lost. `phm doctor` shows which provider is healthy.' }],
+    { why: 'the model provider is overloaded right now.', fix: 'Retry in a minute; no work is lost. To use another model now: `phm router models`, then `--model <lane:model>`.' }],
   [/prompt is too long|context[_ ]length[_ ]exceeded|maximum context length|input is too long/i,
     { why: 'the request is larger than the model context window.', fix: 'Narrow the scope (fewer files or a smaller `--limit`), or start fresh with a new session, then retry.' }],
   [/database disk image is malformed|SQLITE_CORRUPT|SQLITE_NOTADB|file is not a database/i,
@@ -172,18 +176,37 @@ const MESSAGE_HINTS: Array<[RegExp, { why: string; fix: string }]> = [
   [/Your local changes to the following files would be overwritten|cannot (?:pull|rebase|checkout)[^\n]*(?:unstaged|uncommitted)|Please commit your changes or stash them/i,
     { why: 'the working tree has uncommitted changes that would be overwritten.', fix: 'Run `git status`, then commit them or `git stash push -u -m phm-wip`, and retry.' }],
   [/\b401\b[^\n]*(?:unauthori[sz]ed|invalid|expired)|\b(?:HTTP|status)[ :]+401\b|invalid x-api-key|Bad credentials/i,
-    { why: 'the service rejected your credentials (missing, wrong or expired).', fix: 'Re-authenticate with `phm doctor` to see which key is missing, then re-add it (for GitHub: `gh auth login`).' }],
+    { why: 'the service rejected your credentials (missing, wrong or expired).', fix: 'Check the key is current and re-export it (`export <NAME>_API_KEY=<your key>`); for GitHub run `gh auth login`.' }],
   [/\b403\b[^\n]*forbidden|\b(?:HTTP|status)[ :]+403\b/i,
     { why: 'your credentials are valid but lack permission for this resource.', fix: 'Check the token scopes (GitHub: `gh auth status`), or ask the owner for access.' }],
   [/\b429\b[^\n]*(?:too many|rate)|\b(?:HTTP|status)[ :]+429\b|rate limit(?:ed| exceeded)/i,
-    { why: 'the service is rate limiting requests.', fix: 'Wait a minute and retry; `phm doctor` shows which provider is throttled.' }],
+    { why: 'the service is rate limiting requests.', fix: 'Wait a minute and retry, or use another model now: `phm router models`, then `--model <lane:model>`.' }],
   [/\b(?:HTTP|status)[ :]+5\d\d\b|\b5\d\d\b[^\n]*(?:bad gateway|service unavailable|gateway time-?out|internal server error)/i,
-    { why: 'the remote service had a temporary failure.', fix: 'Retry in a minute; if it persists check the provider status page and run `phm doctor`.' }],
-  [/database is locked|SQLITE_BUSY/i, { why: 'the local database is locked by another Phantom process.', fix: 'Wait a few seconds and retry, or stop the other run with `phm daemon stop`.' }],
+    { why: 'the remote service had a temporary failure.', fix: 'Retry in a minute; if it persists check the provider status page (`phm doctor` checks local model servers).' }],
+  // Not `phm daemon stop`: that sets the global kill switch, far wider than one lock.
+  [/database is locked|SQLITE_BUSY/i, { why: 'the local database is locked by another Phantom process.', fix: 'Wait a few seconds and retry; `phm daemon status` shows whether the daemon is the one holding it.' }],
 ];
 
-function explainMessage(message: string): { why: string; fix: string } | null {
-  return MESSAGE_HINTS.find(([re]) => re.test(message))?.[1] ?? null;
+function explainMessage(message: string): Hint | null {
+  for (const [re, hint] of MESSAGE_HINTS) {
+    const match = re.exec(message);
+    if (match) return typeof hint === 'function' ? hint(match) : hint;
+  }
+  return null;
+}
+
+/**
+ * The one-line usage error for the first option `command` does not accept, or
+ * `null` when every option is accepted. Names the token, suggests the closest
+ * accepted option for a typo (`--jsn` -> `--json`) and points at `--help`, so
+ * a mistyped flag is refused before the verb does any work instead of being
+ * silently ignored. Callers answer `--help` first.
+ */
+export function unknownOptionError(command: string, args: readonly string[], allowed: AllowedOptions): string | null {
+  const bad = rejectUnknownOptions(args, allowed);
+  if (!bad) return null;
+  const near = bad.kind === 'unknown' ? didYouMean(bad.token, [...(allowed.flags ?? []), ...(allowed.values ?? [])]) : null;
+  return `${bad.message}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm ${command} --help\` to see supported options.`;
 }
 
 export function cliErrorMessage(error: unknown): string {
@@ -195,7 +218,7 @@ export function cliErrorMessage(error: unknown): string {
   return scrubSecrets(hint ? `${base}\nWhy: ${hint.why}\nFix: ${hint.fix}` : base);
 }
 
-export function reportCliError(message: string, error: unknown): void {
+export function reportCliError(message: string, error?: unknown): void {
   console.error(makeColors(isTty()).red('error: ') + message);
   if (process.argv[2] === '--debug' && error instanceof Error) {
     const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
