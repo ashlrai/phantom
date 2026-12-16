@@ -36,6 +36,7 @@ import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
+import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { sessionEtaText } from './session-eta.js';
 import { stuckIncidents } from './stuck-incidents.js';
@@ -75,7 +76,8 @@ export function ObservePane({ visible, host }: PaneProps) {
   const revertText = revertCountText(marked);
   const gauges = useMemo(() => {
     const read = accounts.data;
-    return readGauges(rowsFromAccounts(read?.available ? projectAccountsSnapshot(read.raw) : null));
+    const rows = rowsFromAccounts(read?.available ? projectAccountsSnapshot(read.raw) : null);
+    return orderGaugesByConstraint(readGauges(rows));
   }, [accounts.data]);
   const { comms, incidents } = useMemo(() => readComms(bus.data), [bus.data]);
   const commsView = commsRows(comms, nowMs);
