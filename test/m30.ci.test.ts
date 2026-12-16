@@ -694,14 +694,15 @@ echo pending=true; exit 2
     expect(restore.with.path.trim().split('\n')).toEqual([
       'node_modules/.cache/phantom-backend.tsbuildinfo',
       'node_modules/.cache/phantom-web.tsbuildinfo',
+      'node_modules/.cache/phantom-desktop.tsbuildinfo',
     ]);
-    const prefix = 'master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-';
+    const prefix = 'master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-';
     expect(restore.with['restore-keys']).toBe(prefix + 'master-');
     expect(restore.with.key).toBe(prefix + '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}');
     const inputs = quick.steps.find((step: { id?: string }) => step.id === 'compiler_inputs');
     expect(inputs.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}');
     expect(inputs.run).toContain("execFileSync('git', ['show', `${base}:${file}`])");
-    expect(inputs.run).toContain("['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json']");
+    expect(inputs.run).toContain("['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'desktop/tsconfig.json']");
     const pointer = quick.steps.find((step: { name?: string }) => step.name === 'Publish current-master compiler pointer');
     expect(pointer.with.key).toBe(prefix + 'master-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(pointer.uses).toBe('actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809');
@@ -716,12 +717,15 @@ echo pending=true; exit 2
     expect(compiler.run).toContain('$GITHUB_STEP_SUMMARY');
     expect(compiler.run).toContain('test -s "$graph"');
     expect(compiler.run).toContain('test "$graph" -nt "$RUNNER_TEMP/compiler-check-start"');
-    expect(compiler.run).toContain('rm -f node_modules/.cache/phantom-{backend,web}.tsbuildinfo');
+    expect(compiler.run).toContain('rm -f node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo');
     expect(compiler['continue-on-error']).toBeUndefined();
     expect(save.with.path).toBe(restore.with.path);
     for (const config of ['tsconfig.json', 'src/web-ui/tsconfig.json']) {
       expect(JSON.parse(readFileSync(resolve(repoRoot, config), 'utf8')).compilerOptions.incremental).toBe(true);
     }
+    const desktopConfig = JSON.parse(readFileSync(resolve(repoRoot, 'desktop/tsconfig.json'), 'utf8'));
+    expect(desktopConfig.extends).toBe('../src/web-ui/tsconfig.json');
+    expect(desktopConfig.compilerOptions.tsBuildInfoFile).toBe('../node_modules/.cache/phantom-desktop.tsbuildinfo');
     // The no-emit gate runs the native compiler (#4600; parity is proven by
     // scripts/tsgo-parity.mjs). Emission stays on tsc in the build script.
     expect(pkg.scripts.typecheck).toBe('tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop');
@@ -814,16 +818,24 @@ echo pending=true; exit 2
     // source-identical proof is gone with the duplicate it used to skip.
     expect(quick.steps.find((entry) => entry.id === 'history')).toBeUndefined();
     expect(quick.steps.some((entry) => (entry.if ?? '').includes('steps.history'))).toBe(false);
-    const runs = (condition: string, event: string, mcpOutput = 'false'): boolean => Boolean(runInNewContext(
-      `(${condition.replace(/github\.event_name/g, JSON.stringify(event)).replace(/steps\.mcp_selection\.outputs\.mcp_output/g, JSON.stringify(mcpOutput))})`,
+    const runs = (condition: string, event: string, mcpOutput = 'false', modulesHit = 'false'): boolean => Boolean(runInNewContext(
+      `(${condition
+        .replace(/github\.event_name/g, JSON.stringify(event))
+        .replace(/steps\.mcp_selection\.outputs\.mcp_output/g, JSON.stringify(mcpOutput))
+        .replace(/steps\.modules\.outputs\.cache-hit/g, JSON.stringify(modulesHit))})`,
     ));
     for (const name of ['Hash protected-branch compiler inputs', 'Restore protected-branch compiler state', 'Core no-emit type check']) {
       const condition = step(name).if!;
       expect(runs(condition, 'push'), `${name} on push`).toBe(true);
       for (const event of ['pull_request', 'merge_group']) expect(runs(condition, event), `${name} on ${event}`).toBe(false);
     }
+    const setupNode = step('Set up Node.js 22').if!;
+    expect(runs(setupNode, 'push')).toBe(true);
+    expect(runs(setupNode, 'pull_request')).toBe(false);
+    expect(runs(setupNode, 'pull_request', 'true')).toBe(true);
     const install = step('Install dependencies').if!;
     expect(runs(install, 'push')).toBe(true);
+    expect(runs(install, 'push', 'false', 'true')).toBe(false);
     expect(runs(install, 'pull_request')).toBe(false);
     expect(runs(install, 'pull_request', 'true')).toBe(true);
     expect(runs(install, 'merge_group', 'true')).toBe(true);
@@ -1012,9 +1024,18 @@ echo pending=true; exit 2
     expect(job.steps.indexOf(typecheck!)).toBeLessThan(job.steps.indexOf(tests!));
     expect(job.steps.find((step) => step.name === 'Select affected tests')?.run).toContain('node .github/scripts/ci-fast-select.mjs');
     const restore = job.steps.find((step) => step.name === 'Restore protected-branch compiler state');
-    expect(restore?.with?.key).toContain('master-typecheck-v3-');
+    expect(restore?.with?.key).toContain('master-typecheck-v4-');
+    expect(restore?.with?.key).toContain('|| github.sha');
+    expect(restore?.with?.path?.trim().split('\n')).toEqual([
+      'node_modules/.cache/phantom-backend.tsbuildinfo',
+      'node_modules/.cache/phantom-web.tsbuildinfo',
+      'node_modules/.cache/phantom-desktop.tsbuildinfo',
+    ]);
     expect(restore?.with?.['restore-keys']).toContain('-master-');
-    expect(String(restore?.with?.['restore-keys'])).not.toMatch(/master-typecheck-v3-\$\{\{ runner\.os \}\}-$/);
+    expect(String(restore?.with?.['restore-keys'])).not.toMatch(/master-typecheck-v4-\$\{\{ runner\.os \}\}-$/);
+    expect(job.steps.find((step) => step.name === 'Restore affected-test result')?.if).toBe("steps.select.outputs.mode != 'docs'");
+    expect(job.steps.find((step) => step.name === 'Decide affected-test reuse')?.if).toBe("steps.select.outputs.mode != 'docs'");
+    expect(job.steps.find((step) => step.name === 'Set up Node.js 22')?.with?.cache).toBeUndefined();
     // Required on the per-PR gate, and it does not displace the GATE-SPLIT checks.
     const needs = jobs['merge-gate']!.needs ?? [];
     for (const id of ['secret-shape', 'secret-scan', 'classify', 'clean-tree', 'fast-gate']) {
@@ -1125,7 +1146,8 @@ echo pending=true; exit 2
       expect(job).toContain("ASHLR_VITEST_TEST_TIMEOUT_MS: '5000'");
       expect(job).toContain("ASHLR_RUN_NATIVE_LAUNCHD_TEST: '1'");
       expect(job).toContain("node-version: '22.22.3'");
-      expect(job).toContain('run: npm ci');
+      expect(job).toContain('name: Restore node_modules');
+      expect(job).toContain('npm ci');
       expect(job).toContain('run: npm run build');
       expect(job).toContain('if-no-files-found: error');
       expect(job).toContain('if: always()');
@@ -2023,6 +2045,66 @@ echo pending=true; exit 2
     expect(workflow.jobs['release-build'].steps.find((step: { id?: string }) => step.id === 'build').run).toContain('npm run build:desktop:nightly');
     expect(readFileSync(resolve(repoRoot, 'scripts/build-desktop-nightly.mjs'), 'utf8')).toContain("'--no-sign'");
     expect(ciYml).not.toMatch(/vercel|netlify|gh-pages|pages-deploy/i);
+  });
+
+  it('keeps gate checkouts sparse, skips PR-only steps on scheduled fast-macos, and hashes real dist build inputs', () => {
+    type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown> };
+    const workflow = parse(ciYml) as { jobs: Record<string, { steps: Step[] }> };
+    for (const gateId of ['gate-linux', 'gate-windows', 'gate-macos']) {
+      const checkout = workflow.jobs[gateId]!.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+      expect(checkout?.with?.filter, gateId).toBe('blob:none');
+      expect(checkout?.with?.['sparse-checkout'], gateId).toBe('.github/scripts/ci-os-gate.mjs');
+      expect(checkout?.with?.['sparse-checkout-cone-mode'], gateId).toBe(false);
+    }
+    const fastMacSteps = workflow.jobs['fast-macos']!.steps;
+    for (const name of [
+      'Fetch the candidate range',
+      'Restore dependency graph',
+      'Update dependency graph',
+      'Save dependency graph',
+      'Select affected tests',
+      'Hash typecheck inputs',
+      'Core no-emit type check',
+    ]) {
+      const found = fastMacSteps.find((step) => step.name === name);
+      expect(found?.if, `fast-macos ${name}`).toContain("github.event_name != 'schedule'");
+    }
+    expect(fastMacSteps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
+    expect(workflow.jobs['authority-drift']!.steps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
+    const ciSteps = workflow.jobs.ci!.steps;
+    expect(ciSteps.find((step) => step.name === 'Restore web compiler state')?.if).toBe("matrix.label == 'ubuntu, authority 3/3'");
+    const distCacheSteps = [
+      ...workflow.jobs['fast-windows-1']!.steps,
+      ...workflow.jobs['fast-windows-2']!.steps,
+      ...workflow.jobs['fast-windows-3']!.steps,
+      ...workflow.jobs.ci!.steps,
+      ...workflow.jobs['windows-service-authority']!.steps,
+    ].filter((step) => step.name === 'Restore Windows build' || step.name === 'Save Windows build');
+    expect(distCacheSteps.length).toBeGreaterThanOrEqual(10);
+    for (const step of distCacheSteps) {
+      const key = String(step.with?.key ?? '');
+      expect(key).toContain('phantom-dist-v2-');
+      expect(key).toContain("'vite.config.web.ts'");
+      expect(key).toContain("'!src/**/*.test.ts'");
+      expect(key).toContain("'!src/raycast/**'");
+      expect(key).toContain("'scripts/evaluators/**'");
+    }
+    // Authority surface delta fast-paths non-surface PRs and caches node_modules + base surface.
+    const deltaText = readFileSync(resolve(repoRoot, '.github/workflows/authority-surface-delta.yml'), 'utf8');
+    const deltaWf = parse(deltaText) as { jobs: Record<string, { steps: Step[] }> };
+    const deltaSteps = deltaWf.jobs['authority-surface-delta']!.steps;
+    expect(deltaSteps.find((s) => s.name === 'Checkout')?.with?.['fetch-depth']).toBe(1);
+    expect(deltaSteps.find((s) => s.name === 'Fetch the candidate range')?.run).toContain('ci-fetch-range.mjs');
+    expect(deltaSteps.find((s) => s.id === 'surface_inputs')).toBeDefined();
+    expect(deltaSteps.find((s) => s.name === 'Restore node_modules')).toBeDefined();
+    expect(deltaSteps.find((s) => s.name === 'Restore base authority surface')).toBeDefined();
+    expect(deltaSteps.find((s) => s.name === 'Save base authority surface')).toBeDefined();
+    const buildStep = deltaSteps.find((s) => s.name === 'Build head and base, then post the surface delta');
+    expect(buildStep?.run).toContain('tsgo -p tsconfig.json --declaration false --sourceMap false --incremental false');
+    expect(buildStep?.run).toContain('node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"');
+    for (const step of deltaSteps.filter((s) => s.uses)) {
+      expect(step.uses).toMatch(/@[0-9a-f]{40}\b/);
+    }
   });
 
   it('package.json engines field declares the supported Node floor', () => {
