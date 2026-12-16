@@ -30,11 +30,16 @@ const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into
   'should', 'must', 'only', 'also', 'both', 'over', 'under', 'file', 'files', 'code', 'test', 'tests', 'job', 'jobs',
   'repo', 'src', 'docs', 'deliver', 'goal', 'task']);
 const SKIP_PATH = /(^|\/)(node_modules|dist|\.git)\//;
+/**
+ * Longer runs are blobs (base64, minified code, pasted keys), not words a file
+ * or command is named with; kept, they would crowd the 4 KB pack out of files.
+ */
+const MAX_KEYWORD_CHARS = 40;
 
 export function keywordsOf(text: string, limit = 24): string[] {
   const seen = new Set<string>();
   for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (raw.length < 3 || STOP.has(raw) || /^\d+$/.test(raw)) continue;
+    if (raw.length < 3 || raw.length > MAX_KEYWORD_CHARS || STOP.has(raw) || /^\d+$/.test(raw)) continue;
     seen.add(raw);
     if (seen.size >= limit) break;
   }
@@ -115,9 +120,38 @@ export function renderRepoPack(pack: RepoPack): string {
   if (pack.possiblyDone.length) lines.push('', 'Possibly already done (check before starting):', ...pack.possiblyDone.map(t => `  - ${t}`));
   if (pack.files.length) lines.push('', 'Start with these files:', ...pack.files.map(f => `  ${f.path}  (${f.reason})`));
   if (pack.commands.length) lines.push('', 'Related commands:', ...pack.commands.map(c => `  ${c}`));
-  let text = `${lines.join('\n')}\n`;
-  while (Buffer.byteLength(text) > REPO_PACK_MAX_BYTES) text = `${text.slice(0, REPO_PACK_MAX_BYTES - 2).replace(/\n[^\n]*$/, '')}\n`;
-  return text;
+  return fitText(`${lines.join('\n')}\n`);
+}
+
+/**
+ * Drop whole trailing lines until the UTF-8 text fits the budget; a lone
+ * oversized line is clipped by bytes. Measured in bytes, not UTF-16 units, so
+ * multibyte paths and descriptions still converge.
+ */
+function fitText(text: string): string {
+  let out = text;
+  while (Buffer.byteLength(out) > REPO_PACK_MAX_BYTES) {
+    const cut = out.lastIndexOf('\n', out.length - 2);
+    if (cut < 0) {
+      // A clipped multibyte character decodes as U+FFFD; drop it so the result stays under budget.
+      return `${Buffer.from(out).subarray(0, REPO_PACK_MAX_BYTES - 1).toString('utf8').replace(/\uFFFD+$/, '')}\n`;
+    }
+    out = out.slice(0, cut + 1);
+  }
+  return out;
+}
+
+const NAMED_ENTITY: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"' };
+
+/** One pass, so `&amp;lt;` stays the literal text `&lt;`. Numeric entities cover the generator's `&#124;` and `&#96;`. */
+function plainCell(cell: string): string {
+  return cell.replace(/<\/?code>/g, '').replace(/&(#\d{1,6}|[a-z]+);/g, (m: string, name: string) => {
+    if (name.startsWith('#')) {
+      const code = Number(name.slice(1));
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+    }
+    return NAMED_ENTITY[name] ?? m;
+  });
 }
 
 /** Turn `| <code>phm x &lt;y&gt;</code> | desc | ...` rows into plain `phm x <y> - desc`. */
@@ -127,8 +161,7 @@ export function commandLinesFromReference(markdown: string): string[] {
     if (!row.startsWith('| <code>')) continue;
     const cells = row.split(/(?<!\\)\|/).slice(1, -1).map(c => c.trim());
     if (cells.length < 2) continue;
-    const plain = (s: string) => s.replace(/<\/?code>/g, '').replace(/&#124;/g, '|').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-    out.push(`${plain(cells[0]!)} - ${plain(cells[1]!)}`);
+    out.push(`${plainCell(cells[0]!)} - ${plainCell(cells[1]!)}`);
   }
   return out;
 }

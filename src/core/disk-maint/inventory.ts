@@ -11,7 +11,8 @@
  *
  * Ownership is attributed from names and the jobs ledger, never guessed:
  *
- *   job     - per-job artifacts: sidecar logs (`JOB.log`), archived results
+ *   job     - per-job artifacts: sidecar logs (`JOB.log`, only for a job the
+ *             ledger names), archived results
  *             (`JOB.publish.prev-<ts>`) and worktree folders (`wt/JOB`). The
  *             lane comes from the job's own ledger row (lane|pool|arm); it
  *             stays null when no readable row names one.
@@ -67,7 +68,9 @@ export interface InventoryItem {
 }
 
 export type ExcludedWorktreeReason =
-  | 'still-open' | 'state-unknown' | 'no-finish-record' | 'pinned' | 'too-new' | 'age-unknown' | 'not-merged';
+  | 'still-open' | 'state-unknown' | 'no-finish-record' | 'pinned' | 'too-new' | 'age-unknown' | 'not-merged'
+  /** Past the ledger, age and pin rules, but the plan's live-use, pull or unpushed-commit checks kept it. */
+  | 'held';
 
 /** A worktree the reclaim classes keep. `ledgerState` is the ledger's own outcome word, null when unproven. */
 export interface ExcludedWorktree {
@@ -129,11 +132,12 @@ export interface DiskInventoryV1 {
 const FLEET_OWNER: InventoryOwner = { kind: 'fleet', id: null, lane: null };
 
 /**
- * Pure: job id -> lane from the ledger's lane|pool|arm alias. The last row
- * that names a lane wins; jobs no readable row names stay unattributed.
+ * Pure: every job id the ledger names -> its lane from the lane|pool|arm alias
+ * (null when no row names one). The last row that names a lane wins. A job id
+ * absent from the map is one no readable row names at all.
  */
-export function laneByJob(text: string): Map<string, string> {
-  const lanes = new Map<string, string>();
+export function laneByJob(text: string): Map<string, string | null> {
+  const lanes = new Map<string, string | null>();
   for (const line of text.split(/\r?\n/)) {
     let row: Record<string, unknown> | null = null;
     try {
@@ -142,8 +146,10 @@ export function laneByJob(text: string): Map<string, string> {
     } catch { continue; }
     if (row === null) continue;
     const id = ledgerJobId(row);
+    if (id === null) continue;
     const lane = ledgerLane(row);
-    if (id !== null && lane !== null) lanes.set(id, lane);
+    if (lane !== null) lanes.set(id, lane);
+    else if (!lanes.has(id)) lanes.set(id, null);
   }
   return lanes;
 }
@@ -166,21 +172,29 @@ const unrotated = (name: string): string => {
 
 /**
  * Pure: who owns one reclaimable candidate, from its path, its class and the
- * ledger's lane map. Anything that cannot be attributed is fleet-owned, and
- * a job's lane stays null when the ledger does not name one - never guessed.
+ * ledger's job map (`laneByJob`). Anything that cannot be attributed is
+ * fleet-owned, and a job's lane stays null when the ledger does not name one -
+ * never guessed.
+ *
+ * A run-log name alone does not prove a job: the fleet's rolling logs
+ * (`disk.log`, `queue/dispatch-events.log`) fit the `JOB.log` sidecar shape
+ * too. A run log is job-owned only when the ledger names that job; worktree
+ * folders and `.publish.prev-` archives are job artifacts by construction.
  */
 export function artifactOwner(
   path: string,
   classId: MaintClassId,
   roots: MaintRoots,
-  laneOfJob: (job: string) => string | null,
+  jobs: ReadonlyMap<string, string | null>,
 ): InventoryOwner {
   const name = basename(path);
   const jobOwner = (job: string | null): InventoryOwner =>
-    job === null ? FLEET_OWNER : { kind: 'job', id: job, lane: laneOfJob(job) };
+    job === null ? FLEET_OWNER : { kind: 'job', id: job, lane: jobs.get(job) ?? null };
   switch (classId) {
-    case 'run-logs':
-      return jobOwner(JOB_SIDECAR.exec(unrotated(name))?.[1] ?? null);
+    case 'run-logs': {
+      const job = JOB_SIDECAR.exec(unrotated(name))?.[1] ?? null;
+      return jobOwner(job !== null && jobs.has(job) ? job : null);
+    }
     case 'job-artifacts':
       return jobOwner(artifactJobName(name));
     case 'worktrees-runs': case 'worktrees-jobs':
@@ -242,9 +256,10 @@ interface LedgerRecord { state: string | null; finishMs: number | null; finishEm
 
 /**
  * Read-only: worktrees both reclaim classes keep, with one plain reason each.
- * Mirrors the plan's own rules exactly (state set per root, finish age over
- * the policy minimum, then the pin file), so anything this scan keeps, the
- * plan kept too, and anything reclaimable shows up in the plan's items.
+ * The reason comes from the ledger state, finish age and pin file. The plan
+ * has more reap paths than these rules (terminal-failed finishes, checkable
+ * state-unknown trees), so any worktree the plan reclaims is skipped here:
+ * one folder is either an item or an exclusion, never both.
  * Protected worktree paths are skipped here: the scan already recorded them
  * as protect-list refusals.
  */
@@ -254,6 +269,8 @@ function scanExcludedWorktrees(opts: {
   minAgeHours: number;
   ledger: Map<string, LedgerRecord> | null;
   kept: (dir: string) => boolean;
+  /** Worktree paths the plan already lists as reclaimable items. */
+  reclaimable: ReadonlySet<string>;
   protectedRootsList: readonly string[];
   onUnreadable: (message: string) => void;
 }): ExcludedWorktree[] {
@@ -277,7 +294,7 @@ function scanExcludedWorktrees(opts: {
       if (entry.name.startsWith('guardian-') || /\.keep$/i.test(entry.name) ||
         entry.name.includes('/') || entry.name.includes('\\')) continue;
       const path = join(root.dir, entry.name);
-      if (protectedReason(path, opts.roots, opts.protectedRootsList)) continue;
+      if (opts.reclaimable.has(path) || protectedReason(path, opts.roots, opts.protectedRootsList)) continue;
       const record = opts.ledger?.get(entry.name);
       const state: WorktreeState = opts.ledger === null ? 'unknown' : classifyWorktree(record);
       const keptOut = (reason: ExcludedWorktreeReason): void => {
@@ -288,7 +305,7 @@ function scanExcludedWorktrees(opts: {
         if (finishMs === null) { keptOut('age-unknown'); continue; }
         if ((opts.now - finishMs) / HOUR_MS <= opts.minAgeHours) { keptOut('too-new'); continue; }
         if (opts.kept(path)) { keptOut('pinned'); continue; }
-        continue; // Reclaimable: it is in the plan's worktree items.
+        keptOut('held'); continue; // The plan did not reclaim it, so one of its safety checks kept it.
       }
       const reason: ExcludedWorktreeReason = state === 'open' ? 'still-open'
         : state === 'unknown' ? 'state-unknown'
@@ -321,8 +338,7 @@ export async function buildDiskInventory(deps: MaintDeps = {}): Promise<DiskInve
 
   const plan = await planDiskMaint({ ...deps, roots, readJobs, readPins: async () => pins, kept });
   const ledger = jobs !== undefined && jobs.state === 'healthy' ? parseJobLedger(jobs.text) : null;
-  const laneMap = laneByJob(jobs !== undefined && jobs.state === 'healthy' ? jobs.text : '');
-  const laneOfJob = (job: string): string | null => laneMap.get(job) ?? null;
+  const jobLanes = laneByJob(jobs !== undefined && jobs.state === 'healthy' ? jobs.text : '');
 
   const items: InventoryItem[] = plan.classes
     .filter(cls => cls.enabled)
@@ -333,7 +349,7 @@ export async function buildDiskInventory(deps: MaintDeps = {}): Promise<DiskInve
       bytes: candidate.bytes,
       ageDays: candidate.ageDays,
       mtimeMs: candidate.mtimeMs,
-      owner: artifactOwner(candidate.path, cls.id, roots, laneOfJob),
+      owner: artifactOwner(candidate.path, cls.id, roots, jobLanes),
       reason: candidate.reason,
     })))
     .sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
@@ -346,6 +362,7 @@ export async function buildDiskInventory(deps: MaintDeps = {}): Promise<DiskInve
   if (!plan.totals.complete) gaps.push('Some sizes are partial or unmeasured, so byte counts are floors.');
   const excludedWorktrees = scanExcludedWorktrees({
     roots, now, minAgeHours: policy.worktreeMinAgeHours, ledger, kept,
+    reclaimable: new Set(items.filter(item => item.action === 'worktree-remove').map(item => item.path)),
     protectedRootsList: protectedRoots(roots), onUnreadable: message => gaps.push(message),
   });
 
@@ -423,7 +440,8 @@ function reasonWords(excluded: ExcludedWorktree): string {
     case 'pinned': return 'pinned, kept';
     case 'too-new': return 'finished recently, kept';
     case 'age-unknown': return 'finish time unknown, kept';
-    case 'not-merged': return 'finished empty; the job worktree root keeps only merged';
+    case 'not-merged': return 'finished empty, not merged, kept';
+    case 'held': return 'held by a cleanup safety check (live use, open pull or unpushed commits)';
   }
 }
 
