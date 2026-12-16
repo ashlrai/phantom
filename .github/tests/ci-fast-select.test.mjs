@@ -593,10 +593,11 @@ test('colocated and transitively reached web tests are selected for the web runn
   assert.ok(reached.tests.includes('test/util.test.ts'));
   const colocated = planned(dir, ['src/web-ui/Plain.tsx']);
   assert.equal(colocated.mode, 'related');
-  assert.deepEqual(colocated.web, ['src/web-ui/Plain.test.tsx']);
+  // Same-directory web siblings are pinned too (MAS-31).
+  assert.deepEqual(colocated.web, ['src/web-ui/Plain.test.tsx', 'src/web-ui/Widget.test.tsx']);
   const changed = plan({ cwd: dir, paths: ['src/web-ui/Widget.test.tsx'] });
   assert.equal(changed.mode, 'related');
-  assert.deepEqual(changed.web, ['src/web-ui/Widget.test.tsx']);
+  assert.deepEqual(changed.web, ['src/web-ui/Widget.test.tsx', 'src/web-ui/Plain.test.tsx']);
 });
 
 test('desktop component tests select into the web runner like src/web-ui suites', (t) => {
