@@ -9,6 +9,7 @@ import { dialogDescription, landedText } from './interject-dialog-eta.js';
 import { closeInterjectDialog, postInterjection, takeInterjectPrefill, useInterjectDialogOpen } from './interject-dialog-store.js';
 import { clearInterjectDraft, initialDialogText, readInterjectDraft, saveInterjectDraft } from './interject-draft.js';
 import { inboxTailQuery } from './interject-queries.js';
+import { lastInterjectLine } from './last-interject.js';
 import { mintInterjectRequestId } from './interject-request.js';
 import styles from './interject-dialog.module.css';
 import { keyHint } from '../shell/command-keys.js';
@@ -29,6 +30,7 @@ function InterjectDialogBody() {
   const read = useQuery(inboxTailQuery, { freshMs: 30_000 });
   const newestPass = newestLeaderPassMs(read.data?.leaders, Date.parse(read.data?.generatedAt ?? ''));
   const now = Date.now();
+  const last = read.data && !read.error ? lastInterjectLine(read.data.inbox, newestPass, now) : null;
   const titleId = useId();
   const fieldId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -101,6 +103,11 @@ function InterjectDialogBody() {
     <Dialog open onClose={closeInterjectDialog} titleId={titleId} title="Tell the fleet leaders"
       description={dialogDescription(newestPass, now)} initialFocusRef={inputRef}>
       <form onSubmit={(event) => { void send(event); }} className={styles.form}>
+        {last ? (
+          <p data-testid="interject-last-sent" style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 'var(--text-xs-size)' }}>
+            {last.text}{last.read === 'waiting' ? '. Sending it again will not make it read sooner.' : ''}
+          </p>
+        ) : null}
         <label htmlFor={fieldId}>Message</label>
         <textarea id={fieldId} ref={inputRef} rows={6} maxLength={6000} value={text} disabled={busy || landed !== null}
           aria-invalid={!!error} aria-describedby={`${fieldId}-count${error ? ` ${fieldId}-error` : ''}`}
