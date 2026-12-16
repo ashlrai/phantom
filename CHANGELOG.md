@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.6 |
-| Latest dated changelog release (2026-12-16) | 4.0.6 |
+| Source package | 4.0.7 |
+| Latest dated changelog release (2026-12-16) | 4.0.7 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -204,6 +204,32 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.7] - 2026-12-16
+
+
+### Changes
+
+* **FIXUP-MAIN-phantom-4ef1f80-r2:** FIXUP-MAIN-phantom-4ef1f80-r2 ([#14172](https://github.com/ashlrai/phantom/issues/14172)) ([29d9a39](https://github.com/ashlrai/phantom/commit/29d9a39e5c1540effb1e0ff559292e4d153c85d8))
+* **RQ-AGYFEED-DEADCODE-PHANTOM-121601051:** BRIDGE NOTES — RQ-AGYFEED-DEADCODE-PHANTOM-121601051 ([#14179](https://github.com/ashlrai/phantom/issues/14179)) ([4311afe](https://github.com/ashlrai/phantom/commit/4311afeb068302ab7c8dea0f43327ca9c36cd44f))
+* **RQ-AGYFEED-DOCSTRUTH-PHANTOM-121601182:** BRIDGE_NOTES — RQ-AGYFEED-DOCSTRUTH-PHANTOM-121601182 ([#14185](https://github.com/ashlrai/phantom/issues/14185)) ([fddc4d4](https://github.com/ashlrai/phantom/commit/fddc4d452a37a192cfdd2bc2e643f88cbbf734b3))
+* **RQ-AGYFEED-DRAIN-PHANTOM-121600560:** Bridge Notes ([#14170](https://github.com/ashlrai/phantom/issues/14170)) ([893435d](https://github.com/ashlrai/phantom/commit/893435dc0e85c9e7b1d14d195146edd7f3a74062))
+* **RQ-LF-CONSOLIDATE-PHANTOM-1216014564:** RQ-LF-CONSOLIDATE-PHANTOM-1216014564 ([#14184](https://github.com/ashlrai/phantom/issues/14184)) ([264640b](https://github.com/ashlrai/phantom/commit/264640bb659d0a193c531a7f68842f42595942e1))
+* **RQ-LF-PERF-PHANTOM-1216013657:** BRIDGE_NOTES: RQ-LF-PERF-PHANTOM-1216013657 ([#14183](https://github.com/ashlrai/phantom/issues/14183)) ([66e2122](https://github.com/ashlrai/phantom/commit/66e212242f75778f546be967086e1f49c47d89e0))
+* **RQ-LF-TESTGAP-PHANTOM-1216010536:** RQ-LF-TESTGAP-PHANTOM-1216010536 ([#14174](https://github.com/ashlrai/phantom/issues/14174)) ([ecd2509](https://github.com/ashlrai/phantom/commit/ecd250977a49db563a917edcf613c81ee01ebb11))
+* **RQ-LF-TESTGAP-PHANTOM-1216012450:** BRIDGE_NOTES — RQ-LF-TESTGAP-PHANTOM-1216012450 (testgap) ([#14180](https://github.com/ashlrai/phantom/issues/14180)) ([fb42b51](https://github.com/ashlrai/phantom/commit/fb42b519d6ad1e1b6f34505a22a97f8cf06ae05d))
+* **RQ-MERGECOUNTSQ8:** RQ-MERGECOUNTSQ8 ([#14171](https://github.com/ashlrai/phantom/issues/14171)) ([ad13aa4](https://github.com/ashlrai/phantom/commit/ad13aa45ea83069790d08a6386ecd00a7e049137))
+* **RQ-PHX-COMMSWHENC1455:** RQ-PHX-COMMSWHENC1455 ([#14178](https://github.com/ashlrai/phantom/issues/14178)) ([1a00e9c](https://github.com/ashlrai/phantom/commit/1a00e9ca72e666472812f80d1cc95e20cecaa0d4))
+* **RQ-PHX-HEADLINEBARSCALEC1457:** RQ-PHX-HEADLINEBARSCALEC1457 ([#14186](https://github.com/ashlrai/phantom/issues/14186)) ([660cd00](https://github.com/ashlrai/phantom/commit/660cd00d8eb06aceadaeb7fa8f84c595b25f07fd))
+* **RQ-PHX-LEDGERPUBLICOUTPUT1216S6:** Bridge notes ([#14181](https://github.com/ashlrai/phantom/issues/14181)) ([62d9ada](https://github.com/ashlrai/phantom/commit/62d9ada5e05110707547defd0ae3e19c325b5dbd))
+* **RQ-PHX-LEDGERSUMFINITE1216S5:** Bridge notes ([#14169](https://github.com/ashlrai/phantom/issues/14169)) ([473f090](https://github.com/ashlrai/phantom/commit/473f0906472d86a6a6daa96e5ba50a3924306a29))
+* **RQ-PHX-POOLREACHARGV1216S7:** RQ-PHX-POOLREACHARGV1216S7: duplicate --json refusal for `ph ([#14187](https://github.com/ashlrai/phantom/issues/14187)) ([f472a4f](https://github.com/ashlrai/phantom/commit/f472a4f9b88480d40843ad49a36ad4a84e776c03))
+* **RQ-PHX-ROSTERLASTACTIVEC1454:** RQ-PHX-ROSTERLASTACTIVEC1454 ([#14167](https://github.com/ashlrai/phantom/issues/14167)) ([cbbc67c](https://github.com/ashlrai/phantom/commit/cbbc67cf5c00f32bcbc2fe2dc6768c90ab998a3a))
+
+
+### Maintenance
+
+* **codeowners:** regenerate for test/testgap-memory-scope-queue-replay-prompt-budget.test.ts ([#14188](https://github.com/ashlrai/phantom/issues/14188)) ([043e32e](https://github.com/ashlrai/phantom/commit/043e32ed6c9664ea5cb34f4765fff4cfc1974572))
 
 ## [4.0.6] - 2026-12-16
 
