@@ -8,6 +8,7 @@ import { getQuerySnapshot, subscribeQuery } from '../../../data/cache.js';
 import { useQuery } from '../../../data/hooks.js';
 import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/types.js';
 import { humanStepRows } from './human-steps-model.js';
+import { mergeBarHeights } from './merge-bars.js';
 import { observeQuery } from './observe-queries.js';
 import styles from './observe-facts.module.css';
 
@@ -102,8 +103,8 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
       {snapshot.pulls.repos.length === 0 ? <p className={styles.quiet}>Merged pulls per day and change-failure rate are unknown.</p> : <ul className={styles.list}>{snapshot.pulls.repos.map((repo) =>
         <li key={repo.repo}>
           <span>{repo.repo}: {repo.mergedPerDay === null ? 'unknown' : repo.mergedPerDay.toFixed(2)} merged per day ({repo.trend.mergedPerDay}). Change-failure rate {repo.changeFailureRate === null ? 'unknown' : `${Math.round(repo.changeFailureRate * 100)}%`} ({repo.trend.changeFailureRate}).</span>
-          {repo.trend.days.length > 0 && <span className={styles.bars} aria-label={`${repo.repo} merged pulls by day`}>{repo.trend.days.map((day) =>
-            <span key={day.date} className={styles.bar} style={{ height: `${Math.max(2, (day.merged ?? 0) * 8)}px` }} title={`${day.date}: ${day.merged ?? 'unknown'} merged`} />)}</span>}
+          {repo.trend.days.length > 0 && <span className={styles.bars} aria-label={`${repo.repo} merged pulls by day`}>{mergeBarHeights(repo.trend.days).map(({ date, heightPx, unknown, label }) =>
+            <span key={date} className={styles.bar} style={{ height: heightPx }} title={label} data-unknown={unknown ? 'true' : undefined} />)}</span>}
         </li>)}</ul>}
     </section>
     <section className={styles.region} aria-label="Top 3 measured bottlenecks">
