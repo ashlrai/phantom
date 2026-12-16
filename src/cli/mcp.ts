@@ -17,7 +17,7 @@ import { resolve, join, dirname, delimiter, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 
-import type { McpRegistry, McpServerSpec, McpServerHealth } from '../core/types.js';
+import type { McpRegistry, McpServerHealth } from '../core/types.js';
 import { locusServerSpec } from '../core/integrations/locus.js';
 import {
   GATEWAY_MCP_SERVER,
@@ -43,19 +43,11 @@ const { bold, dim, red, green, yellow, cyan, gray, magenta } = makeColors(isTty(
 // ---------------------------------------------------------------------------
 
 async function importRegistry() {
-  return import('../core/mcp-registry.js') as Promise<{
-    discoverMcpServers: () => import('../core/types.js').McpRegistry;
-    knownConfigPaths: () => string[];
-  }>;
+  return import('../core/mcp-registry.js');
 }
 
 async function importGateway() {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mod = await (import('../core/mcp-gateway.js') as Promise<any>);
-  return mod as {
-    startGateway: (registry: import('../core/types.js').McpRegistry, timeoutMs?: number, options?: { lazy?: boolean }) => Promise<void>;
-    probeServer: (spec: McpServerSpec, timeoutMs?: number) => Promise<McpServerHealth>;
-  };
+  return import('../core/mcp-gateway.js');
 }
 
 async function registerFleetTools(): Promise<void> {
@@ -64,9 +56,7 @@ async function registerFleetTools(): Promise<void> {
 }
 
 async function importToolsRegistry() {
-  return import('../core/tools-registry.js') as Promise<{
-    getToolsRegistry: () => import('../core/types.js').ToolsRegistry;
-  }>;
+  return import('../core/tools-registry.js');
 }
 
 // ---------------------------------------------------------------------------
