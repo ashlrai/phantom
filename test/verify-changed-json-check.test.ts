@@ -61,9 +61,17 @@ describe('runJsonSyntaxCheck', () => {
     }
   });
 
-  it('parses the committed TypeScript build-info file', () => {
-    const info = join(process.cwd(), 'src/web-ui/tsconfig.minimal.tsbuildinfo');
-    expect(runJsonSyntaxCheck(process.cwd(), [info])).toBe(true);
+  it('parses a valid TypeScript build-info file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'verify-tsbuildinfo-'));
+    try {
+      writeFileSync(join(root, 'tsconfig.minimal.tsbuildinfo'), JSON.stringify({
+        program: { fileNames: ['./src/index.ts'], options: { strict: true } },
+        version: '5.5.0',
+      }) + '\n');
+      expect(runJsonSyntaxCheck(root, ['tsconfig.minimal.tsbuildinfo'])).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('returns false when a file cannot be read', () => {

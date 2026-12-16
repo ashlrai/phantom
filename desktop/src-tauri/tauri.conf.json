@@ -67,7 +67,7 @@
     ],
     "shortDescription": "Phantom \u2014 local operator console for Claude, Codex, Grok and Ollama seats",
     "longDescription": "Phantom by AshlrAI is a local-first engineering agent workbench. This desktop app starts the bundled ashlr sidecar in Verse mode, hands the window its per-process read and mutation tokens, and shows the Verse operator console at http://127.0.0.1:7777/verse/ with a system tray icon for quick access.",
-    "copyright": "Copyright \u00a9 2024 Mason Wyatt / Evero Consulting",
+    "copyright": "Copyright \u00a9 2026 Mason Wyatt / AshlrAI, Inc.",
     "category": "DeveloperTool",
     "macOS": {
       "minimumSystemVersion": "10.15",

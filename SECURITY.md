@@ -56,5 +56,5 @@ Never paste a real secret into an issue, log, or proposal.
 
 ## Supported versions
 
-This is an actively developed private cockpit; security fixes target the latest
-`main`. There is no LTS branch.
+Phantom is actively developed; security fixes target the latest `master` branch.
+There is no LTS branch.

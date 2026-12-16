@@ -8,11 +8,13 @@
  * of a public issue. Reads repo files only; no network, no subprocesses.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-const ROOT = new URL('..', import.meta.url).pathname;
-const TEMPLATE_DIR = `${ROOT}.github/ISSUE_TEMPLATE`;
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const TEMPLATE_DIR = resolve(ROOT, '.github/ISSUE_TEMPLATE');
 
 interface ContactLink { name?: unknown; url?: unknown; about?: unknown }
 interface IssueTemplateConfig {
@@ -63,8 +65,92 @@ describe('issue template chooser config', () => {
   });
 
   it('leaves the directory templates the chooser offers in place', () => {
-    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md']) {
-      expect(existsSync(`${TEMPLATE_DIR}/${name}`), `${name} must exist for the chooser`).toBe(true);
+    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md', 'feedback.yml']) {
+      expect(existsSync(resolve(TEMPLATE_DIR, name)), `${name} must exist for the chooser`).toBe(true);
     }
+  });
+});
+
+interface MarkdownIssueTemplate {
+  name?: unknown;
+  about?: unknown;
+}
+
+interface FeedbackFormTemplate {
+  name?: unknown;
+  description?: unknown;
+  labels?: unknown;
+  body?: Array<{ type?: unknown; attributes?: { value?: unknown; label?: unknown }; validations?: { required?: unknown } }>;
+}
+
+function parseFrontmatter(content: string): MarkdownIssueTemplate {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
+  expect(match, 'markdown issue template must begin with YAML frontmatter').not.toBeNull();
+  return parse(match![1]!) as MarkdownIssueTemplate;
+}
+
+describe('issue templates', () => {
+  it.each(['bug_report.md', 'feature_request.md', 'good_first_issue.md'])(
+    '%s has valid frontmatter and keeps security reports out of public issues',
+    (name) => {
+      const content = readFileSync(resolve(TEMPLATE_DIR, name), 'utf8');
+      const frontmatter = parseFrontmatter(content);
+      expect(typeof frontmatter.name, `${name} name`).toBe('string');
+      expect((frontmatter.name as string).trim().length, `${name} non-empty name`).toBeGreaterThan(0);
+      expect(typeof frontmatter.about, `${name} about`).toBe('string');
+      expect((frontmatter.about as string).trim().length, `${name} non-empty about`).toBeGreaterThan(0);
+      expect(content, `${name} must remind reporters to keep secrets out`).toMatch(/secret/i);
+      expect(content, `${name} must route security vulnerabilities to SECURITY.md`).toContain('SECURITY.md');
+    },
+  );
+
+  it('feedback.yml parses as a valid GitHub issue form with SECURITY.md guidance', () => {
+    const form = parse(readFileSync(resolve(TEMPLATE_DIR, 'feedback.yml'), 'utf8')) as FeedbackFormTemplate;
+    expect(typeof form.name).toBe('string');
+    expect(typeof form.description).toBe('string');
+    expect(Array.isArray(form.labels)).toBe(true);
+    expect(Array.isArray(form.body)).toBe(true);
+    expect(form.body!.some((item) => item.validations?.required === true)).toBe(true);
+    expect(
+      form.body!.some((item) => typeof item.attributes?.value === 'string' && item.attributes.value.includes('SECURITY.md')),
+      'feedback.yml must point security reports at SECURITY.md',
+    ).toBe(true);
+  });
+});
+
+describe('pull request template', () => {
+  const prTemplatePath = resolve(ROOT, '.github/PULL_REQUEST_TEMPLATE.md');
+  const prTemplate = readFileSync(prTemplatePath, 'utf8');
+  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
+    scripts: Record<string, string>;
+  };
+
+  it('references existing npm scripts and repository helper scripts', () => {
+    const npmScripts = [...prTemplate.matchAll(/npm run ([a-z0-9:_-]+)/g)].map((m) => m[1]!);
+    expect(npmScripts.length).toBeGreaterThan(0);
+    for (const script of npmScripts) {
+      expect(Object.hasOwn(pkg.scripts, script), `npm run ${script} must exist in package.json`).toBe(true);
+    }
+    const scriptFiles = [...prTemplate.matchAll(/node (scripts\/[a-z0-9._/-]+\.m?js)/g)].map((m) => m[1]!);
+    expect(scriptFiles.length).toBeGreaterThan(0);
+    for (const rel of scriptFiles) {
+      expect(existsSync(resolve(ROOT, rel)), `${rel} must exist`).toBe(true);
+    }
+  });
+
+  it('keeps every GitHub blob link pointed at an existing file in this repository', () => {
+    const blobLinks = [...prTemplate.matchAll(/https:\/\/github\.com\/ashlrai\/phantom\/blob\/master\/([^\s)#>]+)/g)]
+      .map((m) => m[1]!);
+    expect(blobLinks.length).toBeGreaterThan(0);
+    for (const rel of blobLinks) {
+      expect(existsSync(resolve(ROOT, rel)), `linked file ${rel} must exist`).toBe(true);
+    }
+  });
+
+  it('covers web + desktop tests, source-runnable safety check, secrets hygiene and optional agent attribution', () => {
+    expect(prTemplate).toContain('`npm run test:web` if `src/web-ui/` or `desktop/` changed');
+    expect(prTemplate).toContain('`npm run dev -- verify-safety`');
+    expect(prTemplate).toContain('No secret values');
+    expect(prTemplate).toContain('Agent used:');
   });
 });
