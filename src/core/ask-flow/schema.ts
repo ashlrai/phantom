@@ -62,9 +62,3 @@ export function validateAskStatus(data: unknown): string[] {
   if (s.state === 'refused' && !(REFUSAL_REASONS as readonly string[]).includes(s.reason ?? '')) errors.push('$.reason: state');
   return errors;
 }
-
-/** Value-free view for logs and audit rows: drops the ask text and acceptance strings, keeps lengths. */
-export function askLogView(a: AskV1): Record<string, unknown> {
-  const { text, acceptance, ...rest } = a;
-  return { ...rest, text_len: text.length, acceptance_count: acceptance.length };
-}

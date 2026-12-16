@@ -483,7 +483,7 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M492 | Mission outcome room (fail-closed planning-only projection) | Shipped | `test/m492.*.test.ts` |
 | M493 | Mission observation receipt (signed, durable, no execution authority) | Shipped | `test/m493.*.test.ts` |
 | M494 | Mission reconcile shadow (bounded zero-effect goal-creation suggestions) | Shipped | `test/m494.*.test.ts` |
-| M495 | Ecosystem evidence envelope (Cortex mission candidate + Locus identity validation) | Shipped | `test/m495.*.test.ts` |
+| M495 | Ecosystem evidence envelope (Cortex mission candidate + Locus identity validation) | Removed; the module had no production importer | No production effect |
 | M496 | Mission observation capture (authenticated realized-merge filtering) | Shipped | `test/m496.*.test.ts` |
 | M497 | Vision shadow CLI (evidence-only shadow reconciliation) | Shipped | `test/m497.*.test.ts` |
 | M498 | Best-of-N CLI count boundary validation | Shipped | `test/m498.*.test.ts` |
