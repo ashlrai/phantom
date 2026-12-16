@@ -74,6 +74,7 @@ import { validateLocalBaseUrl } from '../run/local-inference.js';
 import { LANE_AUTO_MIN_SAMPLES } from '../router/lane-auto-score.js';
 import { chooseLaneAuto, type LaneAutoEvidence, type LaneAutoReceipt } from './lane-auto-model.js';
 import { resolveLaneModel } from './lane-models.js';
+import { formatTokens } from '../util/format-tokens.js';
 import { planAutonomousBestOfN, type AutonomousBestOfNPlan } from '../run/best-of-n-policy.js';
 import {
   DEVIN_CLI_CONTEXT_TOKENS,
@@ -732,12 +733,6 @@ function earliest(times: readonly (string | null)[]): string | null {
     if (best === null || ms < Date.parse(best)) best = t;
   }
   return best;
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
 }
 
 /** Does any seat with a known window have room for the request (budget aside)? */

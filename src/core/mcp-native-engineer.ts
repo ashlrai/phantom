@@ -69,6 +69,8 @@ import {
   runVerifyCommandAsync,
   runVerifySubprocessAsync,
 } from './run/verify-commands.js';
+import { toPosixPath } from './util/posix-path.js';
+import { tryEnsureDir } from './util/ensure-dir.js';
 
 // ---------------------------------------------------------------------------
 // Constants — bounds keep a tool reply from blowing agent context.
@@ -237,11 +239,7 @@ function scratchHome(): string {
     scratchHomeCache = tmpdir();
   }
   // Defensive: ensure the scratch home really exists on disk.
-  try {
-    mkdirSync(scratchHomeCache, { recursive: true });
-  } catch {
-    /* best-effort; tmpdir() itself always exists */
-  }
+  tryEnsureDir(scratchHomeCache);
   return scratchHomeCache;
 }
 
@@ -620,7 +618,7 @@ function walkGlob(root: string, pattern: string): string[] {
       if (!entry.isFile()) continue;
       // Normalize to forward slashes so the (forward-slash) glob regex matches
       // on Windows too, where relative() yields backslash-separated paths.
-      const rel = relative(root, full).split(sep).join('/');
+      const rel = toPosixPath(relative(root, full));
       if (re.test(rel)) results.push(rel);
     }
   }
@@ -783,7 +781,7 @@ async function handleGrep(
       if (!entry.isFile()) continue;
       // Never read secrets material into a grep result — silently skip.
       if (SECRET_FILE_RE.test(entry.name)) continue;
-      const rel = relative(eng.workspaceRoot, full).split(sep).join('/');
+      const rel = toPosixPath(relative(eng.workspaceRoot, full));
       if (globRe && !globRe.test(rel)) continue;
       let st;
       try {
