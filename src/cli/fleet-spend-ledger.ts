@@ -41,6 +41,7 @@ export function buildSpendLedgerReport(file: string, read: SpendLedgerRead) {
     source: { path: file, asOf: new Date(read.mtimeMs).toISOString(), fileBytes: read.fileBytes, bytesRead: read.bytesRead },
     limits: { maxBytes: SPEND_LEDGER_MAX_BYTES, maxRows: SPEND_LEDGER_MAX_ROWS },
     truncated: { bytes: read.bytesTruncated, rows: read.rowsTruncated },
+    evidence: read.invalidRows > 0 || read.bytesTruncated || read.rowsTruncated ? 'degraded' as const : 'complete' as const,
     counts: { valid: read.validRows, invalid: read.invalidRows, listed: read.rows.length },
     measured: {
       merged: read.rows.filter((r) => r.merged).length,
@@ -86,6 +87,7 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
   if (json) { console.log(JSON.stringify(report)); return 0; }
   const show = (n: number | null) => (n === null ? 'unknown' : String(n));
   console.log(`Spend ledger ${file} (as of ${report.source.asOf}): ${report.status}`);
+  console.log(`Evidence: ${report.evidence}.`);
   console.log(`${report.counts.valid} valid, ${report.counts.invalid} invalid lines, ${report.counts.listed} listed.`);
   if (report.truncated.bytes) console.log(`Truncated: read ${report.source.bytesRead} of ${report.source.fileBytes} bytes.`);
   if (report.truncated.rows) console.log(`Truncated: listing the first ${SPEND_LEDGER_MAX_ROWS} valid rows.`);
