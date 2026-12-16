@@ -1184,7 +1184,7 @@ echo pending=true; exit 2
     const isolated = workflowJob('mac-isolated');
     expect(general).toContain('name: Mac exhaustive (${{ matrix.shard }}/4)');
     expect(general).toContain('shard: [1, 2, 3, 4]');
-    expect(general).toContain('max-parallel: 2');
+    expect(general).toContain('max-parallel: 4');
     expect(general).toContain('fail-fast: false');
     expect(general).toContain('run: node .github/scripts/ci-qualification-lane.mjs mac-general-${{ matrix.shard }}');
     expect(isolated).toContain('name: Mac exhaustive (isolated)');
@@ -1402,7 +1402,7 @@ echo pending=true; exit 2
     }
     expect((parse(ciYml) as { on: { schedule: unknown } }).on.schedule).toEqual([{ cron: '17 */6 * * *' }, { cron: '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *' }, { cron: '17 11 * * *' }, { cron: '41 5 * * *' }]);
     expect(jobs['mac-general']!.strategy!.matrix.shard).toEqual([1, 2, 3, 4]);
-    expect(jobs['mac-general']!.strategy!['max-parallel']).toBe(2);
+    expect(jobs['mac-general']!.strategy!['max-parallel']).toBe(4);
     // Daily Mac rotation (RQ-DAILY-15-PHANTOM-2): only the scheduled or a sliced
     // dispatch run rotates; the complete qualification steps run otherwise.
     expect(ciYml).toContain("exclude: ${{ fromJSON(needs.classify.outputs.mac_general_exclude || '[]') }}");
@@ -2262,11 +2262,13 @@ describe('full Mac runner capacity shared across workflow runs', () => {
   const reservationJobs = () => (parse(ciYml) as { jobs: Record<string, ReservedJob> }).jobs;
   const checkReservation = (jobs: Record<string, ReservedJob>) => {
     const general = jobs['mac-general']!;
-    expect(general.strategy['max-parallel']).toBe(2);
+    // Four parallel partitions (MAS-31): the public repo's macOS runners are free,
+    // and up to 9 macOS jobs ran at once across recent full runs.
+    expect(general.strategy['max-parallel']).toBe(4);
     expect(general.strategy['fail-fast']).toBe(false);
     expect(general.strategy.matrix.shard).toEqual([1, 2, 3, 4]);
     const groups: Record<string, string> = {
-      'mac-general': "ci-full-mac-general-${{ contains(fromJSON('[1,3]'), matrix.shard) && 'odd' || 'even' }}",
+      'mac-general': 'ci-full-mac-general-${{ matrix.shard }}',
       'mac-isolated-shards': "ci-full-mac-isolated-${{ matrix.shard }}",
       'ci-shared-macos': 'ci-full-mac-shared-and-broker',
       'native-macos-broker-foundation': 'ci-full-mac-shared-and-broker',
@@ -2275,15 +2277,15 @@ describe('full Mac runner capacity shared across workflow runs', () => {
       expect(jobs[name]!.concurrency).toEqual({ group, queue: 'max', 'cancel-in-progress': false });
       expect(group).not.toMatch(/run_id|github\.ref/);
     }
-    const generalPools = general.strategy.matrix.shard.map(shard => shard % 2 ? 'general-odd' : 'general-even');
+    const generalPools = general.strategy.matrix.shard.map(shard => `general-${shard}`);
     // The isolated lane runs as two shards, each in its own FIFO pool.
     expect(jobs['mac-isolated']!.concurrency).toBeUndefined();
-    expect(new Set([...generalPools, 'ci-full-mac-isolated-1', 'ci-full-mac-isolated-2', groups['ci-shared-macos'], groups['native-macos-broker-foundation']]).size).toBe(5);
+    expect(new Set([...generalPools, 'ci-full-mac-isolated-1', 'ci-full-mac-isolated-2', groups['ci-shared-macos'], groups['native-macos-broker-foundation']]).size).toBe(7);
   };
-  it('keeps all four shards and every existing body in four bounded FIFO pools', () => {
+  it('keeps all four shards and every existing body in seven bounded FIFO pools', () => {
     checkReservation(reservationJobs());
   });
-  it.each(['missing queue', 'single pending', 'cancel pending', 'per-run group', 'fifth pool', 'missing shard', 'duplicate shard', 'four parallel'])(
+  it.each(['missing queue', 'single pending', 'cancel pending', 'per-run group', 'fifth pool', 'missing shard', 'duplicate shard', 'two parallel'])(
     'refuses capacity drift: %s', mutation => {
       const jobs = reservationJobs();
       if (mutation === 'missing queue') delete jobs['mac-general']!.concurrency.queue;
@@ -2293,7 +2295,7 @@ describe('full Mac runner capacity shared across workflow runs', () => {
       if (mutation === 'fifth pool') jobs['native-macos-broker-foundation']!.concurrency.group += '-separate';
       if (mutation === 'missing shard') jobs['mac-general']!.strategy.matrix.shard.pop();
       if (mutation === 'duplicate shard') jobs['mac-general']!.strategy.matrix.shard[3] = 3;
-      if (mutation === 'four parallel') jobs['mac-general']!.strategy['max-parallel'] = 4;
+      if (mutation === 'two parallel') jobs['mac-general']!.strategy['max-parallel'] = 2;
       expect(() => checkReservation(jobs)).toThrow();
     },
   );
