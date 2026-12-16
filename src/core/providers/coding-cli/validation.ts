@@ -7,11 +7,9 @@ import { isFiniteNumber } from '../../util/is-finite-number.js';
 
 /** Billing classes shared across recorded catalog and runtime-pool schemas. */
 export const CODING_CLI_BILLING_CLASSES = ['subscription', 'metered', 'local', 'loopback'] as const;
-export type CodingCliBillingClass = (typeof CODING_CLI_BILLING_CLASSES)[number];
 
 /** Consumers of the shared Grok Ultra weekly limit. */
 export const CODING_CLI_ULTRA_CONSUMERS = ['orchestrator', 'cloud-agent'] as const;
-export type CodingCliUltraConsumer = (typeof CODING_CLI_ULTRA_CONSUMERS)[number];
 
 /** Largest valid unsigned 32-bit process exit code. */
 const MAX_EXIT_CODE = 0xffff_ffff;
