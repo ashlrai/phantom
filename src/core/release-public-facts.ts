@@ -343,6 +343,12 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // cancels the older one). Merge Gate, secret-shape, secret-scan and the job
   // list match the entry above. Exact bytes only.
   'df4313e1d2000ee0916de27b2ba789ccda499ff6509aaccbf8f7f9e9abe39beb',
+  // master ci.yml after the FULL-2H change (an added full-suite cron about every
+  // two hours; scheduled full runs join ci-full-dispatch-master). Reviewed: only
+  // the schedule list, the concurrency group and the full-lane schedule guards
+  // change. Merge Gate, secret-shape, secret-scan and the job list match the
+  // entry above. Exact bytes only.
+  '19ef2f5ee3991265711ed4e810c6706f38c1e99d5a04f16c136d634f480c5bdd',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
