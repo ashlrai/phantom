@@ -430,15 +430,16 @@ when these jobs succeed:
 | Secret scan (diff) | A second secret scan over the diff. |
 | Classify | Picks the lane (site, docs or full) for the change. |
 | Check generated files | `node scripts/generate-docs-llms.mjs` leaves every tracked file unchanged, and the `bin/ashlr` digest is listed in `scripts/canonical-launcher-digests.json`. |
-| Fast gate (typecheck + affected tests) | Type check plus a bounded set of tests selected from your diff (below). |
+| Fast gate (typecheck + affected tests) | Ubuntu typecheck and a bounded set of tests selected from your diff (below). |
 
 Quick typecheck and `Check authority drift (hermetic)` also run but are
-advisory. The full backend, Windows and macOS
-suites, `npm run lint` and `npm run check:docs` do not run on pull requests;
-they run on the six-hour scheduled
-`master` run, and failures there are fixed forward. Read the actual check run
-for your commit; a workflow file is not evidence that it passed. GitHub may
-ask a maintainer to approve workflow runs for a first-time contributor.
+advisory. CI runs Linux install smoke tests for cross-platform installer
+changes and extra macOS and Windows checks for release pull requests. The
+scheduled `master` jobs run the full suites, and failures there are fixed
+forward. `npm run lint` and `npm run check:docs` do not run on pull requests.
+Run both locally before pushing. Check the hosted results for your commit.
+GitHub may ask a maintainer to approve workflow
+runs for a first-time contributor.
 
 ### Which tests the fast gate runs
 
