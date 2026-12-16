@@ -118,6 +118,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/fabric/`
 - `src/core/fleet/`
 - `src/core/foundry/`
+- `src/core/ft/`
 - `src/core/generative/`
 - `src/core/genome/`
 - `src/core/github/`

@@ -113,7 +113,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     '--agent', '--seat', '--epoch', '--ttl-ms', '--context-tokens', '--exclude', '--json', '--help'],
   'disk-maint': ['schedule', '--apply', '--inventory', '--json', '--only', '--allow', '--compress-days', '--prune-days', '--worktree-failed-hours', '--help'],
   autofix: ['--apply', '--dry-run', '--json', '--only', '--older-than', '--stuck-minutes', 'release-stuck-draft', 'launchd-crashloop', 'stuck-lane', 'outside-load', '--help'],
-  desktop: ['install', 'update', 'status', 'list-apps', 'windows', 'focus', 'read', 'scroll', 'type', 'click', 'screenshot', 'doctor', 'self', 'snapshot', 'navigate', 'act', 'check', '--section', '--anchor', '--test-id', '--action', '--include-image', '--update-baseline', '--upgrade', '--rollback', '--require-app', '--to', '--apply', '--json', '--app', '--window', '--text', '--x', '--y', '--dx', '--dy', '--ref', '--help'],
+  desktop: ['install', 'update', 'status', 'list-apps', 'windows', 'focus', 'read', 'scroll', 'type', 'click', 'screenshot', 'doctor', 'self', 'snapshot', 'navigate', 'act', 'check', '--section', '--anchor', '--test-id', '--action', '--include-image', '--update-baseline', '--upgrade', '--rollback', '--require-app', '--owner-confirm', '--to', '--apply', '--json', '--app', '--window', '--text', '--x', '--y', '--dx', '--dy', '--ref', '--help'],
   'desktop-update': ['inspect', 'prepare', 'apply', '--help'],
   desktopctl: ['capabilities', 'doctor', 'status', 'run', '--task', '--timeout', '--poll', '--json', '--help'],
   app: ['update', 'status', 'steer', '--text', 'restart', '--json', '--help'],

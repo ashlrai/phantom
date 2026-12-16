@@ -75,18 +75,13 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { loadConfig, saveConfig, CONFIG_PATH } from '../core/config.js';
 import type { EffectiveConfigSnapshot, EffectiveConfigValue } from '../core/effective-config.js';
-import { buildIndex, loadIndex, writeIndex } from '../core/index-engine.js';
 import { PROBE_HELPER_FLAGS } from '../core/resources/probe-helper-invocation.js';
 import { CLAUDE_TOOL_WORKER_FLAG } from '../core/sandbox/claude-broker-tool-invocation.js';
 import { ANTHROPIC_PROXY_HOST_FLAG } from '../core/local-runtime/llama/proxy-invocation.js';
 import { DEVIN_CHAT_TURN_FLAG } from '../core/devin/chat-turn-invocation.js';
 import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocation.js';
-import { planTidy, applyTidy } from '../core/tidy.js';
-import { openInEditor } from './open.js';
-import { pick, selectionFailure } from './picker.js';
-import { classifyRepos, type IndexedRepoItem } from './status.js';
+import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
 import { cliErrorMessage, reportCliError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
@@ -977,6 +972,45 @@ function printCoreUsage(cmd: string, desc: string, rows: readonly (readonly [str
     console.log(`    ${cyan(pad(usage, w))}${detail ? `  ${dim(detail)}` : ''}`);
   }
   console.log('');
+}
+
+// ─── Desktop-index command dependencies (loaded on demand) ─────────────────
+//
+// Only the legacy desktop-index commands (index, go, status, ls, open, tidy,
+// config) use the config store, the index engine and the picker. Importing
+// them statically put their module graph (config.js alone pulls the local
+// store lock, private storage and secret scrubbing) on every invocation,
+// including `--version`, MCP gateway spawns and internal re-entry helpers.
+// loadDesktopDeps() binds them before any of those commands runs; the
+// bindings are undefined until then, so call it first in each switch case.
+let loadConfig: typeof import('../core/config.js').loadConfig;
+let saveConfig: typeof import('../core/config.js').saveConfig;
+let CONFIG_PATH: string;
+let buildIndex: typeof import('../core/index-engine.js').buildIndex;
+let loadIndex: typeof import('../core/index-engine.js').loadIndex;
+let writeIndex: typeof import('../core/index-engine.js').writeIndex;
+let planTidy: typeof import('../core/tidy.js').planTidy;
+let applyTidy: typeof import('../core/tidy.js').applyTidy;
+let openInEditor: typeof import('./open.js').openInEditor;
+let pick: typeof import('./picker.js').pick;
+let selectionFailure: typeof import('./picker.js').selectionFailure;
+let classifyRepos: typeof import('./status.js').classifyRepos;
+
+async function loadDesktopDeps(): Promise<void> {
+  const [config, indexEngine, tidy, open, picker, status] = await Promise.all([
+    import('../core/config.js'),
+    import('../core/index-engine.js'),
+    import('../core/tidy.js'),
+    import('./open.js'),
+    import('./picker.js'),
+    import('./status.js'),
+  ]);
+  ({ loadConfig, saveConfig, CONFIG_PATH } = config);
+  ({ buildIndex, loadIndex, writeIndex } = indexEngine);
+  ({ planTidy, applyTidy } = tidy);
+  ({ openInEditor } = open);
+  ({ pick, selectionFailure } = picker);
+  ({ classifyRepos } = status);
 }
 
 /** Ensure the index exists; auto-build if missing. Returns the index. */
@@ -2226,30 +2260,37 @@ async function main(): Promise<void> {
       }
 
       case 'index':
+        await loadDesktopDeps();
         cmdIndex(rest);
         break;
 
       case 'go':
+        await loadDesktopDeps();
         await cmdGo(rest);
         break;
 
       case 'status':
+        await loadDesktopDeps();
         await cmdStatus(rest);
         break;
 
       case 'ls':
+        await loadDesktopDeps();
         cmdLs(rest);
         break;
 
       case 'open':
+        await loadDesktopDeps();
         await cmdOpen(rest);
         break;
 
       case 'tidy':
+        await loadDesktopDeps();
         cmdTidy(rest);
         break;
 
       case 'config':
+        await loadDesktopDeps();
         await cmdConfig(rest);
         break;
 
