@@ -81,6 +81,12 @@ function reachForSlot(
   // tailnet-peers caps the peer list and records the truncation in reasons[];
   // a truncated set cannot prove an alias names exactly one host.
   const truncated = peers.reasons.some(reason => reason.startsWith('peers: truncated to '));
+  // An absent, null, or array Peer value is not an empty complete set: the
+  // shared reader already says so with this exact reason, and uniqueness is
+  // unproven even when the self identity itself is certain.
+  const incompletePeerSet = peers.reasons.includes('peers: status has no Peer map');
+  const uniquenessUnproven = truncated || incompletePeerSet;
+  const uniquenessExplanation = truncated ? 'the peer list is truncated' : 'the peer list is incomplete';
   // The shared reader reports an explicitly non-running backend as a reason
   // and drops retained online peers; self identity stays certain, but it must
   // not be promoted to online on stale backend evidence.
@@ -101,15 +107,17 @@ function reachForSlot(
     // the alias reaches is uncertain, so online stays unknown.
     reason = `${slot}: ${alias} matches this computer and ${competitors.length} tailnet peers`;
     if (truncated) reason += '; peer list truncated, more matches may be hidden';
+    else if (incompletePeerSet) reason += '; peer list incomplete, more matches may be hidden';
   } else if (competitors.length > 1) {
     // Two peers claim the alias; naming one would be a guess.
     reason = `${slot}: ${alias} matches ${competitors.length} tailnet peers`;
     if (truncated) reason += '; peer list truncated, more matches may be hidden';
+    else if (incompletePeerSet) reason += '; peer list incomplete, more matches may be hidden';
   } else if (competitors.length === 1) {
-    if (truncated) {
-      // A retained match cannot prove uniqueness: peers past the cap may
-      // claim the same alias, so the identity stays unknown.
-      reason = `${slot}: ${alias} matches a tailnet peer but the peer list is truncated; identity not proven unique`;
+    if (uniquenessUnproven) {
+      // A retained match cannot prove uniqueness when the set is incomplete:
+      // omitted peers may claim the same alias, so the identity stays unknown.
+      reason = `${slot}: ${alias} matches a tailnet peer but ${uniquenessExplanation}; identity not proven unique`;
     } else {
       const peer = competitors[0] as TailnetPeer;
       host.matched = peer.name;
@@ -118,11 +126,11 @@ function reachForSlot(
       host.ageSeconds = peer.ageSeconds;
     }
   } else if (isSelf) {
-    if (truncated) {
-      // No retained peer claims the alias, but a capped list cannot prove
-      // that peers past the cap do not; the self match stays evidence only,
-      // so matched and online remain unknown until a complete read.
-      reason = `${slot}: ${alias} names this computer but the peer list is truncated; identity not proven unique`;
+    if (uniquenessUnproven) {
+      // No retained peer claims the alias, but an incomplete set cannot prove
+      // that omitted peers do not; the self match stays evidence only, so
+      // matched and online remain unknown until a complete read.
+      reason = `${slot}: ${alias} names this computer but ${uniquenessExplanation}; identity not proven unique`;
     } else {
       host.matched = peers.self;
       if (backendNotRunning) {
@@ -132,12 +140,14 @@ function reachForSlot(
   } else {
     reason = truncated
       ? `${slot}: peer list truncated; cannot confirm ${alias}`
-      : `${slot}: no tailnet peer named ${alias}`;
+      : incompletePeerSet
+        ? `${slot}: peer list incomplete; cannot confirm ${alias}`
+        : `${slot}: no tailnet peer named ${alias}`;
   }
   // Self is certain only when no peer competes for the alias and the peer
   // list is complete; online is certain only while the backend does not
   // report a non-running state.
-  if (isSelf && competitors.length === 0 && !truncated && !backendNotRunning) host.online = true;
+  if (isSelf && competitors.length === 0 && !uniquenessUnproven && !backendNotRunning) host.online = true;
   return { host, reason };
 }
 
