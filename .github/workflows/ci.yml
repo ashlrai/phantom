@@ -2813,12 +2813,12 @@ jobs:
           if (outcome('secret-shape') !== 'success') throw new Error(`Secret-shape scan concluded ${outcome('secret-shape') ?? 'missing'}`);
           // Security floor: a skipped, cancelled or failed secret scan fails the gate.
           if (outcome('secret-scan') !== 'success') throw new Error(`Secret scan (diff) concluded ${outcome('secret-scan') ?? 'missing'}`);
-          // Daily install smokes use their own cron. Full lanes stay on the
-          // six-hour schedule and are skipped here; the OS gates own that run.
-          if (process.env.SCHEDULE === '17 11 * * *') {
-            console.log('Merge Gate passed: daily install smoke schedule');
-            process.exit(0);
-          }
+          // Daily install smokes (17 11 * * *) and daily native coverage
+          // (41 5 * * *) use their own crons. Full lanes stay on the full-suite
+          // schedules and are skipped here; the OS gates own those runs.
+          const osGateSchedule = process.env.EVENT_NAME === 'schedule' && (
+            process.env.SCHEDULE === '17 11 * * *' || process.env.SCHEDULE === '41 5 * * *'
+          );
           if (outcome('classify') !== 'success') throw new Error('CI classification did not pass');
           const lane = jobs.classify.outputs?.lane;
           if (lane !== 'site' && lane !== 'docs' && lane !== 'full') throw new Error('CI lane is missing or unknown');
@@ -2839,10 +2839,10 @@ jobs:
           const taggedRef = /^refs\/tags\/v\d+\.\d+\.\d+$/.test(process.env.REF ?? '');
           // A tag dispatch builds that exact commit. The half-hour schedule stays
           // on master. A reusable tag push is not a release build.
-          if (release && !(
+          if (release && (osGateSchedule || !(
             (process.env.EVENT_NAME === 'schedule' && masterRef) ||
             (process.env.EVENT_NAME === 'workflow_dispatch' && (masterRef || taggedRef))
-          )) throw new Error('Invalid release event');
+          ))) throw new Error('Invalid release event');
           const lanes = ['site', 'docs', ...full, 'release-build'];
           const selected = lane === 'full' ? full : [lane];
           // PR and merge queue: the independent quick check runs for every lane.
@@ -2864,7 +2864,7 @@ jobs:
           // GITHUB_TOKEN revert pull request gets the same check names.
           // Tag pushes, the schedule, and any other dispatch skip it.
           const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush || revertDispatch;
-          const chosen = release ? ['release-build'] : fastGate ? ['clean-tree', 'fast-gate'] : fast ? ['clean-tree'] : selected;
+          const chosen = osGateSchedule ? [] : release ? ['release-build'] : fastGate ? ['clean-tree', 'fast-gate'] : fast ? ['clean-tree'] : selected;
           const advisory = fast && !release ? ['quick'] : [];
           const excluded = ['quick', 'clean-tree', 'fast-gate', ...lanes].filter((name) => !chosen.includes(name) && !advisory.includes(name));
           // A reusable workflow_call runs under the caller's push event: the Windows
@@ -2881,7 +2881,12 @@ jobs:
             if (name === 'clean-tree' && outcome(name) === 'success') continue;
             if (outcome(name) !== 'skipped') throw new Error(`${lane} CI excluded job ${name} concluded ${outcome(name) ?? 'missing'}`);
           }
-          console.log(`Merge Gate passed: ${fast ? 'fast' : 'full'} ${lane} CI`);
+          if (osGateSchedule) {
+            const label = process.env.SCHEDULE === '17 11 * * *' ? 'daily install smoke schedule' : 'daily native coverage schedule';
+            console.log(`Merge Gate passed: ${label}`);
+          } else {
+            console.log(`Merge Gate passed: ${fast ? 'fast' : 'full'} ${lane} CI`);
+          }
           NODE
 
   master-full:
