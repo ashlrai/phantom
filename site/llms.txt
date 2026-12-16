@@ -56,7 +56,7 @@ Companions install separately; each has its own capabilities and authorization b
 ## Agent-facing resources
 
 - [AGENTS.md](https://github.com/ashlrai/phantom/blob/master/AGENTS.md): agent operations guide
-- [CLI agent docs](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-READINESS.md): command registry via `phm docs --agent`
+- [CLI agent docs](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md): command registry via `phm docs --agent`
 - [llms-full.txt](https://verse.ashlr.ai/llms-full.txt): detailed agent guide
 - [Sitemap](https://verse.ashlr.ai/sitemap.xml): complete page index
 - [Capabilities](https://github.com/ashlrai/phantom/blob/master/server.json): machine-readable server config
