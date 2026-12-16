@@ -169,14 +169,15 @@ describe('M30 CI workflow', () => {
     const steps = gate.steps as { env: Record<string, string>; run: string }[];
     expect(steps).toHaveLength(1);
     expect(steps[0]!.env.GATE_NEEDS).toBe('${{ toJSON(needs) }}');
+    expect(steps[0]!.env.SCHEDULE).toBe('${{ github.event.schedule }}');
     const source = steps[0]!.run.match(/node <<'NODE'\n([\s\S]*?)\nNODE(?:\n|$)/)?.[1];
     expect(source).toBeTruthy();
-    const execute = (event: string, lane: string, outcomes: Record<string, string>, drop?: string, ref = '', release = false, ready = true) => {
+    const execute = (event: string, lane: string, outcomes: Record<string, string>, drop?: string, ref = '', release = false, ready = true, schedule = '') => {
       const dependencies = Object.fromEntries(keys.filter((k) => k !== drop).map((name) => [name, {
         result: outcomes[name] ?? 'skipped', ...(name === 'classify' ? { outputs: { lane, release_gate: String(release) } } : name === 'release-build' ? { outputs: { ready: String(ready) } } : {}),
       }]));
       return () => runInNewContext(source!, {
-        process: { env: { GATE_NEEDS: JSON.stringify(dependencies), EVENT_NAME: event, REF: ref } }, console: { log: () => {} },
+        process: { env: { GATE_NEEDS: JSON.stringify(dependencies), EVENT_NAME: event, REF: ref, SCHEDULE: schedule } }, console: { log: () => {} },
       });
     };
     const ok = { 'secret-shape': 'success', 'secret-scan': 'success', classify: 'success' };
@@ -238,6 +239,36 @@ describe('M30 CI workflow', () => {
         for (const outcome of ['failure', 'cancelled', 'skipped', 'neutral']) {
           expect(execute(event, 'full', { ...complete, [name]: outcome }), `${name}: ${outcome}`).toThrow();
         }
+      }
+    }
+    // Every declared schedule cron must match either the full-suite or OS-gate
+    // Merge Gate contract so a newly added cron cannot fail Merge Gate on master
+    // and poison Auto-tag.
+    const fullCrons = ['17 */6 * * *', '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *'];
+    const osGateCrons = ['17 11 * * *', '41 5 * * *'];
+    const declaredCrons = ((parse(ciYml) as { on: { schedule: Array<{ cron: string }> } }).on.schedule).map((entry) => entry.cron);
+    expect(declaredCrons).toEqual([...fullCrons, ...osGateCrons]);
+    for (const cron of fullCrons) {
+      expect(execute('schedule', 'full', complete, undefined, 'refs/heads/master', false, true, cron), `full cron ${cron}`).not.toThrow();
+      expect(execute('schedule', 'full', ok, undefined, 'refs/heads/master', false, true, cron), `full cron ${cron} skipped ci`).toThrow();
+    }
+    for (const cron of osGateCrons) {
+      expect(execute('schedule', 'full', ok, undefined, 'refs/heads/master', false, true, cron), `os-gate cron ${cron}`).not.toThrow();
+      for (const required of ['secret-shape', 'secret-scan', 'classify']) {
+        for (const outcome of ['failure', 'cancelled', 'skipped', 'neutral']) {
+          expect(execute('schedule', 'full', { ...ok, [required]: outcome }, undefined, 'refs/heads/master', false, true, cron), `${cron} ${required} ${outcome}`).toThrow();
+        }
+      }
+      for (const excluded of ['quick', 'fast-gate', 'site', 'docs', ...full, 'release-build']) {
+        for (const outcome of ['success', 'failure']) {
+          expect(execute('schedule', 'full', { ...ok, [excluded]: outcome }, undefined, 'refs/heads/master', false, true, cron), `${cron} ${excluded} ${outcome}`).toThrow();
+        }
+      }
+      expect(execute('schedule', 'full', { ...ok, 'clean-tree': 'failure' }, undefined, 'refs/heads/master', false, true, cron), `${cron} clean-tree failure`).toThrow();
+      expect(execute('schedule', 'full', { ...ok, 'release-build': 'success' }, undefined, 'refs/heads/master', true, true, cron), `${cron} release_gate`).toThrow();
+      // OS-gate crons must never bypass Merge Gate on non-schedule events.
+      for (const event of ['pull_request', 'merge_group', 'push', 'workflow_dispatch']) {
+        expect(execute(event, 'full', ok, undefined, 'refs/heads/master', false, true, cron), `${event} spoofed ${cron}`).toThrow();
       }
     }
     // Release mode reuses prior push CI, but still requires preparation and smoke.
@@ -367,6 +398,7 @@ describe('M30 CI workflow', () => {
     type Job = {
       'runs-on': string;
       if?: string;
+      needs?: string | string[];
       strategy?: { matrix?: { include?: Array<{ os: string }> } };
     };
     const { jobs } = parse(ciYml) as { jobs: Record<string, Job> };
@@ -746,9 +778,9 @@ echo pending=true; exit 2
     expect(desktopConfig.compilerOptions.tsBuildInfoFile).toBe('../node_modules/.cache/phantom-desktop.tsbuildinfo');
     // The no-emit gate runs the native compiler (#4600; parity is proven by
     // scripts/tsgo-parity.mjs). Emission stays on tsc in the build script.
-    expect(pkg.scripts.typecheck).toBe('tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop');
-    expect(pkg.scripts['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
-    expect(pkg.scripts['typecheck:desktop']).toBe('tsgo --noEmit -p desktop/tsconfig.json');
+    expect(pkg.scripts?.typecheck).toBe('tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop');
+    expect(pkg.scripts?.['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
+    expect(pkg.scripts?.['typecheck:desktop']).toBe('tsgo --noEmit -p desktop/tsconfig.json');
     // The two split-out steps must not run twice: they no longer live in quick.
     for (const name of ['Check authority drift (hermetic)', 'Check generated files']) {
       expect(quick.steps.find((step: { name?: string }) => step.name === name), `${name} left in quick`).toBeUndefined();
@@ -1498,7 +1530,7 @@ echo pending=true; exit 2
     // in a no-emit step. Neither a transpile-only build nor a masked failure
     // can stand in for that compiler invocation.
     expect(pkg.scripts?.build).toBe('node scripts/build.mjs');
-    expect(NPM_BUILD_STEPS.slice(0, 2).map(step => step.command)).toEqual(['npm run check:version', 'tsc -p tsconfig.json']);
+    expect(NPM_BUILD_STEPS.slice(0, 2).map((step: { command: string }) => step.command)).toEqual(['npm run check:version', 'tsc -p tsconfig.json']);
     expect(pkg.scripts?.['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
     expect(ciYml).toContain('npm run lint');
     const docs = ciYml.match(/^ {6}- name: Check documentation\n[\s\S]*?(?=^ {6}- name:)/gm) ?? [];
@@ -1543,7 +1575,7 @@ echo pending=true; exit 2
     // Resolve the shared source-only preflight when accounting for whole-file
     // invocations; the contract above pins its exact membership and flags.
     const expandedCi = ciYml.replaceAll('npm run check:release', pkg.scripts?.['check:release'] ?? '');
-    const declaredFiles = expandedCi.match(/test\/(?:[\w.-]+\/)*[\w.-]+\.test\.ts/g) ?? [];
+    const declaredFiles: string[] = expandedCi.match(/test\/(?:[\w.-]+\/)*[\w.-]+\.test\.ts/g) ?? [];
     const nativeMatrixEntries =
       ciYml.match(
         /^ {10}- os: (?:ubuntu|windows|macos)-latest[\s\S]*?(?=^ {10}- os: |^ {4}runs-on:)/gm,
