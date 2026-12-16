@@ -8,27 +8,363 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SCHEMA = 'phantom-dep-graph.v1';
-// Bumped when specifier resolution changes. Older graphs are rebuilt, not reused.
-export const RESOLVER = 2;
+// Bumped when specifier resolution or lexical import scanning changes. Older
+// graphs are rebuilt, not reused.
+export const RESOLVER = 3;
 const CODE = /\.(?:[cm]?[jt]sx?)$/;
-const SPEC = /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\sfrom\s*)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)|require\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+const REGEX_PREV_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'in', 'of', 'typeof', 'void', 'delete',
+  'await', 'yield', 'new', 'else', 'do', 'export', 'default', 'extends', 'implements',
+]);
+const METHOD_MODIFIERS = new Set([
+  'async', 'public', 'private', 'protected', 'static', 'override', 'abstract', 'declare', 'get', 'set', 'function',
+]);
+const TRACKED_WORDS = new Set([
+  'import', 'export', 'require', 'from', 'type', 'as', 'satisfies',
+  'const', 'let', 'var', 'class',
+  ...REGEX_PREV_KEYWORDS,
+  ...METHOD_MODIFIERS,
+]);
+const WORD_TOKENS = new Map([...TRACKED_WORDS].map((word) => [word, Object.freeze({ k: 'i', v: word })]));
+const PUNCT_TOKENS = new Map(
+  ['/', '{', '}', '(', ')', '[', ']', ';', ',', '.', '?.', ':', '?', '=', '*', '++', '--', '<', '>']
+    .map((ch) => [ch, Object.freeze({ k: 'p', v: ch })]),
+);
+const TOK_IDENT = Object.freeze({ k: 'i', v: '' });
+const TOK_NUM = Object.freeze({ k: 'n', v: '' });
+const TOK_REGEX = Object.freeze({ k: 'r', v: '' });
+const TOK_STR_OTHER = Object.freeze({ k: 's', v: '' });
+const TOK_TPL_OTHER = Object.freeze({ k: 't0', v: '' });
+const TOK_TPL_START = Object.freeze({ k: 't1', v: '' });
+const TOK_TPL_END = Object.freeze({ k: 't2', v: '' });
+const TOK_PUNCT_OTHER = Object.freeze({ k: 'p', v: '' });
 
-export function parseImports(text) {
-  const found = [];
-  SPEC.lastIndex = 0;
-  let match;
-  const source = String(text);
-  while ((match = SPEC.exec(source)) !== null) {
-    const spec = match[1] ?? match[2] ?? match[3];
-    if (spec) found.push(spec);
-  }
-  return found;
+const isIdStart = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+const isIdPart = (c) => isIdStart(c) || (c >= 48 && c <= 57);
+
+function unescapeString(raw) {
+  return raw.includes('\\') ? raw.replace(/\\(.)/g, '$1') : raw;
 }
 
-export function resolveSpecifier(fromFile, spec, files) {
+/**
+ * Single-pass, dependency-free JS/TS lexical scanner for module specifiers and
+ * computed `import(...)` expressions. Skips comments, regex literals, strings,
+ * and template literal text (while still descending into `${...}` expressions)
+ * so prose comments, fixture strings, regexes, and `.import()` / `async import()`
+ * methods never poison the dependency graph.
+ */
+function scanSource(text) {
+  const src = String(text);
+  if (!src.includes('import') && !src.includes('export') && !src.includes('require')) {
+    return { specs: [], dynamic: false };
+  }
+  const n = src.length;
+  const specs = [];
+  let dynamic = false;
+  const tplBraces = [];
+  let braceDepth = 0;
+  let i = 0;
+
+  let prevKind = 'p';
+  let prevVal = ';';
+
+  const canStartRegex = () => {
+    if (prevKind === 'i') return prevVal !== '' && REGEX_PREV_KEYWORDS.has(prevVal);
+    if (prevKind === 'n' || prevKind === 's' || prevKind === 't') return false;
+    if (prevVal === ')' || prevVal === ']' || prevVal === '++' || prevVal === '--' || prevVal === '<') return false;
+    return true;
+  };
+
+  // Single-token lookahead buffer so callers can peek without allocating an array of all tokens.
+  const peeked = [];
+
+  const scanToken = () => {
+    while (i < n) {
+      const c = src.charCodeAt(i);
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 11) { i += 1; continue; }
+      if (c === 47) { // /
+        const next = src.charCodeAt(i + 1);
+        if (next === 47) {
+          i += 2;
+          while (i < n && src.charCodeAt(i) !== 10) i += 1;
+          continue;
+        }
+        if (next === 42) {
+          i += 2;
+          while (i < n && !(src.charCodeAt(i) === 42 && src.charCodeAt(i + 1) === 47)) i += 1;
+          i += 2;
+          continue;
+        }
+        if (next !== 62 && canStartRegex()) {
+          let j = i + 1;
+          let inClass = false;
+          let closed = false;
+          while (j < n) {
+            const rc = src.charCodeAt(j);
+            if (rc === 10 || rc === 13) break;
+            if (rc === 92) { j += 2; continue; }
+            if (rc === 91) inClass = true;
+            else if (rc === 93) inClass = false;
+            else if (rc === 47 && !inClass) { closed = true; j += 1; break; }
+            j += 1;
+          }
+          if (closed) {
+            while (j < n && isIdPart(src.charCodeAt(j))) j += 1;
+            prevKind = 's';
+            prevVal = '/';
+            i = j;
+            return TOK_REGEX;
+          }
+        }
+        prevKind = 'p';
+        prevVal = '/';
+        i += 1;
+        return PUNCT_TOKENS.get('/');
+      }
+      if (c === 39 || c === 34) { // ' or "
+        const q = c;
+        let j = i + 1;
+        while (j < n) {
+          const sc = src.charCodeAt(j);
+          if (sc === 92) { j += 2; continue; }
+          if (sc === q || sc === 10 || sc === 13) break;
+          j += 1;
+        }
+        const isRel = j > i + 1 && src.charCodeAt(i + 1) === 46;
+        const tok = isRel ? { k: 's', v: unescapeString(src.slice(i + 1, j)) } : TOK_STR_OTHER;
+        prevKind = 's';
+        prevVal = '';
+        i = j < n ? j + 1 : n;
+        return tok;
+      }
+      if (c === 96) { // `
+        let j = i + 1;
+        let hasExpr = false;
+        while (j < n) {
+          const tc = src.charCodeAt(j);
+          if (tc === 92) { j += 2; continue; }
+          if (tc === 96) break;
+          if (tc === 36 && src.charCodeAt(j + 1) === 123) { hasExpr = true; break; }
+          j += 1;
+        }
+        if (!hasExpr) {
+          const isRel = j > i + 1 && src.charCodeAt(i + 1) === 46;
+          const tok = isRel ? { k: 't0', v: unescapeString(src.slice(i + 1, j)) } : TOK_TPL_OTHER;
+          prevKind = 't';
+          prevVal = '';
+          i = j < n ? j + 1 : n;
+          return tok;
+        }
+        braceDepth += 1;
+        tplBraces.push(braceDepth);
+        prevKind = 'p';
+        prevVal = '${';
+        i = j + 2;
+        return TOK_TPL_START;
+      }
+      if (c === 125) { // }
+        if (tplBraces.length > 0 && tplBraces[tplBraces.length - 1] === braceDepth) {
+          tplBraces.pop();
+          braceDepth -= 1;
+          let j = i + 1;
+          let hasExpr = false;
+          while (j < n) {
+            const tc = src.charCodeAt(j);
+            if (tc === 92) { j += 2; continue; }
+            if (tc === 96) break;
+            if (tc === 36 && src.charCodeAt(j + 1) === 123) { hasExpr = true; break; }
+            j += 1;
+          }
+          if (hasExpr) {
+            braceDepth += 1;
+            tplBraces.push(braceDepth);
+            prevKind = 'p';
+            prevVal = '${';
+            i = j + 2;
+            continue;
+          }
+          prevKind = 't';
+          prevVal = '';
+          i = j < n ? j + 1 : n;
+          return TOK_TPL_END;
+        }
+        braceDepth -= 1;
+        prevKind = 'p';
+        prevVal = '}';
+        i += 1;
+        return PUNCT_TOKENS.get('}');
+      }
+      if (c === 123) { // {
+        braceDepth += 1;
+        prevKind = 'p';
+        prevVal = '{';
+        i += 1;
+        return PUNCT_TOKENS.get('{');
+      }
+      if (isIdStart(c)) {
+        let j = i + 1;
+        while (j < n && isIdPart(src.charCodeAt(j))) j += 1;
+        const len = j - i;
+        let tok = TOK_IDENT;
+        if (len >= 2 && len <= 10) {
+          const hit = WORD_TOKENS.get(src.slice(i, j));
+          if (hit) tok = hit;
+        }
+        prevKind = 'i';
+        prevVal = tok.v;
+        i = j;
+        return tok;
+      }
+      if (c >= 48 && c <= 57) {
+        let j = i + 1;
+        while (j < n && (isIdPart(src.charCodeAt(j)) || src.charCodeAt(j) === 46)) j += 1;
+        prevKind = 'n';
+        prevVal = '';
+        i = j;
+        return TOK_NUM;
+      }
+      const next = src.charCodeAt(i + 1);
+      if ((c === 63 && next === 46) || (c === 43 && next === 43) || (c === 45 && next === 45)) {
+        const pv = src.slice(i, i + 2);
+        prevKind = 'p';
+        prevVal = pv;
+        i += 2;
+        return PUNCT_TOKENS.get(pv);
+      }
+      const ch = src[i];
+      const tok = PUNCT_TOKENS.get(ch) ?? TOK_PUNCT_OTHER;
+      prevKind = 'p';
+      prevVal = tok.v;
+      i += 1;
+      return tok;
+    }
+    return null;
+  };
+
+  const readNext = () => (peeked.length > 0 ? peeked.shift() : scanToken());
+
+  const peek = (offset = 0) => {
+    while (peeked.length <= offset) {
+      const tok = scanToken();
+      if (!tok) return null;
+      peeked.push(tok);
+    }
+    return peeked[offset];
+  };
+
+  let lastTok = null;
+  for (;;) {
+    const tok = readNext();
+    if (!tok) break;
+    const prev = lastTok;
+    lastTok = tok;
+    if (tok.k !== 'i' || tok.v === '') continue;
+    if (prev && (prev.v === '.' || prev.v === '?.')) continue;
+
+    if (tok.v === 'import') {
+      const next = peek(0);
+      if (!next || next.v === '.') continue; // import.meta
+      if (next.k === 's') {
+        lastTok = readNext();
+        if (next.v.startsWith('.')) specs.push(next.v);
+        continue;
+      }
+      if (next.v === '(') {
+        const arg = peek(1);
+        if (!arg) continue;
+        if (arg.k === 's' || arg.k === 't0') {
+          const after = peek(2);
+          if (after && (after.v === ')' || after.v === ',' || after.v === 'as' || after.v === 'satisfies')) {
+            if (arg.v.startsWith('.')) specs.push(arg.v);
+            continue;
+          }
+        }
+        if (prev && prev.k === 'i' && prev.v !== '' && METHOD_MODIFIERS.has(prev.v)) continue;
+        // Class/interface method signature: import(doc: Type) or import(doc?: Type)
+        if (arg.k === 'i') {
+          const p2 = peek(2);
+          if (p2?.v === ':' || (p2?.v === '?' && peek(3)?.v === ':')) continue;
+        }
+        dynamic = true;
+        continue;
+      }
+      if (prev && prev.k === 'i' && prev.v !== '' && METHOD_MODIFIERS.has(prev.v)) continue;
+      // Static import-from clause
+      let depth = 0;
+      for (;;) {
+        const t = peek(0);
+        if (!t) break;
+        if (t.v === '{' || t.v === '(' || t.v === '[') { depth += 1; lastTok = readNext(); continue; }
+        if (t.v === '}' || t.v === ')' || t.v === ']') {
+          if (depth > 0) { depth -= 1; lastTok = readNext(); continue; }
+          break;
+        }
+        if (depth === 0) {
+          if (t.v === ';' || t.v === '=') break;
+          if (t.k === 'i' && t.v === 'from' && peek(1)?.k === 's') {
+            readNext();
+            const specTok = readNext();
+            lastTok = specTok;
+            if (specTok.v.startsWith('.')) specs.push(specTok.v);
+            break;
+          }
+          if (t.k === 'i' && (t.v === 'import' || t.v === 'export' || t.v === 'const' || t.v === 'let' || t.v === 'var' || t.v === 'function' || t.v === 'class')) break;
+        }
+        lastTok = readNext();
+      }
+    } else if (tok.v === 'export') {
+      let offset = 0;
+      if (peek(offset)?.k === 'i' && peek(offset).v === 'type') offset += 1;
+      const start = peek(offset);
+      if (!start || (start.v !== '*' && start.v !== '{')) continue;
+      for (let k = 0; k < offset; k += 1) lastTok = readNext();
+      if (start.v === '*') {
+        lastTok = readNext();
+        if (peek(0)?.k === 'i' && peek(0).v === 'as' && peek(1)?.k === 'i') {
+          readNext();
+          lastTok = readNext();
+        }
+      } else {
+        // Skip balanced `{ ... }`
+        let depth = 0;
+        for (;;) {
+          const t = readNext();
+          if (!t) break;
+          lastTok = t;
+          if (t.v === '{') depth += 1;
+          else if (t.v === '}') {
+            depth -= 1;
+            if (depth <= 0) break;
+          }
+        }
+      }
+      if (peek(0)?.k === 'i' && peek(0).v === 'from' && peek(1)?.k === 's') {
+        readNext();
+        const specTok = readNext();
+        lastTok = specTok;
+        if (specTok.v.startsWith('.')) specs.push(specTok.v);
+      }
+    } else if (tok.v === 'require') {
+      if (prev && prev.k === 'i' && prev.v === 'function') continue;
+      if (peek(0)?.v === '(' && peek(1)?.k === 's' && peek(2)?.v === ')') {
+        readNext();
+        const specTok = readNext();
+        lastTok = readNext();
+        if (specTok.v.startsWith('.')) specs.push(specTok.v);
+      }
+    }
+  }
+  return { specs, dynamic };
+}
+
+export function parseImports(text) {
+  return scanSource(text).specs;
+}
+
+function normalizeRelativePath(fromFile, spec) {
   const dir = fromFile.includes('/') ? fromFile.slice(0, fromFile.lastIndexOf('/')) : '';
   const joined = `${dir}/${spec}`.replace(/^\//, '');
-  const raw = joined.split('/').reduce((acc, part) => {
+  return joined.split('/').reduce((acc, part) => {
     if (part === '' || part === '.') return acc;
     if (part === '..') {
       const slash = acc.lastIndexOf('/');
@@ -36,6 +372,10 @@ export function resolveSpecifier(fromFile, spec, files) {
     }
     return acc ? `${acc}/${part}` : part;
   }, '');
+}
+
+export function resolveSpecifier(fromFile, spec, files) {
+  const raw = normalizeRelativePath(fromFile, spec);
   const base = raw.replace(/\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/, '');
   const exts = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx'];
   const candidates = [raw];
@@ -95,18 +435,23 @@ const ASSET = /\.(?:css|scss|sass|less|svg|png|gif|webp|jpe?g|woff2?|mp3|mp4)$/i
 function importEdges(text, from, files) {
   const imports = [];
   const unresolved = [];
-  for (const spec of parseImports(text)) {
+  const scanned = scanSource(text);
+  for (const spec of scanned.specs) {
     if (!spec.startsWith('.')) continue;
     const bare = spec.split('?')[0].split('#')[0];
     if (ASSET.test(bare)) continue;
+    // Root config manifests (e.g. package.json imported by app-version.ts) are
+    // already global inputs across typecheck, fast-gate selection, and policy
+    // hashes; they are not missing code modules.
+    if (TYPE_CONFIG.has(normalizeRelativePath(from, bare))) continue;
     const target = resolveSpecifier(from, bare, files);
     if (target && target !== from) imports.push(target);
     else if (!target) unresolved.push(spec);
   }
   // A non-literal import() (template or expression) has no static target.
-  // String-literal import() is already in SPEC. Kept off `unresolved` so one
-  // dynamic file does not mark the whole graph unknown for typecheck.
-  const dynamic = /import\s*\(\s*(?!['"])/.test(text);
+  // String-literal import() is already resolved above. Kept off `unresolved`
+  // so one dynamic file does not mark the whole graph unknown for typecheck.
+  const dynamic = scanned.dynamic;
   for (const match of text.matchAll(/\/\/\/\s*<reference\s+path="(\.[^"]+)"/g)) {
     if (!resolveSpecifier(from, match[1], files)) unresolved.push(match[1]);
   }

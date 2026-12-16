@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
-import { ACTIONS_APP_ID, SMOKE, SUITES, RELEASE_RUN_IN_FLIGHT_MAX_AGE_MS, masterReleaseSettled, releasePrepDecision, releasePrepPlan } from '../scripts/release-prep-dedup.mjs';
+import { ACTIONS_APP_ID, SMOKE, SUITES, RELEASE_RUN_IN_FLIGHT_MAX_AGE_MS, classifyRun, masterReleaseSettled, readReleasePrep, releaseGateFromJobs, releasePrepDecision, releasePrepPlan } from '../scripts/release-prep-dedup.mjs';
 
 const check = (name, status, conclusion, appId = ACTIONS_APP_ID) => ({ name, status, conclusion, appId });
 const run = (event, status, conclusion = null, path = '.github/workflows/ci.yml') => ({ path, event, status, conclusion });
@@ -172,4 +172,48 @@ test('releasePrepPlan skips the inventory once the version is settled', () => {
     return owed.read(path);
   });
   assert.deepEqual(decision, { dispatch: true, reason: 'needed' });
+});
+
+const job = (name, status, conclusion = null) => ({ name, status, conclusion });
+
+test('a full-suite dispatch that skipped the release-gate jobs does not hold the owed version', () => {
+  assert.equal(releaseGateFromJobs([job(SMOKE, 'completed', 'skipped'), job(SUITES, 'completed', 'skipped'), job('Mac exhaustive (1/4)', 'in_progress')]), false);
+  assert.equal(releaseGateFromJobs([job(SMOKE, 'queued')]), true);
+  assert.equal(releaseGateFromJobs([job(SMOKE, 'completed', 'skipped'), job(SUITES, 'in_progress')]), true);
+  assert.equal(releaseGateFromJobs([job('Classify PR site lane', 'completed', 'success')]), null);
+  assert.equal(releaseGateFromJobs(undefined), null);
+  const fullSuite = { ...dispatchRun('in_progress'), releaseGate: false };
+  assert.equal(releasePrepDecision({ checks: [], runs: [pushSuccess()], dispatchRuns: [fullSuite], now: NOW }).reason, 'needed');
+  assert.equal(releasePrepDecision({
+    checks: [], runs: [pushSuccess(), { ...run('workflow_dispatch', 'in_progress'), releaseGate: false }], now: NOW,
+  }).reason, 'needed');
+  // Unknown or proven release-gate evidence keeps the conservative hold.
+  for (const releaseGate of [true, null, undefined]) {
+    assert.equal(releasePrepDecision({ checks: [], runs: [pushSuccess()], dispatchRuns: [{ ...dispatchRun('in_progress'), releaseGate }], now: NOW }).reason,
+      'release-run-in-flight');
+  }
+});
+
+test('classifyRun reads one exact run job list and fails closed to unknown', () => {
+  const paths = [];
+  const read = (path) => { paths.push(path); return { jobs: [job(SMOKE, 'completed', 'skipped')] }; };
+  const row = { id: 42, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', status: 'in_progress' };
+  assert.equal(classifyRun('ashlrai/phantom', row, read), false);
+  assert.deepEqual(paths, ['repos/ashlrai/phantom/actions/runs/42/jobs?filter=latest&per_page=100']);
+  assert.equal(classifyRun('ashlrai/phantom', { ...row, status: 'completed' }, read), null);
+  assert.equal(classifyRun('ashlrai/phantom', { ...row, event: 'push' }, read), null);
+  assert.equal(classifyRun('ashlrai/phantom', { ...row, id: undefined }, read), null);
+  assert.equal(classifyRun('ashlrai/phantom', row, () => { throw new Error('GitHub API request failed (HTTP 502)'); }), null);
+});
+
+test('readReleasePrep lets release-gate work through a running full suite', () => {
+  const sha = 'c'.repeat(40);
+  const read = (path) => {
+    if (path.includes('/check-runs?')) return { check_runs: [] };
+    if (path.includes(`runs?head_sha=${sha}`)) return { workflow_runs: [{ id: 1, path: '.github/workflows/ci.yml', event: 'push', status: 'completed', conclusion: 'success' }] };
+    if (path.includes('runs?event=workflow_dispatch')) return { workflow_runs: [{ id: 7, path: '.github/workflows/ci.yml', event: 'workflow_dispatch', status: 'in_progress', created_at: new Date(NOW - 60_000).toISOString() }] };
+    if (path === 'repos/ashlrai/phantom/actions/runs/7/jobs?filter=latest&per_page=100') return { jobs: [job(SMOKE, 'completed', 'skipped'), job(SUITES, 'completed', 'skipped')] };
+    throw new Error(`unexpected path ${path}`);
+  };
+  assert.deepEqual(readReleasePrep('ashlrai/phantom', sha, read, NOW), { dispatch: true, reason: 'needed' });
 });

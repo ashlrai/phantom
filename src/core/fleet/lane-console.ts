@@ -1096,65 +1096,61 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   if (Number.isFinite(lastEventMs)) sources.ledger.lastEventAt = new Date(lastEventMs).toISOString();
 
   const mergeCounts = new Map<string, number>();
-  const candidates: Array<{ pool: string | null; job: string | null; pr: string | null }> = [];
-  // Reconcile each PR before applying the cutoff. Prefer explicit merge times,
-  // then use the earliest receipt time so replays cannot move a PR into the hour.
-  const firstMergeByPr = new Map<string, { at: number; explicit: boolean }>();
-  const timedJobs = new Set<string>();
-  const receiptPools = new Map<string, string>();
+  type CanonicalMerge = { at: number; explicit: boolean; job: string | null; pr: string | null; pool: string | null };
+  const candidates: CanonicalMerge[] = [];
+  const canonicalByIdentity = new Map<string, CanonicalMerge>();
+  const pooledByIdentity = new Map<string, CanonicalMerge>();
+  const mergedJobs = new Set<string>();
+  const jobsWithPr = new Set<string>();
+  const betterMerge = (prior: CanonicalMerge | undefined, next: CanonicalMerge): boolean =>
+    !prior ||
+    (next.explicit !== prior.explicit ? next.explicit : next.at !== prior.at ? next.at < prior.at
+      : prior.pool === null && next.pool !== null);
+  // Reconcile each merged outcome before applying the cutoff. Prefer explicit
+  // merge times, then the earliest receipt time, so repeated outcome rows can
+  // never move one merge into a later hour.
   for (const event of ledgerEvents) {
     const mergedAt = eventTimestamp(event.mergedAt);
     const receiptAt = mergedAt ?? eventTimestamp(event.at);
     if (!event.merge || receiptAt === null || receiptAt > now.getTime()) continue;
-    const explicit = mergedAt !== null;
-    if (event.pr !== null) {
-      const prior = firstMergeByPr.get(event.pr);
-      if (!prior || (explicit && !prior.explicit) || (explicit === prior.explicit && receiptAt < prior.at)) {
-        firstMergeByPr.set(event.pr, { at: receiptAt, explicit });
-      }
-    }
-    if (explicit && event.job !== null) timedJobs.add(event.job);
+    if (event.job !== null) mergedJobs.add(event.job);
+    if (event.job !== null && event.pr !== null) jobsWithPr.add(event.job);
     const identity = event.pr ? `pr:${event.pr}` : event.job ? `job:${event.job}` : null;
-    if (identity && event.pool && !receiptPools.has(identity)) receiptPools.set(identity, event.pool);
+    if (identity === null) continue;
+    const next: CanonicalMerge = {
+      at: receiptAt,
+      explicit: mergedAt !== null,
+      job: event.job,
+      pr: event.pr,
+      pool: event.pool,
+    };
+    const prior = canonicalByIdentity.get(identity);
+    if (betterMerge(prior, next)) canonicalByIdentity.set(identity, next);
+    if (event.pool) {
+      const pooled = pooledByIdentity.get(identity);
+      if (betterMerge(pooled, next)) pooledByIdentity.set(identity, next);
+    }
   }
-  for (const event of ledgerEvents) {
-    if (!event.merge || (event.pr === null && event.job === null)) continue;
-    const firstMerge = event.pr === null ? undefined : firstMergeByPr.get(event.pr);
-    if (firstMerge && firstMerge.at < cutoff) continue;
-    const hasTimedReceipt = event.pr !== null ? firstMerge?.explicit : event.job !== null && timedJobs.has(event.job);
-    if (event.mergedAt === undefined && hasTimedReceipt) continue;
-    const at = eventTimestamp(event.mergedAt ?? event.at);
-    if (at === null || at > now.getTime() || at < cutoff) continue;
-    const receiptPool = event.mergedAt === undefined ? undefined :
-      (event.pr ? receiptPools.get(`pr:${event.pr}`) : undefined) ?? (event.job ? receiptPools.get(`job:${event.job}`) : undefined);
-    const pool = event.pool ?? receiptPool ?? (event.job ? queueState?.jobPool.get(event.job) ?? readyPoolOf(queueRows, event.job) ?? ledgerJobPool.get(event.job) : undefined);
-    candidates.push({ pool: pool ?? null, job: event.job, pr: event.pr });
+  for (const [identity, candidate] of canonicalByIdentity) {
+    if (identity.startsWith('job:') && candidate.job !== null && jobsWithPr.has(candidate.job)) continue;
+    if (candidate.at < cutoff) continue;
+    const pool = candidate.pool ?? pooledByIdentity.get(identity)?.pool ??
+      (candidate.job ? queueState?.jobPool.get(candidate.job) ?? readyPoolOf(queueRows, candidate.job) ?? ledgerJobPool.get(candidate.job) : undefined);
+    candidates.push({ ...candidate, pool: pool ?? null });
   }
-  // ready.tsv LAND rows with their own timestamps count too — some routers
-  // export the whole queue, lands included, in one file.
+  // ready.tsv LAND rows with their own timestamps count only when the merged
+  // outcome ledger named no merge for that job.
   for (const row of queueRows) {
     const at = eventTimestamp(row.at);
-    if (row.id !== null && timedJobs.has(row.id)) continue;
+    if (row.id !== null && mergedJobs.has(row.id)) continue;
     if (!MERGE_WORDS.has(row.status.toLowerCase()) || at === null || at > now.getTime() || at < cutoff) continue;
-    candidates.push({ pool: row.pool, job: row.id, pr: null });
+    candidates.push({ at, explicit: false, job: row.id, pr: null, pool: row.pool });
   }
-  // Prefer PR identity; a legacy job-only observation of that PR is a duplicate.
-  const jobsWithPr = new Set(candidates.filter(c => c.pr && c.job).map(c => c.job!));
-  const jobsWithLanePr = new Set(candidates.filter(c => c.pool && c.pr && c.job).map(c => c.job!));
-  const seen = new Set<string>();
-  const seenOnLane = new Set<string>();
   let mergesInWindow = 0;
   for (const candidate of candidates) {
-    const { pool, job, pr } = candidate;
-    const key = pr ? `pr:${pr}` : job ? `job:${job}` : null;
-    if ((pr || !job || !jobsWithPr.has(job)) && (!key || !seen.has(key))) {
-      if (key) seen.add(key);
-      mergesInWindow++;
-    }
-    // A receipt without a lane cannot replace an attributed observation.
-    if (pool === null || (!pr && job && jobsWithLanePr.has(job)) || (key && seenOnLane.has(key))) continue;
-    if (key) seenOnLane.add(key);
-    mergeCounts.set(pool, (mergeCounts.get(pool) ?? 0) + 1);
+    mergesInWindow++;
+    if (candidate.pool === null) continue;
+    mergeCounts.set(candidate.pool, (mergeCounts.get(candidate.pool) ?? 0) + 1);
   }
 
   // Starts = distinct jobs launched in the window, for the wasteful verdict.

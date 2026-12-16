@@ -4,7 +4,7 @@
  * readers sanitize). A throwing reader yields 200 with every field "unknown"
  * and a fixed reason, never the thrown message. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { UNKNOWN } from '../fleet/runtime-identity.js';
 import {
   defaultTailnetPeersDeps,

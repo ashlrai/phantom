@@ -155,4 +155,4 @@ of each guarantee.
 - `CONTRIBUTING.md` — dev setup, conventions, safety invariants
 - `SECURITY.md` — responsible-disclosure + the safety model in detail
 - `docs/ARCHITECTURE.md` — module map and autonomous loop internals
-- `examples/plugins/` — examples for extending ashlr-hub with plugins
+- `examples/plugins/` — examples for extending Phantom with plugins

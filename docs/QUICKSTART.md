@@ -81,9 +81,10 @@ The [per-user release installers](https://github.com/ashlrai/phantom/blob/master
 also attempt to register a daemon on Linux and Windows. Leave fleet setup for
 after your [first interactive task](#make-your-first-useful-turn).
 
-Phantom binds to loopback and opens the browser. If it does not open, use the
-printed URL. The CLI prints a read token for the browser and a separate mutation
-token for your first chat or other change. Keep both tokens private. Browse
+Leave `phm verse` running while you use the workbench. Phantom binds to loopback
+and opens the browser. If the browser does not open, use the URL printed in the
+terminal. Paste the read token to sign in and enter the separate mutation token
+when the workbench prompts for it. Keep both tokens private. Browse
 [GitHub releases](https://github.com/ashlrai/phantom/releases/latest) and select
 the version reported by `phm --version` before using desktop installer artifacts.
 To reproduce a particular release, pin a published version.

@@ -440,7 +440,7 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M440 | dependency audit ci; runtime release manifest; trajectory join quality | Shipped | `test/m440.*.test.ts` |
 | M441 | runtime release evidence envelope | Shipped | `test/m441.*.test.ts` |
 | M442 | runtime release launch revalidation | Shipped | `test/m442.*.test.ts` |
-| M443 | runtime release launch admission | Shipped | `test/m443.*.test.ts` |
+| M443 | runtime release launch admission | Removed; the module had no production importer | No production effect |
 | M444 | external skill audit | Shipped | `test/m444.*.test.ts` |
 | M445 | external skill shadow eval | Shipped | `test/m445.*.test.ts` |
 | M446 | external skill git capture | Shipped | `test/m446.*.test.ts` |

@@ -42,6 +42,7 @@ import {
   acquireDaemonServiceLifecycleFence,
   releaseDaemonServiceLifecycleFence,
 } from './service-lifecycle-fence.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Types (local — do NOT add to types.ts per file-ownership constraints)
@@ -427,10 +428,6 @@ function runCmd(args: string[], input?: string, timeoutMs = 15_000): CommandResu
 
 function commandError(label: string, result: CommandResult): Error {
   return new Error(`${label} failed: ${result.stderr.trim() || result.stdout.trim() || 'exit non-zero'}`);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function launchdAbsent(result: CommandResult): boolean {

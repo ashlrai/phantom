@@ -349,6 +349,36 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // change. Merge Gate, secret-shape, secret-scan and the job list match the
   // entry above. Exact bytes only.
   '19ef2f5ee3991265711ed4e810c6706f38c1e99d5a04f16c136d634f480c5bdd',
+  // master ci.yml after the Mac isolated split (the complete Mac isolated set
+  // runs as two shards, "Mac exhaustive (isolated shard N/2)", and the
+  // "Mac exhaustive (isolated)" job combines their qualification lanes).
+  // Reviewed: Merge Gate, secret-shape, secret-scan, triggers, top-level
+  // permissions and every other job are unchanged; the aggregator gains
+  // actions: read to download the shard artifacts. Exact bytes only.
+  '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a',
+  // master ci.yml after the Merge Gate OS-gate schedule fix (Merge Gate treats
+  // schedule 41 5 * * * alongside 17 11 * * * as OS-gate owned on schedule
+  // events only, still requiring secret-shape, secret-scan, classify and all
+  // excluded full/fast jobs skipped). Reviewed: secret-shape, secret-scan,
+  // triggers, permissions, release/full/PR Merge Gate paths and the job list
+  // are unchanged. Exact bytes only.
+  'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865',
+  // Isolated combiner rerun fix (MAS-31): the combiner downloads shard lanes
+  // from any attempt and combines each shard's newest attempt, so a
+  // failed-jobs rerun finds lanes uploaded by an earlier attempt. Jobs unchanged.
+  'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309',
+  // Mac general cap raised from 2 to 4 with one FIFO pool per shard (MAS-31). Jobs unchanged.
+  '2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a',
+]);
+const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
+  'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
+  'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
+  'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
+  'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
+  'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
+  'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)',
+  'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
+  'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
@@ -363,6 +393,14 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
     'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
     'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
   ])],
+  // Mac isolated split (ci.yml 7a48de8d) and subsequent Merge Gate OS-gate
+  // schedule fix (ci.yml e4594697): a full run reports every workflow job,
+  // including skipped ones, so its inventory is the previous full-run inventory
+  // plus the two isolated shard jobs. Exact names only.
+  ['7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;

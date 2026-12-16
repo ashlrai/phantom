@@ -11,6 +11,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Button, SkeletonLine, Tag } from '../../../components/primitives/index.js';
+import { copyText } from '../../../components/primitives/clipboard.js';
 import { apiGet } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
@@ -30,8 +31,10 @@ import { verseAccountsQuery } from '../usage/usage-queries.js';
 import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
+import { observeDigest } from './observe-digest.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { commsReplyLabel, commsReplyPrefill } from './comms-reply.js';
+import { awaitingReply } from './comms-await.js';
 import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
 import { incidentTellPrefill } from './incident-tell.js';
@@ -42,10 +45,13 @@ import { mergeJobId } from './merge-job.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
+import { quotaSummary } from './quota-summary.js';
 import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { isBlockedRow, rosterSummary } from './roster-summary.js';
+import { rosterBlockedTellLabel, rosterBlockedTellPrefill } from './roster-tell.js';
 import { sessionEtaText } from './session-eta.js';
+import { orderSessions } from './session-order.js';
 import { sessionSummary } from './session-summary.js';
 import { snapshotFreshness } from './snapshot-freshness.js';
 import { stuckIncidents } from './stuck-incidents.js';
@@ -81,10 +87,11 @@ export function ObservePane({ visible, host }: PaneProps) {
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
   const rows = useMemo(() => laneRows(lanes), [lanes]);
   const [laneFilter, setLaneFilter] = useState<string | null>(null);
+  const [copyLabel, setCopyLabel] = useState<'Copy summary' | 'Copied' | 'Copy failed'>('Copy summary');
   // A filtered lane that left the snapshot no longer filters (derived, no effect).
   const activeLane = laneFilter !== null && lanes.some((l) => l.lane === laneFilter) ? laneFilter : null;
   const summary = sessionSummary(sessions);
-  const shownSessions = filterSessionsByLane(sessions, activeLane);
+  const shownSessions = orderSessions(filterSessionsByLane(sessions, activeLane));
   const filterText = sessionFilterText(shownSessions.length, sessions.length, activeLane);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
   const marked = useMemo(() => markReverts(merges), [merges]);
@@ -96,6 +103,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   }, [accounts.data]);
   const { comms, incidents } = useMemo(() => readComms(bus.data), [bus.data]);
   const commsView = commsRows(comms, nowMs);
+  const awaiting = useMemo(() => awaitingReply(comms), [comms]);
   const roster = useMemo(() => rosterQuery.data === undefined ? null : readRoster(rosterQuery.data), [rosterQuery.data]);
   const generatedAt = snapshot && typeof snapshot === 'object' && 'generatedAt' in snapshot && typeof snapshot.generatedAt === 'string' ? snapshot.generatedAt : null;
   const held = heldIncidents(lanes);
@@ -107,6 +115,15 @@ export function ObservePane({ visible, host }: PaneProps) {
   if (snapshot === undefined) return <div className={styles.root} role="status">{runs.status === 'error' ? 'The fleet could not be read.' : <><span>Reading the fleet…</span><SkeletonLine /><SkeletonLine /></>}</div>;
 
   const running = sessions.filter((s) => s.status === 'running').length;
+  const copySummary = async () => {
+    const digest = observeDigest({
+      generatedAt, sessions, laneCount: lanes.length, heldLaneCount: held.length, mergeCount: merges.length,
+      revertCount: marked.filter((m) => m.revert === 'revert').length, gauges, stuckCount: stuck.length,
+      heldIncidentCount: held.length, ciIncidentCount: incidents.length,
+    }, Date.now());
+    setCopyLabel((await copyText(digest)) ? 'Copied' : 'Copy failed');
+    setTimeout(() => setCopyLabel('Copy summary'), 2_000);
+  };
   const openJob = (job: string) => { requestWorkerLogJob(job); host?.openPane('worker-log'); };
   const mergeOverflow = overflowText(merges.length, LIST_ROW_LIMIT, 'merged in the last hour');
   const incidentOverflow = overflowText(incidents.length, LIST_ROW_LIMIT, 'incidents');
@@ -114,6 +131,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   return <section className={styles.root} aria-label="Observe">
     <header className={styles.top}>
       <h2 className={styles.headline}>{running} running · {lanes.length} lanes · {merges.length} merged in the last hour</h2>
+      <Button size="sm" variant="ghost" aria-label="Copy summary" onClick={() => { void copySummary(); }}>{copyLabel}</Button>
       {(() => {
         const { state, text } = snapshotFreshness(generatedAt, nowMs);
         return state === 'stale' ? <p className={styles.notice} role="status" data-stale="true">{text}</p> : null;
@@ -169,7 +187,7 @@ export function ObservePane({ visible, host }: PaneProps) {
             <td className={styles.meta} title={row.lastActivity ?? undefined}>{lastActiveText(row.lastActivity, nowMs)}</td>
             <td>{row.ownership ?? 'unknown'}</td>
             <td className={styles.num}>{row.claims}</td>
-            <td>{row.blockers || 'none'}</td>
+            <td>{row.blockers || 'none'}{isBlockedRow(row) ? <>{' '}<button type="button" className={styles.job} aria-label={rosterBlockedTellLabel(row)} onClick={() => openInterjectDialog({ prefill: rosterBlockedTellPrefill(row) })}>Tell the leaders</button></> : null}</td>
           </tr>)}</tbody>
         </table>}
         <ul className={styles.list}>{roster.sources.filter((source) => source.availability === 'unknown').map((source) =>
@@ -179,6 +197,7 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Quota">
       <h3 className={styles.title}>Quota</h3>
+      {gauges.length > 0 ? (() => { const q = quotaSummary(gauges, nowMs); return <p className={styles.meta} role="status" data-at-limit={q.atLimit > 0 ? 'true' : undefined}>{q.text}</p>; })() : null}
       {gauges.length === 0 ? <p className={styles.quiet} role="status">
         {quotaEmptyText({ status: accounts.status, data: accounts.data, gaugeCount: gauges.length })}
       </p> : <ul className={styles.list}>{gauges.map((g) =>
@@ -213,11 +232,12 @@ export function ObservePane({ visible, host }: PaneProps) {
         <h3 className={styles.title}>Agent comms</h3>
         <button type="button" className={styles.job} onClick={() => openInterjectDialog()}>Message the fleet</button>
       </div>
+      {awaiting.text !== null ? <p className={styles.meta} role="status">{awaiting.text}</p> : null}
       {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{commsView.rows.map((c) => {
         const s = commsSender(c.text);
         const prefill = commsReplyPrefill(c.text);
         return <li key={c.id} className={styles.row} data-mine={s.mine ? 'true' : undefined} data-tone={s.priority === 0 ? 'danger' : undefined}>
-          {s.mine ? <Tag>You</Tag> : null}{s.priority === 0 ? <Tag>P0</Tag> : null}<span className={styles.text}>{c.text}</span>
+          {s.mine ? <Tag>You</Tag> : null}{awaiting.ids.has(c.id) ? <Tag>Awaiting reply</Tag> : null}{s.priority === 0 ? <Tag>P0</Tag> : null}<span className={styles.text}>{c.text}</span>
           {c.when !== null ? <time className={styles.meta} dateTime={c.at}>{c.when}</time> : null}
           {prefill !== null ? <button type="button" className={styles.job} aria-label={commsReplyLabel(c.text)} onClick={() => openInterjectDialog({ prefill })}>Reply</button> : null}
         </li>;

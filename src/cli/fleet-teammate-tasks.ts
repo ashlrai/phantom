@@ -3,8 +3,6 @@ import { cmdFleetImessageTasks, type FleetImessageTasksDeps } from './fleet-imes
 import { loadConfigReadOnlyStrict } from '../core/config.js';
 import { enqueueTeammateTask, listTeammateTasks, runTeammateTasks, teammateTaskPeers } from '../core/comms/imessage-teammate-tasks.js';
 
-export const FLEET_TEAMMATE_TASKS_USAGE = 'Usage: phm fleet teammate-tasks enqueue --peer dot|instinct --job <id>';
-
 export interface FleetTeammateTasksDeps extends FleetImessageTasksDeps {
   enqueue?: typeof enqueueTeammateTask;
   list?: typeof listTeammateTasks;

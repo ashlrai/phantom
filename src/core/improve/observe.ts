@@ -14,6 +14,7 @@
 import { credentialExecFileSync as execFileSync } from '../integrations/secrets.js';
 import type { CloudTaskV1 } from '../cloud/types.js';
 import type { LedgerEvent, ProposalOutcome } from './outcomes.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export type ObserveExec = (cmd: string, args: string[], cwd: string) => string;
 const realExec: ObserveExec = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
@@ -27,7 +28,7 @@ function onBranch(exec: ObserveExec, cwd: string, sha: string, ref: string): boo
 
 /** Whether one commit body reverts `mergeSha` (or, with a repository, its PR `number`). */
 export function revertsCommitBody(body: string, mergeSha: string, repository: string, number: number): boolean {
-  const byPr = repository === '' ? null : new RegExp(`\\bReverts ${repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#${number}\\b`, 'i');
+  const byPr = repository === '' ? null : new RegExp(`\\bReverts ${escapeRegExp(repository)}#${number}\\b`, 'i');
   // GitHub's revert-PR body names the full `owner/repo#n`; hand-written and
   // tool-generated reverts in the same repo-scoped log shorten it to `#n`.
   // The scanned log is one repository's default-branch history, so `#n` is
