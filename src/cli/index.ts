@@ -83,7 +83,7 @@ import { DEVIN_CHAT_TURN_FLAG } from '../core/devin/chat-turn-invocation.js';
 import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocation.js';
 import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
-import { cliErrorMessage, reportCliError } from './errors.js';
+import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
 import type { AshlrConfig, AshlrIndex, IndexedItem, ToolsRegistry, McpRegistry } from '../core/types.js';
 
@@ -2127,8 +2127,13 @@ async function main(): Promise<void> {
   const legacy = Object.hasOwn(legacyUsage, cmd) ? legacyUsage[cmd] : undefined;
   if (legacy && !wantsHelp(rest)) {
     const operands = rest.filter((arg) => !arg.startsWith('-'));
-    if (rest.some((arg) => arg.startsWith('-') && !legacy.flags.includes(arg)) ||
-        (legacy.maxOperands !== undefined && operands.length > legacy.maxOperands)) {
+    const badFlag = rest.find((arg) => arg.startsWith('-') && !legacy.flags.includes(arg));
+    if (badFlag || (legacy.maxOperands !== undefined && operands.length > legacy.maxOperands)) {
+      // Name what was wrong, not only the usage line.
+      const reason = badFlag
+        ? (unknownOptionError(cmd, [badFlag], { flags: legacy.flags }) ?? `unknown option: ${badFlag}`)
+        : `too many arguments (got ${operands.map((o) => `"${o}"`).join(' ')}). Run \`phm ${cmd} --help\` for usage.`;
+      reportCliError(reason);
       console.error(`Usage: ${legacy.usage}`);
       process.exitCode = 2;
       return;
