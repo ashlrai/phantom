@@ -1,3 +1,4 @@
+import { escapeRegExp } from '../../src/core/util/escape-regexp.js';
 import { dispatchedCommands } from './cli-command-table.js';
 /**
  * Regression guard: `phm <cmd> [verb] --help` and `-h` print usage and do
@@ -271,7 +272,6 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import { basename } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
-import { escapeRegExp } from '../../src/core/util/escape-regexp.js';
 const log = process.env.PHM_HELP_GUARD_LOG;
 const shims = process.env.PHM_HELP_GUARD_SHIMS;
 const stub = process.env.PHM_HELP_GUARD_STUB;
