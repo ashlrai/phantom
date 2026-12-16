@@ -46,6 +46,7 @@ import {
   type DispatchProductionParentIdentity,
 } from './dispatch-production-ledger.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -305,9 +306,6 @@ interface LoadedWorkedLedger {
   destination: WorkedDestinationSnapshot;
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function sameIdentity(
   left: Pick<BigIntStats, 'dev' | 'ino'>,
@@ -317,13 +315,13 @@ function sameIdentity(
 }
 
 function safeWorkedDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
 function safeWorkedFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 

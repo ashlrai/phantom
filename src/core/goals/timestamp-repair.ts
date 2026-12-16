@@ -50,6 +50,7 @@ import {
   isValidGoalRecord,
   isValidGoalRecordForTimestampRepair,
 } from './store.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const SCHEMA_VERSION = 1 as const;
 const REPAIR_ROOT = '.timestamp-repair-artifacts';
@@ -160,9 +161,6 @@ function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function assertSupportedCustodyPlatform(): void {
   if (process.platform !== 'linux' && process.platform !== 'darwin') {
@@ -185,7 +183,7 @@ function assureDarwinSourcePath(path: string, kind: 'directory' | 'file'): void 
 }
 
 function stableRegularFile(stat: BigIntStats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
@@ -395,7 +393,7 @@ function readStableGoal(path: string, fileName: string): StableGoalFile {
 }
 
 function safeSourceDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
