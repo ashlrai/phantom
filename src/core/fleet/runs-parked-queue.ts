@@ -26,6 +26,8 @@ export type Source = 'healthy' | 'missing' | 'degraded';
 export interface FleetQueueV1 {
   v: 1; generatedAt: string;
   sources: Record<'ready' | 'skips', Source>;
+  /** Modification time of the ready.tsv snapshot that was read. */
+  readyUpdatedAt?: string | null;
   total: number; ready: number; parked: number; malformed: number;
   /**
    * READY rows carrying no lane hint — the shared market's open rows, which
@@ -221,7 +223,7 @@ export function parsePrecheckSkips(text: string, nowMs: number, limit?: number):
   return { skips, last24h };
 }
 
-export async function readSource(path: string, max: number, tail: boolean): Promise<{ state: Source; text: string }> {
+export async function readSource(path: string, max: number, tail: boolean): Promise<{ state: Source; text: string; updatedAt: string | null }> {
   let file: Awaited<ReturnType<typeof open>> | undefined;
   try {
     const before = await lstat(path);
@@ -241,9 +243,9 @@ export async function readSource(path: string, max: number, tail: boolean): Prom
     }
     let text = buffer.subarray(0, length).toString('utf8');
     if (start > 0) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : '';
-    return { state: 'healthy', text };
+    return { state: 'healthy', text, updatedAt: info.mtime.toISOString() };
   } catch (error) {
-    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', text: '' };
+    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', text: '', updatedAt: null };
   } finally { await file?.close().catch(() => undefined); }
 }
 
@@ -525,6 +527,7 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
   const { unmetDeps, metDeps } = await readUnmetDeps(root, depPromptByJob, opts.depDetail === true);
   return {
     v: 1, generatedAt: new Date(now).toISOString(), sources: { ready: readySource.state, skips: skipsSource.state },
+    readyUpdatedAt: readySource.updatedAt,
     total: readyTotal + parked, ready: readyTotal, parked, malformed, unhinted,
     byLane: [...lanes.values()].map((counts) => ({ ...counts, otherRepos: [...counts.otherRepos].sort().slice(0, 5) })).sort((a, b) => a.lane.localeCompare(b.lane)),
     nextUp: [...nextUp.entries()].map(([lane, jobs]) => ({ lane, jobs })).sort((a, b) => a.lane.localeCompare(b.lane)),
