@@ -23,8 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { INDEX_PATH, CONFIG_DIR } from './config.js';
 import { categoryOf, describe, primaryLanguage, kindOf } from './classify.js';
-import { isRepo, getGitStatus, getRemoteOrg } from './git.js';
-import type { AshlrConfig, AshlrIndex, IndexedItem, ItemKind } from './types.js';
+import { isRepo, getGitStatus, getGitStatusAsync, getRemoteOrg, getRemoteOrgAsync, type RemoteOrg } from './git.js';
+import type { AshlrConfig, AshlrIndex, GitStatus, IndexedItem, ItemKind } from './types.js';
 
 // ─── constants ────────────────────────────────────────────────────────────────
 
@@ -127,33 +127,12 @@ function buildItem(
   // For the modification timestamp prefer the real target's mtime for
   // symlinks so we don't always show the link creation time.
   const statForTime = isSymlink ? (safeStat(absPath) ?? lstat) : lstat;
-  let lastModified = statForTime.mtime.toISOString();
+  const lastModified = statForTime.mtime.toISOString();
 
   // Link target (for symlinks)
   const linkTarget: string | undefined = isSymlink
     ? (safeReadlink(absPath) ?? undefined)
     : undefined;
-
-  // Git metadata (repos only)
-  let gitStatus = undefined;
-  let remote: string | null = null;
-  let org: string | null = null;
-
-  if (kind === 'repo') {
-    try {
-      gitStatus = getGitStatus(absPath) ?? undefined;
-      const remoteOrg = getRemoteOrg(absPath);
-      remote = remoteOrg.remote;
-      org = remoteOrg.org;
-
-      // Prefer git's last-commit timestamp over mtime when available.
-      if (gitStatus?.lastCommit) {
-        lastModified = gitStatus.lastCommit;
-      }
-    } catch {
-      // git unavailable or not a real repo — continue without git info
-    }
-  }
 
   const active = computeActive(lastModified, cfg.staleDays);
 
@@ -164,13 +143,12 @@ function buildItem(
     kind,
     category: categoryOf(absPath),
     description: describe(absPath),
-    org,
-    remote,
+    org: null,
+    remote: null,
     language: kind === 'repo' ? primaryLanguage(absPath) : null,
     lastModified,
     active,
     sizeBytes: lstat.isFile() ? lstat.size : undefined,
-    ...(gitStatus !== undefined ? { git: gitStatus } : {}),
     ...(linkTarget !== undefined ? { linkTarget } : {}),
   };
 
@@ -387,22 +365,11 @@ export interface BuildIndexOptions {
   previousIndex?: AshlrIndex;
 }
 
-/**
- * Build a fresh (or incrementally updated) AshlrIndex by scanning all cfg.roots.
- *
- * Walk order:
- *  1. Treat each root that ends in `/github/<category>` as a github category root.
- *  2. Treat every remaining root as a "desktop" root (top-level only).
- *  3. Track seenPaths (via realpath) across all roots to avoid double-counting.
- *
- * Incremental mode (opts.previousIndex present):
- *  For repos already in the previous index, compare the directory's current
- *  mtime against `previousIndex.generatedAt`.  If the mtime is older (i.e.
- *  the directory has not been touched since the last index was built), reuse
- *  the prior IndexedItem directly — no stat/readdir/git calls needed.
- *  Any repo whose mtime is >= generatedAt (or that is new) is rebuilt normally.
- */
-export function buildIndex(cfg: AshlrConfig, opts: BuildIndexOptions = {}): AshlrIndex {
+/** Walk cfg.roots and build every item; git facts for repos are filled in afterwards. */
+function scanIndex(
+  cfg: AshlrConfig,
+  opts: BuildIndexOptions,
+): { index: AshlrIndex; repos: IndexedItem[] } {
   const seenPaths = new Set<string>();
   const allItems: IndexedItem[] = [];
 
@@ -411,6 +378,7 @@ export function buildIndex(cfg: AshlrConfig, opts: BuildIndexOptions = {}): Ashl
   // previousIndex is supplied; otherwise the Map stays empty and every item
   // is built from scratch (full rebuild).
   const prevByPath = new Map<string, IndexedItem>();
+  const reused = new Set<IndexedItem>();
   const prevGeneratedMs = opts.previousIndex
     ? Date.parse(opts.previousIndex.generatedAt)
     : NaN;
@@ -438,7 +406,10 @@ export function buildIndex(cfg: AshlrConfig, opts: BuildIndexOptions = {}): Ashl
     const lstat = safeLstat(absPath);
     if (!lstat) return null;
     // mtime < prevGeneratedMs  ⟹  directory unchanged since last build.
-    if (lstat.mtimeMs < prevGeneratedMs) return cached;
+    if (lstat.mtimeMs < prevGeneratedMs) {
+      reused.add(cached);
+      return cached;
+    }
     return null;
   }
 
@@ -503,11 +474,73 @@ export function buildIndex(cfg: AshlrConfig, opts: BuildIndexOptions = {}): Ashl
   const primaryRoot = desktopRoots[0] ?? cfg.roots[0] ?? '';
 
   return {
-    version: INDEX_VERSION,
-    generatedAt: new Date().toISOString(),
-    root: primaryRoot,
-    items: allItems,
+    index: {
+      version: INDEX_VERSION,
+      generatedAt: new Date().toISOString(),
+      root: primaryRoot,
+      items: allItems,
+    },
+    // Repos built this run: the ones whose git facts still have to be read.
+    repos: allItems.filter((item) => item.kind === 'repo' && !reused.has(item)),
   };
+}
+
+/** Fold one repo's git facts into its item; git's last commit beats mtime. */
+function applyGit(item: IndexedItem, cfg: AshlrConfig, status: GitStatus | null, remote: RemoteOrg): void {
+  item.remote = remote.remote;
+  item.org = remote.org;
+  if (!status) return;
+  item.git = status;
+  if (status.lastCommit) {
+    item.lastModified = status.lastCommit;
+    item.active = computeActive(status.lastCommit, cfg.staleDays);
+  }
+}
+
+/**
+ * Build a fresh (or incrementally updated) AshlrIndex by scanning all cfg.roots.
+ * Reads each repo's git state with blocking spawns; see {@link buildIndexAsync}.
+ *
+ * Walk order:
+ *  1. Treat each root that ends in `/github/<category>` as a github category root.
+ *  2. Treat every remaining root as a "desktop" root (top-level only).
+ *  3. Track seenPaths (via realpath) across all roots to avoid double-counting.
+ *
+ * Incremental mode (opts.previousIndex present):
+ *  For repos already in the previous index, compare the directory's current
+ *  mtime against `previousIndex.generatedAt`.  If the mtime is older (i.e.
+ *  the directory has not been touched since the last index was built), reuse
+ *  the prior IndexedItem directly — no stat/readdir/git calls needed.
+ *  Any repo whose mtime is >= generatedAt (or that is new) is rebuilt normally.
+ */
+export function buildIndex(cfg: AshlrConfig, opts: BuildIndexOptions = {}): AshlrIndex {
+  const { index, repos } = scanIndex(cfg, opts);
+  for (const item of repos) {
+    try {
+      applyGit(item, cfg, getGitStatus(item.path), getRemoteOrg(item.path));
+    } catch {
+      // git unavailable or not a real repo — continue without git info
+    }
+  }
+  return index;
+}
+
+/** Repos whose git state is read at once; a few spawns in flight beat 3 per repo in series. */
+const GIT_CONCURRENCY = 8;
+
+/** {@link buildIndex} with the git reads off the event loop and run concurrently. Same index. */
+export async function buildIndexAsync(cfg: AshlrConfig, opts: BuildIndexOptions = {}): Promise<AshlrIndex> {
+  const { index, repos } = scanIndex(cfg, opts);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < repos.length) {
+      const item = repos[next++]!;
+      const [status, remote] = await Promise.all([getGitStatusAsync(item.path), getRemoteOrgAsync(item.path)]);
+      applyGit(item, cfg, status, remote);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(GIT_CONCURRENCY, repos.length) }, worker));
+  return index;
 }
 
 /**
