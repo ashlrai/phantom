@@ -46,6 +46,7 @@ import { quotaSummary } from './quota-summary.js';
 import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { isBlockedRow, rosterSummary } from './roster-summary.js';
+import { rosterBlockedTellLabel, rosterBlockedTellPrefill } from './roster-tell.js';
 import { sessionEtaText } from './session-eta.js';
 import { sessionSummary } from './session-summary.js';
 import { snapshotFreshness } from './snapshot-freshness.js';
@@ -171,7 +172,7 @@ export function ObservePane({ visible, host }: PaneProps) {
             <td className={styles.meta} title={row.lastActivity ?? undefined}>{lastActiveText(row.lastActivity, nowMs)}</td>
             <td>{row.ownership ?? 'unknown'}</td>
             <td className={styles.num}>{row.claims}</td>
-            <td>{row.blockers || 'none'}</td>
+            <td>{row.blockers || 'none'}{isBlockedRow(row) ? <>{' '}<button type="button" className={styles.job} aria-label={rosterBlockedTellLabel(row)} onClick={() => openInterjectDialog({ prefill: rosterBlockedTellPrefill(row) })}>Tell the leaders</button></> : null}</td>
           </tr>)}</tbody>
         </table>}
         <ul className={styles.list}>{roster.sources.filter((source) => source.availability === 'unknown').map((source) =>
