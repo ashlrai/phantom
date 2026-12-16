@@ -14,7 +14,7 @@ its work are distinct steps.
 The primary CLI is `phm`; `ashlr` remains compatible. Current source uses
 `@ashlr/phantom` in `ashlrai/phantom`. Find the current qualified release at
 [GitHub releases](https://github.com/ashlrai/phantom/releases/latest).
-This source tree targets version 4.0.4; check canonical release availability and exact matching assets before installation.
+This source tree targets version 4.0.5; check canonical release availability and exact matching assets before installation.
 The verified 3.25.3 compatibility release remains `@ashlr/hub`.
 Local routes remain `/verse/`, and the published macOS app is `Phantom.app`. See
 [the product naming guide](PHANTOM-BRAND.md).
@@ -113,7 +113,7 @@ artifacts; the source candidate is not proof of publication. Package
 installation, desktop installation and fleet activation are separate steps.
 
 <!-- fresh:begin install-snippet -->
-Source tree targets `4.0.4` (latest dated changelog entry: `4.0.4`, 2026-12-15; verify promoted package availability before pinning an exact version):
+Source tree targets `4.0.5` (latest dated changelog entry: `4.0.5`, 2026-12-16; verify promoted package availability before pinning an exact version):
 
 ```sh
 npm install -g @ashlr/phantom@latest
