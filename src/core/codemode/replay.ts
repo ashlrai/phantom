@@ -43,7 +43,7 @@ function ghRepoOk(argv: readonly string[]): boolean {
  * can run code or write a file, no gh browser mode, and -R/--repo exactly OWNER/REPO.
  */
 export function isReadOnlyArgv(argv: readonly string[]): boolean {
-  if (argv.length === 0 || argv.some((a) => /[\x00\r\n]/.test(a))) return false;
+  if (argv.length === 0 || argv.some((a) => a.includes('\0') || /[\r\n]/.test(a))) return false;
   const [exe, a, b] = argv;
   if (exe === 'gh') {
     if (!GH_READ.has(a + ' ' + b)) return false;
