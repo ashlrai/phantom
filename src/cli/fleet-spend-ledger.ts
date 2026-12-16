@@ -1,5 +1,7 @@
 /** phm fleet spend-ledger: read-only view of a recorded coding-pool spend ledger. */
 import { isAbsolute } from 'node:path';
+import { sanitizePublicJson } from '../core/util/public-json.js';
+import { scrubSecrets } from '../core/util/scrub.js';
 import {
   readSpendLedger,
   SPEND_LEDGER_MAX_BYTES,
@@ -9,6 +11,10 @@ import {
 } from '../core/providers/coding-cli/ledger.js';
 
 export const FLEET_SPEND_LEDGER_SCHEMA = 'fleet.spend-ledger.v1';
+
+function oneLine(value: string): string {
+  return scrubSecrets(value.replace(/[\p{Cc}\p{Cf}]/gu, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
+}
 
 const USAGE = `Usage: phm fleet spend-ledger --file <absolute-jsonl-path> [--json]
 Read recorded coding-pool spend decisions from one explicit local JSONL file. Read-only:
@@ -78,21 +84,21 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
     read = readSpendLedger(file);
   } catch {
     const message = 'Spend ledger is unavailable: the file is missing or unreadable.';
-    if (json) console.log(JSON.stringify({ schema: FLEET_SPEND_LEDGER_SCHEMA, readOnly: true, status: 'unavailable', source: { path: file }, error: message }));
+    if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: FLEET_SPEND_LEDGER_SCHEMA, readOnly: true, status: 'unavailable', source: { path: file }, error: message })));
     else console.error(message);
     return 2;
   }
   const report = buildSpendLedgerReport(file, read);
-  if (json) { console.log(JSON.stringify(report)); return 0; }
+  if (json) { console.log(JSON.stringify(sanitizePublicJson(report))); return 0; }
   const show = (n: number | null) => (n === null ? 'unknown' : String(n));
-  console.log(`Spend ledger ${file} (as of ${report.source.asOf}): ${report.status}`);
+  console.log(`Spend ledger ${oneLine(file)} (as of ${report.source.asOf}): ${report.status}`);
   console.log(`${report.counts.valid} valid, ${report.counts.invalid} invalid lines, ${report.counts.listed} listed.`);
   if (report.truncated.bytes) console.log(`Truncated: read ${report.source.bytesRead} of ${report.source.fileBytes} bytes.`);
   if (report.truncated.rows) console.log(`Truncated: listing the first ${SPEND_LEDGER_MAX_ROWS} valid rows.`);
   if (report.status === 'empty') console.log('The file is empty: no spend recorded.');
   for (const r of report.rows) {
-    const id = r.repo !== undefined ? ` ${r.repo}#${r.pr}` : '';
-    console.log(`${r.ts}${id} ${r.poolId} ${r.billing} verify=${r.verification} ci=${r.ci} merged=${r.merged} quota=${show(r.quota)} cost=${show(r.cost)} (pool unit)`);
+    const id = r.repo !== undefined ? ` ${oneLine(r.repo)}#${r.pr}` : '';
+    console.log(`${oneLine(r.ts)}${id} ${oneLine(r.poolId)} ${r.billing} verify=${r.verification} ci=${r.ci} merged=${r.merged} quota=${show(r.quota)} cost=${show(r.cost)} (pool unit)`);
   }
   return 0;
 }
