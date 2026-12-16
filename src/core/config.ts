@@ -24,6 +24,7 @@ import {
 } from 'node:fs';
 import type { Stats } from 'node:fs';
 import type { AshlrConfig, TidyRule } from './types.js';
+import { processAshlrHome } from './util/ashlr-home.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './fleet/local-store-lock.js';
 import { validateGatewayBaseUrl } from './run/gateway-target.js';
 import { localInferenceConfigProblems, parseLocalInferenceConfig } from './run/local-inference.js';
@@ -55,7 +56,7 @@ export const INDEX_PATH: string = join(CONFIG_DIR, 'index.json');
 // a moving HOME.
 
 function resolveConfigDir(): string {
-  return join(homedir(), '.ashlr');
+  return processAshlrHome();
 }
 
 /** Read `config.json` from an explicit directory. Does not create files or follow `$HOME`. */

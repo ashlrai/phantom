@@ -21,8 +21,8 @@ import {
   writeSync,
   type Stats,
 } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
@@ -162,10 +162,7 @@ export interface BestOfNRecordsReadResult extends BestOfNSourceQuality {
 }
 
 function storageRoot(): string {
-  const configured = process.env.ASHLR_HOME;
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
+  return configuredAshlrHome(process.env.ASHLR_HOME);
 }
 
 export function bestOfNDir(): string {

@@ -66,11 +66,12 @@
 
 import { constants } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { launchVerdictLine } from './fleet-held.js';
 import { HELD_LOOKBACK_MS, summarizeLaneHeld, type LaneHeld, type LaunchFile } from './lane-held.js';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { readingIsFresh } from '../usage/sensor-reading.js';
 import { readPoolBudgets, poolBudgetDirectory } from './pool-budget-store.js';
 import type { PoolBudgetSnapshot, PoolBudgetView } from './pool-budget.js';
@@ -862,11 +863,7 @@ export function launchQuotaSpent(budget: unknown): boolean {
 
 /** Queue copy first, then the $ASHLR_HOME journal (shared with the Ideas list). */
 export function defaultUsageLogPaths(queueDir: string): string[] {
-  const configured = process.env['ASHLR_HOME'];
-  const home = typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
-  return [join(queueDir, 'usage-readings.log'), join(home, 'usage-readings.log')];
+  return [join(queueDir, 'usage-readings.log'), join(configuredAshlrHome(), 'usage-readings.log')];
 }
 
 const EMPTY_NOTE_TTL_MS = 60_000;

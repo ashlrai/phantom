@@ -10,10 +10,11 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { processAshlrHome } from '../../util/ashlr-home.js';
 
 /** `~/.ashlr` — the hub root. */
 export function ashlrHome(): string {
-  return join(homedir(), '.ashlr');
+  return processAshlrHome();
 }
 
 /** `~/.ashlr/local-runtime` — this runtime's private state directory. */

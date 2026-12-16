@@ -12,8 +12,7 @@
  *     newest patch onto exactly one logical trace.
  */
 
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -29,6 +28,7 @@ import {
   readSync,
   writeSync,
 } from 'node:fs';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { scrubSecrets } from '../util/scrub.js';
 import type { Proposal } from '../types.js';
 import { authenticatedRealizedMergeOf } from '../inbox/realized-merge.js';
@@ -208,11 +208,7 @@ export interface JudgeTracesReadResult extends JudgeTraceSourceQuality {
 
 /** Absolute path to the judge-traces directory: ~/.ashlr/judge-traces. */
 export function judgeTracesDir(): string {
-  const configured = process.env.ASHLR_HOME;
-  const root = typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
-  return join(root, 'judge-traces');
+  return join(configuredAshlrHome(process.env.ASHLR_HOME), 'judge-traces');
 }
 
 // ---------------------------------------------------------------------------

@@ -79,8 +79,8 @@ import {
   renameSync,
   writeSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
-import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 
 // ---------------------------------------------------------------------------
 // Schemas and closed vocabularies
@@ -922,10 +922,7 @@ export function writeActivePolicy(
 // ---------------------------------------------------------------------------
 
 function ashlrHome(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
+  return configuredAshlrHome();
 }
 
 /** Directory holding experiments.jsonl and active-policy.json. */

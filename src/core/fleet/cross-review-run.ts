@@ -7,13 +7,13 @@
  * (repo, pr), so a verdict can only ever apply to the SHA it was taken at.
  */
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 
 import { defaultHostMergeDeps, readPr, readRequiredChecks, readHeadChecks } from './host-merge.js';
 import { killSwitchOn } from '../sandbox/policy.js';
 import { runReviewerProcess, type ReviewerRunOptions } from './cross-review-process.js';
 import { producerModelFamily, reviewModelFamily } from './reviewer-independence.js';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
   buildCrossReviewPrompt,
@@ -41,8 +41,7 @@ import { assessTier1, type Tier1Assessment } from './tier1-verify.js';
 const MAX_READ_BYTES = 8 * 1024 * 1024;
 
 function ashlrHome(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured) ? configured : join(homedir(), '.ashlr');
+  return configuredAshlrHome();
 }
 
 export function crossReviewPolicyPath(): string {

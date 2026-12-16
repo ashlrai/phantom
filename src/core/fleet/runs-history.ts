@@ -24,8 +24,8 @@
  */
 import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { readFleetRunsDirState, type FleetRunsDirState } from './runs-dir-state.js';
 import { listLiveWorkers, type LiveWorkersSnapshot } from './runs-live-workers.js';
 
@@ -80,10 +80,7 @@ const MAX_AT_CHARS = 64;
 // ---------------------------------------------------------------------------
 
 function ashlrHome(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
+  return configuredAshlrHome();
 }
 
 /** History path: `$ASHLR_HOME/fleet/runs-history.jsonl` unless ASHLR_RUNS_HISTORY_FILE (absolute only) overrides. */
