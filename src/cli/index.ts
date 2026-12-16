@@ -83,7 +83,7 @@ import { DEVIN_CHAT_TURN_FLAG } from '../core/devin/chat-turn-invocation.js';
 import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocation.js';
 import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
-import { cliErrorMessage, reportCliError } from './errors.js';
+import { cliErrorMessage, commandLoadMessage, reportCliError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
 import type { AshlrConfig, AshlrIndex, IndexedItem, ToolsRegistry, McpRegistry } from '../core/types.js';
 
@@ -97,11 +97,10 @@ Reflect.set(
 
 // ─── Lazy command loaders ───────────────────────────────────────────
 //
-// Each command module is imported on demand so the CLI degrades gracefully when
-// a not-yet-built module is missing. lazyCmd() captures the uniform pattern:
-// cache the resolved export (undefined = not attempted, null = import failed),
-// and on failure return a stub that prints a "module not yet built" error and
-// exits 1. The fallback message format is identical across every command.
+// Each command module is imported on demand so one broken module cannot take
+// the whole CLI down. lazyCmd() caches the resolved export (undefined = not
+// attempted, null = import failed); on failure the stub prints one actionable
+// message (commandLoadMessage) and exits 1. The cause shows only under --debug.
 
 type Cmd = (args: string[]) => Promise<number>;
 // Probe invokers may return the registry or a promise of it; `await` unwraps
@@ -113,8 +112,7 @@ type DiscoverMcpServersFn = () => Promise<McpRegistry> | McpRegistry;
  * Build a lazy loader for a CLI command export.
  * @param importer  dynamic import of the command module
  * @param pick      selects the command function from the loaded module
- * @param label     human command name + source path for the fallback message
- *                  (e.g. "mcp command requires src/cli/mcp.ts (M3 module not yet built).")
+ * @param label     command name used in the fallback message (e.g. "mcp")
  */
 function lazyCmd<M>(
   importer: () => Promise<M>,
@@ -122,17 +120,19 @@ function lazyCmd<M>(
   label: string,
 ): () => Promise<Cmd> {
   let cached: Cmd | null | undefined;
+  let cause: unknown;
   return async (): Promise<Cmd> => {
     if (cached === undefined) {
       try {
         cached = pick(await importer());
-      } catch {
+      } catch (err) {
         cached = null;
+        cause = err;
       }
     }
     if (cached === null) {
       return async (_args: string[]) => {
-        console.error(red('error: ') + label);
+        reportCliError(commandLoadMessage(label), cause);
         return 1;
       };
     }
@@ -143,13 +143,13 @@ function lazyCmd<M>(
 const loadMcpCmd = lazyCmd(
   () => import('./mcp.js'),
   (m) => m.cmdMcp,
-  'mcp command requires src/cli/mcp.ts (M3 module not yet built).',
+  'mcp',
 );
 
 const loadCompanionsCmd = lazyCmd(
   () => import('./companions.js'),
   (m) => m.cmdCompanions,
-  'companions command requires src/cli/companions.ts.',
+  'companions',
 );
 
 // Cache slots — undefined = not yet attempted; null = attempted & failed
@@ -187,13 +187,13 @@ async function tryDiscoverMcpServers(): Promise<DiscoverMcpServersFn | null> {
 const loadRunCmd = lazyCmd(
   () => import('./run.js'),
   (m) => m.cmdRun,
-  'run command requires src/cli/run.ts (M4 module not yet built).',
+  'run',
 );
 
 const loadRunsCmd = lazyCmd(
   () => import('./run.js'),
   (m) => m.cmdRuns,
-  'runs command requires src/cli/run.ts (M4 module not yet built).',
+  'runs',
 );
 
 // ─── M44 local-agent eval harness ─────────────────────────────────────────────
@@ -201,7 +201,7 @@ const loadRunsCmd = lazyCmd(
 const loadEvalCmd = lazyCmd(
   () => import('./eval.js'),
   (m) => m.cmdEval,
-  'eval command requires src/cli/eval.ts (M44 module not yet built).',
+  'eval',
 );
 
 const loadBenchmarkCmd = lazyCmd(
@@ -219,13 +219,13 @@ const loadDailyFixCmd = lazyCmd(
 const loadSkillsCmd = lazyCmd(
   () => import('./skills.js'),
   (m) => m.cmdSkills,
-  'skills command requires src/cli/skills.ts.',
+  'skills',
 );
 
 const loadSkillsAuditWorkerCmd = lazyCmd(
   () => import('./skills.js'),
   (m) => m.cmdSkillsAuditWorker,
-  'skills audit worker requires src/cli/skills.ts.',
+  'skills audit worker',
 );
 
 // ─── M49 fleet control plane + observability ──────────────────────────────────
@@ -233,13 +233,13 @@ const loadSkillsAuditWorkerCmd = lazyCmd(
 const loadFleetCmd = lazyCmd(
   () => import('./fleet-entry.js'),
   (m) => m.cmdFleet,
-  'fleet command requires src/cli/fleet.ts (M49 module not yet built).',
+  'fleet',
 );
 
 const loadRecoveryCmd = lazyCmd(
   () => import('./recovery.js'),
   (m) => m.cmdRecovery,
-  'recovery command requires src/cli/recovery.ts.',
+  'recovery',
 );
 
 // ─── M55 the conductor: `ashlr goal` + `ashlr loop` ──────────────────────────
@@ -247,19 +247,19 @@ const loadRecoveryCmd = lazyCmd(
 const loadGoalCmd = lazyCmd(
   () => import('./goal.js'),
   (m) => m.cmdGoal,
-  'goal command requires src/cli/goal.ts (M55 module not yet built).',
+  'goal',
 );
 
 const loadLoopCmd = lazyCmd(
   () => import('./loop.js'),
   (m) => m.cmdLoop,
-  'loop command requires src/cli/loop.ts (M55 module not yet built).',
+  'loop',
 );
 
 const loadConductorPermitCmd = lazyCmd(
   () => import('./conductor-permit.js'),
   (m) => m.cmdConductorPermit,
-  'conductor-permit command requires src/cli/conductor-permit.ts.',
+  'conductor-permit',
 );
 
 // ─── M86 the Goal Loop roadmap runner: `ashlr roadmap` ────────────────────────
@@ -267,7 +267,7 @@ const loadConductorPermitCmd = lazyCmd(
 const loadRoadmapCmd = lazyCmd(
   () => import('./roadmap.js'),
   (m) => m.cmdRoadmap,
-  'roadmap command requires src/cli/roadmap.ts (M86 module not yet built).',
+  'roadmap',
 );
 
 // ─── M120 fleet manager / CEO agent ──────────────────────────────────────────
@@ -275,27 +275,27 @@ const loadRoadmapCmd = lazyCmd(
 const loadManagerCmd = lazyCmd(
   () => import('./manager.js'),
   (m) => m.cmdManager,
-  'manager command requires src/cli/manager.ts (M120 module not yet built).',
+  'manager',
 );
 
 // ─── M121: vision / strategist — north-star spec + Elon agent ────────────────
 const loadVisionCmd = lazyCmd(
   () => import('./vision.js'),
   (m) => m.cmdVision,
-  'vision command requires src/cli/vision.ts (M121 module not yet built).',
+  'vision',
 );
 
 // ─── M73: surface the ecosystem `stack` tool from the hub ──────────────────
 const loadStackCmd = lazyCmd(
   () => import('./stack.js'),
   (m) => m.cmdStack,
-  'stack command requires src/cli/stack.ts (M73 module not yet built).',
+  'stack',
 );
 
 const loadEcosystemCmd = lazyCmd(
   () => import('./ecosystem.js'),
   (m) => m.cmdEcosystem,
-  'ecosystem command requires src/cli/ecosystem.ts.',
+  'ecosystem',
 );
 
 // ─── M5 lazy imports (graceful degradation if modules not yet built) ──────────
@@ -308,13 +308,13 @@ let _buildRollup: BuildRollupFn | null | undefined = undefined;
 const loadPulseCmd = lazyCmd(
   () => import('./pulse.js'),
   (m) => m.cmdPulse,
-  'pulse command requires src/cli/pulse.ts (M5 module not yet built).',
+  'pulse',
 );
 
 const loadPulseTestCmd = lazyCmd(
   () => import('./pulse.js'),
   (m) => m.cmdPulseTest,
-  'pulse-test command requires src/cli/pulse.ts (M91 module not yet built).',
+  'pulse-test',
 );
 
 async function tryBuildRollup(): Promise<BuildRollupFn | null> {
@@ -334,13 +334,13 @@ async function tryBuildRollup(): Promise<BuildRollupFn | null> {
 const loadNewCmd = lazyCmd(
   () => import('./new.js'),
   (m) => m.cmdNew,
-  'new command requires src/cli/new.ts (M6 module not yet built).',
+  'new',
 );
 
 const loadShipCmd = lazyCmd(
   () => import('./ship.js'),
   (m) => m.cmdShip,
-  'ship command requires src/cli/ship.ts (M6 module not yet built).',
+  'ship',
 );
 
 // ─── M7 command loaders ────────────────────────────────────────────
@@ -348,19 +348,19 @@ const loadShipCmd = lazyCmd(
 const loadRecallCmd = lazyCmd(
   () => import('./genome.js'),
   (m) => m.cmdRecall,
-  'recall command requires src/cli/genome.ts (M7 module not yet built).',
+  'recall',
 );
 
 const loadLearnCmd = lazyCmd(
   () => import('./genome.js'),
   (m) => m.cmdLearn,
-  'learn command requires src/cli/genome.ts (M7 module not yet built).',
+  'learn',
 );
 
 const loadGenomeCmd = lazyCmd(
   () => import('./genome.js'),
   (m) => m.cmdGenome,
-  'genome command requires src/cli/genome.ts (M7 module not yet built).',
+  'genome',
 );
 
 // ─── M9 command loader ───────────────────────────────────────────
@@ -372,17 +372,17 @@ const loadDesktopCmd = lazyCmd(
 
 const loadAppsCmd = lazyCmd(
   () => import('./apps-control.js'), (m) => m.cmdApps,
-  'apps command requires src/cli/apps-control.ts.',
+  'apps',
 );
 
 const loadBrowserCmd = lazyCmd(
   () => import('./browser.js'), (m) => m.cmdBrowser,
-  'browser command requires src/cli/browser.ts.',
+  'browser',
 );
 
 const loadDesktopctlCmd = lazyCmd(
   () => import('./desktopctl.js'), (m) => m.cmdDesktopctl,
-  'desktopctl command requires src/cli/desktopctl.ts.',
+  'desktopctl',
 );
 
 const loadDesktopUpdateCmd = lazyCmd(
@@ -393,7 +393,7 @@ const loadDesktopUpdateCmd = lazyCmd(
 const loadUpdateCmd = lazyCmd(
   () => import('./update.js'),
   (m) => m.cmdUpdate,
-  'update command requires src/cli/update.ts (M9 module not yet built).',
+  'update',
 );
 
 // ─── M12 command loaders ────────────────────────────────────────────
@@ -401,19 +401,19 @@ const loadUpdateCmd = lazyCmd(
 const loadSpecCmd = lazyCmd(
   () => import('./spec.js'),
   (m) => m.cmdSpec,
-  'spec command requires src/cli/spec.ts (M12 module not yet built).',
+  'spec',
 );
 
 const loadSwarmCmd = lazyCmd(
   () => import('./swarm.js'),
   (m) => m.cmdSwarm,
-  'swarm command requires src/cli/swarm.ts (M12 module not yet built).',
+  'swarm',
 );
 
 const loadSwarmsCmd = lazyCmd(
   () => import('./swarm.js'),
   (m) => m.cmdSwarms,
-  'swarms command requires src/cli/swarm.ts (M12 module not yet built).',
+  'swarms',
 );
 
 // ─── M13 command loader ────────────────────────────────────────────
@@ -421,7 +421,7 @@ const loadSwarmsCmd = lazyCmd(
 const loadTuiCmd = lazyCmd(
   () => import('./tui.js'),
   (m) => m.cmdTui,
-  'tui command requires src/cli/tui.ts (M13 module not yet built).',
+  'tui',
 );
 
 // ─── M253 resources command loader ───────────────────────────────────────────
@@ -429,7 +429,7 @@ const loadTuiCmd = lazyCmd(
 const loadResourcesCmd = lazyCmd(
   () => import('./resources.js'),
   (m) => m.cmdResources,
-  'resources command requires src/cli/resources.ts (M253 module not yet built).',
+  'resources',
 );
 
 // ─── M194 frontier-usage command loader ──────────────────────────────────────
@@ -437,7 +437,7 @@ const loadResourcesCmd = lazyCmd(
 const loadUsageCmd = lazyCmd(
   () => import('./usage.js'),
   (m) => m.cmdUsage,
-  'usage command requires src/cli/usage.ts (M194 module not yet built).',
+  'usage',
 );
 
 // ─── CI metrics command loader ──────────────────────────────────────────
@@ -445,7 +445,7 @@ const loadUsageCmd = lazyCmd(
 const loadCiMetricsCmd = lazyCmd(
   () => import('./ci-metrics.js'),
   (m) => m.cmdCiMetrics,
-  "ci-metrics command requires src/cli/ci-metrics.ts (CI-Metrics module not yet built).",
+  'ci-metrics',
 );
 
 // ─── M211 dashboard command loader ──────────────────────────────────────────
@@ -453,7 +453,7 @@ const loadCiMetricsCmd = lazyCmd(
 const loadDashboardCmd = lazyCmd(
   () => import('./dashboard.js'),
   (m) => m.cmdDashboard,
-  'dashboard command requires src/cli/dashboard.ts (M211 module not yet built).',
+  'dashboard',
 );
 
 // ─── COS report pages command loader ────────────────────────────────
@@ -461,13 +461,13 @@ const loadDashboardCmd = lazyCmd(
 const loadPagesCmd = lazyCmd(
   () => import('./pages.js'),
   (m) => m.cmdPages,
-  'pages command requires src/cli/pages.ts.',
+  'pages',
 );
 
 const loadPublishCmd = lazyCmd(
   () => import('./publish.js'),
   (m) => m.cmdPublish,
-  'publish command requires src/cli/publish.ts.',
+  'publish',
 );
 
 // ─── M14 command loader ────────────────────────────────────────────
@@ -475,7 +475,7 @@ const loadPublishCmd = lazyCmd(
 const loadServeCmd = lazyCmd(
   () => import('./serve.js'),
   (m) => m.cmdServe,
-  'serve command requires src/cli/serve.ts (M14 module not yet built).',
+  'serve',
 );
 
 // ─── Verse command loader (serve with dispatch on, opens /verse/) ────────────
@@ -483,19 +483,19 @@ const loadServeCmd = lazyCmd(
 const loadVerseCmd = lazyCmd(
   () => import('./verse.js'),
   (m) => m.cmdVerse,
-  'verse command requires src/cli/verse.ts (Verse module not yet built).',
+  'verse',
 );
 
 const loadConsoleCmd = lazyCmd(
   () => import('./verse.js'),
   (m) => m.cmdConsole,
-  'console command requires src/cli/verse.ts (Verse module not yet built).',
+  'console',
 );
 
 const loadModelsCmd = lazyCmd(
   () => import('./models.js'),
   (m) => m.cmdModels,
-  'models command requires src/cli/models.ts (M15 module not yet built).',
+  'models',
 );
 
 // ─── M18 command loaders ───────────────────────────────────────────
@@ -503,25 +503,25 @@ const loadModelsCmd = lazyCmd(
 const loadGhCmd = lazyCmd(
   () => import('./gh.js'),
   (m) => m.cmdGh,
-  'gh command requires src/cli/gh.ts (M18 module not yet built).',
+  'gh',
 );
 
 const loadVercelCmd = lazyCmd(
   () => import('./vercel.js'),
   (m) => m.cmdVercel,
-  'vercel command requires src/cli/vercel.ts (M18 module not yet built).',
+  'vercel',
 );
 
 const loadWireCmd = lazyCmd(
   () => import('./wire.js'),
   (m) => m.cmdWire,
-  'wire command requires src/cli/wire.ts (M18 module not yet built).',
+  'wire',
 );
 
 const loadNotifyCmd = lazyCmd(
   () => import('./notify.js'),
   (m) => m.cmdNotify,
-  'notify command requires src/cli/notify.ts (M18 module not yet built).',
+  'notify',
 );
 
 // ─── M19 command loader ────────────────────────────────────────────
@@ -529,7 +529,7 @@ const loadNotifyCmd = lazyCmd(
 const loadTelemetryCmd = lazyCmd(
   () => import('./telemetry.js'),
   (m) => m.cmdTelemetry,
-  'telemetry command requires src/cli/telemetry.ts (M19 module not yet built).',
+  'telemetry',
 );
 
 
@@ -538,13 +538,13 @@ const loadTelemetryCmd = lazyCmd(
 const loadNodeCmd = lazyCmd(
   () => import('./node.js'),
   (m) => m['cmdNode'],
-  'node command requires src/cli/node.ts.',
+  'node',
 );
 
 const loadSandboxCmd = lazyCmd(
   () => import('./sandbox.js'),
   (m) => m.cmdSandbox,
-  'sandbox command requires src/cli/sandbox.ts (M21 module not yet built).',
+  'sandbox',
 );
 
 // H6 (PART A): the `ashlr audit` viewer moved to its own ./audit.ts module
@@ -554,13 +554,13 @@ const loadSandboxCmd = lazyCmd(
 const loadAuditCmd = lazyCmd(
   () => import('./audit.js'),
   (m) => m.cmdAudit as Cmd,
-  'audit command requires src/cli/audit.ts (H6 module not yet built).',
+  'audit',
 );
 
 const loadEnrollCmd = lazyCmd(
   () => import('./sandbox.js'),
   (m) => m.cmdEnroll,
-  'enroll command requires src/cli/sandbox.ts (M21 module not yet built).',
+  'enroll',
 );
 
 // ─── M22 command loaders ────────────────────────────────────────────
@@ -568,7 +568,7 @@ const loadEnrollCmd = lazyCmd(
 const loadBacklogCmd = lazyCmd(
   () => import('./backlog.js'),
   (m) => m.cmdBacklog,
-  'backlog command requires src/cli/backlog.ts (M22 module not yet built).',
+  'backlog',
 );
 
 // ─── M23 command loaders ────────────────────────────────────────────
@@ -576,7 +576,7 @@ const loadBacklogCmd = lazyCmd(
 const loadInboxCmd = lazyCmd(
   () => import('./inbox.js'),
   (m) => m.cmdInbox,
-  'inbox command requires src/cli/inbox.ts (M23 module not yet built).',
+  'inbox',
 );
 
 // ─── M24 command loaders ────────────────────────────────────────────
@@ -584,13 +584,13 @@ const loadInboxCmd = lazyCmd(
 const loadDaemonCmd = lazyCmd(
   () => import('./daemon.js'),
   (m) => m.cmdDaemon,
-  'daemon command requires src/cli/daemon.ts (M24 module not yet built).',
+  'daemon',
 );
 
 const loadDriveCmd = lazyCmd(
   () => import('./drive.js'),
   (m) => m.cmdDrive,
-  'drive command requires src/cli/drive.ts.',
+  'drive',
 );
 
 // ─── M25 command loaders ────────────────────────────────────────────
@@ -598,19 +598,19 @@ const loadDriveCmd = lazyCmd(
 const loadAskCmd = lazyCmd(
   () => import('./ask.js'),
   (m) => m.cmdAsk,
-  'ask command requires src/cli/ask.ts (M25 module not yet built).',
+  'ask',
 );
 
 const loadKnowledgeCmd = lazyCmd(
   () => import('./knowledge.js'),
   (m) => m.cmdKnowledge,
-  'knowledge command requires src/cli/knowledge.ts (M25 module not yet built).',
+  'knowledge',
 );
 
 const loadWikiCmd = lazyCmd(
   () => import('./wiki.js'),
   (m) => m.cmdWiki,
-  'wiki command requires src/cli/wiki.ts (3.15 module not yet built).',
+  'wiki',
 );
 
 // ─── M26 command loaders ────────────────────────────────────────────
@@ -618,7 +618,7 @@ const loadWikiCmd = lazyCmd(
 const loadReflectCmd = lazyCmd(
   () => import('./reflect.js'),
   (m) => m.cmdReflect,
-  'reflect command requires src/cli/reflect.ts (M26 module not yet built).',
+  'reflect',
 );
 
 // ─── M27 command loaders ────────────────────────────────────────────
@@ -626,7 +626,7 @@ const loadReflectCmd = lazyCmd(
 const loadHealthCmd = lazyCmd(
   () => import('./health.js'),
   (m) => m.cmdHealth,
-  'health command requires src/cli/health.ts (M27 module not yet built).',
+  'health',
 );
 
 // ─── M28 command loaders ────────────────────────────────────────────
@@ -634,7 +634,7 @@ const loadHealthCmd = lazyCmd(
 const loadGoalsCmd = lazyCmd(
   () => import('./goals.js'),
   (m) => m.cmdGoals,
-  'goals command requires src/cli/goals.ts (M28 module not yet built).',
+  'goals',
 );
 
 // ─── M29 command loaders ────────────────────────────────────────────
@@ -642,7 +642,7 @@ const loadGoalsCmd = lazyCmd(
 const loadDigestCmd = lazyCmd(
   () => import('./digest.js'),
   (m) => m.cmdDigest,
-  'digest command requires src/cli/digest.ts (M29 module not yet built).',
+  'digest',
 );
 
 // ─── M30 command loaders ────────────────────────────────────────────
@@ -650,7 +650,7 @@ const loadDigestCmd = lazyCmd(
 const loadSeamsCmd = lazyCmd(
   () => import('./seams.js'),
   (m) => m.cmdSeams,
-  'seams command requires src/cli/seams.ts (M30 module not yet built).',
+  'seams',
 );
 
 // ─── M31 command loaders ──────────────────────────────────────────────────────────────
@@ -658,19 +658,19 @@ const loadSeamsCmd = lazyCmd(
 const loadOrientCmd = lazyCmd(
   () => import('./orient.js'),
   (m) => m.cmdOrient,
-  'orient command requires src/cli/orient.ts (M31 module not yet built).',
+  'orient',
 );
 
 const loadDocsCmd = lazyCmd(
   () => import('./help.js'),
   (m) => m.cmdDocs,
-  'docs command requires src/cli/help.ts (M31 module not yet built).',
+  'docs',
 );
 
 const loadCompletionsCmd = lazyCmd(
   () => import('./completions.js'),
   (m) => m.cmdCompletions,
-  'completions command requires src/cli/completions.ts (M31 module not yet built).',
+  'completions',
 );
 
 // ─── M33 command loaders ──────────────────────────────────────────────────────────────
@@ -678,13 +678,13 @@ const loadCompletionsCmd = lazyCmd(
 const loadPluginsCmd = lazyCmd(
   () => import('./plugins.js'),
   (m) => m.cmdPlugins,
-  'plugins command requires src/cli/plugins.ts (M33 module not yet built).',
+  'plugins',
 );
 
 const loadXCmd = lazyCmd(
   () => import('./plugins.js'),
   (m) => m.cmdX,
-  'x command requires src/cli/plugins.ts (M33 module not yet built).',
+  'x',
 );
 
 // ─── H4 command loaders ─────────────────────────────────────────────
@@ -692,7 +692,7 @@ const loadXCmd = lazyCmd(
 const loadVerifySafetyCmd = lazyCmd(
   () => import('./verify-safety.js'),
   (m) => m.cmdVerifySafety,
-  'verify-safety command requires src/cli/verify-safety.ts (H4 module not yet built).',
+  'verify-safety',
 );
 
 const loadMaintainerVerifyCmd = lazyCmd(
@@ -720,13 +720,13 @@ const loadReleaseCmd = lazyCmd(
 const loadPreflightCmd = lazyCmd(
   () => import('./preflight.js'),
   (m) => m.cmdPreflight,
-  'preflight command requires src/cli/preflight.ts (H7 module not yet built).',
+  'preflight',
 );
 
 const loadOnboardCmd = lazyCmd(
   () => import('./onboard.js'),
   (m) => m.cmdOnboard,
-  'onboard command requires src/cli/onboard.ts (H7 module not yet built).',
+  'onboard',
 );
 
 // ─── H8 command loader ──────────────────────────────────────────────
@@ -737,7 +737,7 @@ const loadOnboardCmd = lazyCmd(
 const loadDemoCmd = lazyCmd(
   () => import('./demo.js'),
   (m) => m.cmdDemo,
-  'demo command requires src/cli/demo.ts (H8 module not yet built).',
+  'demo',
 );
 
 // ─── M112 command loader ────────────────────────────────────────────
@@ -747,7 +747,7 @@ const loadDemoCmd = lazyCmd(
 const loadWorkerCmd = lazyCmd(
   () => import('./worker.js'),
   (m) => m.cmdWorker,
-  'worker command requires src/cli/worker.ts (M112 module not yet built).',
+  'worker',
 );
 
 // ─── M137 command loader ────────────────────────────────────────────
@@ -755,13 +755,13 @@ const loadWorkerCmd = lazyCmd(
 const loadCommsCmd = lazyCmd(
   () => import('./comms.js'),
   (m) => m.cmdComms,
-  'comms command requires src/cli/comms.ts (M137 module not yet built).',
+  'comms',
 );
 
 const loadChannelsCmd = lazyCmd(
   () => import('./channels.js'),
   (m) => m.cmdChannels,
-  'channels command requires src/cli/channels.ts (RQ-CHANNELS-18 module not yet built).',
+  'channels',
 );
 
 // ─── M257 director command loader ────────────────────────────────────────────
@@ -769,7 +769,7 @@ const loadChannelsCmd = lazyCmd(
 const loadDirectorCmd = lazyCmd(
   () => import('./director.js'),
   (m) => m.cmdDirector,
-  'director command requires src/cli/director.ts (M257 module not yet built).',
+  'director',
 );
 
 // ─── M142 command loader ────────────────────────────────────────────
@@ -777,7 +777,7 @@ const loadDirectorCmd = lazyCmd(
 const loadBestOfNCmd = lazyCmd(
   () => import('./best-of-n.js'),
   (m) => m.cmdBestOfN,
-  'best-of-n command requires src/cli/best-of-n.ts (M142 module not yet built).',
+  'best-of-n',
 );
 
 // ─── M181 command loaders ─────────────────────────────────────────────────────
@@ -785,7 +785,7 @@ const loadBestOfNCmd = lazyCmd(
 const loadInventCmd = lazyCmd(
   () => import('./invent.js'),
   (m) => m.cmdInvent,
-  'invent command requires src/cli/invent.ts (M181 generative engine).',
+  'invent',
 );
 
 const loadUniverseCmd = lazyCmd(
@@ -1259,7 +1259,7 @@ async function cmdGo(args: string[]): Promise<void> {
   let chosen: IndexedItem | null = null;
 
   if (candidates.length === 0 && query) {
-    die(`No items match "${query}".`);
+    die(`No items match "${query}". Run \`phm index\` to refresh the index, or try a shorter query.`);
   } else if (candidates.length === 1) {
     chosen = candidates[0];
   } else {
@@ -1685,7 +1685,7 @@ function cmdLs(args: string[]): void {
       items = idx.items.filter(i => (i.category ?? '').toLowerCase().includes(q));
     }
     if (items.length === 0) {
-      die(`No items found in category "${catFilter}".`);
+      die(`No items found in category "${catFilter}". Run \`phm ls\` without --category to see every item and its category, or \`phm index\` to refresh the index.`);
     }
   }
 
@@ -1741,7 +1741,7 @@ async function cmdOpen(args: string[]): Promise<void> {
   if (query) {
     const candidates = filterItems(idx.items, query);
     if (candidates.length === 0) {
-      die(`No items match "${query}".`);
+      die(`No items match "${query}". Run \`phm index\` to refresh the index, or try a shorter query.`);
     }
     // Take top match directly if score is unambiguous, else pick
     chosen = candidates[0];
