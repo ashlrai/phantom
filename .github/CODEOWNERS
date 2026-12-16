@@ -1806,6 +1806,7 @@
 /test/routing-capacity-history.test.ts @masonwyatt23
 /test/routing-censored-reward.test.ts @masonwyatt23
 /test/routing-complexity-invariants.test.ts @masonwyatt23
+/test/routing-eval-main.test.ts @masonwyatt23
 /test/routing-interactive-scope.test.ts @masonwyatt23
 /test/routing-off-policy-research.test.ts @masonwyatt23
 /test/routing-outcome-learning.test.ts @masonwyatt23

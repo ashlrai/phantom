@@ -1,9 +1,9 @@
 /**
- * api/plugin.ts — the PUBLIC plugin-system surface of @ashlr/hub (M33).
+ * api/plugin.ts — the PUBLIC plugin-system surface of @ashlr/phantom (M33).
  *
  * Curated re-exports for plugin authors:
- *   import type { PluginManifest, AshlrPlugin, ... } from '@ashlr/hub/plugin';
- *   import { definePlugin, PLUGIN_API_VERSION } from '@ashlr/hub/plugin';
+ *   import type { PluginManifest, AshlrPlugin, ... } from '@ashlr/phantom/plugin';
+ *   import { definePlugin, PLUGIN_API_VERSION } from '@ashlr/phantom/plugin';
  *
  * Internals (registry, host-api, wrappers, manifest reader) stay unexported —
  * add exports deliberately, never wholesale.
@@ -27,5 +27,5 @@ export type {
 } from '../core/plugins/types.js';
 
 // The shapes a scanner/template plugin produces — authors need these to type
-// their contributions without a second import from '@ashlr/hub/types'.
+// their contributions without a second import from '@ashlr/phantom/types'.
 export type { WorkItem, WorkSource, ProjectTemplate, TemplateFile } from '../core/types.js';
