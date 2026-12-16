@@ -93,6 +93,18 @@ describe('issue template chooser config', () => {
     expect(feedback.body!.some(item => item.type === 'textarea' && item.id === 'feedback')).toBe(true);
   });
 
+  it('applies needs-triage across bug, feature and feedback templates while leaving good_first_issue unlabelled', () => {
+    const parseFrontmatter = (name: string): { labels?: unknown } => {
+      const text = readFileSync(`${TEMPLATE_DIR}/${name}`, 'utf8');
+      const fm = text.match(/^---\n([\s\S]*?)\n---\n/);
+      expect(fm, `${name} frontmatter`).toBeTruthy();
+      return parse(fm![1]!) as { labels?: unknown };
+    };
+    expect(String(parseFrontmatter('bug_report.md').labels ?? '')).toContain('needs-triage');
+    expect(String(parseFrontmatter('feature_request.md').labels ?? '')).toContain('needs-triage');
+    expect(String(parseFrontmatter('good_first_issue.md').labels ?? '').trim()).toBe('');
+  });
+
   it('keeps the pull request template aligned with the contributor dev loop', () => {
     const prTemplate = readFileSync(`${ROOT}.github/PULL_REQUEST_TEMPLATE.md`, 'utf8');
     expect(prTemplate).toContain('CONTRIBUTING.md');
