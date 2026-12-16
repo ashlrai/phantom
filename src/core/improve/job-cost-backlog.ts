@@ -93,6 +93,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; cells are per-lane gaps plus the two file-level ones. */
 export const JOB_COST_BACKLOG_MAX_ITEMS = 8;
@@ -195,9 +196,6 @@ export interface JobCostRow {
   /** The writer's recorded reason the cost stayed unknowable, when it wrote one. */
   reason: string | null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

@@ -10,8 +10,8 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { isRecord } from './tool-calls.js';
 import type { VerifyCommand, VerifyCommandProfile } from './verify-commands.js';
+import { isRecord } from '../../shared/guards.js';
 
 export type RepoPackageManager =
   | 'npm'

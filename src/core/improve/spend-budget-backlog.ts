@@ -61,6 +61,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { spendBudgetAuditPath } from '../spend/budget-store.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the (provider, period) cell space is small but unbounded in practice. */
 export const SPEND_BUDGET_MAX_ITEMS = 8;
@@ -113,10 +114,6 @@ interface AuditCell {
   lastAtMs: number;
   latestFromUsd: number;
   latestToUsd: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function usd(value: unknown): value is number {

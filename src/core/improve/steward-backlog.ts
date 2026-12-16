@@ -109,6 +109,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the default policy names five roots and custom policies stay small. */
 export const STEWARD_MAX_ITEMS = 8;
@@ -207,9 +208,6 @@ export interface StewardRootCell {
   deletedBytes: number;
   archivedBytes: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A non-negative finite number, the shape every recorded byte figure takes. */
 function nonNegative(value: unknown): value is number {

@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { isLoopbackEndpoint } from '../policy/local-only.js';
 import { estCostUsd } from '../run/budget.js';
 import { DEFAULT_LOCAL_MODEL_TAG } from '../run/model-catalog.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -82,10 +83,6 @@ export interface BenchSuiteFixture {
   /** Instruction block prepended to every case prompt. */
   readonly instruction: string;
   readonly cases: readonly BenchCase[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function idString(value: unknown): value is string {

@@ -81,6 +81,7 @@ import {
   type StandingGrantV1,
   type GrantSurfacePolicy,
 } from './types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Strict parsing
@@ -96,10 +97,6 @@ const ENFORCEMENTS: readonly RepoEnforcement[] = ['server', 'local'];
 const MERGE_RISKS: readonly MergeRisk[] = ['low', 'medium'];
 
 class GrantSchemaError extends Error {}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function fail(reason: string): never {
   throw new GrantSchemaError(reason);

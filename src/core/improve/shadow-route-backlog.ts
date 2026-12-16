@@ -245,6 +245,7 @@ import {
   WALL_TIME_PER_MERGE_SHADOW_POLICY,
 } from '../router/shadow-policy.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; (policy, repo, task_class, work_class) cells stay well under this on a real fleet. */
 export const SHADOW_ROUTE_MAX_ITEMS = 10;
@@ -298,9 +299,6 @@ function fieldText(value: string, max: number): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const SUPPORT_STATUSES: ReadonlySet<string> = new Set(['supported', 'insufficient_support', 'no_candidates']);
 

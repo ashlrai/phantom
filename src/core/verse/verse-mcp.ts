@@ -53,6 +53,7 @@ import { randomBytes } from 'node:crypto';
 import type { BrowserMcpDeps } from './browser-mcp.js';
 import type { VerseMcpConfirmOutcome, VerseMcpConfirmRequest } from './verse-mcp-grants.js';
 import { VERSE_MCP_PROTOCOL_VERSIONS, VERSE_MCP_SERVER_INFO, type VerseAgentAction, type VerseMcpScope } from './verse-mcp-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 export type { VerseMcpScope } from './verse-mcp-types.js';
 
@@ -248,10 +249,6 @@ export function verseMcpInstructions(scopes: readonly VerseMcpScope[]): string {
 }
 
 type JsonRpcId = string | number | null;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function rpcError(id: JsonRpcId, code: number, message: string): Record<string, unknown> {
   return { jsonrpc: '2.0', id, error: { code, message } };

@@ -83,6 +83,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { runsJournalPath, RUNS_JOURNAL_MAX_BYTES } from '../fleet/fleet-runtime-journal.js';
 import { FLEET_ENGINES } from '../fleet/fleet-types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
 export const RUNTIME_JOURNAL_BACKLOG_MAX_ITEMS = 12;
@@ -148,9 +149,6 @@ export interface RuntimeJournalItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {

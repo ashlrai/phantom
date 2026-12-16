@@ -34,6 +34,7 @@ import {
   VERSE_MCP_SERVER_INFO,
   VERSE_MCP_TOKEN_FILE_ENV,
 } from './verse-mcp-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 export { VERSE_MCP_DIR_ENV, VERSE_MCP_RESOLVE_ENV, VERSE_MCP_RUNNING_FILE_ENV, VERSE_MCP_TOKEN_FILE_ENV };
 
@@ -55,10 +56,6 @@ export interface VerseMcpStdioIo {
 export interface VerseMcpCredential {
   url: string;
   token: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function readTokenFile(io: VerseMcpStdioIo, path: string): Promise<VerseMcpCredential | null> {

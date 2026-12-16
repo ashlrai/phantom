@@ -19,6 +19,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { GLOBAL_SLOT_KEYS } from './runs-lane-targets.js';
+import { isRecord } from '../../shared/guards.js';
 
 export interface LaneState {
   lane: string;
@@ -52,7 +53,6 @@ const LANE_TRUTH_REASONS: Record<LaneVerdict, string> = {
   unknown: 'lane or meter evidence is missing or older than the freshness boundary',
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const object = (v: unknown): Record<string, unknown> => isRecord(v) ? v : {};
 /** Lane ids the report can name; anything else stays off the wire as 'unknown'. */
 const LANE_NAME_RE = /^[a-z][a-z0-9-]{1,40}$/;

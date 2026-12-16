@@ -10,16 +10,9 @@ import {
   utcDayStartMs,
 } from '../src/core/learn/harness-digest-reader.js';
 import { ensureNightlyInputs } from '../src/core/learn/retro/feed.js';
-import {
-  inspectNightlyDirectory,
-  isRecord,
-  learnHome,
-  readKnowledge,
-  RETRO_ID_PATTERN,
-  RETRO_REPO_PATTERN,
-  updateKnowledge,
-} from '../src/core/learn/retro/store.js';
+import { inspectNightlyDirectory, learnHome, readKnowledge, RETRO_ID_PATTERN, RETRO_REPO_PATTERN, updateKnowledge } from '../src/core/learn/retro/store.js';
 import { formatHarnessDisplayField } from '../src/cli/reflect-harness-digest.js';
+import { isRecord } from '../src/shared/guards.js';
 
 let home: string;
 

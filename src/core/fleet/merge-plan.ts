@@ -42,6 +42,7 @@ import {
   supersededOpenPrs,
   type SupersededProposal,
 } from './merge-plan-rework.js';
+import { isRecord } from '../../shared/guards.js';
 
 export { reworkEdges, supersededOpenPrs };
 export type { ReworkEvidence, ReworkEdge, SupersededKind, SupersededProposal } from './merge-plan-rework.js';
@@ -60,9 +61,6 @@ const iso = (value: unknown): string | null =>
 
 const bounded = (value: unknown, max = MAX_TEXT_CHARS): string =>
   typeof value === 'string' ? value.slice(0, max) : '';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // Rows

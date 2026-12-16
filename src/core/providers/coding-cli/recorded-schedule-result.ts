@@ -31,11 +31,8 @@ import {
 import type { RecordedGreedyAssignment } from './recorded-greedy-assignment.js';
 import type { NormalizedRecordedSolverResult } from './recorded-solver-result.js';
 import { projectRecordedSolution, type SolutionVariableRow } from './solution-projection.js';
-import {
-  isFiniteNumber,
-  isNonEmptyString as isNonEmpty,
-  isRecord as isPlainObject,
-} from './validation.js';
+import { isFiniteNumber, isNonEmptyString as isNonEmpty } from './validation.js';
+import { isRecord as isPlainObject } from '../../../shared/guards.js';
 
 /** Pinned provenance. Describes a recording, never a live schedule. */
 export const RECORDED_SCHEDULE_RESULT_PROVENANCE = Object.freeze({

@@ -89,6 +89,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; cells are bounded by kind x pool diversity. */
 export const AMPLIFY_BACKLOG_MAX_ITEMS = 8;
@@ -190,9 +191,6 @@ export interface AmplifyCell {
   /** True when the journal's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one action entry against the writer's contract — a kind

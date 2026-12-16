@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { WorkItem } from '../types.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { isRecord } from '../../shared/guards.js';
 
 export interface PruneQueuedSelfHealItemsResult {
   scanned: number;
@@ -99,10 +100,6 @@ const PR_URL_SHAPE = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[
 const PR_FIELD_RE = /(?:^|\s)PR=(\S*)/gi;
 const TERMINAL_LINE_STATUSES = new Set(['DONE', 'CANCELLED']);
 const TERMINAL_PR_STATES = new Set(['merged', 'closed']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Strict PR URL → canonical lowercase lookup key, or null for anything else. */
 function canonicalPrUrl(value: unknown): string | null {

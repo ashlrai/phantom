@@ -48,6 +48,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
 import { resolveProviderKey } from '../integrations/secrets.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -346,10 +347,6 @@ function parseRetryAfterMs(raw: string | null): number | undefined {
   const at = Date.parse(trimmed);
   if (!Number.isFinite(at)) return undefined;
   return Math.min(Math.max(at - Date.now(), 0), 3_600_000);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function finiteNumber(value: unknown): number | undefined {

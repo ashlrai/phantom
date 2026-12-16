@@ -31,6 +31,7 @@ import {
   type ReleaseAdvanceBatchReport,
 } from './release-advance-batch.js';
 import type { ReleaseAdvanceOnceOutcome } from './release-advance-once.js';
+import { isRecord } from '../../shared/guards.js';
 
 export const MAX_RETRY_INPUT_BYTES = 1024 * 1024;
 
@@ -76,9 +77,6 @@ export interface ReleaseRetryBatchReport extends ReleaseRetryBatchSelection {
 export type ReleaseRetryBatchParse =
   | { ok: true; selection: ReleaseRetryBatchSelection }
   | { ok: false; reason: string };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const keysExactly = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));

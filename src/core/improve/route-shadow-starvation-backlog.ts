@@ -114,6 +114,7 @@ import {
   SHADOW_POLICY_RECORD_SCHEMA,
   type ShadowPolicyName,
 } from '../router/shadow-policy.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the shadow journal stamps ISO `at`. */
 export const ROUTE_SHADOW_STARVATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -170,9 +171,6 @@ function fleetRepoName(repo: string): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const SUPPORT_STATUSES: ReadonlySet<string> = new Set(['supported', 'insufficient_support', 'no_candidates']);
 

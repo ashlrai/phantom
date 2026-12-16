@@ -122,6 +122,7 @@ export type {
   LeaderThreadKind,
   LeaderThreadMessage,
 } from './leader-thread-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 export const LEADER_THREAD_ID_RE = /^lt-\d{14}-[a-f0-9]{6}$/;
 export const LEADER_ACTION_ID_RE = /^la-\d{14}-[a-f0-9]{6}-\d{1,3}$/;
@@ -245,10 +246,6 @@ function indexPath(): string {
 
 function emptyIndex(): ThreadIndexV1 {
   return { v: 1, updatedAt: new Date(0).toISOString(), delivery: {}, memosPosted: [], modelCalls: {} };
-}
-
-function isRecord(x: unknown): x is Record<string, unknown> {
-  return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
 function readIndex(): ThreadIndexV1 {

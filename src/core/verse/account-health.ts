@@ -68,6 +68,7 @@ import {
 } from './model-windows.js';
 import { seatReopening } from './seat-readiness.js';
 import type { VerseSeat } from './types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -112,10 +113,6 @@ export const SEAT_REPIN_ARGV: readonly string[] = ['ashlr', 'resources', 'profil
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isNativeEngine(value: unknown): value is NativeEngine {
   return value === 'claude' || value === 'codex' || value === 'grok';

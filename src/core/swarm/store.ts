@@ -49,6 +49,7 @@ import {
   type CaseOwnershipClaim,
 } from '../util/case-folded-ownership.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Bounded list cap — never read more than this many swarm files at once.
@@ -182,10 +183,6 @@ function secureExistingSwarmDir(dir: string): boolean {
 
 function stateRoot(): string {
   return join(homedir(), '.ashlr');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Minimal common read guard for both direct loads and directory listings. */

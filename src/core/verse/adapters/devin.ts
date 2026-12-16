@@ -23,6 +23,7 @@ import { devinVerseMcpPayload } from '../verse-mcp-launch.js';
 import { VERSE_REMOTE_STATES, type VerseDevinLane, type VerseRemoteState, type VerseSession, type VerseTurnLaunch } from '../types.js';
 import type { VerseSeatLaunch } from '../session-engine.js';
 import type { VerseAdapter, VerseParsedEvent, VerseTurnParser } from './index.js';
+import { isRecord } from '../../../shared/guards.js';
 
 /** The model option a Devin seat lists when it runs the CLI's (or Devin's) own default. */
 export const DEVIN_DEFAULT_MODEL_ID = 'devin';
@@ -87,8 +88,6 @@ function buildDevinLaunch(session: VerseSession, text: string, launch: VerseSeat
   return { argv: devinChatTurnArgv(), cwd: session.projectPath, env, stdin: JSON.stringify(payload) };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const str = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length <= max ? value : null;
 const nullableNumber = (value: unknown): number | null | undefined =>

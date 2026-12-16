@@ -127,6 +127,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; cells are bounded by unit × axis × key. */
 export const DISK_MAINT_MAX_ITEMS = 8;
@@ -299,9 +300,6 @@ export interface DiskMaintCell {
   reportOnlyDocs: number;
   windowDocs: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A non-negative finite number, the shape every recorded byte/GB figure takes. */
 function nonNegative(value: unknown): value is number {

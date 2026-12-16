@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { isRecord } from '../shared/guards.js';
 
 export interface BuildIdentity {
   schemaVersion: 1;
@@ -20,10 +21,6 @@ export const UNAVAILABLE_BUILD_IDENTITY: Readonly<BuildIdentity> = Object.freeze
   dirty: null,
   provenance: 'unavailable',
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export function parseBuildIdentity(raw: string): BuildIdentity | null {
   try {

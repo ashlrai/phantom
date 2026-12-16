@@ -65,6 +65,7 @@ import { assertMetadata } from '../connectors/profile.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the cell space is one kind. */
 export const DRAFTS_BACKLOG_MAX_ITEMS = 2;
@@ -104,9 +105,6 @@ export interface DraftsItemsOptions {
 
 const DRAFT_ID = /^d-[0-9a-f]{16}$/;
 const DRAFT_STATUSES = new Set(['pending', 'approved', 'rejected']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Mirrored from drafts.ts draftDigest: sha256 of `to\nsubject\nbody`. */
 function draftDigestOf(to: string, subject: string, body: string): string {

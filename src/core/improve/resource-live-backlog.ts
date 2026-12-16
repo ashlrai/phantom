@@ -113,6 +113,7 @@ import {
   CODEX_RESET_BANK_UNKNOWN_REASONS, RESOURCE_LIVE_ALLOWANCES, RESOURCE_LIVE_SCHEMA, RESOURCE_LIVE_STALE_MS,
   type CodexResetBankUnknownReason, type ResourceHistoryFile, type ResourceLiveAllowance,
 } from '../usage/resource-live/types.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The fleet's own repository label: sidecar evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
@@ -167,9 +168,6 @@ export interface ResourceLiveBacklogItemsOptions {
   /** Clock judging freshness and evidence ages (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Strict ISO instant — the same round-trip rule store.ts's `instant` schema enforces. */
 const strictInstantMs = (value: unknown): number | null => {

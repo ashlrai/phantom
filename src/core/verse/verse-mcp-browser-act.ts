@@ -61,6 +61,7 @@ import {
 } from './browser-act-policy.js';
 import type { BrowserConfirmOutcome, BrowserOutcome } from './browser-bridge.js';
 import { agentUrlVerdict, type VerseBrowserAgentOp, type VerseBrowserConfirmRequest } from './browser-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // The registry shape (structurally identical to verse-mcp.ts's; see the header)
@@ -153,10 +154,6 @@ function ok(t: string): VerseMcpToolResult {
 
 function toolError(message: string): VerseMcpToolResult {
   return { content: [text(message)], isError: true };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isResult(value: unknown): value is VerseMcpToolResult {

@@ -49,6 +49,7 @@ import {
 } from '../git-ops.js';
 import type { VerseGitPr } from '../workbench-types.js';
 import type { AgentChecksDetail, AgentChecksSummary } from './types.js';
+import { isRecord } from '../../../shared/guards.js';
 
 const COMMENTS_MAX = 30;
 const COMMENT_CHARS = 1_200;
@@ -59,10 +60,6 @@ export interface CheckRow {
   name: string;
   state: 'passing' | 'failing' | 'pending' | 'skipped';
   url: string | null;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
 function httpsUrl(v: unknown): string | null {

@@ -1,5 +1,6 @@
 /** Fixture-only tool drills. This module never invokes tools or models. */
 import { digest } from './dataset.js';
+import { isRecord } from '../../shared/guards.js';
 
 export interface DrillFixture {
   id: string;
@@ -66,8 +67,6 @@ export function gradeToolDrill(drill: ToolDrill, answer: string): boolean {
 /** Bound on JSONL rows one drill file may carry; the CLI already bounds bytes. */
 const MAX_DRILL_FILE_ROWS = 100_000;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 
 function jsonlRows(raw: string): unknown[] {

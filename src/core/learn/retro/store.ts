@@ -43,6 +43,7 @@ import {
   type RetroV1,
   type TaskKind,
 } from './types.js';
+import { isRecord } from '../../../shared/guards.js';
 
 /** Retro files kept on disk; the oldest are pruned past this. */
 export const MAX_RETROS = 500;
@@ -319,10 +320,6 @@ export function normalizeScope(raw: unknown): KnowledgeScope | null {
     if (!taskKinds.includes(k as TaskKind)) taskKinds.push(k as TaskKind);
   }
   return { repo, pathGlobs, taskKinds };
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isRetro(raw: unknown): raw is RetroV1 {

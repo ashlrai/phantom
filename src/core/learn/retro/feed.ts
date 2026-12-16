@@ -111,16 +111,8 @@ import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELAT
 import { writePrivateFileAtomicallyAsync } from '../../util/private-file-write.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
-import {
-  inspectNightlyDirectory,
-  isRecord,
-  learnHome,
-  NIGHTLY_MAX_BYTES,
-  NIGHTLY_MAX_RECORDS,
-  readNightlyFile,
-  RETRO_ID_PATTERN,
-  RETRO_REPO_PATTERN,
-} from './store.js';
+import { inspectNightlyDirectory, learnHome, NIGHTLY_MAX_BYTES, NIGHTLY_MAX_RECORDS, readNightlyFile, RETRO_ID_PATTERN, RETRO_REPO_PATTERN } from './store.js';
+import { isRecord } from '../../../shared/guards.js';
 
 const JOB_ID_KEYS = ['job', 'job_id', 'jobId', 'id'] as const;
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;

@@ -83,6 +83,7 @@ import {
 } from '../fleet/work-board-notify.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the cap bounds the open-ended channel cells. */
 export const BOARD_NOTIFY_BACKLOG_MAX_ITEMS = 12;
@@ -165,9 +166,6 @@ function fleetRepoName(repo: string): string {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const boundedNonEmpty = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= max;

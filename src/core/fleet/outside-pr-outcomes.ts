@@ -128,6 +128,7 @@ import {
   type FleetRepoDiscoveryOptions,
   type OutsidePrsGhRunner,
 } from './outside-prs.js';
+import { isRecord } from '../../shared/guards.js';
 
 const GH_BIN = 'gh';
 const GH_TIMEOUT_MS = 15_000;
@@ -706,8 +707,6 @@ const realGh: OutsidePrsGhRunner = (cwd, args) =>
       resolveOut(null);
     }
   });
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function safeJson(raw: string | null): unknown {
   if (!raw || raw.length > MAX_JSON_CHARS) return null;

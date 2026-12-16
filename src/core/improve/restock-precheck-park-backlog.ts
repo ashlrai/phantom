@@ -87,6 +87,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The fleet's own repository label: restock park evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
@@ -149,9 +150,6 @@ export interface RestockPrecheckParkItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number): string {

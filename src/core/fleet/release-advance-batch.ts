@@ -30,6 +30,7 @@ import {
   type ReleaseAdvanceOnceOutcome,
   type ReleaseAdvanceOnceReport,
 } from './release-advance-once.js';
+import { isRecord } from '../../shared/guards.js';
 
 export const MAX_BATCH_INPUT_BYTES = 64 * 1024;
 export const MAX_BATCH_CANDIDATES = 16;
@@ -74,9 +75,6 @@ const clean = (value: string): string =>
     .replace(/[\r\n]+/g, ' ').slice(0, MAX_FIELD);
 
 const identity = (candidate: ReleaseAdvanceBatchCandidate): string => `${candidate.repo}@${candidate.tag}`;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validRepo(repo: string): boolean {
   const [owner, name, ...rest] = repo.split('/');

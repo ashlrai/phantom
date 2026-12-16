@@ -4,21 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { runCodingEvidenceCli } from '../src/core/providers/coding-cli/evidence-cli.js';
-import {
-  CODING_CLI_BILLING_CLASSES,
-  CODING_CLI_ULTRA_CONSUMERS,
-  assertFiniteNumber,
-  clamp01,
-  isExitCode,
-  isFiniteNumber,
-  isNonEmptyString,
-  isRecord,
-  requireNullableNulFreeIdentifier,
-  requireNulFreeIdentifier,
-  round6,
-  validatePosteriorArmState,
-  type PosteriorArmFields,
-} from '../src/core/providers/coding-cli/validation.js';
+import { CODING_CLI_BILLING_CLASSES, CODING_CLI_ULTRA_CONSUMERS, assertFiniteNumber, clamp01, isExitCode, isFiniteNumber, isNonEmptyString, requireNullableNulFreeIdentifier, requireNulFreeIdentifier, round6, validatePosteriorArmState, type PosteriorArmFields } from '../src/core/providers/coding-cli/validation.js';
+import { isRecord } from '../src/shared/guards.js';
 
 const baseArm = (patch: Partial<PosteriorArmFields> = {}): PosteriorArmFields => ({
   alpha: 2,

@@ -89,6 +89,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { ROUTER_QUEUE_LIMITS, routerQueueRoot } from '../fleet/router-queue.js';
 import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
 export const ROUTER_QUEUE_MAX_ITEMS = 6;
@@ -139,9 +140,6 @@ export interface RouterQueueItemsOptions {
   /** Clock anchoring staleness and the writer's 60-second future skew (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
 

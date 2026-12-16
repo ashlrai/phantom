@@ -96,6 +96,7 @@ import type {
   ResourceAccountConnection,
   ResourceConnectionsSnapshot,
 } from '../resources/connection-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -369,10 +370,6 @@ export function readLeaseHolderPid(ledgerRoot: string): number | null {
 export function leaseHolderSentence(pid: number | null): string {
   const who = pid === null ? 'Another Phantom process' : `Another Phantom process (pid ${pid})`;
   return `${who} holds the native metadata lease — usually the desktop app or the fleet daemon's 5-minute sample; Phantom reads its shared evidence and takes over when it is released.`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

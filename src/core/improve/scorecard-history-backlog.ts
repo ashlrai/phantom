@@ -92,6 +92,7 @@ import {
 } from '../fleet/scorecard-history.js';
 import type { ScorecardWindow } from '../fleet/scorecard.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Staleness bound: four missed daily write opportunities, past a normal demand-driven weekend. */
 export const SCORECARD_HISTORY_STALE_MS = 96 * 60 * 60 * 1000;
@@ -164,10 +165,6 @@ export type ScorecardHistoryCell =
 
 /** Stop reasons that mean the read itself failed or the platform withholds persistence — never evidence about journal contents. */
 const READ_FAILURE_REASONS = new Set(['io-error', 'unsupported-platform']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * Pure: derive the emittable journal-health cells from one bounded read.

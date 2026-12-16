@@ -86,6 +86,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { harnessStatePath } from '../learn/harness-registry.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
 export const HARNESS_QUEUE_MAX_ITEMS = 6;
@@ -127,9 +128,6 @@ export interface HarnessQueueItemsOptions {
   /** Clock anchoring the staleness bounds (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Recorded timestamps are ISO strings; anything else is "not recorded". */
 const parseMs = (value: unknown): number | null => {

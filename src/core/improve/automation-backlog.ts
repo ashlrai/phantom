@@ -100,6 +100,7 @@ import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; (automationId, kind) cells are bounded by automation count × 4. */
 export const AUTOMATION_BACKLOG_MAX_ITEMS = 8;
@@ -176,9 +177,6 @@ const LANES = new Set<string>(AUTOMATION_LANES);
 const GLOBAL_HOLD_REASONS = new Set([`Waiting: ${KILL_REASON}`, `Waiting: ${NO_GRANT_REASON}`]);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded no-control text: the writer's identity fields never carry control characters. */
 function boundedText(value: unknown, max: number): value is string {

@@ -57,6 +57,7 @@ import {
 } from './mcp-mutation.js';
 
 import { listConnectors, setConnectorEnabled } from './connector-manager.js';
+import { isRecord } from '../../shared/guards.js';
 
 const MCP_PREFIX = '/api/verse/mcp';
 
@@ -106,10 +107,6 @@ function sendError(res: ServerResponse, code: VerseMcpErrorCode, error: string):
 
 function sendInvalid(res: ServerResponse, error: string): void {
   sendError(res, 'VERSE_INVALID', error);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 async function readJsonBody(

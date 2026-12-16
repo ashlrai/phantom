@@ -153,6 +153,7 @@ import {
   type VerseScope,
   type VerseScopeResult,
 } from './control-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Route matching
@@ -302,10 +303,6 @@ function sendError(res: ServerResponse, code: VerseControlErrorCode, error: stri
 
 function sendInvalid(res: ServerResponse, error: string): void {
   sendError(res, 'VERSE_INVALID', error);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** readBody() + JSON.parse with the contract's error shape. Null after responding. */

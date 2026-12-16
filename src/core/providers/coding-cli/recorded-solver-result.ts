@@ -36,7 +36,8 @@
  * current model is feasible, not current quota, and not permission to dispatch.
  */
 
-import { isFiniteNumber, isRecord } from './validation.js';
+import { isFiniteNumber } from './validation.js';
+import { isRecord } from '../../../shared/guards.js';
 
 /** Provenance attached to every normalized result. Recorded, never current. */
 export const RECORDED_SOLVER_RESULT_PROVENANCE = Object.freeze({

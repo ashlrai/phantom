@@ -61,6 +61,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the lane vocabulary is a dozen names at most. */
 export const LANE_IDLE_BACKLOG_MAX_ITEMS = 8;
@@ -117,9 +118,6 @@ function fleetRepoName(repo: string): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 

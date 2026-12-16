@@ -38,12 +38,8 @@
 
 import { mulberry32 } from '../../eval/router-eval.js';
 import type { PosteriorUpdateArm } from './posterior-update.js';
-import {
-  assertFiniteNumber,
-  clamp01,
-  isRecord,
-  validatePosteriorArmState,
-} from './validation.js';
+import { assertFiniteNumber, clamp01, validatePosteriorArmState } from './validation.js';
+import { isRecord } from '../../../shared/guards.js';
 
 /** Caller-supplied numeric formula inputs. There are no defaults. */
 export interface PosteriorSamplingParams {

@@ -32,6 +32,7 @@ import { readFleetQueue, readSource } from './runs-parked-queue.js';
 import { fleetYield } from './slot-yield.js';
 import { enrichIdeas, validJobEvents } from './idea-context.js';
 import { minutesText, STAGE_NAMES, stageWords } from '../metrics/loop-stages.js';
+import { isRecord } from '../../shared/guards.js';
 
 export const IDEA_LIST_SCHEMA = 'fleet.idea-list.v1';
 export const SIGNAL_NAMES = ['empty-launches', 'guardian-fixups', 'disk-trend', 'idle-lanes', 'unspent-usage', 'loop-hints', 'dupcheck-gate', 'vision', 'queue', 'mason-inbox', 'job-events'] as const;
@@ -146,8 +147,6 @@ export const DUPCHECK_FALSE_SKIP_MIN = 2;
 /** Cleared jobs ending already_done need both a count and a share of let-through launches before they rank. */
 export const DUPCHECK_MISSED_MIN = 3;
 export const DUPCHECK_MISSED_RATE = 0.1;
-
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one metrics/selection-hints.json document into the slice the

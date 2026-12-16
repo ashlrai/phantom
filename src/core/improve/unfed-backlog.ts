@@ -55,6 +55,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { unfedTickLanes } from '../fleet/unfed-market.js';
 import { readLedgerTail, ROUTER_MARKET_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; unfed lanes plus bounded decision cells stay well under this. */
 export const UNFED_BACKLOG_MAX_ITEMS = 10;
@@ -136,9 +137,6 @@ function fieldText(value: string, max: number): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const laneField = (value: unknown): string | null =>
   typeof value === 'string' && LANE.test(value) ? value : null;

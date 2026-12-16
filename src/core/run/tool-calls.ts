@@ -1,3 +1,4 @@
+import { isRecord } from '../../shared/guards.js';
 /**
  * tool-calls.ts — tool-call adapter/normalizer for chat provider clients.
  *
@@ -58,10 +59,6 @@ export interface EmbeddedToolCalls {
   toolCalls: NormalizedToolCall[];
   /** Response content with the matched call markup removed. */
   cleanedContent: string;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // ---------------------------------------------------------------------------

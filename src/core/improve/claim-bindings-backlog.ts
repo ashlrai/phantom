@@ -105,6 +105,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The bindings file under the runs root — claimNoticePaths(root).bindings
  * in src/core/fleet/claim-notice-send.ts spells the same join. */
@@ -186,9 +187,6 @@ export interface ClaimBindingsScan {
 
 const bounded = (v: unknown, max: number): v is string =>
   typeof v === 'string' && v.length >= 1 && v.length <= max;
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
-
 /** The reader's row contract, negated for counting: claim-notice-send.ts readClaimThreadBindingsState. */
 function bindingRowValid(row: Record<string, unknown>): boolean {
   return row.v === 1

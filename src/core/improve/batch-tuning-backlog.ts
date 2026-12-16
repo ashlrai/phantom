@@ -98,6 +98,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The fleet's own repository label: batch machinery is this install's, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
@@ -195,9 +196,6 @@ export interface BatchTuningCell {
   firstAdverseMs: number;
   lastAdverseMs: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Epoch seconds → epoch ms, refusing non-finite, non-positive and unit-confused values. */
 function epochSecondsToMs(value: unknown): number | null {

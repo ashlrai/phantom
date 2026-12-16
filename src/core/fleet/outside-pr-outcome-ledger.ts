@@ -84,6 +84,7 @@ import { join } from 'node:path';
 
 import { PR_AREA_PATTERN, PR_AREAS_MAX } from '../metrics/telemetry.js';
 import type { OutsidePrCiVerdict, OutsidePrDiffEvidence, OutsidePrReviewDecision, OutsidePrReviewEvidence, OutsidePrRevertVerdict } from './outside-pr-outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 export const OUTSIDE_PR_OUTCOME_SCHEMA = 'fleet.outside-pr-outcome.v1';
 export const OUTSIDE_PR_CLOSED_SCHEMA = 'fleet.outside-pr-closed.v1';
@@ -267,9 +268,6 @@ const REVERT_LEDGER_STATES: ReadonlySet<string> = new Set(['read', 'missing', 'u
 const REVIEW_DECISIONS: ReadonlySet<string> = new Set(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']);
 /** The check-rollup verdict vocabulary outside-pr-outcomes.ts reports (same closed set cloud/tracker.ts uses). */
 const CI_VERDICTS: ReadonlySet<string> = new Set(['success', 'failure', 'pending', 'none']);
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const int = (v: unknown): number | null =>

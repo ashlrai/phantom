@@ -39,6 +39,7 @@ import { join } from 'node:path';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import type { TeamMessageReceipt } from './imessage-teammate-transport.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Same byte cap the responder applies to its own read and rewrite. */
 const RECEIPTS_MAX_BYTES = 1024 * 1024;
@@ -102,9 +103,6 @@ export interface TeammateResponderStore {
   scanAfter?: number;
   scanCeiling?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * The exact predicate `runTeammateResponder` applies before it trusts the

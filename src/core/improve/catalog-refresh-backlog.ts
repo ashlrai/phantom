@@ -88,6 +88,7 @@ import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readTail } from '../metrics/loop-collect.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the cell space is open-ended, so the cap bounds it. */
 export const CATALOG_REFRESH_BACKLOG_MAX_ITEMS = 12;
@@ -146,9 +147,6 @@ function fleetRepoName(repo: string): string {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const boundedText = (value: unknown, max = KEY_MAX): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.trim().slice(0, max) : null;

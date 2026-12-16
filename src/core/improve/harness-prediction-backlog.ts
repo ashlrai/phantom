@@ -85,6 +85,7 @@ import { createHash } from 'node:crypto';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { HarnessStateV1 } from '../learn/harness-registry.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Settled, joinable experiments one calibration read needs before a miss means anything. */
 export const HARNESS_PREDICTION_MIN_SAMPLES = 5;
@@ -114,9 +115,6 @@ const fleetRepoName = (repo: string): string =>
 const SOURCE_KINDS = new Set(['leader', 'insight', 'manual']);
 /** The recorded experiment verdict vocabulary (ExperimentVerdict). */
 const VERDICTS = new Set(['adopt', 'reject', 'inconclusive']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const finiteNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;

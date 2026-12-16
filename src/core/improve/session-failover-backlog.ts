@@ -97,6 +97,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_MARKET_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; trigger × lane cells stay well under this on a real fleet. */
 export const SESSION_FAILOVER_MAX_ITEMS = 12;
@@ -201,9 +202,6 @@ function fieldText(value: string, max: number): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const labelField = (value: unknown): string | null =>
   typeof value === 'string' && LABEL.test(value) ? value : null;

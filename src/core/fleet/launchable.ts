@@ -58,6 +58,7 @@ import {
   admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
+import { isRecord } from '../../shared/guards.js';
 
 export interface LaunchableLane {
   lane: string;
@@ -172,9 +173,6 @@ export interface LaunchableOptions {
   /** Evaluation clock in ms since epoch; decides `statusFresh` and adaptive.json freshness. */
   now?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Same freshness window `phm fleet unfed` applies to status.json's last_tick. */
 const STATUS_FRESH_MS = 120_000;

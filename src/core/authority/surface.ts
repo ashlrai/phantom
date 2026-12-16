@@ -59,6 +59,7 @@ import { probeAutonomousConfinement } from '../sandbox/confine.js';
 import { verifyCompatibleUpdateManifest, type UpdateEnvelope } from '../desktop/update-manifest.js';
 import { getDesktopUpdateTrustForProfile } from '../desktop/update-trust.js';
 import { canonicalJson } from './canonical-json.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Manifest contract (shared with scripts/authority-surface.mjs)
@@ -125,10 +126,6 @@ export function authoritySurfaceDigest(core: Omit<AuthoritySurfaceManifestV1, 'd
       unresolved: core.unresolved,
     }), 'utf8')
     .digest('hex');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {

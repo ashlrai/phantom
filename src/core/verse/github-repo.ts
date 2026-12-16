@@ -61,6 +61,7 @@ import type {
   VerseGithubRepoSnapshot,
   VerseGithubSnapshot,
 } from './github-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // Constants — mirrored from core/integrations/github.ts on purpose
@@ -165,10 +166,6 @@ const realGh: VerseGithubGhRunner = (cwd, args) => {
 // ---------------------------------------------------------------------------
 // Small parsing helpers
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function safeJson(raw: string | null): unknown {
   if (!raw) return null;

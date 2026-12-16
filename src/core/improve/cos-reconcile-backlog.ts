@@ -67,6 +67,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { cosDir } from '../cos/intake.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the cell space is the two `from` states. */
 export const COS_RECONCILE_BACKLOG_MAX_ITEMS = 4;
@@ -125,9 +126,6 @@ export interface CosReconcileRow {
   atMs: number;
   utcDay: string;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

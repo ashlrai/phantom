@@ -29,13 +29,10 @@ import {
   isLoopbackHost,
 } from './browser-types.js';
 import { textContent as text, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** A screenshot larger than this (base64 chars) is refused rather than forwarded. */
 const MAX_IMAGE_BASE64 = 12 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function str(value: unknown, max = 500): string {
   return typeof value === 'string' ? value.slice(0, max) : '';

@@ -209,6 +209,7 @@ import {
   type ScorecardSnapshotRecord,
 } from '../fleet/scorecard-history.js';
 import type { ScorecardWindow } from '../fleet/scorecard.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Most items one call may emit; the scalar signals and per-engine cells share the cap. */
 export const SCORECARD_TREND_MAX_ITEMS = 6;
@@ -358,10 +359,6 @@ interface SeriesPoint {
 
 /** The recorded section value at one endpoint, or undefined when unusable. */
 type EndpointValue = number | undefined;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isScorecardWindow(value: unknown): value is ScorecardWindow {
   return value === '7d' || value === '30d';

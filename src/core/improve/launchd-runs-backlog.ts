@@ -85,6 +85,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; cells are bounded by distinct launchd labels. */
 export const LAUNCHD_RUNS_BACKLOG_MAX_ITEMS = 8;
@@ -167,9 +168,6 @@ export interface LaunchdRunCell {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Optional finite-number-or-null field, matching readJournal's tolerance but refusing NaN/Infinity. */
 function optionalFinite(value: unknown): number | null {

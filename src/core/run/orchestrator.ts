@@ -177,6 +177,7 @@ import type {
 } from './sandboxed-engine.js';
 // M171: headless browser verification for web repos.
 import { isWebApp, verifyInBrowser } from './browser-verify.js';
+import { isRecord } from '../../shared/guards.js';
 // NOTE: sandbox/worktree.js is imported DYNAMICALLY inside runGoal (matching the
 // swarm runner) so its absence degrades gracefully at runtime instead of
 // becoming a hard load-time dependency (H4 simulates the module being absent).
@@ -338,10 +339,6 @@ function runFilePath(id: string): string {
     throw new Error(`Invalid run id: ${JSON.stringify(id)}`);
   }
   return path.join(runsDir(), `${id}.json`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function parsePersistedRun(raw: string, expectedId: string): RunState | null {

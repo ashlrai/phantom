@@ -62,6 +62,7 @@ import {
   type VerseComputerChatGrant,
   type VerseComputerConfirmRequest,
 } from './computer-types.js';
+import { isRecord } from '../../shared/guards.js';
 
 // ---------------------------------------------------------------------------
 // The registry type — structurally compatible with verse-mcp.ts `VerseMcpTool`
@@ -212,10 +213,6 @@ function ok(...content: VerseMcpContent[]): VerseMcpToolResult {
 
 function fail(message: string): VerseMcpToolResult {
   return { content: [text(message)], isError: true };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function str(value: unknown, max = 200): string {

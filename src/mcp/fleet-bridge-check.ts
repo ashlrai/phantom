@@ -4,6 +4,7 @@ import { projectCoordinationClaims } from '../core/fleet/coordination-claims-vie
 import { STALE_AFTER_SECONDS } from '../core/fleet/runtime-identity.js';
 import { readFleetPeerLedger } from './fleet-peer-ledger.js';
 import { readFleetRuntime } from './fleet-runtime.js';
+import { isRecord } from '../shared/guards.js';
 
 export const NOTE = 'One-call verdict on whether a cloud agent can reach the live Phantom runtime on this computer: READY only when the runtime snapshot, the coordination claims ledger and the peer ledger all read cleanly — the same evidence as fleet_runtime, fleet_coordination_claims and fleet_peer_ledger joined into one answer. BLOCKED names each missing part in missing[]; each reader has a finite deadline and a reader that fails or stalls marks only its own section unavailable, so the call itself never throws, and explicitly unknown, malformed or negative-age producer evidence is treated the same way — an age alone never makes unknown runtime or peer state healthy. Freshness and live-claim expiry are judged at the answer\'s completion instant, so evidence crossing a boundary while a peer reader waits cannot ride an earlier clock into READY. runtime carries the snapshot fields with fleet-state freshness checked against the same 15-minute staleness bound as runtime-identity; claims carries the live count and the newest claim age; peers carries the sanitized peer-bus budget. Evidence only; it grants no dispatch, claim, send or merge authority and a READY is reachability, not work. Takes no arguments: no caller root, path or cwd is accepted, and the tool never writes anything.';
 
@@ -46,10 +47,6 @@ export interface FleetBridgeCheck {
   claims: SectionBase & { state: string; live: number | null; newestAgeSec: number | null };
   peers: SectionBase & Record<string, unknown>;
   missing: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Small future-clock allowance for a claim timestamp, matching the 5 s

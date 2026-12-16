@@ -48,6 +48,7 @@ import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { repairTargetIdent } from './duplicate-request.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The DONE-NOOP reason codes dispatchd records, in its check order, spelled
  * as market reason codes (MARKET_REASON_CODE admits no hyphen, so dispatchd's
@@ -55,9 +56,6 @@ import { repairTargetIdent } from './duplicate-request.js';
  * already use underscores). */
 export const TERMINAL_ALREADY_MERGED = 'already_merged';
 export const TERMINAL_SOURCE_PRS = 'source_prs_terminal';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

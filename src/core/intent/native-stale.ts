@@ -9,12 +9,9 @@
  * tools/list does not load the ledger.
  */
 import { assertMetadata } from '../connectors/profile.js';
+import { isRecord } from '../../shared/guards.js';
 
 const STALE_KEYS = ['apply'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * Exact wire-contract check for intent_stale, run by callNativeTool before

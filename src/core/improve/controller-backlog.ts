@@ -68,6 +68,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the fold yields a handful of umbrellas plus bounded per-key cells. */
 export const CONTROLLER_MAX_ITEMS = 10;
@@ -152,9 +153,6 @@ interface ControllerTick {
   qualityTotal: number;
   qualityUnmeasured: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const stringList = (value: unknown, pattern: RegExp): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && pattern.test(v)) : [];

@@ -49,6 +49,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { parseReadyMarketRows, readyEnvelopeSpec } from './unfed-market.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The market reason code the replay records for a live precheck park. */
 export const PRECHECK_PARKED = 'precheck_parked';
@@ -57,9 +58,6 @@ export const PRECHECK_PARKED = 'precheck_parked';
 const PRECHECK_PARKED_MAX_BYTES = 1024 * 1024;
 /** queue/slots.json advertises the executor lanes a chosen_lane can name. */
 const SLOTS_MAX_BYTES = 1024 * 1024;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const sha256Hex = (text: string): string =>
   createHash('sha256').update(text, 'utf8').digest('hex');

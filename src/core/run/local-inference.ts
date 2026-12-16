@@ -1,3 +1,4 @@
+import { isRecord } from '../../shared/guards.js';
 /**
  * Local inference config and loopback gate (local-inference-plan.md slice P2).
  *
@@ -30,7 +31,6 @@
  * Pure: no I/O, no DNS. Reads env only where a caller passes it.
  */
 
-import { isRecord } from './tool-calls.js';
 
 export type LocalInferenceProvider = 'ollama' | 'omlx' | 'openai-compat';
 const LOCAL_INFERENCE_PROVIDERS: readonly LocalInferenceProvider[] = ['ollama', 'omlx', 'openai-compat'];

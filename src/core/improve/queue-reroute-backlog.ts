@@ -84,6 +84,7 @@ import {
   ROUTER_MARKET_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; churn and lane cells stay well under this. */
 export const REROUTE_BACKLOG_MAX_ITEMS = 10;
@@ -133,9 +134,6 @@ const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const REROUTE_MARKER = 'resource_plan_under_target';
 /** Expiring-quota reason codes the writer can record (docs/QUEUE.md). */
 const EXPIRING_PREFIX = 'expiring_';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { imessageStateDir } from '../integrations/imessage.js';
+import { isRecord } from '../../shared/guards.js';
 
 const TAIL_BYTES = 256 * 1024;
 type SourceState = 'ok' | 'missing' | 'unreadable';
@@ -127,9 +128,6 @@ export interface ImessageAckSendRow {
   receipt: string;
   send: 'sent' | 'failed';
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one parsed journal line against the writer's record

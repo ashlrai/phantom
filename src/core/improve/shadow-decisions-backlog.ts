@@ -87,6 +87,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { decisionsLogPath, DECISIONS_LOG_MAX_BYTES } from '../routing/budget-store.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
 export const SHADOW_DECISIONS_BACKLOG_MAX_ITEMS = 12;
@@ -144,9 +145,6 @@ export interface ShadowDecisionsItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {

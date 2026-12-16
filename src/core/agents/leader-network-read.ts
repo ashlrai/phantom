@@ -19,6 +19,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { busBodyJobIds } from './bus-unified.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The writer's own MAX_RECORD_BYTES cap (leader-network.ts); the read never
  * accepts a larger state file than the writer can produce. */
@@ -83,9 +84,6 @@ export type LeaderNetworkStateRead =
   | { status: 'missing' }
   | { status: 'unavailable' }
   | { status: 'ok'; requests: LeaderNetworkRequestFact[]; digests: LeaderNetworkDigestFact[] };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const safeMs = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

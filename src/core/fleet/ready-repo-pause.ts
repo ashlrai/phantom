@@ -30,6 +30,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The market reason code the replay records for a repo-priority pause. */
 export const REPO_PAUSED = 'repo_paused';
@@ -38,9 +39,6 @@ export const REPO_PAUSED = 'repo_paused';
 const REPO_KEY = /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9._-]{0,99}$/;
 
 const REPO_SHARES_MAX_BYTES = 256 * 1024;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Port of work_market.repo_key: lowercase the label, prepend the `ashlrai/`

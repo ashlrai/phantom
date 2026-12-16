@@ -91,6 +91,7 @@ import {
 import { BUDGET_SEAT_ID_RE } from '../routing/policy.js';
 import { RUNTIME_JOURNAL_ADVERSE_KINDS } from './runtime-journal-backlog.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** Items one call may emit; one blind cell, five surface sources and bounded seat cells stay under this. */
 export const SEAT_DECISION_BACKLOG_MAX_ITEMS = 10;
@@ -142,9 +143,6 @@ export interface SeatDecisionItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number = MAX_NAME_CHARS): string {

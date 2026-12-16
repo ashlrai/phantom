@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../authority/canonical-json.js';
 import { AGENT_ENV_MARKERS } from '../teams/identity.js';
+import { isRecord } from '../../shared/guards.js';
 
 export const SPEND_BUDGET_SCHEMA = 'spend.budget.v1' as const;
 export const SPEND_BUDGET_PERIODS = ['day', 'week', 'month'] as const;
@@ -69,10 +70,6 @@ export const DEFAULT_SPEND_BUDGET: SpendBudgetPolicy = {
 const PROVIDER = /^[a-z][a-z0-9-]{0,32}$/;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const SPEND_BUDGET_HASH_DOMAIN = 'ashlr:spend-budget:v1\0';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 export function spendBudgetChangeRefused(env: NodeJS.ProcessEnv): string | null {
   return AGENT_ENV_MARKERS.find((key) => env[key] !== undefined && env[key] !== '') ?? null;

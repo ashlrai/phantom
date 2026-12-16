@@ -90,6 +90,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
+import { isRecord } from '../../shared/guards.js';
 
 /** The fleet's own repository label: dispatcher evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
@@ -172,9 +173,6 @@ export interface RankingSnapshot {
   /** Entries that failed the writer's contract and were skipped. */
   malformed: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const isNonNegInt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0;
