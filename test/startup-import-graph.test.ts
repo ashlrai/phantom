@@ -151,4 +151,26 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect([...packages]).not.toContain('zod');
     expect(files.size).toBeLessThan(70);
   });
+
+  it('keeps the message reader off phm bus post, tail and ack', () => {
+    // Agents post and tail on every job. The log needs agent-log.ts and the
+    // --since parser, which used to live in the message reader.
+    const { files, packages } = startupClosure(['src/cli/bus-log.ts']);
+    expect(files).toContain('src/core/fleet/agent-log.ts');
+    expect(files, 'phm bus post loads the message reader again').not.toContain('src/core/fleet/agent-messages.ts');
+    expect([...packages]).toEqual([]);
+    // 134 source modules through agent-messages.ts, 8 after.
+    expect(files.size).toBeLessThan(15);
+  });
+
+  it('keeps the world reader off phm claim', () => {
+    // work-visibility.ts serves `phm claim` and `phm context --for-agent`;
+    // only the second reads the world model.
+    const { files, packages } = startupClosure(['src/cli/work-visibility.ts']);
+    expect(files).toContain('src/core/agents/claim-store.ts');
+    expect(files, 'phm claim loads the world reader again').not.toContain('src/core/world/read.ts');
+    expect([...packages]).not.toContain('tar');
+    // 303 source modules while the world reader was a static import, 18 after.
+    expect(files.size).toBeLessThan(30);
+  });
 });
