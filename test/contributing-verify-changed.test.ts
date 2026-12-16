@@ -144,4 +144,32 @@ describe('contributing verify-changed row', () => {
     const missingTests = testPaths.filter(path => !existsSync(resolve(process.cwd(), path)));
     expect(missingTests, 'CONTRIBUTING.md focused iteration names missing test file(s)').toEqual([]);
   });
+
+  it('keeps contributor docs aligned with Fast gate real-io lint, web sibling pinning, Mac isolated shards, and Windows dev install', () => {
+    const contributing = readFileSync(contributingPath, 'utf-8');
+    const agentGuide = readFileSync(resolve(process.cwd(), 'docs/CONTRIBUTE-WITH-AN-AGENT.md'), 'utf-8');
+    const claude = readFileSync(resolve(process.cwd(), 'CLAUDE.md'), 'utf-8');
+    const fastSelect = readFileSync(resolve(process.cwd(), '.github/scripts/ci-fast-select.mjs'), 'utf-8');
+    const ci = parse(readFileSync(resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf-8')) as {
+      jobs: Record<string, { strategy?: { matrix?: { shard?: number[] } } }>;
+    };
+
+    expect(fastSelect).toContain('checkRealIoLane');
+    expect(fastSelect).toContain('withWebSiblings');
+    expect(contributing).toContain('`npm run lint:realio-lane`');
+    expect(agentGuide).toContain('`npm run lint:realio-lane`');
+    expect(agentGuide).toMatch(/sibling web test\s+in the same `src\/web-ui\/` directory/);
+
+    expect(ci.jobs['mac-isolated-shards']?.strategy?.matrix?.shard).toEqual([1, 2]);
+    expect(contributing).toMatch(/two duration-balanced shards combined into `mac-isolated`/);
+
+    expect(existsSync(resolve(process.cwd(), 'install.sh'))).toBe(true);
+    expect(existsSync(resolve(process.cwd(), 'install.ps1'))).toBe(true);
+    expect(contributing).toContain('powershell -ExecutionPolicy Bypass -File .\\install.ps1');
+
+    const typeCheckRow = agentGuide.split('\n').find(line => line.startsWith('| Type check |'));
+    expect(typeCheckRow).toContain('desktop/tsconfig.json');
+    expect(contributing).toContain('| `npm run typecheck` | Strict backend, web and desktop type checks via `tsgo`');
+    expect(claude).toContain('npm run typecheck         # optional full backend + web + desktop tsgo check for humans');
+  });
 });
