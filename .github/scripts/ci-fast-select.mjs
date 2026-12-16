@@ -872,8 +872,22 @@ function planUnpinned({ cwd, paths, graph = null, base = null }) {
   return { ...verdict, ...sel, shards: [] };
 }
 
+// CODEOWNERS coverage: a new, removed or renamed file under test/ or src/ can
+// drift .github/CODEOWNERS. The dedicated authority-drift job runs the
+// CODEOWNERS test on every fast event but is advisory and not a Merge Gate
+// need, so #14264 added a protected test without its entry and merged. Append
+// the CODEOWNERS test to every selection mode here, including smoke, so the
+// required Fast gate fails that PR. The mode itself is left unchanged.
+function withCodeownersCoverage(result, cwd, paths) {
+  const test = TIER1_TESTS[0];
+  if (!Array.isArray(paths) || !paths.some((p) => /^(?:test|src)\//.test(p) || p === '.github/CODEOWNERS')) return result;
+  if (!Array.isArray(result?.tests) || result.tests.includes(test)) return result;
+  try { if (git(cwd, ['ls-files', '--', test]).trim() === '') return result; } catch { return result; }
+  return { ...result, tests: [...result.tests, test] };
+}
+
 export function plan(args) {
-  return pinScriptParseCheck(planUnpinned(args), args.cwd);
+  return withCodeownersCoverage(pinScriptParseCheck(planUnpinned(args), args.cwd), args.cwd, args.paths);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
