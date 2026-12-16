@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { sanitizePublicJson } from '../core/util/public-json.js';
+import { scrubSecrets } from '../core/util/scrub.js';
+
+const safePoolName = (name: string): string => scrubSecrets(
+  name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim(),
+).slice(0, 200);
 
 const usage = 'Usage: ashlr fleet api-pools [--json] [--cost-per-job USD] [--jobs-per-slot-hour N] [--ceiling N]\nRead API pool pacing from queue status. Missing cost or ceiling means an unknown slot target.';
 type Row = Record<string, unknown>;
@@ -113,12 +119,12 @@ export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = p
           const op = pool as ObjectPoolRow;
           const idleMark = (op.spent === 0 && op.hours_left !== null && op.hours_left < 720) ? ' (IDLE)' : '';
           const costLine = op.est_job_usd !== null ? ` est $${op.est_job_usd}/job` : '';
-          return `Pool "${op.name}": spent $${op.spent ?? 'unknown'}, balance $${op.balance ?? 'unknown'}, hours left ${op.hours_left ?? 'unknown'}, projected end ${op.projected_end_pct ?? 'unknown'}%${costLine}${idleMark}`;
+          return `Pool "${safePoolName(op.name)}": spent $${op.spent ?? 'unknown'}, balance $${op.balance ?? 'unknown'}, hours left ${op.hours_left ?? 'unknown'}, projected end ${op.projected_end_pct ?? 'unknown'}%${costLine}${idleMark}`;
         })
       : report.pools.map((pool, i) =>
           `Pool ${i + 1}: remaining $${pool.remaining ?? 'unknown'}, need $${pool.need_usd_per_hour ?? 'unknown'}/hour, hours left ${pool.hours_left ?? 'unknown'}, projected end ${pool.projected_end_pct ?? 'unknown'}%`
         );
-    console.log(args.includes('--json') ? JSON.stringify(report) : [
+    console.log(args.includes('--json') ? JSON.stringify(sanitizePublicJson(report)) : [
       ...poolLines,
       `Total need: $${report.need_usd_per_hour ?? 'unknown'}/hour; slot target: ${report.slot_target ?? 'unknown'} (ceiling ${report.ceiling ?? 'unknown'})`,
     ].join('\n'));
