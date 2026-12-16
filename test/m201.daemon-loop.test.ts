@@ -10642,7 +10642,9 @@ describe('M201 — Group E: runDaemon config reload + loop mechanics', () => {
       saveDaemonState(successorState);
       const successorStateRaw = fs.readFileSync(join(process.env.ASHLR_HOME!, 'daemon.json'), 'utf8');
 
-      await vi.waitFor(() => expect(ownerSignal?.aborted).toBe(true), { timeout: 1_000, interval: 10 });
+      // The daemon polls lock ownership about once a second; 1 s was too short on a
+      // loaded macOS runner (Mac exhaustive 2/4, run 49867482284).
+      await vi.waitFor(() => expect(ownerSignal?.aborted).toBe(true), { timeout: 15_000, interval: 10 });
 
       releaseSwarm();
       const finalState = await running;
