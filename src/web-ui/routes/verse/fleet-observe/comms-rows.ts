@@ -1,6 +1,6 @@
 import type { FeedItem } from '../fleet-events/fleet-events-model.js';
 
-export interface CommsRow { id: string; text: string; when: string | null; url: string | null }
+export interface CommsRow { id: string; text: string; at: string; when: string | null; url: string | null }
 
 const FUTURE_SLACK_MS = 60_000;
 
@@ -21,7 +21,7 @@ function ageText(at: string, now: number): string | null {
 /** The first `cap` bus items, in the given order, each with a relative send time and the count left out. */
 export function commsRows(items: readonly FeedItem[], now: number, cap = 12): { rows: CommsRow[]; hidden: number } {
   return {
-    rows: items.slice(0, cap).map((i) => ({ id: i.id, text: i.text, when: ageText(i.at, now), url: i.url })),
+    rows: items.slice(0, cap).map((i) => ({ id: i.id, text: i.text, at: i.at, when: ageText(i.at, now), url: i.url })),
     hidden: Math.max(0, items.length - cap),
   };
 }

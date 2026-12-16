@@ -89,7 +89,7 @@ full walkthrough and recovery steps.
    with `gh auth login`, then create and [configure your fork](#setup).
    Push the branch to `fork` and open
    the pull request against `master`
-   (`gh pr create --repo ashlrai/phantom --base master --head <you>:<topic-branch>`).
+   (`gh pr create --repo ashlrai/phantom --base master --head <you>:my-change`).
    Pull requests land as squash commits, so the pull request title becomes the
    commit subject on `master`: give it a conventional prefix
    (`docs(readme): ...`, `fix(cli): ...`) so release-please files it under the
