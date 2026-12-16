@@ -82,4 +82,62 @@ describe('contributing verify-changed row', () => {
       expect(missing, `${rel} mentions undefined npm script(s)`).toEqual([]);
     }
   });
+
+  it('documents the current Ubuntu and Windows matrix outer job limits from ci.yml', () => {
+    const content = readFileSync(contributingPath, 'utf-8');
+    const workflow = readFileSync(resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf-8');
+    const { jobs } = parse(workflow) as { jobs: { ci: { 'timeout-minutes': string } } };
+    expect(jobs.ci['timeout-minutes']).toBe(
+      "${{ matrix.label == 'ubuntu, authority 1/3' && 60 || matrix.os == 'ubuntu-latest' && 40 || 25 }}",
+    );
+    expect(content).toContain('The Ubuntu authority 1/3 producer has a 60-minute outer job limit');
+    expect(content).toContain('Ubuntu authority 2/3 and 3/3 use a 40-minute outer job limit');
+    expect(content).toMatch(/Windows\s+portability roles retain their 25-minute limits/);
+    expect(content).not.toContain('Other matrix roles retain their 25-minute limits.');
+  });
+
+  it('wires npm run setup and the Dev Container to scripts/dev-setup.sh with the declared Node floor', () => {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf-8')) as {
+      engines?: { node?: string };
+      scripts: Record<string, string>;
+    };
+    const devcontainer = JSON.parse(
+      readFileSync(resolve(process.cwd(), '.devcontainer/devcontainer.json'), 'utf-8'),
+    ) as { postCreateCommand?: string };
+    const setupScriptPath = resolve(process.cwd(), 'scripts/dev-setup.sh');
+    expect(existsSync(setupScriptPath)).toBe(true);
+    expect(pkg.engines?.node).toBe('>=22.15.0');
+    expect(pkg.scripts.setup).toBe('bash scripts/dev-setup.sh');
+    expect(devcontainer.postCreateCommand).toBe('bash scripts/dev-setup.sh');
+
+    const script = readFileSync(setupScriptPath, 'utf-8');
+    expect(script).toContain('maj === 22 && min >= 15');
+    expect(script).toContain('npm ci');
+    expect(script).toContain('npm run build');
+    expect(script).toContain('node bin/ashlr --version');
+    expect(script).toContain('node bin/ashlr --help');
+  });
+
+  it('references only existing scripts and focused test files in CONTRIBUTING.md and PULL_REQUEST_TEMPLATE.md', () => {
+    for (const rel of ['CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md']) {
+      const text = readFileSync(resolve(process.cwd(), rel), 'utf-8');
+      const scripts = [...new Set([...text.matchAll(/node\s+(scripts\/[A-Za-z0-9._/-]+\.mjs)\b/g)].map(m => m[1]!))];
+      expect(scripts.length, rel).toBeGreaterThan(0);
+      const missingScripts = scripts.filter(path => !existsSync(resolve(process.cwd(), path)));
+      expect(missingScripts, `${rel} mentions missing script(s)`).toEqual([]);
+    }
+
+    const contributing = readFileSync(contributingPath, 'utf-8');
+    const focusedStart = contributing.indexOf('### Focused iteration');
+    const focusedEnd = contributing.indexOf('### Definition of green', focusedStart);
+    expect(focusedStart).toBeGreaterThan(0);
+    expect(focusedEnd).toBeGreaterThan(focusedStart);
+    const focused = contributing.slice(focusedStart, focusedEnd);
+    const testPaths = [...new Set([
+      ...focused.matchAll(/\b((?:test|src\/web-ui)\/[A-Za-z0-9._/-]+\.test\.tsx?)\b/g),
+    ].map(m => m[1]!))];
+    expect(testPaths.length).toBeGreaterThanOrEqual(5);
+    const missingTests = testPaths.filter(path => !existsSync(resolve(process.cwd(), path)));
+    expect(missingTests, 'CONTRIBUTING.md focused iteration names missing test file(s)').toEqual([]);
+  });
 });
