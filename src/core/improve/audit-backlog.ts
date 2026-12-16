@@ -77,7 +77,7 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { auditDir } from '../sandbox/audit.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -108,8 +108,6 @@ const FIELD_MAX = 160;
 const MAX_ACTION_CHARS = 200;
 /** Distinct sample summaries quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
-/** The fleet's own repository label: audit evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Date-partition file names the writer produces: one <UTC-day>.jsonl per day. */
 const PARTITION_RE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -136,11 +134,6 @@ export interface AuditRow {
   action: string;
   result: CellKind | 'ok';
   summary: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

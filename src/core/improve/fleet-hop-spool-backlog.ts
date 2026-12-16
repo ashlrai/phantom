@@ -67,7 +67,7 @@
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { FLEET_HOP_EVENT, FLEET_HOP_ID_RE, fleetHopSpoolPath } from '../observability/fleet-hop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -81,8 +81,6 @@ export const FLEET_HOP_SPOOL_MIN_ROWS = 3;
 export const FLEET_HOP_SPOOL_MIN_DAYS = 2;
 /** Bounded no-follow tail; the writer never compacts, so a large spool's oldest rows may sit outside it. */
 export const FLEET_HOP_SPOOL_TAIL_BYTES = 512 * 1024;
-/** The fleet's own repository label: spool evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Envelope timestamp bound; the writer's ISO exit_ts is ~24 chars. */
@@ -101,11 +99,6 @@ export interface FleetHopSpoolItemsOptions {
   spoolPath?: string;
   /** Most items one call emits (default FLEET_HOP_SPOOL_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

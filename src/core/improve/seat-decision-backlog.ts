@@ -81,7 +81,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import {
@@ -101,8 +101,6 @@ export const SEAT_DECISION_WINDOW_HOURS = 168;
 export const SEAT_DECISION_MIN_ROWS = 4;
 /** ...across at least this many distinct UTC days — recurring means recorded across days. */
 export const SEAT_DECISION_MIN_DAYS = 2;
-/** The fleet's own repository label: seat-decision evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -136,11 +134,6 @@ export interface SeatDecisionItemsOptions {
   limit?: number;
   /** Clock anchoring the window in ms epoch (default: now). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

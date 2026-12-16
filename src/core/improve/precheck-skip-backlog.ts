@@ -75,7 +75,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -104,8 +104,6 @@ const TITLE_SHAPE_MAX = 80;
 const MAX_EXAMPLE_JOBS = 3;
 /** Distinct reason tallies quoted inside one prompt. */
 const MAX_PROMPT_REASONS = 4;
-/** The fleet's own repository label: skip evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The job-id shape the runs dir and ledger use; anything else is never quoted into a prompt. */
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Same row validation the queue projection applies: ledger ids are shorter still. */
@@ -161,11 +159,6 @@ export interface PrecheckSkipCell {
   /** ISO bounds of the cell's recorded skips; null when none carried a usable timestamp. */
   firstSeen: string | null;
   lastSeen: string | null;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

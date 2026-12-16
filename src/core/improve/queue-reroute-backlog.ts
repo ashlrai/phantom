@@ -72,7 +72,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   REWARD_SIGNAL_MAX_BYTES,
@@ -457,12 +457,6 @@ export interface QueueRerouteBacklogOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-const FLEET_REPO_NAME = 'phantom';
-
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

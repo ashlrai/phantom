@@ -155,7 +155,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -185,8 +185,6 @@ const MAX_REASON_CHARS = 160;
 const MAX_REASON_SAMPLES = 3;
 /** Future-skew allowance on tick timestamps, same convention the sibling feeds apply. */
 const TICK_PASS_FUTURE_SKEW_MS = 60_000;
-/** The fleet's own repository label: daemon evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** State-file path named inside item prompts, relative to the ASHLR root. */
 const DAEMON_STATE_RELATIVE = 'daemon.json';
 
@@ -261,11 +259,6 @@ export interface TickPassItemsOptions {
   limit?: number;
   /** Clock anchoring the evidence window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** ASHLR root the daemon state file lives under: explicit override, else ~/.ashlr — daemonStatePath()'s own resolution (ASHLR_HOME is NOT consulted for daemon.json). */

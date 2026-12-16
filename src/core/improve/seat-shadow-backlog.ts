@@ -87,7 +87,7 @@ import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { engineOfSeatId, type BudgetEngine } from '../routing/policy.js';
 import {
@@ -113,8 +113,6 @@ export const SEAT_SHADOW_MIN_DAYS = 2;
 const SEAT_SHADOW_READ_LIMIT = 500;
 /** The checked reader's byte bound per file tail (4 MiB inside readShadowDecisionsChecked). */
 const SEAT_SHADOW_READ_BYTES = 4 * 1024 * 1024;
-/** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -149,11 +147,6 @@ export interface SeatShadowItemsOptions {
   windowMs?: number;
   /** Clock anchoring the window in ms epoch (default: Date.now()). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */

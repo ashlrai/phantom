@@ -92,7 +92,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { decisionsLogPath } from '../routing/budget-store.js';
 import { BUDGET_SEAT_ID_RE } from '../routing/policy.js';
@@ -116,8 +116,6 @@ export const SEAT_ROUTE_TAIL_BYTES = 4 * 1024 * 1024;
 export const SEAT_ROUTE_MIN_ROWS = 3;
 /** Distinct UTC days those observations must span — recurring means recorded across days. */
 export const SEAT_ROUTE_MIN_DAYS = 2;
-/** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -187,11 +185,6 @@ export interface SeatRouteItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

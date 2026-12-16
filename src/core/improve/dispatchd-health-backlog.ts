@@ -78,7 +78,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -115,11 +115,6 @@ const FIELD_MAX = 160;
 const PROMPT_DETAILS_MAX = 3;
 /** The journal's path inside the fleet runs dir. */
 const DISPATCHD_LOG_RELATIVE = 'dispatchd.log';
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name the gate matches: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 export type DispatchdHealthKind =
   | 'job-watchdog' | 'batch-reap' | 'metric-finish'

@@ -102,7 +102,7 @@ import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 
@@ -132,8 +132,6 @@ const CLAIM_BINDINGS_ITEM_HARD_MAX = 25;
  * megabyte or a thousand pairs of headroom on either axis.
  */
 export const CLAIM_BINDINGS_CAPACITY_WARN_RATIO = 0.75;
-/** The fleet's own repository label: the store describes this install only. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -436,11 +434,6 @@ function claimBindingsItem(cell: ClaimBindingsCell, repo: string): CloudBacklogI
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

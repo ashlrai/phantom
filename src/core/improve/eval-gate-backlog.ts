@@ -71,7 +71,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 import { learnDir } from '../config.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -94,8 +94,6 @@ export const EVAL_GATE_UNRESOLVED_GRACE_MS = 60 * 60 * 1000;
 export const EVAL_GATE_MIN_ADVERSE = 3;
 /** Distinct UTC days the adverse rows must span — recurring means recorded across days. */
 export const EVAL_GATE_MIN_DAYS = 2;
-/** The fleet's own repository label: gate evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded candidate ids are unbounded text; flatten, scrub and cap before use. */
@@ -146,11 +144,6 @@ export interface EvalGateItemsOptions {
    * null means missing, matching the read's own 'missing' state.
    */
   evalGateText?: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded ids and kinds are unbounded text; flatten, scrub and cap before use. */

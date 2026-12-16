@@ -76,7 +76,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -126,11 +126,6 @@ export const TUNABLES_COUNT_TAIL_BYTES = 2 * 1024 * 1024;
 const TUNABLES_COUNT_LEDGER_RELATIVE = join('ledger', 'tunables-count.jsonl');
 /** The only schema tag the fold accepts — anything else is not this writer's row. */
 const TUNABLES_COUNT_SCHEMA = 'ashlr.tunables-count/v1';
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name the gate matches: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */

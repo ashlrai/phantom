@@ -77,7 +77,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readBusWakes } from '../fleet/bus-wake-queue.js';
 
@@ -94,8 +94,6 @@ const BUS_WAKE_ITEM_HARD_MAX = 8;
 export const BUS_WAKE_MIN_DAMAGED_ROWS = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the wake queue is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 /** The readBusWakes result shape, named for option and fold signatures. */
 export type BusWakeRead = ReturnType<typeof readBusWakes>;
@@ -175,11 +173,6 @@ function damagedPrompt(cell: Extract<BusWakeCell, { kind: 'damaged' }>): string 
     '',
     'Find the damage source: check for writers appending to the queue outside enqueueBusWake (the file is mode-0600 under a 0700 bus/ directory, so suspect the same-owner machinery first), processes killed mid-append leaving torn tails, and whether compaction is keeping malformed complete lines inside the retained window longer than intended. If the damage was a one-off torn write the queue has since rolled past — the newest read counts fewer than the emit bar of skipped rows — report no-change and name the evidence. ' + NO_CHANGE,
   ].join('\n');
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

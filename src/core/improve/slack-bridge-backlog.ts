@@ -104,7 +104,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { readSlackJournal, type SlackObservation } from '../agents/slack-journal.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -121,8 +121,6 @@ export const SLACK_BRIDGE_MIN_ROWS = 3;
 export const SLACK_BRIDGE_MIN_DAYS = 2;
 /** Distinct message identities those rows must span — one retried delivery is one event. */
 export const SLACK_BRIDGE_MIN_EVENTS = 2;
-/** The fleet's own repository label: the journal describes this install's bridge, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /**
@@ -492,11 +490,6 @@ function slackBridgeItem(cell: SlackBridgeCell, repo: string): CloudBacklogItem 
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

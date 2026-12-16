@@ -78,7 +78,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   DISK_GROWTH_HISTORY_FILE,
@@ -117,8 +117,6 @@ export const DISK_HOUR_MIN_SAMPLES = 4;
 export const DISK_RECURRING_HOURS = 6;
 /** Those recurring hours must span at least this many separate UTC days — one bad day is an incident, not a pattern. */
 export const DISK_MIN_DAYS = 2;
-/** The fleet's own repository label: host disk evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Whole-file read bound per sample file — the same 5 MiB host-top applies to the sampler history. */
 const DISK_SAMPLE_MAX_BYTES = 5 * 1024 * 1024;
 const HOUR_S = 3600;
@@ -184,11 +182,6 @@ export interface DiskEvidence {
   samplesBelowFreeze: number;
   /** The most recent judged hour's recorded burn; null when that hour's rate was unknown. */
   latestBurnGbPerHour: number | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

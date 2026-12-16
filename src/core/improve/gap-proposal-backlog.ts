@@ -60,7 +60,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { GAP_PROPOSAL_RECORD } from '../fleet/gap-proposal-record.js';
 import { ledgerPhase, ledgerPrUrl, ledgerStateTokens } from '../fleet/empty-cause.js';
@@ -92,8 +92,6 @@ export const GAP_PROPOSAL_MIN_DAYS = 2;
 const GAP_PROPOSAL_TAIL_BYTES = 4 * 1024 * 1024;
 /** The jobs ledger shares the router outcome fold's bounded tail. */
 const GAP_PROPOSAL_JOBS_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
-/** The fleet's own repository label: proposal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Proposal ids are ledger-recorded text; the same bounded shape the sibling jobs-ledger readers enforce. */
 const SAFE_PROPOSAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Queue job ids the proposer mints: RQ-PHX- plus the bare GAP… proposal id. */
@@ -130,11 +128,6 @@ export interface GapProposalItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

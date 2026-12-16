@@ -74,7 +74,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { activityLogPath, isGatewaySessionId } from '../gateway-sessions.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -111,8 +111,6 @@ const MAX_ARG_KEYS = 20;
 const MAX_ARG_KEY_CHARS = 40;
 /** Distinct argument signatures quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
-/** The fleet's own repository label: gateway evidence is this install's toolchain, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 const REDACTED = '[redacted]';
 
 type CellKind = 'deny' | 'approval_required' | 'revoked';
@@ -139,11 +137,6 @@ export interface GatewayActivityRow {
   verdict: 'allow' | CellKind;
   /** Argument key names as recorded (values are always the '[redacted]' literal), sorted. */
   argKeys: string[];
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

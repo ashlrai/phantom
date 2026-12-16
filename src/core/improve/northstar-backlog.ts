@@ -62,7 +62,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -81,8 +81,6 @@ export const NORTHSTAR_TAIL_BYTES = 256 * 1024;
 export const NORTHSTAR_MIN_WINDOW_HOURS = 1;
 /** Contract-failing lines inside the retained tail before the journal itself becomes work. */
 export const NORTHSTAR_CORRUPT_MIN_ROWS = 3;
-/** The fleet's own repository label: the journal is this install's experiment, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The three rate fields the writer computes; null means the window had no finished sessions. */
@@ -100,11 +98,6 @@ export interface NorthstarItemsOptions {
   homeDir?: string;
   /** Most items one call emits (default NORTHSTAR_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

@@ -87,7 +87,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   BLOCKED_LINE_OVER_MINUTES,
@@ -130,8 +130,6 @@ export const LOAD_MIN_DAYS = 2;
 export const LOAD_DOMINANT_MIN_SHARE = 50;
 /** Bounded tail for the journal; the writer keeps at most 2,000 rows of a few hundred bytes each. */
 const LOAD_LEDGER_TAIL_BYTES = 1024 * 1024;
-/** The fleet's own repository label: host load evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * The contributor labels contributorsOf attributes to this install's own
  * machinery — fleet dispatches and the local model server. Named apps,
@@ -201,11 +199,6 @@ export interface LoadEvidence {
   top: LoadContributorEvidence[];
   /** The top contributor when it is fleet-side machinery holding a majority share; null otherwise. */
   dominant: LoadContributorEvidence | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

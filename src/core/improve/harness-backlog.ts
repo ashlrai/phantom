@@ -87,7 +87,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { LedgerEntry, LedgerReadOptions, LedgerReadResult } from '../authority/types.js';
 import type { HarnessStateV1 } from '../learn/harness-registry.js';
@@ -117,11 +117,6 @@ export const HARNESS_LEDGER_LIMIT = 2000;
 export const HARNESS_LEDGER_KINDS = ['harness:experiment', 'harness:rolled-back'] as const;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: harness rows carry no repo column. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 /** Distinct recorded actors tracked per cell; the Set only ever feeds a count. */
 const ACTORS_MAX = 64;
 /** Actor strings are bounded by the ledger codec already; cap what the fold retains anyway. */

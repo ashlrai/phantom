@@ -85,7 +85,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -114,8 +114,6 @@ const TELEMETRY_SPAN_TAIL_BYTES = 4 * 1024 * 1024;
 const TELEMETRY_SPAN_FILE_DAYS = 8;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: span evidence is this install's run telemetry, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * The adverse status set — exactly the mapping statusCode in
  * src/core/observability/otlp.ts applies when it marks an OTLP span
@@ -364,11 +362,6 @@ function telemetrySpanCellItem(cell: TelemetrySpanCell, repo: string, truncated:
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

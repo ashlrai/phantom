@@ -82,7 +82,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { HarnessStateV1 } from '../learn/harness-registry.js';
 
@@ -105,11 +105,6 @@ export const HARNESS_PREDICTION_PASS_RATE_METRICS: readonly string[] = [
 const PASS_RATE_METRICS = new Set(HARNESS_PREDICTION_PASS_RATE_METRICS);
 /** Backlog title cap mirrored from validBacklogItem. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the state file describes this install's harness. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 /** The recorded hypothesis.source.kind vocabulary (HarnessHypothesis.source.kind). */
 const SOURCE_KINDS = new Set(['leader', 'insight', 'manual']);
 /** The recorded experiment verdict vocabulary (ExperimentVerdict). */

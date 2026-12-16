@@ -97,7 +97,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 import { busDeadLetterReason, busDeadLetterReport, BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, type BusDeadLetterReason, type BusDeadLetterReport } from '../agents/bus-dead-letter.js';
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
@@ -129,8 +129,6 @@ const MAX_FIELD_CHARS = 120;
 const PROMPT_RECIPIENTS_MAX = 6;
 /** Distinct senders named inside one recipient-cell prompt before the remainder is summarized. */
 const PROMPT_SENDERS_MAX = 5;
-/** The fleet's own repository label: bus evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface BusDeadLetterItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -387,11 +385,6 @@ function reasonItem(kind: BusDeadLetterReason, cell: ReasonCell, repo: string, s
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 interface WalkResult {

@@ -72,7 +72,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readDropJobFates, type DropJobFate } from '../fleet/drop-job-fate.js';
 import { resolveDropJobRoot } from '../fleet/drop-job-writer.js';
@@ -97,8 +97,6 @@ const REQUEST_ID_RE = /^UIREQ[A-F0-9]{12}$/;
 const SURFACE_RE = /^[a-z][a-z0-9-]{0,63}$/;
 /** Distinct request ids one (surface, class) cell needs before it emits. */
 export const CHANGE_REQUEST_MIN_CELL = 2;
-/** The fleet's own repository label: request evidence is this install's console, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Example request ids quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 6;
 
@@ -124,11 +122,6 @@ export interface ChangeRequestRow {
   /** The minted drop-job id (RQ-PHX-<id>), kept for the fate/PR joins. */
   jobId: string;
   surface: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

@@ -82,7 +82,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { fleetCoordinationPath } from '../fleet/coordination.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -111,8 +111,6 @@ const MAX_FIELD_CHARS = 96;
 const MAX_TASK_CHARS = 120;
 /** Repos / agents / days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_EXAMPLES = 3;
-/** The fleet's own repository label: coordination evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface CoordinationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -123,11 +121,6 @@ export interface CoordinationItemsOptions {
   limit?: number;
   /** Clock anchoring the window, ms epoch (default: now). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
