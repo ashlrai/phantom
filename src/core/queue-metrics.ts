@@ -2,12 +2,6 @@
  * arrival-to-completion time in hours (not an M/M/1 forecast). Each row is one
  * station visit. Missing completion/start timestamps represent unfinished work.
  */
-export interface QueueVisit {
-  station: string;
-  arrivedAt: string;
-  startedAt?: string;
-  completedAt?: string;
-}
 export interface QueueStationMetrics {
   station: string;
   arrivals: number;
