@@ -35,6 +35,7 @@ import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
+import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { sessionEtaText } from './session-eta.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
@@ -134,11 +135,12 @@ export function ObservePane({ visible, host }: PaneProps) {
       <h3 className={styles.title}>All agents</h3>
       {roster === null ? <p className={styles.quiet}>{rosterQuery.status === 'error' || rosterQuery.status === 'success' ? 'The agent roster could not be read.' : 'Reading the agent roster.'}</p> : <>
         {roster.rows.length === 0 ? <p className={styles.quiet}>No known sessions.</p> : <table className={styles.table}>
-          <thead><tr><th>Provider</th><th>Session</th><th>State</th><th>Owner</th><th className={styles.num}>Claims</th><th>Blockers</th></tr></thead>
-          <tbody>{roster.rows.map((row) => <tr key={`${row.provider}:${row.sessionId}`}>
+          <thead><tr><th>Provider</th><th>Session</th><th>State</th><th>Last active</th><th>Owner</th><th className={styles.num}>Claims</th><th>Blockers</th></tr></thead>
+          <tbody>{sortByLastActive(roster.rows).map((row) => <tr key={`${row.provider}:${row.sessionId}`}>
             <td>{row.provider}</td>
             <td>{row.sessionId}{row.title ? <span className={styles.meta}>{row.title}</span> : null}</td>
             <td>{row.state}</td>
+            <td className={styles.meta} title={row.lastActivity ?? undefined}>{lastActiveText(row.lastActivity, nowMs)}</td>
             <td>{row.ownership ?? 'unknown'}</td>
             <td className={styles.num}>{row.claims}</td>
             <td>{row.blockers || 'none'}</td>
