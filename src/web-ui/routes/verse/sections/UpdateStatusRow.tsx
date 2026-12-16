@@ -7,6 +7,10 @@ import { Button, StatusBadge, Switch } from '../../../components/primitives/inde
 import { useQuery, useRefetch, useRefresh } from '../../../data/hooks.js';
 import { workersQuery } from '../fleet/workers-card-queries.js';
 import { updateImpact } from '../update/update-impact.js';
+import { updateNeedsTell, updateTellPrefill } from '../update/update-tell.js';
+import { openInterjectDialog } from '../fleet/interject-dialog-store.js';
+import { describeDesktopUpdateReason } from '../../../app/desktop-update-reasons.js';
+import { lastApplyOf } from './about-update-model.js';
 import styles from './UpdateNowButton.module.css';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { APP_VERSION, installedDesktopVersion } from './app-version.js';
@@ -56,6 +60,11 @@ export function UpdateStatusRow() {
   // Fleet runs are host processes launched by dispatchd in separate sessions (contrib/mac/dispatchd.py).
   const impact = updateImpact(count, true, available);
   const behind = behindLines(query.status === 'error' ? null : query.data ?? null);
+  const serverFacts = query.status === 'error' || !query.data || 'kind' in query.data ? null : query.data;
+  const lastApply = lastApplyOf(serverFacts);
+  const tellInput = { phase: native?.phase ?? null, version: native?.version ?? null,
+    reason: native?.reason ? describeDesktopUpdateReason(native.reason) : null, appVersion: APP_VERSION, lastApply };
+  const needsTell = updateNeedsTell(tellInput);
   async function checkNow() {
     if (checking) return;
     setChecking(true);
@@ -85,6 +94,7 @@ export function UpdateStatusRow() {
     </>}>
       <StatusBadge status={status.tone} tone={status.tone} />
       <Button size="sm" busy={checking} onClick={() => void checkNow()}>Check now</Button>
+      {needsTell && <Button size="sm" aria-label="Tell the leaders about this update" onClick={() => openInterjectDialog({ prefill: updateTellPrefill(tellInput) })}>Tell the leaders</Button>}
       <div className={styles.root}>
         {impact && <div className={styles.result} data-tone={impact.tone === 'warn' ? 'warning' : impact.tone} aria-live="polite">{impact.text}</div>}
         <UpdateNowButton status={query.data} onDone={refresh} />
