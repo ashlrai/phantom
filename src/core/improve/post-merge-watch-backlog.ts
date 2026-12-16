@@ -111,6 +111,7 @@ import {
 } from '../fleet/post-merge-watch.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The fleet's own repository label: watch-store health is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
@@ -162,9 +163,6 @@ export interface PostMergeWatchItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Mirrors the writer's private isIso: a short string Date.parse accepts. */
 function isIso(value: unknown): value is string {

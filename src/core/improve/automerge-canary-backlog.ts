@@ -87,6 +87,7 @@ import {
   type AutoMergeCanaryShadowMismatchField,
   type AutoMergeCanaryShadowOutcome,
 } from '../fleet/automerge-canary-store.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Outcome cells plus one health cell; the cap only bounds surprises. */
 export const AUTOMERGE_CANARY_BACKLOG_MAX_ITEMS = 6;
@@ -176,9 +177,6 @@ export interface AutoMergeCanaryHealthCell {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: recover one observation from a revision row. The writer's

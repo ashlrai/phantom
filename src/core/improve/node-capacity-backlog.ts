@@ -64,6 +64,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
 export const NODE_CAPACITY_MAX_ITEMS = 8;
@@ -164,9 +165,6 @@ export interface NodeCapacityRow {
 // ---------------------------------------------------------------------------
 // Parse — schema-tagged JSONL rows only, structurally valid fields only
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const finiteOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;

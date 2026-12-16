@@ -25,6 +25,7 @@ import {
   isModelFailureText,
   isRateLimitText,
 } from '../classify/engine-errors.js';
+import { errorMessage } from '../util/errors.js';
 
 // ---------------------------------------------------------------------------
 // Error classification
@@ -103,12 +104,6 @@ function classifyHealEvent(
   }
 
   return null;
-}
-
-/** Extract a safe, concise message from an unknown thrown value. */
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return String(err);
 }
 
 // ---------------------------------------------------------------------------

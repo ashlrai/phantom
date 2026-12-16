@@ -56,6 +56,7 @@ import {
   type VerseModelOption,
   type VerseWindowSource,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Claude — transcribed from the CLI's embedded catalog
@@ -302,10 +303,6 @@ const fileCache = new Map<string, CacheEntry>();
 /** Test seam: forget every cached catalog read. */
 export function resetModelWindowCaches(): void {
   fileCache.clear();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

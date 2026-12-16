@@ -100,6 +100,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are bounded by fixer×action and incident-class diversity. */
 export const AUTOFIX_BACKLOG_MAX_ITEMS = 8;
@@ -238,9 +239,6 @@ export interface AutofixIncidentCell {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded no-control text: the writer's identity fields never carry control characters. */
 function boundedText(value: unknown, max: number): value is string {

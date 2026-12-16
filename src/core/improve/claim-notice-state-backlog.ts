@@ -96,6 +96,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The three durable files under the runs root — claimNoticePaths(root)
  * in src/core/fleet/claim-notice-send.ts spells the same joins. */
@@ -205,8 +206,6 @@ export interface ClaimNoticeScan {
 const bounded = (v: unknown, max: number): v is string =>
   typeof v === 'string' && v.length >= 1 && v.length <= max;
 const safeInt = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const emptyScan = (store: ClaimNoticeStoreId, state: ClaimNoticeScanState, causes: string[] = []): ClaimNoticeScan => ({
   store, state, causes,

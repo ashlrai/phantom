@@ -74,6 +74,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended fingerprint cells. */
 export const DESKTOP_ERROR_BACKLOG_MAX_ITEMS = 12;
@@ -144,9 +145,6 @@ function fleetRepoName(repo: string): string {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** The writer's firstStackFrame: the first `at ...` line of a stack, trimmed. */
 function firstStackFrame(stack: string | undefined): string {

@@ -97,6 +97,7 @@ import { canonicalizeProposalDiff, scrubSecrets } from '../util/scrub.js';
 import { lockFleetMergeState, proposalStateKey, readFleetMergeState, unlockFleetMergeState, type FleetMergeStateRead } from './fleet-merge-state.js';
 import { repoPolicyFor } from './merge-gates.js';
 import { mirrorNameForPath, mirrorPathFor, readMirrorState } from './mirrors.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Producer identity the host vouches for (family `claude` — G6 then needs a codex / grok judge). */
 export const CLOUD_INTAKE_ENGINE_MODEL = 'claude:cloud' as const;
@@ -269,9 +270,6 @@ function defaultCloudIntakeDeps(): CloudIntakeDeps {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function parseJson(text: string): unknown {
   try {

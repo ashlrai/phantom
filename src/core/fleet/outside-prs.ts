@@ -30,6 +30,7 @@ import { getFleetJobChanges, type FleetJobChangesV1 } from './runs-job-changes.j
 import { readFleetRunsDirState } from './runs-dir-state.js';
 import { isFleetJobId } from './runs-job-detail.js';
 import { repoIdentityOfPath } from './repo-identity.js';
+import { isRecord } from '../util/is-record.js';
 
 const GH_BIN = 'gh';
 const GH_TIMEOUT_MS = 15_000;
@@ -91,8 +92,6 @@ const realGh: OutsidePrsGhRunner = (cwd, args) =>
       resolveOut(null);
     }
   });
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function safeJson(raw: string | null): unknown {
   if (!raw || raw.length > MAX_JSON_CHARS) return null;
