@@ -16,9 +16,9 @@
  */
 
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { TYPESAFE_DISABLE_ENV } from '../classify/typesafe-client.js';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import type { DecisionKind, DecisionRecord, JevKindStats } from './types.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 
@@ -27,10 +27,7 @@ import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic }
 // ---------------------------------------------------------------------------
 
 function ashlrHome(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
+  return configuredAshlrHome();
 }
 
 function jevDir(): string {

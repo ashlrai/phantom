@@ -21,8 +21,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 
 export const USAGE_PING_ENDPOINT = 'https://ashlr.ai/api/telemetry';
 export const USAGE_ACTIVE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -65,10 +65,7 @@ const FALSEY = new Set(['0', 'false', 'off', 'no', 'disabled']);
 const CI_VARS = ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'CODEBUILD_BUILD_ID', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'DRONE', 'VERCEL', 'NETLIFY'];
 
 export function usageStateFile(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env['ASHLR_HOME'];
-  const home = typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured : join(homedir(), '.ashlr');
-  return join(home, 'usage-telemetry.json');
+  return join(configuredAshlrHome(env['ASHLR_HOME']), 'usage-telemetry.json');
 }
 
 export function telemetryDisabledByEnv(env: NodeJS.ProcessEnv): boolean {

@@ -44,8 +44,8 @@ import { selectedOutcomeAdmissionCurrent } from '../run/outcome-admission.js';
  */
 
 import { lstatSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import type { AshlrConfig } from '../types.js';
 import { resolveProviderKey } from '../integrations/secrets.js';
 
@@ -237,11 +237,7 @@ export function typeSafeAvailable(cfg: AshlrConfig): boolean {
  * is honoured.
  */
 export function typeSafeKeyFilePath(): string {
-  const configured = process.env['ASHLR_HOME'];
-  const home = typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
-  return join(home, 'secrets', 'typesafe.env');
+  return join(configuredAshlrHome(), 'secrets', 'typesafe.env');
 }
 
 /**

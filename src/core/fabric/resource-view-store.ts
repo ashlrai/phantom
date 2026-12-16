@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, mkdirSync, rmdirSync, unlinkSync, type Stats } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { canonicalPath, privateDirectory } from '../universe/artifacts.js';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
@@ -12,10 +13,7 @@ import { buildResourceView, MACHINE_MAX_AGE_MS, resourceObject, type ResourceVie
 
 const MAX_BYTES = 8 * 1024 * 1024;
 export function resourceViewDirectory(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
+  return configuredAshlrHome();
 }
 
 /**

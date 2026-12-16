@@ -1,18 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { configuredAshlrHome } from '../util/ashlr-home.js';
 import { isEnoent } from './schema.js';
 import { isQueueVisit, queueVisitKey, type QueueVisit } from './stats.js';
 
 /** `$ASHLR_HOME/queue/visits.jsonl` (default `~/.ashlr/...`), resolved per call so a test HOME is honoured. */
-export const queueJournalPath = (): string => {
-  const configured = process.env['ASHLR_HOME'];
-  const root = typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
-  return join(root, 'queue', 'visits.jsonl');
-};
+export const queueJournalPath = (): string => join(configuredAshlrHome(), 'queue', 'visits.jsonl');
 
 /** Record metadata only: reuse the visit id at each transition; retries need a new id. */
 export async function recordQueueVisit(visit: QueueVisit, path = queueJournalPath()): Promise<void> {
