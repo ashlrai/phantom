@@ -52,4 +52,27 @@ describe('contributing verify-changed row', () => {
     expect(content).not.toContain('ci:full-mac');
     expect(content).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires');
   });
+
+  it('keeps contributor guides free of duplicated verify-changed prose or table rows', () => {
+    const content = readFileSync(contributingPath, 'utf-8');
+    const matches = content.match(/^Use `node scripts\/verify-changed\.mjs` after editing/gm) ?? [];
+    expect(matches).toHaveLength(1);
+
+    const agentGuide = readFileSync(resolve(process.cwd(), 'docs/CONTRIBUTE-WITH-AN-AGENT.md'), 'utf-8');
+    const typeCheckRows = agentGuide.match(/^\| Type check \|/gm) ?? [];
+    expect(typeCheckRows).toHaveLength(1);
+  });
+
+  it('references only real npm scripts in CONTRIBUTING.md and PULL_REQUEST_TEMPLATE.md', () => {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf-8')) as {
+      scripts: Record<string, string>;
+    };
+    for (const rel of ['CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md']) {
+      const text = readFileSync(resolve(process.cwd(), rel), 'utf-8');
+      const names = [...new Set([...text.matchAll(/npm run (?:--silent )?([a-zA-Z0-9:_-]+)/g)].map(m => m[1]!))];
+      expect(names.length, rel).toBeGreaterThan(0);
+      const missing = names.filter(name => !pkg.scripts[name]);
+      expect(missing, `${rel} mentions undefined npm script(s)`).toEqual([]);
+    }
+  });
 });

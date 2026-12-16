@@ -63,8 +63,35 @@ describe('issue template chooser config', () => {
   });
 
   it('leaves the directory templates the chooser offers in place', () => {
-    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md']) {
+    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md', 'feedback.yml']) {
       expect(existsSync(`${TEMPLATE_DIR}/${name}`), `${name} must exist for the chooser`).toBe(true);
     }
+  });
+
+  it('ships a valid feedback issue form YAML', () => {
+    const feedback = parse(readFileSync(`${TEMPLATE_DIR}/feedback.yml`, 'utf8')) as {
+      name?: unknown;
+      description?: unknown;
+      labels?: unknown;
+      body?: Array<{ type?: unknown; id?: unknown }>;
+    };
+    expect(typeof feedback.name).toBe('string');
+    expect(typeof feedback.description).toBe('string');
+    expect(Array.isArray(feedback.labels)).toBe(true);
+    expect(feedback.labels).toContain('needs-triage');
+    expect(Array.isArray(feedback.body)).toBe(true);
+    expect(feedback.body!.some(item => item.type === 'textarea' && item.id === 'feedback')).toBe(true);
+  });
+
+  it('keeps the pull request template aligned with the contributor dev loop', () => {
+    const prTemplate = readFileSync(`${ROOT}.github/PULL_REQUEST_TEMPLATE.md`, 'utf8');
+    expect(prTemplate).toContain('CONTRIBUTING.md');
+    expect(prTemplate).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(prTemplate).toContain('node scripts/verify-changed.mjs');
+    expect(prTemplate).toContain('npm run test:ci');
+    expect(prTemplate).toContain('`npm run test:web` if `src/web-ui/` or `desktop/` changed');
+    expect(prTemplate).toContain('npm run check:docs');
+    expect(prTemplate).toContain('node scripts/generate-docs-llms.mjs --check');
+    expect(prTemplate).toContain('npm run dev -- verify-safety');
   });
 });
