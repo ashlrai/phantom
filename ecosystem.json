@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-16T04:17:57.159Z",
+  "asOf": "2026-12-16T19:26:35.632Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
     "stars": 59,
-    "commits": 25262,
-    "forks": 29
+    "commits": 25874,
+    "forks": 30
   },
   "repos": [
     {
@@ -16,9 +16,9 @@
       "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
       "stars": 10,
       "forks": 6,
-      "commits": 15218,
+      "commits": 15385,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-16T04:16:30Z"
+      "pushedAt": "2026-12-16T19:12:44Z"
     },
     {
       "repo": "phantom-secrets",
@@ -26,9 +26,9 @@
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
       "stars": 20,
       "forks": 5,
-      "commits": 1603,
+      "commits": 1660,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-16T04:06:56Z"
+      "pushedAt": "2026-12-16T19:09:39Z"
     },
     {
       "repo": "locus",
@@ -36,19 +36,19 @@
       "description": "Identity plane for coding agents: wrong account, impossible. Multi-account MCP/CLI bindings so agents never act in the wrong tenant. Works with Phantom: phm.dev",
       "stars": 4,
       "forks": 2,
-      "commits": 1108,
+      "commits": 1173,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-16T04:12:19Z"
+      "pushedAt": "2026-12-16T19:25:24Z"
     },
     {
       "repo": "lexicon",
       "url": "https://github.com/ashlrai/lexicon",
       "description": "A personal lexicon for voice-to-agents. One YAML file of the words speech-to-text gets wrong, applied everywhere your voice lands: MCP, Claude Code, the browser, macOS.",
       "stars": 3,
-      "forks": 5,
-      "commits": 1354,
+      "forks": 6,
+      "commits": 1420,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-16T04:09:27Z"
+      "pushedAt": "2026-12-16T19:24:03Z"
     },
     {
       "repo": "ashlr-md",
@@ -56,9 +56,9 @@
       "description": "An open-source, AI-native Markdown app for macOS, Windows, and Linux. Open any .md and it's instantly beautiful, with free on-device AI and agent (MCP) integration.",
       "stars": 7,
       "forks": 3,
-      "commits": 2226,
+      "commits": 2321,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-16T04:15:33Z"
+      "pushedAt": "2026-12-16T19:26:08Z"
     },
     {
       "repo": "ashlr-stack",
@@ -66,9 +66,9 @@
       "description": "Provision and connect development services through CLI and MCP tools, with Phantom for credential handling.",
       "stars": 3,
       "forks": 2,
-      "commits": 1667,
+      "commits": 1752,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-16T04:17:44Z"
+      "pushedAt": "2026-12-16T19:18:44Z"
     },
     {
       "repo": "ashlr-plugin",
@@ -76,9 +76,9 @@
       "description": "Token-efficiency plugin for Claude Code and Codex: MCP tools and hooks that replace high-volume Read/Grep/Edit/Bash calls with compact equivalents, powered by @ashlr/core-efficiency.",
       "stars": 5,
       "forks": 4,
-      "commits": 1815,
+      "commits": 1892,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-16T04:08:08Z"
+      "pushedAt": "2026-12-16T19:03:27Z"
     },
     {
       "repo": "ashlr-core-efficiency",
@@ -98,7 +98,7 @@
       "forks": 1,
       "commits": 151,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-14T20:23:39Z"
+      "pushedAt": "2026-12-16T14:19:37Z"
     },
     {
       "repo": "homebrew-phantom",
