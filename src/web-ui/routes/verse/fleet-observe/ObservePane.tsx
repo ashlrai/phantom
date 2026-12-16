@@ -30,6 +30,7 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
+import { commsRows } from './comms-rows.js';
 import { laneRows } from './lane-rows.js';
 import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
@@ -77,6 +78,8 @@ export function ObservePane({ visible, host }: PaneProps) {
     return readGauges(rowsFromAccounts(read?.available ? projectAccountsSnapshot(read.raw) : null));
   }, [accounts.data]);
   const { comms, incidents } = useMemo(() => readComms(bus.data), [bus.data]);
+  const commsView = commsRows(comms, nowMs);
+  const commsAt = new Map(comms.map((c) => [c.id, c.at]));
   const roster = useMemo(() => rosterQuery.data === undefined ? null : readRoster(rosterQuery.data), [rosterQuery.data]);
   const generatedAt = snapshot && typeof snapshot === 'object' && 'generatedAt' in snapshot && typeof snapshot.generatedAt === 'string' ? snapshot.generatedAt : null;
   const held = heldIncidents(lanes);
@@ -181,8 +184,10 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Agent comms">
       <h3 className={styles.title}>Agent comms</h3>
-      {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{comms.slice(0, 12).map((c) =>
-        <li key={c.id} className={styles.row}><span className={styles.text}>{c.text}</span></li>)}</ul>}
+      {comms.length === 0 ? <p className={styles.quiet}>{bus.data === null || bus.status === 'error' ? 'The bus is not readable.' : 'No agent traffic.'}</p> : <ul className={styles.list}>{commsView.rows.map((c) =>
+        <li key={c.id} className={styles.row}><span className={styles.text}>{c.text}</span>
+          {c.when !== null ? <time className={styles.meta} dateTime={commsAt.get(c.id)}>{c.when}</time> : null}</li>)}
+        {commsView.hidden > 0 ? <li className={styles.meta}>+{commsView.hidden} older not shown</li> : null}</ul>}
     </section>
 
     <section className={styles.region} aria-label="Incidents">
