@@ -7,7 +7,7 @@ import {
   type PoolReadingView,
 } from '../core/usage/pool-reading.js';
 
-const usage = 'Usage: phm fleet pool-readings [<pool>] [--runs-dir <absolute-path>] [--json]';
+const usage = 'Usage: phm fleet pool-readings [<pool>] [--runs-dir <absolute-path>] [--max-age-seconds <seconds>] [--json]';
 const HELP = `${usage}
 Reports the last measured usage sample recorded per pool: used percent, record
 age, provider reset time and source label. READ-ONLY: recorded metadata is
@@ -19,6 +19,8 @@ changes lanes, holds or reserves, and nothing infers remaining entitlement.
 ASHLR_RUNS_DIR or ~/.ashlr-runs — a standby snapshot or a copy from another
 machine — under the same read-only rules. It must be one absolute path outside
 ~/.codex, and the path itself is never echoed in output or errors.
+--max-age-seconds <seconds> requires every reading to be no older than the
+positive integer budget; empty, unknown or stale evidence fails.
 --json prints one document: schema "fleet.pool-readings.v1" and readOnly true
 always, plus readings and staleAfterSeconds when read or error when refused.
 Exit 0 for fresh readings or an empty inventory; 1 for unreadable, missing or
@@ -41,6 +43,7 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
   let json = false;
   let pool: string | undefined;
   let runsDir: string | undefined;
+  let maxAgeSeconds: number | undefined;
   // --json can sit after the flag that fails, so the usage refusal reads it
   // off raw argv — the same rule fleet supply's work mode follows. The report
   // envelope is the one the readings-read failure already emits.
@@ -63,6 +66,16 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     // --runs-dir names a private path, so every refusal states the rule and
     // never repeats the supplied value; the --runs-dir=<text> spelling is
     // refused outright for the same reason before unknown-option could echo it.
+    if (arg === '--max-age-seconds') {
+      if (maxAgeSeconds !== undefined) return usageFail('duplicate --max-age-seconds', usage);
+      const value = args[i + 1];
+      const parsed = value === undefined || !/^[0-9]+$/.test(value) ? NaN : Number(value);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) return usageFail('--max-age-seconds requires a positive safe integer', usage);
+      maxAgeSeconds = parsed;
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--max-age-seconds=')) return usageFail('--max-age-seconds takes a separate argument', usage);
     if (arg === '--runs-dir') {
       if (runsDir !== undefined) { const reason = 'duplicate --runs-dir'; return usageFail(reason, `error: ${reason}\n${usage}`); }
       const value = args[i + 1];
@@ -116,7 +129,17 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
       && (!Number.isFinite(view.ageSeconds) || view.ageSeconds < 0))) {
     return unavailable();
   }
-  const exitCode = (pool !== undefined && result.readings.length === 0)
+  const freshness = maxAgeSeconds === undefined ? undefined : {
+    maxAgeSeconds,
+    satisfied: result.readings.length > 0 && result.readings.every(view =>
+      !!view.reading && !view.stale && view.ageSeconds !== null && view.ageSeconds <= maxAgeSeconds),
+    rows: result.readings.map(view => ({
+      pool: oneLine(view.pool),
+      satisfied: !!view.reading && !view.stale && view.ageSeconds !== null && view.ageSeconds <= maxAgeSeconds,
+      ageSeconds: view.ageSeconds,
+    })),
+  };
+  const exitCode = (freshness !== undefined && !freshness.satisfied) || (pool !== undefined && result.readings.length === 0)
     || result.readings.some(view => !view.reading || view.stale) ? 1 : 0;
   if (json) {
     const body = sanitizePublicJson(result) as typeof result;
@@ -127,6 +150,7 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
     console.log(JSON.stringify({
       schema: 'fleet.pool-readings.v1', readOnly: true,
       readings: body.readings, staleAfterSeconds: body.staleAfterSeconds,
+      ...(freshness === undefined ? {} : { freshness }),
     }));
     return exitCode;
   }
@@ -136,6 +160,7 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
       : `${oneLine(view.error ?? 'reading unavailable')} · age unknown`;
     return `${oneLine(view.pool)}: ${label} · ${view.stale ? 'stale' : 'fresh'} (stale after ${result.staleAfterSeconds / 3600}h)`;
   });
+  if (freshness !== undefined) lines.push(`Age budget ${freshness.maxAgeSeconds}s: ${freshness.satisfied ? 'satisfied' : 'not satisfied'}.`);
   console.log(lines.join('\n') || 'No readings recorded.');
   return exitCode;
 }
