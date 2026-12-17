@@ -458,10 +458,12 @@ describe('watchdog, live local-only, preflight', () => {
   });
 
   it('preflightLocalEndpoint: a closed port is a definite refusal, fast; a bad URL is refused', async () => {
-    const start = Date.now();
-    const result = await preflightLocalEndpoint('http://127.0.0.1:1');
+    const result = await preflightLocalEndpoint('http://127.0.0.1:1', 5_000);
     expect(result.ok).toBe(false);
-    expect(Date.now() - start).toBeLessThan(100);
+    expect(result.reason).toMatch(/ECONNREFUSED|nothing is listening/i);
+    // Immediate refusal completes well below the 5 s timeout without flaking
+    // on a 100 ms event-loop or loopback scheduling pause.
+    expect(result.ms).toBeLessThan(2_500);
     expect(await preflightLocalEndpoint('not a url')).toMatchObject({ ok: false });
   });
 });

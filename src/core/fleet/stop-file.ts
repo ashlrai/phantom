@@ -11,6 +11,7 @@
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { FILLER_ID, jobKind, type JobYieldParts } from './slot-yield.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const STOP_FILE_SCHEMA = 'jobs.stop-file.v1';
 export const STOP_FILE_ENV = 'ASHLR_JOBS_STOP_FILE';
@@ -29,7 +30,6 @@ export function stopFilePath(env: NodeJS.ProcessEnv = process.env): string | nul
   return typeof path === 'string' && isAbsolute(path) ? path : null;
 }
 
-const escapeEre = (text: string): string => text.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&');
 /** Endings tried against a candidate pattern: every one it accepts must belong to the same job kind. */
 const PROBES = ['', '5', '55', 'C5', '5X', '5Q8', '17HQ8', '17AQ8', 'Q8', 'N17HQ8', '-1', '-N17', '3-N17', '3A111800Q8', 'C5Q8', '5-1Q8', 'C5N17HQ8'];
 
@@ -48,7 +48,7 @@ export function familyPattern(family: string, ids: readonly string[] = []): stri
   // A kind ending in N, or shaped like a filler prefix, could swallow a neighbour's ids through the digit form.
   const glued = /N$|^RQ-[A-Z]+$/.test(family) ? 'C[0-9]+'
     : /[A-Za-z]C$/.test(family) ? 'C[0-9]+|[0-9]+[A-Za-z][A-Za-z0-9]*' : 'C[0-9]+|[0-9][A-Za-z0-9]*';
-  const pattern = `^${escapeEre(family)}(${glued})?(-N?[0-9]+)?((N[0-9]+[A-Z]?)?Q8)?$`;
+  const pattern = `^${escapeRegExp(family)}(${glued})?(-N?[0-9]+)?((N[0-9]+[A-Z]?)?Q8)?$`;
   const test = new RegExp(pattern);
   return PROBES.every(end => !test.test(family + end) || jobKind(family + end) === family) ? pattern : null;
 }

@@ -24,7 +24,8 @@
  * `[slack]` section state, bridge ids, `phm_` credential reference
  * names (never values), topic-to-channel mappings, team identity
  * counts, comms confirmation, journal state with ignored-reason
- * buckets and projection coverage, reply-binding counters,
+ * buckets and projection coverage, outbound delivery and claim-notice pass
+ * tallies, reply-binding counters,
  * receipt-backed work items, readiness, the always-unknown transport
  * triple and the next step — with `config.path` reduced to its
  * basename, never an absolute host path. Offline only: no socket, no
@@ -33,7 +34,7 @@
  * degraded journal stays missing/degraded and unreadable counts stay
  * absent, never an invented zero.
  *
- * No arguments: agent-network.toml, comms.toml, the Slack journal, send
+ * No arguments: agent-network.toml, comms.toml, the Slack journals, send
  * receipts and the work board all stay server-owned, so every key,
  * caller root, path, cwd or option is refused before any store read.
  * The read is bounded to five seconds exactly as the fleet server has

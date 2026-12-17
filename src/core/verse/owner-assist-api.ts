@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { getOwnerAssist, type OwnerAssistService } from '../owner-assist/service.js';
 import { VerseError } from './session-engine.js';
 import type { ApiModule } from './api-modules.js';

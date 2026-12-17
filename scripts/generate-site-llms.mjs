@@ -220,7 +220,7 @@ function renderLlmsTxt(data) {
   lines.push('## Agent-facing resources');
   lines.push('');
   lines.push('- [AGENTS.md](https://github.com/ashlrai/phantom/blob/master/AGENTS.md): agent operations guide');
-  lines.push(`- [CLI agent docs](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-READINESS.md): command registry via \`${installBin} docs --agent\``);
+  lines.push(`- [CLI agent docs](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md): command registry via \`${installBin} docs --agent\``);
   lines.push('- [llms-full.txt](https://verse.ashlr.ai/llms-full.txt): detailed agent guide');
   lines.push('- [Sitemap](https://verse.ashlr.ai/sitemap.xml): complete page index');
   lines.push('- [Capabilities](https://github.com/ashlrai/phantom/blob/master/server.json): machine-readable server config');
@@ -328,7 +328,7 @@ function renderLlmsFull(data) {
   lines.push('- [llms.txt](https://verse.ashlr.ai/llms.txt): concise agent index');
   lines.push('- [Sitemap](https://verse.ashlr.ai/sitemap.xml): complete page index');
   lines.push('- [server.json](https://github.com/ashlrai/phantom/blob/master/server.json): machine-readable server config');
-  lines.push(`- [Agent docs command](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-READINESS.md): \`${installBin} docs --agent --json\``);
+  lines.push(`- [Agent docs command](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md): \`${installBin} docs --agent --json\``);
   lines.push('');
 
   return lines.join('\n');

@@ -1569,7 +1569,7 @@ function proposalAuthorities(
  *     a different merge event of the same proposal is not this merge's
  *     harm.
  *   - FAIL-OPEN ON MISSING EVIDENCE. A missing or degraded ledger read
- *     contributes nothing — the same rule readStandingRevertKeys applies:
+ *     contributes nothing — the same rule the revert ledger readers apply:
  *     unverifiable evidence never discounts a merge. The read never waits
  *     on the store lock (lockWaitMs: 0), so a contended ledger degrades to
  *     no-evidence rather than stalling a route decision.

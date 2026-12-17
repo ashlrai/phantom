@@ -8,8 +8,7 @@
  *   budget mode                     POST /api/verse/budget      (budget/budget-queries.ts updateBudget)
  *
  * The Fleet tab's own control routes are being built alongside this app; when
- * they land, `setMobileFleetClient` swaps the implementation in one place and
- * no screen changes. Reads stay on the shared query cache (the same keys the
+ * they land, this module is the one place to change and no screen changes. Reads stay on the shared query cache (the same keys the
  * workbench uses), so a write here refreshes the Mac's own view too.
  *
  * The implementations are dynamic imports: a Pause from Home is rare, and the
@@ -53,13 +52,6 @@ export const defaultFleetClient: MobileFleetClient = {
   },
 };
 
-let client: MobileFleetClient = defaultFleetClient;
-
 export function getMobileFleetClient(): MobileFleetClient {
-  return client;
-}
-
-/** Swap the implementation (the Fleet tab's routes, or a test fake). Null restores the default. */
-export function setMobileFleetClient(next: MobileFleetClient | null): void {
-  client = next ?? defaultFleetClient;
+  return defaultFleetClient;
 }

@@ -99,36 +99,43 @@ function listPullRequests(repo) {
   return prs;
 }
 
-/** Every check run on the PR head, flagged required from branch protection. */
-function checks(repo, pr) {
-  const raw = JSON.parse(gh(['api', `repos/${repo}/commits/${pr.headSha}/check-runs?filter=all&per_page=100`]));
-  const runs = Array.isArray(raw?.check_runs) ? raw.check_runs : [];
-  let required = [];
-  try {
-    const protection = JSON.parse(gh(['api', `repos/${repo}/branches/${encodeURIComponent(pr.baseRef || 'main')}/protection`]));
-    const rsc = protection?.required_status_checks;
-    required = rsc?.contexts ?? (Array.isArray(rsc?.checks) ? rsc.checks.map((c) => c?.context) : []) ?? [];
-  } catch { /* an unprotected base means no required contexts */ }
-  const requiredNames = new Set((Array.isArray(required) ? required : []).map(String));
-  const latest = new Map();
-  for (const run of runs) {
-    const name = String(run?.name ?? '');
-    const current = latest.get(name);
-    if (!current || Number(run?.id) > Number(current.id)) latest.set(name, run);
-  }
-  const out = [];
-  for (const run of latest.values()) {
-    const name = String(run?.name ?? '');
-    const appSlug = String(run?.app?.slug ?? '');
-    out.push({
-      id: Number(run?.id ?? 0),
-      name,
-      status: String(run?.status ?? ''),
-      conclusion: typeof run?.conclusion === 'string' ? run.conclusion.toLowerCase() : null,
-      required: requiredNames.has(name) || (appSlug !== '' && requiredNames.has(`${appSlug}/${name}`)),
-    });
-  }
-  return out.sort((a, b) => a.id - b.id);
+/** Latest required check runs per context, with one rules read per base branch per cycle. */
+export function createCheckReader(read = gh) {
+  const rulesByBranch = new Map();
+  const pages = (path) => JSON.parse(read(['api', path, '--paginate', '--slurp']));
+  return (repo, pr) => {
+    if (!pr.baseRef) throw new Error('missing PR base branch');
+    const base = `repos/${repo}`;
+    const rulesPath = `${base}/rules/branches/${encodeURIComponent(pr.baseRef)}?per_page=100`;
+    let required = rulesByBranch.get(rulesPath);
+    if (required === undefined) {
+      required = pages(rulesPath).flat()
+        .filter((rule) => rule.type === 'required_status_checks')
+        .flatMap((rule) => rule.parameters.required_status_checks);
+      rulesByBranch.set(rulesPath, required);
+    }
+    if (required.length === 0) return [];
+
+    const runPages = pages(`${base}/commits/${pr.headSha}/check-runs?filter=all&per_page=100`);
+    const latest = new Map();
+    for (const run of runPages.flatMap((page) => page.check_runs)) {
+      const name = String(run.name ?? '');
+      const appSlug = run.app?.slug;
+      const matches = required.some(({ context, integration_id: integrationId }) =>
+        (context === name || (appSlug && context === `${appSlug}/${name}`)) &&
+        (integrationId == null || integrationId === run.app?.id));
+      if (!matches) continue;
+      const current = latest.get(name);
+      if (!current || Number(run.id) > Number(current.id)) latest.set(name, run);
+    }
+    return [...latest.values()].map((run) => ({
+      id: Number(run.id),
+      name: String(run.name),
+      status: String(run.status ?? ''),
+      conclusion: typeof run.conclusion === 'string' ? run.conclusion.toLowerCase() : null,
+      required: true,
+    })).sort((a, b) => a.id - b.id);
+  };
 }
 
 let scrub = (text) => text;
@@ -296,7 +303,7 @@ async function main() {
   const evidence = () => queueEvidence ??= readQueueIds(flags['--queue']);
   const io = {
     listPullRequests,
-    checks,
+    checks: createCheckReader(),
     checkLogTail,
     conflictFiles: (repo, pr) => conflictFiles(flags['--mirrors-root'], repo, pr),
     readQueueIds: () => evidence().ids,

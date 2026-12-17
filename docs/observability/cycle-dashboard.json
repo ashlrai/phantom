@@ -20,7 +20,7 @@
   ],
   "timezone": "utc",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "refresh": "1m",
   "time": {
@@ -293,6 +293,106 @@
           "mode": "multi",
           "sort": "desc"
         }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Lane routing reward",
+      "description": "One offline replay across the fleet. Bandit uses only decisions where its pick matched the recorded lane. See sample counts before comparing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "phantom_cycle_lane_reward{policy=\"current\"}",
+          "legendFormat": "Current router",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "editorMode": "code",
+          "expr": "phantom_cycle_lane_reward{policy=\"bandit_matched\"}",
+          "legendFormat": "Bandit \u00b7 matched outcomes",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3,
+          "noValue": "No observations",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Lane routing replay samples",
+      "description": "Number of scored current-router outcomes and the subset where the bandit selected the logged lane.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorMode": "code",
+          "expr": "phantom_cycle_lane_reward_samples{policy=\"current\"}",
+          "legendFormat": "Current router",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "editorMode": "code",
+          "expr": "phantom_cycle_lane_reward_samples{policy=\"bandit_matched\"}",
+          "legendFormat": "Bandit \u00b7 matched outcomes",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "No observations",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "textMode": "value_and_name"
       }
     }
   ]

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,7 +13,7 @@ let root: string;
 let repos: string[];
 const item = (repo: string): WorkItem => ({ id: repo, repo, source: 'issue', title: 'Repair parser corruption', detail: 'Handle invalid input without corrupting persisted state', value: 4, effort: 1, score: 4, tags: [], ts: '2026-01-01T00:00:00.000Z' });
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'backlog-incremental-'));
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'backlog-incremental-')));
   repos = ['a', 'b'].map(name => { const repo = join(root, name); mkdirSync(repo); return repo; });
   mocks.local.mockReset().mockImplementation(async repo => [item(repo)]);
   mocks.queue.mockReset().mockResolvedValue([]);

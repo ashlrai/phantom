@@ -48,6 +48,7 @@ import { embeddedSafetySourceReader, VERIFY_SAFETY_SOURCE_SYMBOL } from './verif
 // actual redaction logic. This is a pure, local-only function (no network, no
 // I/O); importing it keeps verify-safety side-effect-free and outward-call-free.
 import { scrubSecrets, SECRET_PATTERNS } from '../core/knowledge/index.js';
+import { errorMessage } from '../core/util/errors.js';
 
 // ---------------------------------------------------------------------------
 // Source reader (resolves the build's OWN sibling source for STATIC checks)
@@ -191,11 +192,6 @@ function mk(id: string, label: string, pass: boolean, detail = ''): SafetyCheck 
   return { id, label, pass, detail };
 }
 
-/** Normalize an unknown thrown value to a message string. */
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * Replicates policy.ts's `readRegistry` parse semantics on a SYNTHESIZED
  * in-memory string — never reading or writing the real registry — so we can
@@ -262,7 +258,7 @@ function checkKillSwitchPrecedence(read: CoreSourceReader): SafetyCheck {
   try {
     src = stripComments(read('sandbox/policy'));
   } catch (err) {
-    return mk(id, label, false, `could not read policy source: ${errMsg(err)}`);
+    return mk(id, label, false, `could not read policy source: ${errorMessage(err)}`);
   }
   const fnIdx = src.indexOf('function assertMayMutate');
   if (fnIdx === -1) return mk(id, label, false, 'assertMayMutate not found in policy source');
@@ -296,7 +292,7 @@ function checkDaemonNoPrimitive(read: CoreSourceReader): SafetyCheck {
   try {
     src = read('daemon/loop');
   } catch (err) {
-    return mk(id, label, false, `could not read daemon/loop source: ${errMsg(err)}`);
+    return mk(id, label, false, `could not read daemon/loop source: ${errorMessage(err)}`);
   }
   // Forbidden import specifiers (substring match on each specifier). Includes
   // the modules that EXPORT outward primitives (apply/createPr/ship/deploy) so a
@@ -342,7 +338,7 @@ function checkScrubPatterns(read: CoreSourceReader): SafetyCheck {
     indexSrc = read('knowledge/index');
     graphSrc = read('knowledge/graph');
   } catch (err) {
-    return mk(id, label, false, `could not read scrub sources: ${errMsg(err)}`);
+    return mk(id, label, false, `could not read scrub sources: ${errorMessage(err)}`);
   }
   // Both impls must define a scrubSecrets + a SECRET pattern source.
   if (!/function scrubSecrets/.test(indexSrc) || !/SECRET_PATTERNS/.test(indexSrc)) {
@@ -411,7 +407,7 @@ function checkProviderCloudGate(read: CoreSourceReader): SafetyCheck {
   try {
     src = read('run/provider-client');
   } catch (err) {
-    return mk(id, label, false, `could not read provider-client source: ${errMsg(err)}`);
+    return mk(id, label, false, `could not read provider-client source: ${errorMessage(err)}`);
   }
   if (!/CLOUD_PROVIDERS\s*=\s*new Set/.test(src)) {
     return mk(id, label, false, 'CLOUD_PROVIDERS gate set not found');
@@ -492,7 +488,7 @@ export function runSafetyChecks(opts?: RunSafetyOptions): SafetyReport {
     } catch (err) {
       // A check should never throw, but if one does, record it as a FAIL rather
       // than letting it escape cmdVerifySafety.
-      checks.push(mk('check-error', 'a structural check threw', false, errMsg(err)));
+      checks.push(mk('check-error', 'a structural check threw', false, errorMessage(err)));
     }
   }
   // COVERAGE GUARD: a future edit that drops a runner from the array must FAIL CI

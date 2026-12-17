@@ -23,7 +23,7 @@ let _runTui: RunTuiFn | null | undefined = undefined;
 async function tryLoadRunTui(): Promise<RunTuiFn | null> {
   if (_runTui === undefined) {
     try {
-      const mod = (await import('../tui/app.js' as unknown as string)) as { runTui: RunTuiFn };
+      const mod = await import('../tui/app.js');
       _runTui = mod.runTui;
     } catch {
       _runTui = null;

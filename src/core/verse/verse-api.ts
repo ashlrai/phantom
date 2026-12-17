@@ -172,6 +172,7 @@ import {
   workbenchFamilyFor,
   type WorkbenchRouteFamilyId,
 } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Route matching
@@ -1012,10 +1013,6 @@ function sendInvalid(res: ServerResponse, message: string): void {
 // ---------------------------------------------------------------------------
 // Body helpers
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * readBody() + JSON.parse with the contract's error shape. Returns null after

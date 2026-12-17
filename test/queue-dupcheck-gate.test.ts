@@ -10,7 +10,7 @@ import {
 
 const sources = (over: Partial<DupcheckSources> = {}): DupcheckSources => ({
   commands: [{ name: 'phm shipped [--since 7d] [--json]', text: 'What shipped.', ref: 'src/cli/help.ts', type: 'command' }],
-  panes: [], fileExists: () => false, merged: [], gaps: [], ...over,
+  panes: [], fileExists: () => false, merged: [], queued: [], gaps: [], ...over,
 });
 const task = (id: string, goal: string): string => `Task, verbatim:\n\n${id} (P1, pool=claude): ${goal} Acceptance: tests pass.\n`;
 const gateOf = (goal: string, over: Partial<DupcheckSources> = {}, id = 'RQ-ONE') =>
@@ -34,6 +34,13 @@ describe('dupcheck gate', () => {
     expect(g).toMatchObject({ action: 'warn', confidence: 'medium', reason: 'already_done' });
     expect(g.line).toMatch(/^Check this first: phm shipped \(src\/cli\/help\.ts\)/);
     expect(g.line).not.toContain('\n');
+  });
+
+  it('skips duplicate queued work with a duplicate reason before dispatch', () => {
+    const g = gateOf('Add `phm queue dupcheck`.', { queued: [{ jobId: 'RQ-QUEUED', title: 'Add `phm queue dupcheck`.' }] });
+    expect(g).toMatchObject({ action: 'skip', confidence: 'high', reason: 'duplicate', line: null });
+    expect(g.summary).toContain('RQ-QUEUED');
+    expect(g.evidence.some(e => e.type === 'queued' && e.ref === 'RQ-QUEUED')).toBe(true);
   });
 
   it('launches when the work is new, partial or unknown, and a bare file never skips', () => {

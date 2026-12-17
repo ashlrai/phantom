@@ -42,10 +42,8 @@ describe('generated CLI reference', () => {
 
   it('matches every current registry row byte-for-byte', () => {
     const actual = readFileSync(new URL('../docs/CLI-REFERENCE.md', import.meta.url), 'utf8');
-    expect(actual, 'Run node --import tsx scripts/generate-cli-reference.ts').toBe(
-      renderCliReference(cliReferenceRows(HELP_ENTRIES)),
-    );
     const rows = cliReferenceRows(HELP_ENTRIES);
+    expect(actual, 'Run node --import tsx scripts/generate-cli-reference.ts').toBe(renderCliReference(rows));
     expect(checkCliReference(rows, actual).ok).toBe(true);
     expect([...actual.matchAll(/^\| <code>phm /gm)]).toHaveLength(rows.length);
     expect(Object.keys(FLEET_SUBCOMMAND_LOADERS).filter(verb =>

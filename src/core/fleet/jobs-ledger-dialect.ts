@@ -16,7 +16,7 @@
 import { canonicalJson } from '../authority/canonical-json.js';
 import { parseDispatchEventLine } from '../fabric/dispatch-events.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
-import { ledgerAtMs, ledgerEventName } from './empty-cause.js';
+import { ledgerAtMs, ledgerEventName, ledgerPhase } from './empty-cause.js';
 import { STRAY_ID_PATTERN } from './stray-slots.js';
 
 /** Identity of a parsed Git-operation receipt, including any producer metadata. */
@@ -143,6 +143,20 @@ export function ledgerOutcomeState(row: Record<string, unknown>, event: string |
   if (event !== null && OUTCOME_EVENTS.has(event)) return ph !== '' ? ph : null;
   if (event === 'publish' && row['source'] === RECONCILER_SOURCE && TERMINAL_PHASES.has(ph)) return ph;
   return null;
+}
+
+/**
+ * Resolve a whole row's outcome, preferring a reconciler's terminal
+ * `outcome`/`status` verdict over copied publish state (`phase`/`state`).
+ * A plain publish-shaped row without the reconciler source stays null.
+ */
+export function ledgerRowOutcome(row: Record<string, unknown>): string | null {
+  const reconciled = row['source'] === RECONCILER_SOURCE
+    ? pickString(row, ['outcome', 'status'])?.toUpperCase() ?? null
+    : null;
+  if (reconciled !== null && TERMINAL_PHASES.has(reconciled)) return reconciled;
+  const phase = reconciled ?? ledgerPhase(row);
+  return ledgerOutcomeState(row, ledgerLifecycleEvent(row, phase), phase);
 }
 
 // ---------------------------------------------------------------------------

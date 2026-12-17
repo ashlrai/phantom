@@ -55,6 +55,7 @@
  * imports THIS module, and the many test doubles of mutation-fence.js provide
  * exactly those four functions).
  */
+import { abortableSleep } from '../util/await-support.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -136,24 +137,6 @@ function shortHash(repoKey: string): string {
 function safeRunToken(runId: string): string {
   const cleaned = runId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 96);
   return cleaned.length > 0 ? cleaned : 'run';
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolveDelay) => {
-    if (signal?.aborted) {
-      resolveDelay();
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolveDelay();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      resolveDelay();
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 function pathMissing(path: string): boolean {
@@ -477,7 +460,7 @@ export async function waitForExecutionLeasesToDrain(
     const waitedMs = Date.now() - started;
     if (live === 0) return { drained: true, live, waitedMs };
     if (waitedMs >= timeoutMs || opts.signal?.aborted) return { drained: false, live, waitedMs };
-    await delay(Math.min(pollMs, Math.max(1, timeoutMs - waitedMs)), opts.signal);
+    await abortableSleep(Math.min(pollMs, Math.max(1, timeoutMs - waitedMs)), opts.signal);
   }
 }
 
@@ -522,7 +505,7 @@ async function waitTurn(promise: Promise<void>, deadline: number, signal?: Abort
     if (signal?.aborted) return false;
     const remaining = deadline - Date.now();
     if (remaining <= 0) return false;
-    await Promise.race([promise, delay(Math.min(remaining, 50), signal)]);
+    await Promise.race([promise, abortableSleep(Math.min(remaining, 50), signal)]);
   }
   return true;
 }
@@ -576,7 +559,7 @@ async function acquireKeyedLock(
       unavailableSince = null;
     }
     if (now >= deadline) return fail('timeout');
-    await delay(Math.min(opts.pollMs, Math.max(1, deadline - Date.now())), opts.signal);
+    await abortableSleep(Math.min(opts.pollMs, Math.max(1, deadline - Date.now())), opts.signal);
   }
 }
 

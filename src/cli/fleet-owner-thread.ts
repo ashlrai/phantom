@@ -61,7 +61,8 @@ and --new-only (requires --watch) emits the initial selection then only
 newly-appeared message ids, each sample carrying the
 bounded/selectionReduced/recovered observation honesty fields;
 --new-only, --interval-ms and --max-samples are refused without --watch,
-and --frame is refused with --watch, which stays a stream. An unreadable
+and --frame decorates every emitted snapshot with the same bounded
+untrusted block the single read prints for that view. An unreadable
 thread answers unavailable with awaitingReply/undeliveredReplies/
 mirrorPending/matched/omitted all null — unknown stays unknown, never an
 invented empty conversation — and exits 1. Read-only: the projection
@@ -131,10 +132,10 @@ export async function cmdFleetOwnerThread(args: string[], deps: FleetOwnerThread
   // refuse rather than pretend to apply — the same rule `phm comms thread`
   // and `phm comms inbox --watch` apply.
   if (!watch && (newOnly || raw.has('--interval-ms') || raw.has('--max-samples'))) return invalid();
-  // --frame renders one bounded page; --watch stays a stream that takes no
-  // frame, the same rule every comms and bus watch applies.
+  // --frame decorates every emitted watch snapshot with the same bounded
+  // untrusted block the single read prints, the same rule every comms and
+  // bus watch applies.
   const frameRaw = raw.get('--frame');
-  if (watch && frameRaw !== undefined) return invalid();
   const frame = frameRaw !== undefined && (BUS_CLIS as readonly string[]).includes(frameRaw)
     ? frameRaw as BusCli : undefined;
   if (frameRaw !== undefined && frame === undefined) return invalid();
@@ -190,7 +191,7 @@ export async function cmdFleetOwnerThread(args: string[], deps: FleetOwnerThread
       ...(deps.thread === undefined ? {} : { read: deps.thread }),
     };
     if (watch) {
-      return await watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, watchDeps);
+      return await watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, frame, watchDeps);
     }
     const view = (deps.thread ?? readOwnerThread)(options, limit, filter);
     const lines = ownerThreadViewLines(view);

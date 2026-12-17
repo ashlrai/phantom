@@ -27,14 +27,14 @@ export const PROVIDERS: Readonly<Record<ProviderName, Provider>> = {
   Cognition: branded('Cognition', 'C', 'devin'),
   xAI: branded('xAI', 'X', 'grok'),
   Google: branded('Google', 'G', 'gemini'),
-  'Z.ai': { name: 'Z.ai', letter: 'Z', color: '#5B6CFF', brand: null },
+  'Z.ai': branded('Z.ai', 'Z', 'zai'),
   Cursor: branded('Cursor', 'Cu', 'cursor'),
   Local: branded('Local', 'L', 'local'),
   unknown: { name: 'unknown', letter: '?', color: NEUTRAL, brand: null },
 };
 
 const BY_BRAND: Readonly<Partial<Record<BrandId, ProviderName>>> = {
-  claude: 'Anthropic', codex: 'OpenAI', devin: 'Cognition', grok: 'xAI', gemini: 'Google', cursor: 'Cursor', local: 'Local',
+  claude: 'Anthropic', codex: 'OpenAI', devin: 'Cognition', grok: 'xAI', gemini: 'Google', cursor: 'Cursor', local: 'Local', zai: 'Z.ai',
 };
 // A whole word, so "codex-local" is local but "localization-model" is not.
 const LOCAL = /(^|[^a-z0-9])(local|omlx|mlx|ollama|lmstudio|lm-studio|llama\.cpp)([^a-z0-9]|$)/;

@@ -28,7 +28,7 @@
  * chain with their state, for the map's thread lines and the Conversations panel.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { buildFleetLiveMap, LIVE_MAP_WINDOW_MINUTES, type FleetLiveMap } from '../fleet/live-map.js';
 import { MAP_EDGES_DEFAULT_SINCE, readMapEdges, type MapEdges, type MapEdgesOptions } from '../fleet/map-edges.js';
 import { readAgentsMessages } from '../fleet/agents-messages.js';

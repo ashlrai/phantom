@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { authorizeLeaderAttachmentRead } from './leader-attachment-read-api.js';
 import { listLeaderAttachments } from './leader-attachment-list.js';
 import type { VerseApiContext } from './verse-api.js';

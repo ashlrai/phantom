@@ -4,26 +4,74 @@ import { z } from 'zod';
 import { appendBusInbox, scanBusInbox, type BusInboxOptions } from '../fleet/bus-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentAddress, agentHandleSchema, readAgentRegistry, registerAgentIdentity, resolveAgent } from './bus-identity.js';
-import { contextBodySchema, providerSchema } from './bus-v2-schema.js';
+import { BUS_READ_CONTAINS_MAX, busReadContains, busReadTextMatch, contextBodySchema, PROVIDERS, providerSchema } from './bus-v2-schema.js';
 import { localWriteGate } from './send-gate.js';
 
 export const MESH_TTL_MS = 600_000;
 export const MESH_FRESH_MS = 120_000;
+const MESH_STATUSES = ['active', 'idle', 'offline', 'unknown'] as const;
+const meshStatusSchema = z.enum(MESH_STATUSES);
+const lanePattern = /^[\x21-\x7e]{1,128}(?![\s\S])/;
 const epoch = z.number().int().nonnegative().safe();
 const observationSchema = z.object({
   source: z.enum(['desktop', 'cli', 'imessage']),
   agent: z.string().min(1).max(128), displayName: z.string().min(1).max(128),
   provider: providerSchema.nullable(), lane: z.string().min(1).max(128),
   lastSeen: epoch.nullable(), currentTask: z.string().min(1).max(1024).nullable(),
-  status: z.enum(['active', 'idle', 'offline', 'unknown']), expiresAt: epoch.nullable(),
+  status: meshStatusSchema, expiresAt: epoch.nullable(),
 }).strict();
 export type MeshObservation = z.infer<typeof observationSchema>;
 export interface MeshAgent extends Omit<MeshObservation, 'expiresAt' | 'source'> {
   address: string; source: MeshObservation['source'] | 'registry'; observedAt: number | null;
 }
 
+const meshFiltersSchema = z.object({
+  provider: providerSchema.optional(),
+  lane: z.string().regex(lanePattern).optional(),
+  status: meshStatusSchema.optional(),
+  contains: z.string().optional(),
+}).strict();
+
+/** Validated row selectors. `contains` is normalized by parseAgentMeshFilters. */
+export type MeshFilters = z.infer<typeof meshFiltersSchema>;
+
+export const AGENT_MESH_INPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    provider: { type: 'string', enum: [...PROVIDERS] },
+    lane: { type: 'string', pattern: lanePattern.source },
+    status: { type: 'string', enum: [...MESH_STATUSES] },
+    contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX,
+      description: 'Case-insensitive substring of the display name, lane or current task.' },
+  },
+  additionalProperties: false,
+};
+
+export function parseAgentMeshFilters(args: Record<string, unknown>): MeshFilters | null {
+  if (Object.keys(args).some(key => !Object.hasOwn(AGENT_MESH_INPUT_SCHEMA.properties, key))) return null;
+  const parsed = meshFiltersSchema.safeParse(args);
+  if (!parsed.success) return null;
+  const { contains, ...filters } = parsed.data;
+  const needle = busReadContains(contains);
+  // The response echoes selectors. Refuse credential-shaped values before normalization.
+  if (needle === null || [filters.lane, contains, needle].some(value =>
+    value !== undefined && scrubSecrets(value) !== value)) return null;
+  return needle === undefined ? filters : { ...filters, contains: needle };
+}
+
+/** CLI-only row selector, kept off the MCP selector schema: one identity by handle, agent:<handle>, stable id or alias. */
+export interface AgentMeshReadOptions extends BusInboxOptions { agent?: string }
+
+function matchesMeshFilters(row: MeshAgent, { provider, lane, status, contains }: MeshFilters): boolean {
+  return (provider === undefined || row.provider === provider) &&
+    (lane === undefined || row.lane === lane) &&
+    (status === undefined || row.status === status) &&
+    (contains === undefined || [row.displayName, row.lane, row.currentTask].some(value =>
+      value !== null && busReadTextMatch(value, contains)));
+}
+
 /** No writes, probes, network calls, role checks or claim mutations. */
-export function readAgentMesh(options: BusInboxOptions = {}) {
+export function readAgentMesh(options: AgentMeshReadOptions = {}, filters?: MeshFilters) {
   const now = (options.now ?? Date.now)(), fixed = { ...options, now: () => now };
   const registry = readAgentRegistry(fixed);
   if (registry.status !== 'ok') return { status: 'unavailable' as const, agents: [] as MeshAgent[] };
@@ -58,23 +106,33 @@ export function readAgentMesh(options: BusInboxOptions = {}) {
       lastSeen: row.lastSeen !== null && row.lastSeen <= now ? row.lastSeen : null,
       status: !fresh ? 'unknown' : expired ? 'offline' : row.status, observedAt: receipt.receivedAt });
   }
+  const rows = [...agents.values()];
+  const ref = options.agent;
+  const echoed = ref === undefined ? filters : { ...filters, agent: ref };
+  const filtered = echoed !== undefined && Object.values(echoed).some(value => value !== undefined);
+  // A ref resolveAgent proves keeps only that identity's row (row.agent is the folded handle). An unknown ref
+  // keeps exact handle or address matching only, so unknown identity state never widens the read.
+  const identity = ref === undefined ? undefined : resolveAgent(registry.registry, ref);
+  const byAgent = (row: MeshAgent) => ref === undefined || (identity !== undefined ? row.agent === identity.handle
+    : row.agent === ref || row.address === ref);
+  const selected = filtered ? rows.filter(row => byAgent(row) && (filters === undefined || matchesMeshFilters(row, filters))) : rows;
   return { schema: 'agent-mesh.v1' as const, status: 'ok' as const, asOf: now, skipped: scan.skipped,
-    agents: [...agents.values()].sort((a, b) => a.agent.localeCompare(b.agent)) };
+    ...(filtered ? { filters: echoed } : {}), agents: selected.sort((a, b) => a.agent.localeCompare(b.agent)) };
 }
 
 /**
  * The line format `agents mesh status` prints and every `--frame` marks:
  * one row per known identity — direct address, lane, status, last-seen and
- * the current-task observation or `-` — or the honest `No known agents.`
- * empty line, plus the tolerant scan's verified `Skipped … damaged bus
+ * the current-task observation or `-` — or an empty message that reflects
+ * any applied filters, plus the tolerant scan's verified `Skipped … damaged bus
  * records` tail. Shared so the local read and the authenticated
  * `peers mesh` frame can never disagree about what a row looks like.
  */
-export function formatAgentMeshLines(result: { agents: readonly MeshAgent[]; skipped: number }): string[] {
+export function formatAgentMeshLines(result: { agents: readonly MeshAgent[]; skipped: number; filters?: MeshFilters & { agent?: string } }): string[] {
   const shown = result.agents.map(row =>
     [row.address, row.lane, row.status, row.lastSeen === null ? 'unknown' : new Date(row.lastSeen).toISOString(),
       row.currentTask ?? '-'].join('  '));
-  return [...(shown.length ? shown : ['No known agents.']),
+  return [...(shown.length ? shown : [result.filters ? 'No agents match the filters.' : 'No known agents.']),
     ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [])];
 }
 

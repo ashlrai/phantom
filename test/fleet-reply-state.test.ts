@@ -76,6 +76,21 @@ describe('ashlr fleet reply-state', { timeout: 60_000 }, () => {
     }
   });
 
+  it('answers --json usage refusals with the typed envelope naming the fleet spelling', async () => {
+    // --json is read off raw argv, so it counts after the failing token; the
+    // fix names the spelling the caller typed while command names the read.
+    const bad = await run(cmdFleetReplyState, ['--bogus', '--json']);
+    expect(bad.code).toBe(2);
+    expect(JSON.parse(bad.out)).toMatchObject({ schemaVersion: 1, command: 'reply-state', readOnly: true,
+      error: { code: 'usage', fix: 'Run: phm fleet reply-state --help' } });
+    expect(bad.errs).toContain('Usage: ashlr fleet reply-state');
+    // Without --json the refusal stays stderr-only.
+    const plain = await run(cmdFleetReplyState, ['--bogus']);
+    expect(plain.code).toBe(2);
+    expect(plain.out).toBe('');
+    expect(plain.errs).toContain('Usage: ashlr fleet reply-state');
+  });
+
   it('answers RECEIVED with no owner yet for an unrecorded id and writes nothing', async () => {
     const before = snapshot(directory);
     const res = await run(cmdFleetReplyState, ['fake-unknown', '--json']);

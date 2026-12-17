@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cmdFleetOutcomes } from '../src/cli/fleet-outcomes.js';
-import { formatOutcomeLearning } from '../desktop/outcome-learning-view.js';
+import { formatOutcomeLearning } from '../src/core/routing/outcome-learning.js';
 import {
   learnFleetOutcomes,
   learnOutcomes,

@@ -68,6 +68,28 @@ it('shows the GLM Lite five-hour pace and its separate weekly window', async () 
   expect(within(windows).getByRole('img', { name: 'Weekly: 80% used' })).toBeInTheDocument();
 });
 
+it('renders the GLM Lite reset time from a fresh reading, and unknown when the reading is stale', async () => {
+  serve(view(lane('zai', { window: '5h', usedPct: 25, resetAt: at(2), burnPctPerHour: 1,
+    observation: { source: 'zai-lane-resources', asOf: at(-0.1) } })));
+  render(<FleetPoolsPane {...props} />);
+  const fresh = await screen.findByRole('listitem', { name: 'zai pool' });
+  expect(within(fresh).getByText('5 h plan')).toBeInTheDocument();
+  expect([fact(fresh, 'Resets'), fact(fresh, 'Read')]).toEqual(['in 2 h', '6 min ago']);
+  expect(within(fresh).getByText('zai-lane-resources')).toBeInTheDocument();
+  expect(screen.getByText(/^Next reset: zai in 2 h\./)).toBeInTheDocument();
+
+  cleanup(); evictAll();
+  // A stale publication keeps no usage, reset or capture time to show.
+  serve(view(lane('zai', { window: '5h', usedPct: null, resetAt: null, observation: undefined })));
+  render(<FleetPoolsPane {...props} />);
+  const stale = await screen.findByRole('listitem', { name: 'zai pool' });
+  expect(within(stale).getByText('5 h plan')).toBeInTheDocument();
+  expect(within(stale).getByText('Z.ai GLM Coding Lite: unknown: no reading')).toBeInTheDocument();
+  expect(['Used', 'Left', 'Resets', 'Burn', 'Unused at reset', 'Read'].map(label => fact(stale, label)))
+    .toEqual(['unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
+  expect(screen.getByText(/^Next reset unknown\./)).toBeInTheDocument();
+});
+
 it('draws one card per resource, most at risk first, with its bar, projection and labelled readings', async () => {
   serve(view(...MIXED));
   render(<FleetPoolsPane {...props} />);

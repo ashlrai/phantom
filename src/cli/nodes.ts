@@ -274,7 +274,9 @@ async function cmdNodesDoctor(args: string[], deps: NodesCliDeps, probe: NodePro
   const report = await readNodesDoctor({ view: deps, probe, omlxEndpoint: deps.omlxEndpoint }, node);
   if (node !== undefined && !report.nodes.length) {
     const message = `No computer named ${node}.`;
-    if (parsed.json) console.log(JSON.stringify({ schemaVersion: 1, command: 'doctor',
+    // doctor only reads, so even this refusal keeps the read-only marker the
+    // report and the usage envelopes carry.
+    if (parsed.json) console.log(JSON.stringify({ schemaVersion: 1, command: 'doctor', readOnly: true,
       error: { code: 'not-found', message, fix: 'Run: phm nodes to list them.' } }));
     else console.error(`${message} Run \`phm nodes\` to list them.`);
     return 1;

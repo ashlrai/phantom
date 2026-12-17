@@ -1,5 +1,6 @@
 /** Stat/PID evidence only; hand ghosts to the dispatcher without signalling or closing attempts. */
-import { classifyRunning, defaultRunsDir, pidAlive, readRunningJobs, type StuckReadOptions } from './running-stuck.js';
+import { classifyRunning, pidAlive, readRunningJobs, type StuckReadOptions } from './running-stuck.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 
 const HOUR = 3_600_000;
 export interface GhostJob { id: string; lane: string; ageHours: number | null; state: 'live' | 'stuck' | 'ghost'; reason: string }

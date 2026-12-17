@@ -18,6 +18,7 @@ trap cleanup EXIT
 
 export HOME="$tmp/home"
 mkdir -p "$HOME"
+export TMPDIR="$tmp"
 export ASHLR_ROUTER_HOME="$HOME/ashlr-router"
 export ASHLR_ROUTER_CONFIG="$ASHLR_ROUTER_HOME/config.json"
 export ASHLR_TEST_GH_LOG="$tmp/gh.log"
@@ -588,17 +589,17 @@ fi
 
 vdir=$tmp/verify-repo
 mkdir -p "$vdir/node_modules"
-printf '%s\n' '{"scripts":{"test":"true","lint":"true"}}' > "$vdir/package.json"
-cat > "$tmp/bin/npm" <<'EOF'
-#!/usr/bin/env bash
-printf 'HOME=%s\n' "$HOME" >> "${TMPDIR:-/tmp}/npm-verify.txt"
-if [[ -f "$HOME/.codex/auth.json" || -d "$HOME/.config/gh" ]]; then
-  printf 'SAW_CREDENTIAL_DIR\n' >> "${TMPDIR:-/tmp}/npm-verify.txt"
-fi
-env | awk -F= '/TOKEN|KEY/ { print $1 }' >> "${TMPDIR:-/tmp}/npm-verify.txt"
-exit 0
+printf '%s\n' '{"scripts":{"test":"node check-env.cjs","lint":"node check-env.cjs"}}' > "$vdir/package.json"
+cat > "$vdir/check-env.cjs" <<'EOF'
+const fs = require('node:fs');
+const { HOME, TMPDIR } = process.env;
+const lines = [`HOME=${HOME}`];
+if (fs.existsSync(`${HOME}/.codex/auth.json`) || fs.existsSync(`${HOME}/.config/gh`)) {
+  lines.push('SAW_CREDENTIAL_DIR');
+}
+lines.push(...Object.keys(process.env).filter(name => /TOKEN|KEY/.test(name)));
+fs.appendFileSync(`${TMPDIR}/npm-verify.txt`, lines.join('\n') + '\n');
 EOF
-chmod +x "$tmp/bin/npm"
 rm -f "${TMPDIR:-/tmp}/npm-verify.txt"
 router_verify "$vdir"
 if [[ -f "${TMPDIR:-/tmp}/npm-verify.txt" ]]; then
@@ -695,6 +696,7 @@ if [[ -d "$lock2" ]]; then
 fi
 
 empty=$ASHLR_ROUTER_HOME/locks/jobs/empty-pid
+ROUTER_LOCK_GRACE_S=120
 rm -rf "$empty"
 mkdir -p "$empty"
 if ! router_lock_alive "$empty"; then
@@ -706,7 +708,7 @@ fi
 if [[ -f "$empty/pid" ]]; then
   fail 'a fresh empty lock gained a pid'
 fi
-touch -d '10 seconds ago' "$empty" 2>/dev/null || touch -t "$(date -v-10S '+%Y%m%d%H%M.%S')" "$empty"
+node -e 'const t = new Date(Date.now() - 600_000); require("node:fs").utimesSync(process.argv[1], t, t)' "$empty"
 if router_lock_alive "$empty"; then
   fail 'a stale empty lock stayed alive'
 fi
@@ -717,6 +719,7 @@ if [[ ! -s "$empty/pid" ]]; then
   fail 'replaced lock had no pid'
 fi
 router_release_lock "$empty"
+unset ROUTER_LOCK_GRACE_S
 if [[ -d "$empty" ]]; then
   fail 'replaced lock was not released'
 fi
@@ -778,6 +781,7 @@ mkdir -p "$deny/.github/workflows" "$deny/src/core/authority"
 printf 'name: ci\n' > "$deny/.github/workflows/ci.yml"
 printf 'tier1\n' > "$deny/src/core/authority/protected-paths.ts"
 printf 'safe\n' > "$deny/src/ok.txt"
+git -C "$deny" config status.showUntrackedFiles no
 deny_before=$(git -C "$deny" rev-parse HEAD)
 ROUTER_BASE_SHA=$deny_before
 if router_commit_and_push "$deny" ashlrai/phantom router/codex/99 master codex subject 99 workhorse 0 ""; then
@@ -789,6 +793,9 @@ if [[ "$deny_before" != "$deny_after" ]]; then
 fi
 if [[ -s "$tmp/push.log" ]]; then
   fail "a protected path was pushed: $(cat "$tmp/push.log")"
+fi
+if ! grep -q 'Denied paths: 2\.' "$ROUTER_HOME/tmp/refused-99.txt"; then
+  fail 'the hidden protected files were not both detected'
 fi
 
 pkg=$tmp/pkg-repo
@@ -816,6 +823,9 @@ printf 'seed\n' > "$ok/README.md"
 git -C "$ok" add README.md
 git -C "$ok" commit -q -m seed
 printf 'change\n' > "$ok/NOTES.txt"
+mkdir -p "$ok/src/new directory"
+printf 'nested change\n' > "$ok/src/new directory/file.txt"
+git -C "$ok" config status.showUntrackedFiles no
 mkdir -p "$ok/.git/hooks"
 printf '#!/bin/sh\nprintf hook-ran >> "%s"\nexit 1\n' "$tmp/hook.log" > "$ok/.git/hooks/pre-commit"
 chmod +x "$ok/.git/hooks/pre-commit"
@@ -875,6 +885,9 @@ if grep -q 'origin' "$tmp/push.log"; then
   fail "push targeted origin: $(cat "$tmp/push.log")"
 fi
 ok_sha=$(git -C "$ok" rev-parse HEAD)
+if [[ "$(git -C "$ok" show 'HEAD:src/new directory/file.txt')" != 'nested change' ]]; then
+  fail 'the nested untracked file was missing from the checked commit'
+fi
 if ! grep -q "${ok_sha}:refs/heads/router/codex/100" "$tmp/push.log"; then
   fail "push did not use the checked sha: $(cat "$tmp/push.log")"
 fi

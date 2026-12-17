@@ -14,7 +14,8 @@ import { readLaneTargets } from '../core/fleet/runs-lane-targets.js';
 import { routeToEligibleLane, type LaneRouteDecision } from '../core/fleet/lane-route-eligibility.js';
 import { buildFleetLiveSnapshot } from '../core/verse/fleet-live-api.js';
 import { computeLaneHealth, laneHealthLine, stuckBadge } from '../core/fleet/lane-health.js';
-import { readPauseState, pauseLine, defaultPauseDir, type PausePaths } from '../core/fleet/pause-state.js';
+import { readPauseState, pauseLine, type PausePaths } from '../core/fleet/pause-state.js';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { readLanePressure, type ReadLanePressureDeps } from '../core/fleet/lane-memory-pressure.js';
 import { lanePoolWait, type PoolWait } from '../core/fleet/lane-pool-wait.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -184,7 +185,7 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     console.log(USAGE);
     return 0;
   }
-  const runsDir = deps.runsDir ?? defaultPauseDir();
+  const runsDir = deps.runsDir ?? defaultRunsDir();
   const jobsBytes = deps.jobsLedgerBytes ?? LANES_JOBS_TAIL_BYTES;
   if (args.length === 1 && args[0] === '--json') {
     const state = await readFleetRunsDirState({ runsDir });

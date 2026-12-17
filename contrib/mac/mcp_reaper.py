@@ -1,22 +1,6 @@
-"""Count and reap orphaned npm-exec MCP server trees.
-
-Jobs run in worktrees whose `.mcp.json` declares npx-launched MCP servers.
-When a job's engine exits, the npm/sh/node trees it spawned can be re-parented
-to launchd (ppid 1) and keep running. This module measures them (census) and
-kills the ones that outlived their job (reap).
-
-Safety rules, in order:
-  * Only processes whose executable is npm/npx/node/sh and whose arguments name
-    one of the known MCP servers are ever considered.
-  * Only trees whose root has ppid 1 and age above the grace window die. A
-    live job's MCP servers keep their engine as ancestor, so they never match.
-  * A process group is signalled only when every member in the snapshot is in
-    the kill set; otherwise each pid is signalled alone.
-  * An incomplete or failed process inventory kills nothing.
-
-Usage: mcp_reaper.py census [--json] | reap [--grace SECONDS] [--dry-run] [--json]
-"""
+"""Measure known MCP servers and signal stale, same-user launchd orphans."""
 import argparse
+import ctypes
 import json
 import os
 import re
@@ -26,138 +10,227 @@ import time
 
 import process_snapshot
 
-GRACE_SECONDS = 60
-TERM_WAIT_SECONDS = 2.0
-LAUNCHERS = {'npm', 'npx', 'node', 'sh', 'bash', 'zsh'}
-# Lookarounds keep `ashlr-mcp` from matching inside `ashlr-stack-mcp` or a
-# scoped path segment of an unrelated package.
-MCP_NAME = re.compile(
-    r'(?<![\w-])(phantom-secrets-mcp|locus-mcp|lexicon-mcp|ashlr-stack-mcp|ashlr-mcp)(?![\w-])')
-_ETIME = re.compile(r'^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$')
+GRACE_SECONDS = 120
+TERM_WAIT_SECONDS = 10
+SERVERS = {
+    'phantom-secrets-mcp', 'phantom-mcp', 'context7-mcp', 'lexicon-mcp',
+    'ashlr-stack-mcp', 'locus-mcp', 'ashlr-mcp',
+}
+GATEWAYS = {'ashlr', 'phm', 'phantom'}
+GATEWAY_MODES = {'mcp', 'mcp --lazy', 'mcp run', 'mcp run --lazy', 'mcp fleet', 'mcp context', 'mcp docs'}
+LAUNCHERS = {'npm', 'npx', 'node', 'bun', 'sh', 'bash', 'zsh'}
+INTERACTIVE = {'grok bot', 'grokbot', 'chatgpt', 'codex', 'claude', 'cursor', 'robloxstudio'}
+ETIME = re.compile(r'^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$')
+FIELDS = 'pid=,ppid=,pgid=,uid=,tty=,etime=,rss=,lstart='
+ROW = re.compile(r'\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(.{24})\s+(\S.*?)\s*')
 
 
 def parse_etime(text):
     """Convert ps etime ([[dd-]hh:]mm:ss) to seconds, or None if malformed."""
-    m = _ETIME.match(text.strip())
-    if not m:
+    match = ETIME.fullmatch(text)
+    if match is None:
         return None
-    days, hours, minutes, seconds = (int(g or 0) for g in m.groups())
+    days, hours, minutes, seconds = (int(value or 0) for value in match.groups())
     return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
 
 
 def parse_rows(text):
-    """Parse `ps -axo pid=,ppid=,pgid=,etime=,rss=,command=` into dict rows."""
     rows = {}
     for line in text.splitlines():
-        parts = line.strip().split(None, 5)
-        if len(parts) < 6 or not all(p.isdigit() for p in (parts[0], parts[1], parts[2], parts[4])):
+        if not line.strip():
             continue
-        age = parse_etime(parts[3])
-        if age is None:
-            continue
-        rows[int(parts[0])] = {'pid': int(parts[0]), 'ppid': int(parts[1]), 'pgid': int(parts[2]),
-                               'age': age, 'rss_kb': int(parts[4]), 'command': parts[5]}
+        match = ROW.fullmatch(line)
+        if match is None:
+            return None
+        pid, ppid, pgid, uid, tty, elapsed, rss, start, command = match.groups()
+        age = parse_etime(elapsed)
+        if age is None or int(pid) in rows:
+            return None
+        rows[int(pid)] = {'ppid': int(ppid), 'pgid': int(pgid), 'uid': int(uid), 'tty': tty,
+                          'age': age, 'rss_kb': int(rss), 'start': start, 'command': command}
     return rows
 
 
+def _package(token):
+    return os.path.basename(token).split('@', 1)[0]
+
+
+def _server_command(parts):
+    if not parts:
+        return False
+    name = os.path.basename(parts[0])
+    return _package(parts[0]) in SERVERS or (name in GATEWAYS and ' '.join(parts[1:]) in GATEWAY_MODES)
+
+
 def is_mcp(row):
-    first = row['command'].split(None, 1)[0]
-    return os.path.basename(first) in LAUNCHERS and bool(MCP_NAME.search(row['command']))
-
-
-def is_npm_exec(row):
     parts = row['command'].split()
-    return bool(parts) and os.path.basename(parts[0]) in ('npm', 'npx') and is_mcp(row)
+    if not parts:
+        return False
+    name = os.path.basename(parts[0])
+    args = parts[1:]
+    if _server_command(parts):
+        return True
+    if name in {'node', 'bun'} and args:
+        script = args[0]
+        packages = re.findall(r'/node_modules/(?:@[^/]+/)?([^/]+)/', script)
+        if script.endswith('/@ashlr/phantom/dist/cli/index.js'):
+            return _server_command(['ashlr', *args[1:]])
+        return _server_command(args) or any(package in SERVERS for package in packages)
+    if name in {'sh', 'bash', 'zsh'}:
+        return args[:1] == ['-c'] and _server_command(args[1:])
+    if name == 'npm':
+        if args[:1] != ['exec']:
+            return False
+        args = args[1:]
+    elif name != 'npx':
+        return False
+    arguments = iter(args)
+    for arg in arguments:
+        if arg in {'-y', '--yes', '--'}:
+            continue
+        if arg in {'-p', '--package'}:
+            next(arguments, None)
+            continue
+        if arg.startswith('--package='):
+            continue
+        return _server_command([arg, *arguments])
+    return False
 
 
-def analyse(rows, grace=GRACE_SECONDS):
-    """Return census numbers plus the pids of orphaned MCP trees to reap."""
+def _interactive(command):
+    # Also cover helpers inside app bundles and renamed copies of an app.
+    return '.app/' in command.casefold() or os.path.basename(command).casefold() in INTERACTIVE
+
+
+def _responsible_pid():
+    if sys.platform != 'darwin':
+        return lambda pid: pid
+    # Darwin retains responsibility across reparenting and setsid(). This
+    # symbol is optional on macOS, so loss of the probe disables signaling.
+    try:
+        read = ctypes.CDLL(None).responsibility_get_pid_responsible_for_pid
+    except AttributeError:
+        return lambda _pid: -1
+    read.argtypes = (ctypes.c_int,)
+    read.restype = ctypes.c_int
+    return read
+
+
+def _eligible(pid, row, grace):
+    return (pid > 1 and row['ppid'] == 1 and row['uid'] == os.geteuid() and
+            row['tty'] in {'?', '??', '-'} and row['age'] > grace)
+
+
+def _protected(pid, rows, responsible, app_groups):
+    if rows[pid]['pgid'] in app_groups or _interactive(rows[pid]['command']):
+        return True
+    owner = responsible(pid)
+    if owner in (1, pid):
+        return False
+    seen = set()
+    while owner > 1 and owner in rows and owner not in seen:
+        row = rows[owner]
+        if _interactive(row['command']) or row['pgid'] in app_groups:
+            return True
+        seen.add(owner)
+        owner = row['ppid']
+    return owner != 1
+
+
+def analyse(rows, grace=GRACE_SECONDS, responsible=lambda pid: pid):
     mcp = {pid for pid, row in rows.items() if is_mcp(row)}
     roots = {pid for pid in mcp if rows[pid]['ppid'] not in mcp}
-    children = {}
-    for pid, row in rows.items():
-        children.setdefault(row['ppid'], []).append(pid)
-
-    def tree(root):
-        seen, stack = set(), [root]
-        while stack:
-            pid = stack.pop()
-            if pid not in seen:
-                seen.add(pid)
-                stack.extend(children.get(pid, []))
-        return seen
-
-    orphan_roots = sorted(pid for pid in roots if rows[pid]['ppid'] == 1)
-    stale_roots = [pid for pid in orphan_roots if rows[pid]['age'] > grace]
-    kill = set()
-    for root in stale_roots:
-        kill |= tree(root)
+    orphans = sorted(pid for pid in roots if rows[pid]['ppid'] == 1)
+    app_groups = {row['pgid'] for row in rows.values() if _interactive(row['command'])}
+    kill = [pid for pid in orphans if _eligible(pid, rows[pid], grace) and
+            not _protected(pid, rows, responsible, app_groups)]
     return {
         'mcp_processes': len(mcp),
-        'npm_exec_processes': sum(1 for pid in mcp if is_npm_exec(rows[pid])),
+        'npm_exec_processes': sum(os.path.basename(rows[pid]['command'].split()[0]) in {'npm', 'npx'} for pid in mcp),
         'rss_kb': sum(rows[pid]['rss_kb'] for pid in mcp),
         'roots': len(roots),
-        'orphan_roots': len(orphan_roots),
-        'orphan_roots_over_grace': len(stale_roots),
-        'oldest_orphan_age': max((rows[pid]['age'] for pid in orphan_roots), default=0),
-        'kill': sorted(kill),
+        'orphan_roots': len(orphans),
+        'orphan_roots_over_grace': sum(rows[pid]['age'] > grace for pid in orphans),
+        'oldest_orphan_age': max((rows[pid]['age'] for pid in orphans), default=0),
+        'kill': kill,
     }
 
 
-def plan_signals(rows, kill):
-    """Split the kill set into whole process groups and loose pids."""
-    members = {}
-    for pid, row in rows.items():
-        members.setdefault(row['pgid'], set()).add(pid)
-    own = os.getpgrp()
-    groups, loose = [], []
-    for pgid in sorted({rows[pid]['pgid'] for pid in kill}):
-        if pgid > 1 and pgid != own and members[pgid] <= set(kill):
-            groups.append(pgid)
-    covered = set().union(*(members[g] for g in groups)) if groups else set()
-    loose = sorted(set(kill) - covered)
-    return groups, loose
+def _identity(row):
+    return (row['start'], row['uid'], row['pgid'])
 
 
-def snapshot(timeout=5):
-    """Return parsed rows, or None when the inventory is unknown."""
+def snapshot(timeout=3, orphan_only=False, grace=GRACE_SECONDS):
+    """Read full argv only for possible MCP executables."""
     try:
+        done = process_snapshot._bounded(['ps', '-ww', '-axo', FIELDS + ',comm='], timeout)
+        rows = parse_rows(done.stdout) if not done.returncode else None
+        if not rows:
+            return None
+        targets = [str(pid) for pid, row in rows.items()
+                   if (not orphan_only or _eligible(pid, row, grace))
+                   and os.path.basename(row['command']) in LAUNCHERS | GATEWAYS | SERVERS
+                   and not _interactive(row['command'])]
+        if not targets:
+            return rows
         done = process_snapshot._bounded(
-            ['ps', '-axo', 'pid=,ppid=,pgid=,etime=,rss=,command='], timeout)
-    except OSError:  # ps blocked or missing: unknown, never "no orphans"
+            ['ps', '-ww', '-p', ','.join(targets), '-o', FIELDS + ',command='], timeout)
+        commands = parse_rows(done.stdout) if done.returncode in (0, 1) else None
+        if commands is None:
+            return None
+        for target in targets:
+            pid = int(target)
+            if pid in commands and _identity(commands[pid]) == _identity(rows[pid]):
+                rows[pid] = commands[pid]
+            else:
+                # A bare comm can be an allowlisted server name. Never signal
+                # it without the second sample of ancestry and start time.
+                rows[pid]['command'] = ''
+        return rows
+    except (OSError, UnicodeError):
         return None
-    if done.returncode:
-        return None
-    rows = parse_rows(done.stdout)
-    return rows or None
 
 
-def _signal(groups, loose, sig):
-    for pgid in groups:
-        try:
-            os.killpg(pgid, sig)
-        except OSError:
-            pass
-    for pid in loose:
+def _signal(pids, sig):
+    sent = []
+    for pid in pids:
         try:
             os.kill(pid, sig)
         except OSError:
-            pass
+            continue
+        sent.append(pid)
+    return sent
 
 
-def reap(grace=GRACE_SECONDS, dry_run=False, read=snapshot, sleep=time.sleep):
+def reap(grace=GRACE_SECONDS, dry_run=False, *, read=None, sleep=time.sleep, responsible=None,
+         enabled=lambda: True, on_signal=lambda sig, count: None):
+    read = read or (lambda: snapshot(orphan_only=True, grace=grace))
+    responsible = responsible or _responsible_pid()
     rows = read()
     if rows is None:
         return {'known': False, 'killed': 0}
-    report = analyse(rows, grace)
-    kill = report.pop('kill')
-    groups, loose = plan_signals(rows, kill)
-    report.update(known=True, killed=0 if dry_run else len(kill), would_kill=len(kill),
-                  groups=groups, loose=loose)
-    if kill and not dry_run:
-        _signal(groups, loose, signal.SIGTERM)
-        sleep(TERM_WAIT_SECONDS)
-        _signal(groups, loose, signal.SIGKILL)
+    report = analyse(rows, grace, responsible)
+    candidates = report.pop('kill')
+    report.update(known=True, killed=0, termed=0, would_kill=len(candidates),
+                  groups=[], loose=candidates)
+    if dry_run or not candidates or not enabled():
+        return report
+    termed = _signal(candidates, signal.SIGTERM)
+    report['termed'] = len(termed)
+    if not termed:
+        return report
+    on_signal(signal.SIGTERM, len(termed))
+    sleep(TERM_WAIT_SECONDS)
+    after = read()
+    if after is None:
+        report['known'] = False
+    elif enabled():
+        eligible = set(analyse(after, grace, responsible)['kill'])
+        killed = _signal((pid for pid in termed if pid in eligible and
+                          _identity(rows[pid]) == _identity(after[pid])), signal.SIGKILL)
+        report['killed'] = len(killed)
+        if killed:
+            on_signal(signal.SIGKILL, len(killed))
     return report
 
 
@@ -172,13 +245,15 @@ def census(read=snapshot):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('action', choices=('census', 'reap'))
     ap.add_argument('--grace', type=int, default=GRACE_SECONDS)
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args(argv)
-    report = census() if args.action == 'census' else reap(args.grace, args.dry_run)
+    if args.grace < 0:
+        ap.error('--grace must be nonnegative')
+    report = census() if args.action == 'census' else reap(args.grace, args.dry_run, read=snapshot)
     if args.json:
         print(json.dumps(report, sort_keys=True))
     else:

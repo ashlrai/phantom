@@ -98,6 +98,20 @@ describe('markMergedQueueLinesDone', () => {
     expect(lines()[0]).toMatch(/^- DONE /);
   });
 
+  it.each([
+    ['a longer PR number', `PR=${pr(1234567890, 'MERGED').url}1`],
+    ['a URL with a path suffix', `PR=${pr(1, 'MERGED').url}/files`],
+    ['an empty second field', `PR=${pr(1, 'MERGED').url} PR=`],
+    ['an invalid second field', `PR=unknown PR=${pr(1, 'MERGED').url}`],
+    ['a differently named field', `PREVIOUS-PR=${pr(1, 'MERGED').url}`],
+  ])('leaves a queue line with %s unchanged', (_label, fields) => {
+    const row = `- LAND RQ-A (pool=x, tier=work, repo=phantom): ${fields}\n`;
+    queue(row);
+    cache([pr(1, 'MERGED'), pr(1234567890, 'MERGED')]);
+    expect(markMergedQueueLinesDone({ queuePath, ghCachePath })).toEqual({ scanned: 1, marked: 0, failed: false });
+    expect(readFileSync(queuePath, 'utf8')).toBe(row);
+  });
+
   it('accepts a single gh pr view object and a {prs:[...]} envelope; matches case-insensitively', () => {
     queue('- PR-OPEN RQ-A (pool=x, tier=work, repo=phantom): PR=https://github.com/ashlrai/phantom/pull/1\n');
     cache({ url: 'https://github.com/ashlrai/phantom/pull/1', state: 'MERGED' });

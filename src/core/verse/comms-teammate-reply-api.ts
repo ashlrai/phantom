@@ -8,7 +8,7 @@
  * rowid only. Same dispatch + mutation gate as the agent-bus POST. */
 import type { ApiModule } from './api-modules.js';
 import { handleCommsTeammateReplyAgeApi } from './comms-teammate-reply-age-api.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
 import { markTeammateTextsAnswered, readTeammateTexts, type TeammateText } from '../comms/imessage-teammate-inbox.js';
 import { sendApprovedTeammateMessage } from '../comms/imessage-teammate-transport.js';

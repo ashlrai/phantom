@@ -99,6 +99,38 @@ def tick(home, env_extra=None, script=None):
 def slots_of(home):
     return json.loads((home / '.ashlr-runs' / 'queue' / 'slots.json').read_text())
 
+
+class OrphanMcpTickTests(unittest.TestCase):
+    def test_reaps_during_load_hold_but_preserves_desktop_update_interlock(self):
+        with build() as tmp:
+            home = Path(tmp)
+            events = home / '.ashlr-runs/dispatch-events.log'
+            wrapper = home / 'orphan-mcp-tick.py'
+            wrapper.write_text(
+                'import mcp_reaper, os, runpy\n'
+                'def read(**kwargs):\n'
+                '    return mcp_reaper.parse_rows(\n'
+                '        f"424242 1 424242 {os.geteuid()} ?? 03:00 42 "\n'
+                '        "Tue Nov 17 07:03:20 2026 npm exec @upstash/context7-mcp")\n'
+                'reap = mcp_reaper.reap\n'
+                'mcp_reaper.reap = lambda **kw: reap(read=read, sleep=lambda _: None,\n'
+                '                                    responsible=lambda pid: pid, **kw)\n'
+                'mcp_reaper._signal = lambda pids, sig: list(pids)\n'
+                f'runpy.run_path({str(SCRIPT)!r}, run_name="__main__")\n'
+            )
+            result = tick(home, {'LOADGATE_LOADAVG': '200'}, wrapper)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            event_log = events.read_text()
+            self.assertIn('ORPHAN_MCP_REAP SIGTERM count=1', event_log)
+            self.assertIn('ORPHAN_MCP_REAP SIGKILL count=1', event_log)
+            self.assertIn('LOADGATE', event_log)
+            (home / '.ashlr').mkdir()
+            (home / '.ashlr/DESKTOP_UPDATE_STOP').touch()
+            result = tick(home, {'LOADGATE_LOADAVG': '200'}, wrapper)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events.read_text().count('ORPHAN_MCP_REAP'), 2)
+
+
 class DispatchProfileTests(unittest.TestCase):
     def test_only_ready_authorized_profile_lanes_hold_floor_and_missing_profile_restores_defaults(self):
         slot = dict(target=0, floor=1, ceiling=4, hard_cap=3, executor_ready=True, capabilities=['git'])
@@ -2344,6 +2376,16 @@ class DiffMetricsTests(unittest.TestCase):
                 self.assertNotIn('private-value', json.dumps(row))
         row = self.measure(lambda wt, git: (wt / 'job-file').write_text('work'), lane='devin', rc=1)
         self.assertEqual(row['failure_class'], 'failed_with_work')
+
+    def test_devin_failure_is_ignored_for_clean_or_missing_exit_and_marks_unknown_diff(self):
+        clean = self.measure(lambda wt, git: None, lane='devin', log='ERROR: ACU limit reached\n', rc=0)
+        self.assertIsNone(clean['failure_class'])
+
+        unknown = self.measure(lambda wt, git: None, base_override='0' * 40, lane='devin', log='ERROR: ACU limit reached\n', rc=1)
+        self.assertEqual(unknown['failure_class'], 'failed_diff_unknown')
+
+        missing = self.measure(lambda wt, git: None, base_override='0' * 40, lane='devin', log='ERROR: ACU limit reached\n', rc=None)
+        self.assertIsNone(missing['failure_class'])
 
 
 class SnapshotSafetyTests(unittest.TestCase):

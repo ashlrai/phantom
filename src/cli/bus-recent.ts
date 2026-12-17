@@ -2,7 +2,7 @@
 import type { BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
 
-export const BUS_RECENT_USAGE = `Usage: phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--frame <cli>] [--json]
+export const BUS_RECENT_USAGE = `Usage: phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--limit <n>] [--frame <cli>] [--json]
 
 Agent-to-agent messages from the last 5 minutes (or --since 10m, 2h, 1d), newest
 first: time, from, to, kind and a plain summary of at most 100 characters.
@@ -10,7 +10,11 @@ Every filter is the same vocabulary \`phm messages\` parses — the matching rul
 \`phm messages --help\` describes — so "what did agents say about job X" or "what
 did agent Y send" is one filtered read here too. --before keeps only messages
 received strictly before its cutoff, so --since and --before read one closed
-[since, before) window. No message text beyond that summary is shown. --json
+[since, before) window. --limit caps the shown page at 1-1024 messages —
+the default is the whole bounded window — while matched still reports the
+true filtered total and omitted the matched rows beyond the page, the same
+page-bound contract every read of this timeline carries. No message
+text beyond that summary is shown. --json
 prints bus.recent.v1 {schema, as_of, messages:[{at, from, to, kind, summary}],
 matched, omitted, skipped}; messages, matched and omitted are null when the
 bus could not be read — unknown, never an invented empty list — matched is
@@ -33,7 +37,7 @@ export async function cmdBusRecent(args: string[], out: (text: string) => void =
   };
   let json = false, frame: string | undefined;
   const values: { since?: string; before?: string; agent?: string; with?: string; kind?: string; priority?: string;
-    job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string; key?: string; repo?: string } = {};
+    job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string; key?: string; repo?: string; limit?: string } = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, value = args[i + 1];
     if (arg === '--json' && !json) { json = true; continue; }
@@ -43,7 +47,7 @@ export async function cmdBusRecent(args: string[], out: (text: string) => void =
       : arg === '--job' ? 'job' : arg === '--thread' ? 'thread' : arg === '--channel' ? 'channel' : arg === '--topic' ? 'topic'
       : arg === '--contains' ? 'contains' : arg === '--from' ? 'from' : arg === '--exclude-from' ? 'excludeFrom'
       : arg === '--to' ? 'to' : arg === '--in-reply-to' ? 'inReplyTo' : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind'
-      : arg === '--result' ? 'result' : arg === '--key' ? 'key' : arg === '--repo' ? 'repo' : null;
+      : arg === '--result' ? 'result' : arg === '--key' ? 'key' : arg === '--repo' ? 'repo' : arg === '--limit' ? 'limit' : null;
     if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { return refuse(BUS_RECENT_USAGE); }
     values[key] = value; i++;
   }

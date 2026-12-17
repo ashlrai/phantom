@@ -2320,7 +2320,10 @@ describe('claimNextBusWorkJob', () => {
     // honest timeout end state with the proven scan coverage.
     expect(await waitClaimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, waitMs: 30 }))
       .toEqual({ status: 'timeout', skipped: 0 });
-  });
+    // Seeds about 140 bus rows and walks 32 conflicted attempts; took 5.8 s on a
+    // loaded macOS runner, past the 5 s unit-lane timeout (Mac exhaustive 1/4,
+    // run 49843570037).
+  }, 30_000);
 });
 
 describe('waitClaimNextBusWorkJob', () => {

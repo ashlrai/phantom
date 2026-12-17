@@ -3,7 +3,7 @@
  * `phm fleet lane-supply --json` prints (fleet.lane-supply.v1). Read-only.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { LaneSupplyReport } from '../fleet/lane-supply.js';
 
 export async function handleLaneSupplyApi(

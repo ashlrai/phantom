@@ -48,7 +48,7 @@ describe('README top-half brand contract', () => {
       ['https://github.com/ashlrai/phantom/actions/workflows/ci.yml/badge.svg', 'https://github.com/ashlrai/phantom/actions/workflows/ci.yml'],
       ['https://img.shields.io/npm/v/%40ashlr%2Fphantom', 'https://www.npmjs.com/package/@ashlr/phantom'],
       ['https://img.shields.io/github/license/ashlrai/phantom', 'LICENSE'],
-      ['https://img.shields.io/github/stars/ashlrai/phantom?logo=github', 'https://github.com/ashlrai/phantom/stargazers'],
+      ['https://img.shields.io/github/stars/ashlrai/phantom?logo=github', 'https://github.com/ashlrai/phantom'],
       ['https://img.shields.io/npm/dm/%40ashlr%2Fphantom?logo=npm&label=npm%20downloads', 'https://www.npmjs.com/package/@ashlr/phantom'],
       ['https://img.shields.io/github/v/release/ashlrai/phantom?sort=semver', 'https://github.com/ashlrai/phantom/releases/latest'],
       ['https://img.shields.io/badge/Discord-The%20Dev%20Shack-5865F2?logo=discord&logoColor=white', 'https://discord.gg/jBQrSU6XeD'],

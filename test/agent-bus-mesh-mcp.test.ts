@@ -13,7 +13,7 @@
  * current task and status" — without shelling out to `phm`.
  *
  * Two layers are covered: `callNativeTool` proves the gated pipeline —
- * the zero-argument schema that refuses every key before any store read,
+ * the filter schema and refusal of invalid arguments before any store read,
  * the read-class KILL exemption and the shared secret scrub every native
  * result passes — while the read itself runs against the hermetic
  * ASHLR_HOME/HOME exactly as `phm` resolves it: the identity registry and
@@ -88,30 +88,41 @@ const observation = (): MeshObservation => {
 };
 
 describe('ashlr_agent_bus_mesh registration', () => {
-  it('is a read-class native tool that takes no arguments', () => {
+  it('is a read-class native tool with four optional row selectors', () => {
     expect(nativeToolSafety(NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
-    expect(tool!.inputSchema).toEqual({
-      type: 'object', properties: {}, additionalProperties: false,
-    });
+    expect(tool!.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
+    expect(tool!.inputSchema).not.toHaveProperty('required');
+    expect(Object.keys((tool!.inputSchema as { properties: object }).properties).sort())
+      .toEqual(['contains', 'lane', 'provider', 'status']);
   });
 });
 
 describe('adapter argument parsing', () => {
-  it('accepts only an empty argument object — every store root stays server-owned', () => {
+  it('accepts an empty object and normalizes the text selector', () => {
     expect(parseAgentBusMeshArgs({})).toEqual({});
+    const args = { provider: 'devin', lane: 'codex', status: 'active', contains: '  BUS\tWork  ' };
+    expect(parseAgentBusMeshArgs(args)).toEqual({ ...args, contains: 'bus work' });
   });
 
-  it('rejects every key before any store read', () => {
+  it('rejects extra keys and invalid values before any store read', () => {
+    const credentialShape = 'AKIA' + 'A'.repeat(16);
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
       { runsDir: '/tmp' }, { agent: 'devin' }, { limit: 1 }, { extra: 1 }, { json: true },
+      { since: '1h' }, { from: 'devin' }, { frame: 'codex' }, { ['__proto__']: {} },
+      { provider: 'nope' }, { provider: 7 }, { provider: null },
+      { lane: 'two words' }, { lane: 'codex\n' }, { lane: '' }, { lane: 'x'.repeat(129) }, { lane: 3 },
+      { status: 'disabled' }, { status: 'ACTIVE' }, { status: 1 },
+      { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 9 },
+      { contains: credentialShape }, { lane: credentialShape },
     ]) expect(parseAgentBusMeshArgs(bad)).toBeNull();
   });
 
   it('refuses malformed calls at the handler with the invalid verdict', async () => {
     await expect(handleAgentBusMeshTool({ root: '/tmp/fake' })).resolves.toEqual({ error: 'invalid' });
+    await expect(handleAgentBusMeshTool({ contains: '  ' })).resolves.toEqual({ error: 'invalid' });
   });
 });
 
@@ -135,6 +146,13 @@ describe('adapter reader', () => {
     expect(agents[1]).toMatchObject({ agent: 'mason', source: 'registry', status: 'unknown', provider: null });
   });
 
+  it('passes filters to the shared projection with server-owned store options', async () => {
+    const mesh = vi.fn(okMesh);
+    const filters = { provider: 'devin' as const, contains: 'bus' };
+    await readAgentBusMesh({ mesh }, filters);
+    expect(mesh).toHaveBeenCalledWith({}, filters);
+  });
+
   it('passes a refused mesh through untouched — unknown stays unknown, never an invented roster', async () => {
     const mesh = (): ReturnType<typeof readAgentMesh> => ({ status: 'unavailable', agents: [] });
     const result = await readAgentBusMesh({ mesh });
@@ -156,7 +174,7 @@ describe('adapter reader', () => {
 });
 
 describe('ashlr_agent_bus_mesh argument gates', () => {
-  it('refuses every key — filters, roots and limits alike — before any store read', async () => {
+  it('refuses unrecognized keys and malformed filters', async () => {
     for (const args of [
       { agent: 'devin' }, { limit: 10 }, { extra: 1 },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
@@ -164,6 +182,9 @@ describe('ashlr_agent_bus_mesh argument gates', () => {
       const result = await callNativeTool(NAME, args);
       expect(result.isError, JSON.stringify(args)).toBe(true);
       expect(payload(result)).toEqual({ error: 'invalid' });
+    }
+    for (const args of [{ provider: 'nope' }, { status: 'paused' }, { lane: 'two words' }]) {
+      expect((await callNativeTool(NAME, args)).isError).toBe(true);
     }
   });
 
@@ -219,5 +240,29 @@ describe('ashlr_agent_bus_mesh read', () => {
       source: 'registry', provider: null, lane: 'unknown',
       lastSeen: null, currentTask: null, observedAt: null,
     });
+  });
+
+  it('narrows real MCP rows and echoes the applied selectors', async () => {
+    registerAgentIdentity({ handle: 'unobserved', displayName: 'Unobserved' }, { root: fleetRoot });
+    expect(publishMeshObservation(observation(), { root: fleetRoot }).status).toBe('posted');
+    expect(publishMeshObservation({ ...observation(), agent: 'codex', displayName: 'Codex',
+      provider: 'codex-personal', lane: 'codex', status: 'idle', currentTask: 'Ship the fix',
+    }, { root: fleetRoot }).status).toBe('posted');
+    for (const [args, expected] of [
+      [{ provider: 'claude' }, ['claude']], [{ lane: 'codex' }, ['codex']], [{ status: 'idle' }, ['codex']],
+      [{ contains: 'rq-mesh' }, ['claude']], [{ provider: 'local' }, []], [{ status: 'unknown' }, ['unobserved']],
+      [{ provider: 'claude', status: 'idle' }, []],
+    ] as const) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError).not.toBe(true);
+      const page = payload(result);
+      expect(page.filters).toEqual(args);
+      expect((page.agents as MeshAgent[]).map(row => row.agent)).toEqual(expected);
+    }
+    const page = payload(await callNativeTool(NAME, {
+      provider: 'claude', lane: 'claude', status: 'active', contains: 'RQ-MESH',
+    }));
+    expect(page.filters).toEqual({ provider: 'claude', lane: 'claude', status: 'active', contains: 'rq-mesh' });
+    expect((page.agents as MeshAgent[]).map(row => row.agent)).toEqual(['claude']);
   });
 });

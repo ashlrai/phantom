@@ -8,9 +8,9 @@ import { validateAgentProfile } from '../agents/agent-profile.js';
 import { assertMetadata, name as connectorName, profilePath, validateProfile } from '../connectors/profile.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { assertBundleConnector, assertBundleTarget, bundleId, bundlePart, canonicalBundleJson, encodeBundle, inspectBundle, parseBundle, type Bundle, type BundlePart } from './schema.js';
+import { isEnoent } from '../util/errors.js';
 export { encodeBundle, inspectBundle, parseBundle } from './schema.js';
 
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const limit = 4 * 1024 * 1024;
 /** Check before any read, then again after realpath. Provider stores are never export sources. */
 export function assertExportSource(path: string): void {
@@ -33,7 +33,7 @@ async function confined(home: string, path: string): Promise<string> {
       if ((await lstat(current)).isSymbolicLink()) throw new Error('Symlinked bundle path refused.');
       const physical = await realpath(current);
       if (!physical.startsWith(root + sep)) throw new Error('Bundle path escapes profile root.');
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { if (!isEnoent(error)) throw error; }
   }
   return current;
 }
@@ -87,7 +87,7 @@ export async function exportBundle(kind: 'agent' | 'tool', id: string, options: 
   else {
     const dir = join(home, '.phantom', 'agents', id);
     let profileSource = join(home, '.phantom', 'agents', `${id}.toml`);
-    try { await lstat(profileSource); } catch (error) { if (!missing(error)) throw error; profileSource = join(dir, 'profile.toml'); }
+    try { await lstat(profileSource); } catch (error) { if (!isEnoent(error)) throw error; profileSource = join(dir, 'profile.toml'); }
     const profile = validateAgentProfile(parse(await readExportPart(profileSource, home)));
     if (profile.id !== id) throw new Error('Agent profile id mismatch.');
     if (isAbsolute(profile.doctrine) || profile.doctrine.split(/[\\/]/).includes('..')) throw new Error('Unsafe doctrine source.');
@@ -101,7 +101,7 @@ export async function exportBundle(kind: 'agent' | 'tool', id: string, options: 
         const saved = JSON.parse(await readExportPart(join(dir, 'connectors', name), home)) as { entry: Record<string, unknown>; credentialReferences: unknown };
         parts.push(jsonPart('connector', `connectors/${name}`, assertBundleConnector({ ...saved.entry, credentials: saved.credentialReferences })));
       }
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { if (!isEnoent(error)) throw error; }
     const assetDir = dirname(doctrine), promptDir = join(assetDir, 'prompts');
     try {
       await confined(home, promptDir);
@@ -111,7 +111,7 @@ export async function exportBundle(kind: 'agent' | 'tool', id: string, options: 
         if (!/^[A-Za-z0-9_-]+\.md$/.test(name)) throw new Error('Invalid prompt source.');
         parts.push(bundlePart('prompt', `prompts/${name}`, await readExportPart(join(promptDir, name), home)));
       }
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { if (!isEnoent(error)) throw error; }
     if (options.includeMemory) parts.push(bundlePart('memory', 'memory-seed.md', await readExportPart(join(assetDir, 'memory-seed.md'), home)));
     // Bot manifests already name their automations. Never scan unrelated private memory or jobs.
     let automationIds: string[] = [];
@@ -119,7 +119,7 @@ export async function exportBundle(kind: 'agent' | 'tool', id: string, options: 
       const bot = JSON.parse(await readExportPart(join(assetDir, 'bot.json'), home)) as { automations?: unknown };
       if (!Array.isArray(bot.automations) || bot.automations.some(a => typeof a !== 'string' || !/^au_[a-z0-9-]+$/.test(a))) throw new Error('Invalid bot automation references.');
       automationIds = bot.automations;
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { if (!isEnoent(error)) throw error; }
     if (automationIds.length) {
       const stored = JSON.parse(await readExportPart(join(home, '.ashlr', 'automations', 'automations.json'), home)) as { automations: Array<{ id: string }> };
       for (const ref of automationIds) {
@@ -131,7 +131,7 @@ export async function exportBundle(kind: 'agent' | 'tool', id: string, options: 
     try {
       await confined(home, join(dir, 'automations'));
       for (const name of (await readdir(join(dir, 'automations'))).sort()) parts.push(bundlePart('automation', `automations/${name}`, await readExportPart(join(dir, 'automations', name), home)));
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { if (!isEnoent(error)) throw error; }
   }
   const bundle: Bundle = { schema: 'phantom.bundle.v1', version: 1, kind, principal: options.principal ?? null, parts };
   return parseBundle(encodeBundle(bundle));
@@ -148,7 +148,7 @@ export async function importBundle(text: string, options: ImportBundleOptions) {
   // Refuse every existing destination, including immutable files/directories, before writing.
   for (const path of [dir, join(root, `${id}.toml`)]) {
     try { await lstat(path); throw new Error('Imported agent destination already exists.'); }
-    catch (error) { if (!missing(error)) throw error; }
+    catch (error) { if (!isEnoent(error)) throw error; }
   }
   const writes: Array<{ path: string; content: string }> = [];
   for (const part of bundle.parts) {

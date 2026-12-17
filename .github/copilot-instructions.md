@@ -1,8 +1,8 @@
 # GitHub Copilot instructions
 
-[AGENTS.md](AGENTS.md) is the canonical brief for every coding agent working in `phantom` (Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI, Grok, Devin, Aider, Windsurf, or a local model). Read it before changing anything; it wins over this file if they ever disagree.
+[AGENTS.md](../AGENTS.md) is the canonical brief for every coding agent working in `phantom` (Codex, Claude Code, Cursor, GitHub Copilot, Gemini CLI, Grok, Devin, Aider, Windsurf, or a local model). Read it before changing anything; it wins over this file if they ever disagree.
 
-Quick reference (details and exceptions live in AGENTS.md and CONTRIBUTING.md):
+Quick reference (details and exceptions live in [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md)):
 
 - Toolchain: Node >=22.15
 - Setup: `npm ci`

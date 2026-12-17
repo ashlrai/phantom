@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ingestIMessages } from '../src/core/comms/imessage-inbox-bridge.js';
 import { writeCursor, readCursor } from '../src/core/integrations/imessage.js';
 import type { AshlrConfig } from '../src/core/types.js';
 
-const runsDir = mkdtempSync(join(tmpdir(), 'patch-recut-'));
+let runsDir: string;
+beforeEach(() => { runsDir = mkdtempSync(join(tmpdir(), 'patch-recut-')); });
 afterEach(() => rmSync(runsDir, { recursive: true, force: true }));
 
 it('assembles allowlisted teammate frames locally without forwarding their content', async () => {
