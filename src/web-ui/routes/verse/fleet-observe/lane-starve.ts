@@ -25,7 +25,7 @@ export function laneStarveSummary(lanes: readonly ObserveLane[]): { count: numbe
 }
 
 export function laneStarveTellPrefill({ lane, running, target, queued }: ObserveLane): string {
-  return `Lane ${lane} runs ${running} of ${target} with ${queued} queued and is not filling ${starvedSlots({ lane, running, target, queued, held: false })} free slots. Please check why it is not launching.`;
+  return `Lane ${lane} runs ${running} of ${target} with ${queued} queued and is not filling ${starvedSlots({ lane, running, target, queued, held: false, heldReason: null })} free slots. Please check why it is not launching.`;
 }
 
 export function laneStarveTellLabel({ lane }: ObserveLane): string {
