@@ -115,7 +115,7 @@ export function qualifiedFixture(t, { repository = hub.legacyName, schemaVersion
   const tree = f.git('rev-parse', 'HEAD^{tree}'), attestorSha = 'c'.repeat(40);
   const roles = [...Array.from({ length: 12 }, (_, i) => `linux-general-${i + 1}`), 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
   const artifactMap = { producer: { id: 200, name: 'ashlr-build-100-1', digest: `sha256:${'d'.repeat(64)}` }, lanes: roles.map((role, i) =>
-    ({ role, id: 201 + i, name: `ashlr-qualification-${role}-100-1`, digest: `sha256:${String(i + 1).repeat(64)}` })) };
+    ({ role, id: 201 + i, name: `ashlr-qualification-${role}-100-1`, digest: `sha256:${(i + 1).toString(16).padStart(2, '0').repeat(32)}` })) };
   // These expected lane records describe one committed fixture tree. Reuse
   // the tree read above; real qualification still independently checks source.
   for (const role of roles) laneFiles(f, role, join(f.out, 'coverage', role), timings, tree);

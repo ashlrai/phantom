@@ -22,7 +22,7 @@ function original(t, overrides = {}) {
   const repo = manifest.producer.repository, base = `repos/${repo}`;
   const endpoints = [base, `${base}/actions/runs/100/attempts/1`, `${base}/git/commits/${f.sha}`,
     `${base}/git/commits/${manifest.producer.eventSha}`, `${base}/actions/runs/100/attempts/1/jobs?per_page=100&page=1`,
-    ...[200, 201, 202, 203, 204, 205].map(id => `${base}/actions/artifacts/${id}`)];
+    ...Array.from({ length: 18 }, (_, i) => 200 + i).map(id => `${base}/actions/artifacts/${id}`)];
   const snapshot = { schema: 'phantom-recorded-github-api/v1', observedAt: '2026-10-06T00:00:02.000Z',
     responses: Object.fromEntries(endpoints.map(endpoint => [endpoint, structuredClone(f.read(endpoint))])) };
   const snapshotPath = join(f.parent, 'recorded-api.json'); writeFileSync(snapshotPath, JSON.stringify(snapshot));
