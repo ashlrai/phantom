@@ -934,4 +934,6 @@ export const REAL_IO_TEST_FILES = [
   'test/imessage-patch-recut-s133.test.ts', // multi-frame iMessage patch ingestion with real private atomic cursor/ledger writes and macOS ACL checks; exceeded 5s unit timeout under host load
   'test/run-event-reader.test.ts', // spawns mkfifo to prove a FIFO at the event-log path fails fast instead of blocking the open
   'test/node-router.test.ts', // multi-command phm node CLI flows perform real LocalNodesStore writes and macOS private-storage ACL checks; exceeded 5s unit timeout under parallel load
+  'test/coding-cost-feed-cli.test.ts', // spawns real `node --import tsx` children for the documented offline adapter contract
+  'test/routing-eval-main.test.ts', // spawns a real `node --import tsx` child for the eval:routing entry contract
 ];
