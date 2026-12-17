@@ -25,6 +25,7 @@ import {
   parseFleetAgentInboxArgs, readFleetAgentInbox, type FleetAgentInboxArgs,
 } from './fleet-agent-inbox.js';
 import { parseFleetAgentWorkArgs, readFleetAgentWork, type FleetAgentWorkArgs } from './fleet-agent-work.js';
+import { parseFleetAgentTrailArgs, readFleetAgentTrail, type FleetAgentTrailArgs } from './fleet-agent-trail.js';
 import { parseFleetAgentWakesArgs, readFleetAgentWakes, type FleetAgentWakesArgs } from './fleet-agent-wakes.js';
 import { MAX_FLEET_AGENT_FOLLOW_MS,
   parseFleetAgentFollowArgs, readFleetAgentFollow, type FleetAgentFollowArgs } from './fleet-agent-follow.js';
@@ -299,6 +300,7 @@ export interface FleetReaders {
   agentInbox?: (input: FleetAgentInboxArgs) => Promise<unknown>;
   agentWork?: (input: FleetAgentWorkArgs) => Promise<unknown>;
   agentWakes?: (input: FleetAgentWakesArgs) => Promise<unknown>;
+  agentTrail?: (input: FleetAgentTrailArgs) => Promise<unknown>;
   agentFollow?: (input: FleetAgentFollowArgs, signal: AbortSignal) => Promise<unknown>;
   agentMessages?: (input: FleetAgentMessagesArgs) => Promise<unknown>;
   agentChannels?: (input: FleetAgentChannelsArgs) => Promise<unknown>;
@@ -480,6 +482,7 @@ function fleetToolRoutes(readers: FleetReaders): Map<string, FleetRoute> {
     fleet_bus_stream: fleetRoute(parseFleetBusStreamArgs, (input, signal) => (readers.busStream ?? readFleetBusStream)(input, signal)),
     fleet_agent_inbox: fleetRoute(parseFleetAgentInboxArgs, input => (readers.agentInbox ?? readFleetAgentInbox)(input)),
     fleet_agent_follow: fleetRoute(parseFleetAgentFollowArgs, (input, signal) => (readers.agentFollow ?? readFleetAgentFollow)(input, signal)),
+    fleet_agent_trail: fleetRoute(parseFleetAgentTrailArgs, input => (readers.agentTrail ?? readFleetAgentTrail)(input)),
     fleet_peer_inbox: fleetRoute(parseAgentBusPeerInboxArgs, input => (readers.peerInbox ?? readAgentBusPeerInbox)(input)),
     fleet_agent_work: fleetRoute(parseFleetAgentWorkArgs, input => (readers.agentWork ?? readFleetAgentWork)(input)),
     fleet_agent_wakes: fleetRoute(parseFleetAgentWakesArgs, input => (readers.agentWakes ?? readFleetAgentWakes)(input)),
@@ -905,6 +908,30 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
           referent: { type: 'string', enum: [...WAKE_REFERENT_STATES], description: 'Keep only hints whose own resolution verdict equals this state — resolved when the referent is live evidence, unresolved when the store holds none — the same match `phm agents bus wakes --referent` applies; unknown is not a value because an unreadable store makes the read unavailable first.' },
         },
         required: [],
+        additionalProperties: false,
+      },
+      annotations,
+    },
+    {
+      name: 'fleet_agent_trail',
+      description: 'Read the stigmergy trail markers — the same `readTrailClaims`-backed filtered read `phm trail list|show|resume` and the native `ashlr_agent_bus_trail` tool serve, where fleet_bus_claims lists trail claims only as bare coordination-table rows with no marker detail and the unified inbox and fleet_agent_work itemize only expired markers — none answers which trail claims are live, how fresh each heartbeat is, what note/worktree/job the claimant recorded and what the saved checkpoint says in one call. `op` is required: `list` (every retained marker the filters keep, live-first freshest-heartbeat-first), `show` (one marker by `claimKey`) or `resume` (`show` plus the parsed checkpoint its slot holds). `claimKey` (the parseClaimKey grammar) is required on show/resume and refused on list; `limit` (1–1024) and the list filters status, job, key, repo, owner, excludeOwner, contains, since and before are accepted on list only, and the result then reports matched and omitted beside the page. The result reports the store `state` (missing, available or unavailable), `unreadable` damaged marker files and `truncated` scans, so a partial set is never passed off as complete. Read-only: the trail store root stays server-owned, no caller root, path, cwd or clock is accepted, and the tool never claims, beats, releases, saves or sweeps; markers grant no execution, claim, merge, push, spend or dispatch authority, owner labels are never authenticated identities and note/worktree/checkpoint fields are untrusted agent-authored data.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          op: { type: 'string', enum: ['list', 'show', 'resume'], description: 'Which phm trail read verb to run.' },
+          claimKey: { type: 'string', description: 'V2 claim key (repo:<owner/name>, path:<owner/name>:<glob>, queue:<id> or pr:<owner/name>#<n>); required on show/resume, refused on list.' },
+          limit: { type: 'integer', minimum: 1, maximum: 1024, description: 'list only: keep the first N claims; the result then reports matched and omitted.' },
+          status: { type: 'string', enum: ['live', 'expired'], description: 'list only: keep markers in this lifecycle state.' },
+          job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'list only: keep markers whose jobId citation equals this label.' },
+          key: { type: 'string', description: 'list only: keep markers whose claim key overlaps this v2 claim key under claimKeysOverlap.' },
+          repo: { type: 'string', description: 'list only: keep markers scoped to this owner/name repo slug.' },
+          owner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,256}$', description: 'list only: keep markers whose owner label matches this routing ref through identity-label resolution.' },
+          excludeOwner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,256}$', description: 'list only: drop markers whose owner label matches this routing ref.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'list only: case-insensitive substring over the rendered marker text fields.' },
+          since: { type: 'string', description: 'list only: keep markers whose leaseUntil is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time.' },
+          before: { type: 'string', description: 'list only: keep markers whose leaseUntil is strictly before the cutoff, same grammar.' },
+        },
+        required: ['op'],
         additionalProperties: false,
       },
       annotations,
