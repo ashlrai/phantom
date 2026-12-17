@@ -156,6 +156,24 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(70);
   });
 
+  it('keeps the outcome, audit and lifecycle readers off phm skills startup', () => {
+    // Each skills verb loads its own core graph on first use, so usage and
+    // bad-argument paths (and plain `list`) never load the trajectory reader.
+    const { files } = startupClosure(['src/cli/skills.ts']);
+    for (const callTime of [
+      'src/core/fleet/skill-outcomes.ts',
+      'src/core/fleet/skill-jobs-evidence.ts',
+      'src/core/fleet/installed-panels.ts',
+      'src/core/fleet/skill-list.ts',
+      'src/core/fleet/skill-lifecycle.ts',
+      'src/core/fleet/external-skill-audit.ts',
+    ]) {
+      expect(files, `${callTime} is loaded at phm skills startup again`).not.toContain(callTime);
+    }
+    // 450 source modules with every reader imported up front, 1 after.
+    expect(files.size).toBeLessThan(5);
+  });
+
   it('keeps the message reader off phm bus post, tail and ack', () => {
     // Agents post and tail on every job. The log needs agent-log.ts and the
     // --since parser, which used to live in the message reader.
