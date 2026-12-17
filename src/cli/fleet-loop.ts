@@ -1,6 +1,8 @@
 import { refreshLoopReport } from '../core/fleet/loop-report.js';
 import { LOOP_STAGES, type LoopReport } from '../core/fleet/loop.js';
 
+export const FLEET_LOOP_USAGE = 'usage: phm fleet loop [--json]';
+
 export function formatLoopReport(report: LoopReport): string {
   const duration = (value: number | null): string => value === null ? 'unknown' : `${(value / 1000).toFixed(1)}s`;
   return [
@@ -14,7 +16,7 @@ export function formatLoopReport(report: LoopReport): string {
 }
 export async function cmdFleetLoop(args: string[]): Promise<number> {
   if (args.some(arg => arg !== '--json')) {
-    process.stderr.write('usage: phm fleet loop [--json]\n');
+    process.stderr.write(FLEET_LOOP_USAGE + '\n');
     return 2;
   }
   try {
