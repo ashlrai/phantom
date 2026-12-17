@@ -28,6 +28,7 @@ import { authorSpec } from '../spec/spec-store.js';
 import { getActiveClient } from '../run/provider-client.js';
 import { engineInstalled } from '../run/engines.js';
 import { isGoalRecordObject, slugifyGoalText } from './open-goals.js';
+import { ambitionSectionFor, type AmbitionLevel } from '../ambition/contract.js';
 
 /**
  * FIXED stable epoch for decomposed-but-not-yet-persisted milestones. Using a
@@ -105,6 +106,7 @@ async function decomposeWithFrontier(
   cfg: AshlrConfig,
   cap: number,
   engine: EngineId,
+  ambitionSection = '',
 ): Promise<{ title: string; detail: string; effort?: number; scope?: string }[]> {
   // Lazy import to avoid loading the heavy orchestrator at module-load time.
   const { runGoal } = await import('../run/orchestrator.js');
@@ -119,8 +121,12 @@ async function decomposeWithFrontier(
     `Each milestone should require a skilled engineer 4–16 hours of focused work. ` +
     `Prefer milestones that compose multiple system capabilities.\n\n`;
 
+  // MAS-54: native 10x-100x ambition contract (tame ceiling, lever, hard
+  // rule, proof). Empty at the default 'standard' level, so the prompt is
+  // byte-identical unless the caller or ASHLR_AMBITION escalates.
   const prompt =
     ambitionDirective +
+    (ambitionSection ? `${ambitionSection}\n\n` : '') +
     `Decompose this software objective into an ordered list of ${cap} milestones.\n` +
     `Return STRICT JSON only — an array of objects with shape:\n` +
     `{"title": string, "detail": string, "effort": 1|2|3|4|5, "scope": "trivial"|"incremental"|"substantive"|"architectural"}\n` +
@@ -199,7 +205,7 @@ async function decomposeWithFrontier(
 export async function decomposeGoal(
   objective: string,
   cfg: AshlrConfig,
-  opts?: DecomposeOptions,
+  opts?: DecomposeOptions & { ambition?: AmbitionLevel },
 ): Promise<Milestone[]> {
   const cap = Math.max(
     1,
@@ -217,7 +223,9 @@ export async function decomposeGoal(
   const frontier = pickFrontierEngine(cfg);
   if (frontier) {
     try {
-      const frontierParts = await decomposeWithFrontier(objective, cfg, cap, frontier);
+      const frontierParts = await decomposeWithFrontier(
+        objective, cfg, cap, frontier, ambitionSectionFor(objective, opts?.ambition),
+      );
       // COUNT-GUARD: reject plans that wildly exceed the cap (the frontier may
       // over-decompose). Trim to cap but keep if >= 2 items.
       if (frontierParts.length >= 2 && frontierParts.length <= HARD_MAX_MILESTONES) {
