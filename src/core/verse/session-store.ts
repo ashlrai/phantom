@@ -58,7 +58,6 @@ import {
   writeSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
 import { isFiniteNumber } from '../util/is-finite-number.js';
 import { isRecord } from '../util/is-record.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
