@@ -3,7 +3,7 @@
  * live claim naming dot-handoff. GET only; a failed build degrades to an
  * all-unavailable packet with fixed reasons and never echoes the error. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   buildDotEvidencePacket, DOT_EVIDENCE_SCHEMA, type DotEvidenceDeps, type DotEvidencePacket,
 } from '../comms/dot-evidence-packet.js';

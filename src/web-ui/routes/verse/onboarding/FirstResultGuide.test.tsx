@@ -2,7 +2,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { evictAll } from '../../../data/cache.js';
 import { getVerseUiState, resetVerseUi } from '../verse-ui-store.js';
-import { getAgentsFocus, takeAgentsFocus } from '../agents/agents-focus.js';
+import { getAgentsFocus, takeAgentsFocus } from '../section-focus.js';
 import { AgentsBoard } from '../agents/AgentsBoard.js';
 import { CLAUDE_SEAT, installFetch, json } from '../context/context-fixtures.test-support.js';
 import { resetOnboarding, getOnboardingState } from './onboarding-store.js';

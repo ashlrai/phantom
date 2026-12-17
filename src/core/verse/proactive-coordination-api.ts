@@ -1,7 +1,7 @@
 /** Operator-only local coordination. No endpoint contacts a provider, imports context or changes authority. */
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { ensurePrivateDirectory } from './preferences.js';
 import type { ApiModule } from './api-modules.js';
 import { createCompanionCoordinator } from '../proactive/coordination.js';

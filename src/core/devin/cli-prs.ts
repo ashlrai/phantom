@@ -24,8 +24,8 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { writePrivateFileAtomic } from '../verse/preferences.js';
-import { devinHome, ensureDevinDirectory, readDevinJsonFile } from './store.js';
+import { readPrivateJsonFile, writePrivateFileAtomic } from '../verse/preferences.js';
+import { devinHome, ensureDevinDirectory } from './store.js';
 import { isDevinRecord as isRecord } from './types.js';
 
 const DEVIN_CLI_PRS_DIR = 'cli-prs';
@@ -83,7 +83,7 @@ function isPr(value: unknown): value is DevinCliPr {
 
 function readDevinCliChatPrs(sessionId: string): DevinCliChatPrs | null {
   if (!CHAT_ID.test(sessionId)) return null;
-  const value = readDevinJsonFile(chatFile(sessionId), MAX_FILE_BYTES);
+  const value = readPrivateJsonFile(chatFile(sessionId), MAX_FILE_BYTES);
   if (!isRecord(value) || value['v'] !== 1 || value['sessionId'] !== sessionId || !Array.isArray(value['prs'])) return null;
   return { sessionId, prs: value['prs'].filter(isPr).slice(0, MAX_PRS_PER_CHAT) };
 }
@@ -130,7 +130,7 @@ export function listDevinCliPrs(): DevinCliChatPrs[] {
 export const devinCliPrKey = (sessionId: string, url: string): string => `${sessionId} ${url.toLowerCase()}`;
 
 export function readDismissedDevinCliPrs(): Set<string> {
-  const value = readDevinJsonFile(join(devinHome(), DEVIN_CLI_PRS_DISMISSED_FILE), MAX_FILE_BYTES);
+  const value = readPrivateJsonFile(join(devinHome(), DEVIN_CLI_PRS_DISMISSED_FILE), MAX_FILE_BYTES);
   if (!isRecord(value) || value['v'] !== 1 || !Array.isArray(value['keys'])) return new Set();
   return new Set(value['keys'].filter((k): k is string => typeof k === 'string' && k.length <= 2200));
 }

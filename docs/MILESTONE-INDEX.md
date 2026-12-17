@@ -29,7 +29,7 @@ hand-verified description, unless the ID also appears in §2.
 
 ## 1. What "M83–M88" numbering gap means
 
-`docs/ROADMAP-NEXT.md` (now retired, see that file) planned M83–M88 as the
+The retired `ROADMAP-NEXT` plan originally scheduled M83–M88 as the
 *next* work in June 2026. M84, M85, M86, M87, M88 all have `test/mNN.*`
 evidence in the appendix below. **M83 (Windows CI lane) has no dedicated test
 file** — it shipped as CI configuration only: `windows-latest` appears in the
@@ -440,7 +440,7 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M440 | dependency audit ci; runtime release manifest; trajectory join quality | Shipped | `test/m440.*.test.ts` |
 | M441 | runtime release evidence envelope | Shipped | `test/m441.*.test.ts` |
 | M442 | runtime release launch revalidation | Shipped | `test/m442.*.test.ts` |
-| M443 | runtime release launch admission | Shipped | `test/m443.*.test.ts` |
+| M443 | runtime release launch admission | Removed; the module had no production importer | No production effect |
 | M444 | external skill audit | Shipped | `test/m444.*.test.ts` |
 | M445 | external skill shadow eval | Shipped | `test/m445.*.test.ts` |
 | M446 | external skill git capture | Shipped | `test/m446.*.test.ts` |
@@ -483,7 +483,7 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M492 | Mission outcome room (fail-closed planning-only projection) | Shipped | `test/m492.*.test.ts` |
 | M493 | Mission observation receipt (signed, durable, no execution authority) | Shipped | `test/m493.*.test.ts` |
 | M494 | Mission reconcile shadow (bounded zero-effect goal-creation suggestions) | Shipped | `test/m494.*.test.ts` |
-| M495 | Ecosystem evidence envelope (Cortex mission candidate + Locus identity validation) | Shipped | `test/m495.*.test.ts` |
+| M495 | Ecosystem evidence envelope (Cortex mission candidate + Locus identity validation) | Removed; the module had no production importer | No production effect |
 | M496 | Mission observation capture (authenticated realized-merge filtering) | Shipped | `test/m496.*.test.ts` |
 | M497 | Vision shadow CLI (evidence-only shadow reconciliation) | Shipped | `test/m497.*.test.ts` |
 | M498 | Best-of-N CLI count boundary validation | Shipped | `test/m498.*.test.ts` |

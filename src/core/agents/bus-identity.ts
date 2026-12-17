@@ -426,22 +426,8 @@ export function agentIdentityKeys(options: AgentRegistryOptions = {}): AgentIden
 }
 
 /**
- * One address filter as a predicate over envelope routing labels: the literal
- * label, or any other label of the same registered identity when `label`
- * resolves through `identityOf` — a filter naming `agent:<handle>` also
- * matches the bare handle, stable id and aliases. A label that resolves to no
- * identity, and an unreadable registry (`identityOf` undefined), keep
- * exact-label matching: unknown identity state never widens a filter.
- */
-export function agentAddressMatcher(identityOf: AgentIdentityKeyFor | undefined, label: string): (value: string) => boolean {
-  const key = identityOf?.(label);
-  if (key === undefined) return value => value === label;
-  return value => value === label || identityOf?.(value) === key;
-}
-
-/**
  * One agent-ref address filter as a predicate over envelope routing labels —
- * the read-filter counterpart of `agentAddressMatcher` for a caller-supplied
+ * for a caller-supplied
  * ref (`--from`, `--exclude-from`, `--to`, `--owner`, `--agent`, a request's
  * `to`/`from`): the literal ref, or any label of the identity the ref
  * resolves to. The ref resolves through `resolveAgent` exactly — handle,

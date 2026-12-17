@@ -39,9 +39,10 @@ describe('repository documentation link graph', () => {
     }
   });
 
-  // ~300 documents including the 300+ KiB CHANGELOG; measured ~5s locally, so
-  // give the parse a wide explicit budget instead of the 5s lane default.
-  it('resolves every relative link and anchor target', { timeout: 30_000 }, () => {
+  // 475+ documents including the 1.4 MiB CHANGELOG; measured ~10s locally after
+  // replacing marked.walkTokens with a linear traversal, so keep a wide explicit
+  // budget for loaded CI runners instead of the 5s lane default.
+  it('resolves every relative link and anchor target', { timeout: 60_000 }, () => {
     const result = checkDocumentation({ root: ROOT, entrypoints }) as ReturnType<typeof checkDocumentation>;
     const failures = result.errors.map((error: { file: string; href: string | null; reason: string }) =>
       `${error.file} -> ${error.href ?? '(document)'}: ${error.reason}`);

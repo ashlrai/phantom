@@ -15,19 +15,15 @@
  * Exit codes: 0 success, 1 gh read failure, 2 bad usage.
  */
 
-import { tmpdir } from 'node:os';
-
-import { defaultGitRunner } from '../core/verse/git-ops.js';
 import type { CloudGh } from '../core/cloud/pr-actions.js';
 import {
   FLEET_PR_GH_VIEW_FIELDS,
-  listFleetMergeStateKeys,
   parseFleetPrGhState,
-  readFleetMergeState,
   type FleetMergeStateRead,
   type FleetPrGhState,
 } from '../core/fleet/fleet-merge-state.js';
 import { mergeBacklogCreatedAt, planMergeBacklog, type MergeBacklogEntry, type MergeBacklogItem } from '../core/fleet/merge-backlog-plan.js';
+import { createMergeBacklogGh, listMergeBacklogPrs, readMergeBacklogStates } from '../core/fleet/merge-backlog-read.js';
 import { renderBacklogRecutJob } from '../core/fleet/backlog-recut-job.js';
 import { makeColors, isTty } from './ui.js';
 
@@ -48,30 +44,7 @@ const GH_LIST_MAX_BYTES = 16 * 1024 * 1024;
 const GH_LIST_TIMEOUT_MS = 60_000;
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
-/** Production gh: argv only, bounded, never prompts (git-ops' runner and env). */
-const defaultGh: CloudGh = async (args) => {
-  const result = await defaultGitRunner('gh', args, {
-    cwd: tmpdir(), timeoutMs: GH_LIST_TIMEOUT_MS, maxStdoutBytes: GH_LIST_MAX_BYTES,
-  });
-  return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
-};
-
-/**
- * PR number → merge-state read for one repo, from the local records under
- * ~/.ashlr/authority/fleet-merge. A corrupt record cannot name its PR, so it
- * simply never joins; the PR then classifies on the gh view alone.
- */
-export function readFleetBacklogStates(repo: string): ReadonlyMap<number, FleetMergeStateRead> {
-  const wanted = repo.toLowerCase();
-  const states = new Map<number, FleetMergeStateRead>();
-  for (const key of listFleetMergeStateKeys() ?? []) {
-    const read = readFleetMergeState(key);
-    if (read.state === 'ok' && read.record.repo.toLowerCase() === wanted && read.record.pr !== null) {
-      states.set(read.record.pr.number, read);
-    }
-  }
-  return states;
-}
+const defaultGh = createMergeBacklogGh(GH_LIST_TIMEOUT_MS, GH_LIST_MAX_BYTES);
 
 export interface FleetBacklogDeps {
   /** Injected gh reader; defaults to the bounded production runner above. */
@@ -79,25 +52,6 @@ export interface FleetBacklogDeps {
   /** Injected merge-state join; defaults to the local record store. */
   states?: (repo: string) => ReadonlyMap<number, FleetMergeStateRead>;
   now?: () => Date;
-}
-
-type GhRead = { ok: true; rows: unknown[] } | { ok: false; reason: string };
-
-/** Read the open-PR page independently of any exact selections. */
-async function readOpenPrs(repo: string, limit: number, gh: CloudGh, includeTitle = false): Promise<GhRead> {
-  const result = await gh([
-    'pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', FLEET_PR_GH_VIEW_FIELDS + ',createdAt' + (includeTitle ? ',title' : ''),
-  ]);
-  if (!result.ok) {
-    const detail = result.stderr.split('\n').map((line) => line.trim()).find(Boolean);
-    return { ok: false, reason: `gh pr list failed${detail ? ` (${detail.slice(0, 200)})` : ''}` };
-  }
-  try {
-    const rows: unknown = JSON.parse(result.stdout);
-    return Array.isArray(rows) ? { ok: true, rows } : { ok: false, reason: 'gh pr list did not return a JSON array' };
-  } catch {
-    return { ok: false, reason: 'gh pr list output was not JSON' };
-  }
 }
 
 type ViewRead =
@@ -233,13 +187,28 @@ export async function cmdFleetBacklog(args: string[], deps: FleetBacklogDeps = {
   }
 
   const gh = deps.gh ?? defaultGh;
-  const read = await readOpenPrs(repo, limit, gh, recutJob !== undefined);
+  const fields = FLEET_PR_GH_VIEW_FIELDS + ',createdAt' + (recutJob === undefined ? '' : ',title');
+  const read = await listMergeBacklogPrs(repo, limit, fields, gh);
   if (!read.ok) {
-    process.stderr.write(red('error: ') + `fleet backlog: could not read open PRs for ${repo} — ${read.reason}\n`);
+    let reason: string;
+    switch (read.reason) {
+      case 'gh-pr-list-failed': {
+        const detail = read.stderr.split('\n').map((line) => line.trim()).find(Boolean);
+        reason = `gh pr list failed${detail ? ` (${detail.slice(0, 200)})` : ''}`;
+        break;
+      }
+      case 'gh-pr-list-not-an-array':
+        reason = 'gh pr list did not return a JSON array';
+        break;
+      case 'gh-pr-list-not-json':
+        reason = 'gh pr list output was not JSON';
+        break;
+    }
+    process.stderr.write(red('error: ') + `fleet backlog: could not read open PRs for ${repo} — ${reason}\n`);
     return 1;
   }
 
-  const states = (deps.states ?? readFleetBacklogStates)(repo);
+  const states = (deps.states ?? readMergeBacklogStates)(repo);
   const missing: FleetMergeStateRead = { state: 'missing' };
   const items: MergeBacklogItem[] = read.rows.map((raw) => {
     const github: FleetPrGhState | null = parseFleetPrGhState(raw);

@@ -219,3 +219,13 @@ it('collapses a lane with no reading at all into one line, and keeps the full ca
   expect(laneHasReadings({ ...blank, credit: { ...blank.credit, observedAt: at() } }, undefined)).toBe(true);
   expect(laneHasReadings(lane, undefined)).toBe(true);
 });
+it('shows skeletons while the first reads run, not a stack of empty-state sentences', async () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+  const view = render(<ComputeMap visible />);
+  await act(async () => { await Promise.resolve(); });
+  expect(view.container.querySelector('[aria-busy="true"]')).not.toBeNull();
+  for (const text of ['No compute data yet.', 'No lane observations.', 'No nodes observed.', 'Running agent placement is unavailable.', 'Agent messages unknown.', 'Session inventory unknown.']) {
+    expect(screen.queryByText(text), text).toBeNull();
+  }
+  expect(screen.getByText('Reading compute…')).toBeInTheDocument();
+});

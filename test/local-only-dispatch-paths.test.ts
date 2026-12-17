@@ -351,6 +351,12 @@ describe('§A dispatch-path inventory', () => {
     }
   });
 
+  it('the bridge PR-title loopback completer keeps its own local-only gate', () => {
+    const src = readFileSync(join(SRC, 'core/bridge/pr-title.ts'), 'utf8');
+    expect(src).toContain("from '../policy/local-only.js'");
+    expect(src).toMatch(/assertPermitted\(\s*endpointPermitted\(checked\.baseUrl\)\s*\)/);
+  });
+
   /**
    * THE SECOND SPAWNER.
    *

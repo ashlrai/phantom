@@ -72,15 +72,8 @@ For a pinned source install, see [versioned self-swap](https://github.com/ashlra
 
 ## First run
 
-```sh
-phm init        # writes ~/.ashlr/config.json, creates ~/.ashlr/genome, links ~/.local/bin/phm and ashlr
-phm doctor      # checks Node, git, config, providers and MCP registration; --fix auto-fixes
-phm verse       # opens the workbench — keep the printed tokens private
-```
-
-`phm init --wire` also registers the gateway in detected agents. `phm preflight` checks readiness without writing.
-`phm onboard` guides activation: preflight → enroll one repo → dry-run plan → inbox review.
-See [Quickstart](QUICKSTART.md) for first chat and [first local session](VERSE.md#first-local-session) for a console tour.
+Run `phm verse` and follow the [first-session guide](QUICKSTART.md#make-your-first-useful-turn).
+Run `phm doctor` for machine diagnostics. For guided fleet setup, see [Autonomy setup](AUTONOMY-SETUP.md).
 
 ## Data locations
 
@@ -102,25 +95,8 @@ Source PATH shims: `~/.local/bin/phm` and `~/.local/bin/ashlr`. See the [full st
 ## Connect Claude Code and Codex over MCP
 
 `phm mcp` serves Phantom's tools and server-prefixed tools from `~/.ashlr/settings.json` over stdio.
-Register and probe companions, then add `ashlr-hub` to each client. `phm wire` backs up config and is idempotent;
-`phm wire status` reports detection and registration without writing:
-
-```sh
-phm mcp ecosystem --write
-phm mcp doctor
-phm wire claude     # merges "ashlr-hub" into ~/.claude.json
-phm wire codex      # runs codex mcp add ashlr-hub -- ashlr mcp
-phm wire all        # every detected client (claude, codex, cursor, gemini)
-```
-
-`phm mcp install claude` writes the same `~/.claude.json` entry using the absolute path to this install's `bin/ashlr`.
-To register manually, add this entry under `mcpServers` in the client's config:
-
-```json
-"ashlr-hub": { "command": "ashlr", "args": ["mcp"] }
-```
-
-Restart the agent to reload MCP servers. For companion setup, see [one connection for every agent](COMPANIONS.md#one-connection-for-every-agent).
+Install and register the companions you need, then follow the client setup and health checks in the agent guide.
+[Companion setup](COMPANIONS.md#one-connection-for-every-agent) · [Agent guide](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md)
 
 ## Upgrade
 

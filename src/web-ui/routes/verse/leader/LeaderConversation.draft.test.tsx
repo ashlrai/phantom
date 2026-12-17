@@ -16,7 +16,7 @@ import { leaderState } from '../command/fixtures.test-support.js';
 import { leaderQuery } from '../command/surface-data.js';
 import { resetVerseUi } from '../verse-ui-store.js';
 import { LeaderConversation } from './LeaderConversation.js';
-import { resetLeaderFocus } from './leader-focus.js';
+import { resetLeaderFocus } from '../section-focus.js';
 import { directives, msg, threadMessages } from './thread-fixtures.test-support.js';
 
 const TOKEN = 'a'.repeat(64);

@@ -91,6 +91,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the six-verb vocabulary plus the volume cell stays well under this. */
 export const FLEET_ACT_MAX_ITEMS = 8;
@@ -154,9 +155,6 @@ function fieldText(value: string, max: number): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 

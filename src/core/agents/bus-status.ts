@@ -85,7 +85,7 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { realHome } from '../real-home.js';
 import { readTrailClaims, type TrailClaimsRead } from '../stigmergy.js';
 import type { ChannelHealth as OwnerChannelHealth } from '../fleet/channel-health.js';
-import { orgRunsRoot } from '../org/agent-plane-reader.js';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
 import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirror-dispatch.js';
 import { readChannelReceipts } from '../fleet/channel-dedupe-store.js';
@@ -1777,7 +1777,7 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // actors, revisions or proposals.
   let orgOutbox: UnifiedBusStatus['orgOutbox'];
   try {
-    const orgRoot = options.runsRoot ?? orgRunsRoot();
+    const orgRoot = options.runsRoot ?? defaultRunsDir();
     const orgFile = join(resolve(orgRoot), 'org', 'agents.json');
     let present = true;
     try { lstatSync(orgFile); }

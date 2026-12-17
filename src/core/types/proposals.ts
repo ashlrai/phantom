@@ -157,6 +157,8 @@ export interface ProposalRemoteHandoffRecovery {
 export interface ProposalRemoteHandoff {
   provider: 'github';
   state: 'awaiting-host-merge' | 'merged' | 'closed' | 'unknown';
+  /** Latest actionable push-stage category for URL-less handoffs; preserved across retries and reconciliation. */
+  pushFailureCategory?: 'transient' | 'rejected' | 'invalid-target';
   prUrl?: string;
   branch?: string;
   base?: string;

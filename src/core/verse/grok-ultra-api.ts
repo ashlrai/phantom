@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readGrokUltraRunway } from '../fleet/grok-ultra-store.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 
 export const GROK_ULTRA_PATH = '/api/verse/fleet/grok-ultra';
 

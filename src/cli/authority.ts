@@ -1867,21 +1867,26 @@ async function cmdRotateProvenance(parsed: Parsed, deps: AuthorityCliDeps): Prom
 // setup — the guided Phase-0 command (addendum §8)
 // ---------------------------------------------------------------------------
 
-/** PURE: trust-roots.ts with `root` added, or null when the file is not in its day-0 shape. */
+/**
+ * PURE: trust-roots.ts with "root" added, or null when the file is not in its
+ * canonical shape or already lists the key. A Mac joining the fleet appends its
+ * own custody key after the roots already compiled in; day 0 (an empty list) is
+ * the same rendering with nothing before it.
+ */
 export function renderTrustRootsWithKey(source: string, root: StandingGrantTrustRoot): string | null {
-  const empty = /export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>\[\] = Object\.freeze\(\[\]\);/u;
-  if (!empty.test(source)) return null;
+  const declaration = /(export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>\[\] = Object\.freeze\(\[)(\]\);|\n[\s\S]*?\n\]\);)/u;
+  const match = declaration.exec(source);
+  if (!match || match[2]!.includes("keyId: '" + root.keyId + "'")) return null;
   const pem = root.publicKeyPem.trim().split('\n').map((line) => line.trim()).join('\\n');
-  const literal = [
-    'export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>[] = Object.freeze([',
+  const entry = [
     '  Object.freeze({',
-    `    keyId: '${root.keyId}',`,
+    "    keyId: '" + root.keyId + "',",
     "    alg: 'ES256' as const,",
-    `    publicKeyPem: '${pem}\\n',`,
+    "    publicKeyPem: '" + pem + "\\n',",
     '  }),',
-    ']);',
   ].join('\n');
-  return source.replace(empty, literal);
+  const existing = match[2] === ']);' ? '' : match[2]!.slice(0, -'\n]);'.length);
+  return source.replace(declaration, () => match[1] + (existing || '') + '\n' + entry + '\n]);');
 }
 
 /**

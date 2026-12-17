@@ -95,6 +95,7 @@ import {
 import { collapseJobOutcomes, parseJobOutcomeRows, type JobOutcome } from '../queue/job-outcomes.js';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { findSupersededPrs, type MergedFleetPr } from './superseded-prs.js';
+import { errorMessage, isEnoent } from '../util/errors.js';
 
 export const RECUT_LOOP_LANE = 'codex-personal';
 export const RECUT_LOOP_TIER = 'mid';
@@ -127,10 +128,7 @@ const ROOT_PROMPT_RE = /^RQ-PHX-[A-Z0-9]+\.prompt$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const DROP_JOB_DIRS = ['claude', 'codex-personal', 'devin', 'codex-local'] as const;
 
-const enoent = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT';
 const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
-const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export interface RecutLoopDeps {
@@ -373,7 +371,7 @@ async function readLedger(runsDir: string, relativeFile: string): Promise<RecutL
       await file.close();
     }
   } catch (error) {
-    if (enoent(error)) return [];
+    if (isEnoent(error)) return [];
     throw error;
   }
   return tail.split(/\r?\n/).flatMap((line) => {
@@ -390,7 +388,7 @@ async function recutLoopOff(runsDir: string): Promise<boolean> {
       await lstat(join(runsDir, rel));
       return true;
     } catch (error) {
-      if (enoent(error)) continue;
+      if (isEnoent(error)) continue;
       return true; // a degraded stat fails closed for an autonomous dispatcher
     }
   }
@@ -412,7 +410,7 @@ async function collectMatching(spec: ScanDir[], limit: number, failOnOverflow = 
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch (error) {
-      if (enoent(error)) continue;
+      if (isEnoent(error)) continue;
       throw error;
     }
     for (const entry of entries) {
@@ -532,7 +530,7 @@ async function nextFreeId(runsDir: string, dropDir: string, pr: number): Promise
       await lstat(join(dropDir, `${DROP_JOB_FILE_PREFIX}${id}.md`));
       continue;
     } catch (error) {
-      if (!enoent(error)) throw error;
+      if (!isEnoent(error)) throw error;
     }
     return id;
   }
@@ -760,7 +758,7 @@ export function startRecutLoop(opts: { runsDir?: string; now?: () => number; int
   try {
     runsDir = resolveDropJobRoot(opts.runsDir);
   } catch (error) {
-    loopState.lastError = message(error);
+    loopState.lastError = errorMessage(error);
     return;
   }
   loopState.armed = true;
@@ -784,7 +782,7 @@ export function startRecutLoop(opts: { runsDir?: string; now?: () => number; int
         loopState.lastError = null;
       })
       .catch((error: unknown) => {
-        loopState.lastError = message(error);
+        loopState.lastError = errorMessage(error);
       })
       .finally(() => {
         tickInFlight = null;

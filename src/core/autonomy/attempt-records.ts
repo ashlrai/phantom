@@ -50,6 +50,7 @@ import {
 } from '../learning/attempt-shape.js';
 import type { ProductionAttemptShape } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { enumLookup } from './protected-pr-handoff.js';
 
 const DEFAULT_WINDOW_HOURS = 24;
 const DEFAULT_LIMIT = 500;
@@ -57,6 +58,32 @@ const JOIN_WINDOW_MS = 10 * 60 * 1000;
 const CAUSAL_WEAK_MIN_ATTEMPTS = 3;
 const CAUSAL_FOUNDATION_THRESHOLD = 0.95;
 const CAUSAL_LABEL_THRESHOLD = 0.8;
+
+const WORK_SOURCES = enumLookup(Object.values({
+  issue: 'issue', todo: 'todo', test: 'test', dep: 'dep', doc: 'doc', security: 'security',
+  plugin: 'plugin', self: 'self', lint: 'lint', goal: 'goal', hygiene: 'hygiene', invent: 'invent',
+} as const satisfies Record<WorkItem['source'], WorkItem['source']>));
+
+const ENGINE_IDS = enumLookup(Object.values({
+  builtin: 'builtin', 'local-coder': 'local-coder', 'llama-server': 'llama-server',
+  ashlrcode: 'ashlrcode', aw: 'aw', claude: 'claude', 'claude-api': 'claude-api',
+  codex: 'codex', 'grok-cli': 'grok-cli', 'devin-cli': 'devin-cli', hermes: 'hermes',
+  kimi: 'kimi', nim: 'nim', opencode: 'opencode', 'meta-muse': 'meta-muse', grok: 'grok',
+} as const satisfies Record<EngineId, EngineId>));
+
+const ENGINE_TIERS = enumLookup(Object.values({
+  local: 'local', mid: 'mid', frontier: 'frontier',
+} as const satisfies Record<EngineTier, EngineTier>));
+
+const ATTEMPT_COVERAGE_KEYS: readonly (keyof AttemptRecordCoverage)[] = [
+  'agentAction', 'outcomeRecord', 'decision', 'evidence', 'worked',
+];
+
+const ATTEMPT_CAUSAL_COVERAGE_KEYS: readonly (keyof AttemptCausalCoverage)[] = [
+  'trajectoryId', 'routeSnapshot', 'runEventSummary', 'routerPolicyVersion',
+  'currentRouterPolicyVersion', 'learningEpoch', 'currentLearningEpoch',
+  'labelAuthoritative', 'currentAuthoritativeLabel',
+];
 
 export interface AttemptRecordCoverage {
   agentAction: boolean;
@@ -677,15 +704,15 @@ export function listAttemptRecords(opts?: AttemptRecordListOptions): AttemptReco
         ts: event.ts,
         repo: bounded(event.repo, 500, 'unknown'),
         itemId,
-        source: bounded(event.source, 80, 'goal') as WorkItem['source'],
+        source: WORK_SOURCES.get(bounded(event.source, 80, 'goal')) ?? 'goal',
         title: bounded(event.title, 120, 'untitled'),
         outcome: event.outcome,
         proposalCreated: event.proposalCreated,
         ...(proposalId ? { proposalId } : {}),
         ...(event.runId ? { runId: bounded(event.runId, 160) } : {}),
         ...(event.trajectoryId ? { trajectoryId: bounded(event.trajectoryId, 160) } : {}),
-        backend: backend ? backend as EngineId : null,
-        tier: tier ? tier as EngineTier : null,
+        backend: backend ? (ENGINE_IDS.get(backend) ?? null) : null,
+        tier: tier ? (ENGINE_TIERS.get(tier) ?? null) : null,
         ...(model !== undefined ? { model } : {}),
         routeReason: bounded(event.routeReason, 160, 'unknown'),
         ...(event.reason ? { reason: bounded(event.reason, 160) } : {}),
@@ -793,14 +820,14 @@ export function summarizeAttemptCoverage(
     labelAuthoritative: metric(records, (record) => record.causalCoverage.labelAuthoritative),
     currentAuthoritativeLabel: metric(records, (record) => record.causalCoverage.currentAuthoritativeLabel),
   };
-  const gaps = (Object.keys(coverage) as Array<keyof AttemptRecordCoverage>)
+  const gaps = ATTEMPT_COVERAGE_KEYS
     .map((kind) => {
       const missing = records.filter((record) => !record.coverage[kind]);
       return { kind, count: missing.length, sampleRefs: missing.slice(0, 5).map(attemptRef) };
     })
     .filter((gap) => gap.count > 0)
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
-  const causalGaps = (Object.keys(causalCoverage) as Array<keyof AttemptCausalCoverage>)
+  const causalGaps = ATTEMPT_CAUSAL_COVERAGE_KEYS
     .map((kind) => {
       const missing = records.filter((record) => !record.causalCoverage[kind]);
       return { kind, count: missing.length, sampleRefs: missing.slice(0, 5).map(attemptRef) };

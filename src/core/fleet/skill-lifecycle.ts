@@ -72,8 +72,6 @@ import { readSkillCardCorpus, recordSkillCard } from './skill-records.js';
 /** The lifecycle statuses this module can write - the schema's non-live verdicts. */
 export type SkillLifecycleStatus = 'deprecated' | 'revoked';
 
-export const SKILL_LIFECYCLE_STATUSES: readonly SkillLifecycleStatus[] = ['deprecated', 'revoked'];
-
 /**
  * The transition's outcome. 'applied' means the successor revision was
  * appended AND confirmed by the read-back; 'unchanged' means the live

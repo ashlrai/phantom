@@ -37,15 +37,18 @@ type BuildRollupFn = (
   window: '1d' | '7d' | '30d',
   cfg: AshlrConfig,
   opts?: { project?: string },
-) => ActivityRollup;
+) => Promise<ActivityRollup>;
 
 let _buildRollup: BuildRollupFn | null | undefined = undefined;
 
+// buildRollupAsync, not buildRollup: it refills the per-repo commit counts
+// with concurrent `git log` spawns instead of one blocking spawn per repo, and
+// leaves the cache warm for buildForecast's own synchronous rollup below.
 async function loadBuildRollup(): Promise<BuildRollupFn | null> {
   if (_buildRollup === undefined) {
     try {
-      const mod = await import('../core/observability/rollup.js') as { buildRollup: BuildRollupFn };
-      _buildRollup = mod.buildRollup;
+      const mod = await import('../core/observability/rollup.js') as { buildRollupAsync: BuildRollupFn };
+      _buildRollup = mod.buildRollupAsync;
     } catch {
       _buildRollup = null;
     }
@@ -528,7 +531,7 @@ export async function cmdPulse(args: string[]): Promise<number> {
   // Build rollup
   let rollup: ActivityRollup;
   try {
-    rollup = buildRollup(parsed.window, cfg, { project: parsed.project });
+    rollup = await buildRollup(parsed.window, cfg, { project: parsed.project });
   } catch (err) {
     process.stderr.write(
       `${C.red}error:${C.reset} failed to build rollup: ` +

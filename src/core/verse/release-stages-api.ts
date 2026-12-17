@@ -2,7 +2,7 @@
  * never publishes, uploads, edits or retags. Answers only the local dispatch session. */
 import { updateDoctor } from '../desktop/update-doctor.js';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { fetchLatestRelease, observeMilestones, readPublicReleaseFeed, type MilestoneReader, type ReleaseRunner } from '../fleet/release-live-notice.js';
 
 export const VERSE_UPDATE_WHY_PATH = '/api/verse/update/why';

@@ -10,6 +10,7 @@ import { flockReady } from '../queue/order.js';
 import { appendGuarded } from '../queue/supersede.js';
 import { readyJobs } from './empty-family-apply.js';
 import { LOCAL_LANES } from './unfed-market.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 /** FINISH recovery jobs vary their area prefix; they share one measured family. */
 export const supplyFamily = (id: string) => /FINISH.*S(?:R\d+)?$/.test(id) ? 'FINISH' : jobFamily(id);
@@ -65,7 +66,7 @@ export async function runSupplyFloor(o: AutofillTickOptions, view: LaneSnapshotV
       if ('error' in result) continue;
       let added = 0; const accepted = new Set<string>();
       if (o.apply) for (const d of result.drafted) {
-        if (new RegExp(`\\b${d.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(existing)) continue;
+        if (new RegExp(`\\b${escapeRegExp(d.id)}\\b`).test(existing)) continue;
         const text = `${d.prompt} ${d.acceptance}`.replace(/\s+/g, ' ');
         const line = `- READY ${d.id} (P1, pool=${f.lane}, tier=work, repo=${d.repo}, enq=${Math.floor(o.now() / 1000)}): ${text}\n`;
         await appendGuarded(join(queue, 'router-queue.md'), `\n${line}`); existing += line; added++; accepted.add(d.id);

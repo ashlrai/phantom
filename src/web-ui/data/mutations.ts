@@ -12,6 +12,7 @@
  * 404 to DispatchDisabledError (a 404 carrying a `code` stays an ApiError).
  */
 import type { CreateBotRequest, CreateBotResult } from '../../core/agents/bot-templates.js';
+import type { OnboardLocalModelsResult } from '../../core/onboard.js';
 import { emitAgentDecision } from './agent-decisions.js';
 import { apiPost } from './client.js';
 import { getMutationToken, touchMutationHold } from './auth-store.js';
@@ -92,6 +93,10 @@ export async function openTarget(req: OpenTargetRequest): Promise<void> {
 /** RQ-ONB-2: persist a Connect plan-tier pick; null clears it. */
 export async function setResourcePlanTier(resourceId: string, planTier: string | null): Promise<void> {
   await post('/api/onboard/plan-tier', { resourceId, planTier });
+}
+
+export async function setOnboardLocalModels(enabled: boolean): Promise<void> {
+  await post<Extract<OnboardLocalModelsResult, { ok: true }>>('/api/onboard/local-models', { enabled });
 }
 
 /** RQ-ONB-7: toggle a scheduled agent on this computer via the automations route. */

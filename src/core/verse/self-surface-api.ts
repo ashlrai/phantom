@@ -11,7 +11,7 @@
  *                                 by verse-api.ts before this module runs)
  */
 import { timingSafeEqual } from 'node:crypto';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { SELF_NEXT_PATH, SELF_REQUEST_PATH, SELF_RESULT_PATH, SELF_TOKEN_HEADER, selfSurfaceBroker, selfTokenMatches, type SelfSurfaceBroker } from './self-surface.js';
 

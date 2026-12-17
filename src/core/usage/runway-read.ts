@@ -8,11 +8,11 @@ import { join } from 'node:path';
 import { PACE_POOLS, projectUsagePace, readDispatchStatus } from './pace.js';
 import {
   asUsageRecord,
-  isFiniteNumber,
   isUsageRecord,
   parseDispatchStatus,
   parseEpochOrIsoMs,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 import { POOL_RUNWAY_SCHEMA, runway, runwayHeadline, sortRunways, type RunwaySnapshot } from './runway.js';
 
 const POOL_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;

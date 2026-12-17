@@ -73,12 +73,11 @@ export function buildProposalMarkdown(p: Proposal): string {
   lines.push(`| **Status** | ${p.status} |`);
   lines.push(`| **Origin** | ${p.origin} |`);
   if (p.repo) lines.push(`| **Repo** | ${p.repo} |`);
-  const pRec = p as unknown as Record<string, unknown>;
-  if (pRec['engineModel']) {
-    lines.push(`| **Engine** | ${pRec['engineModel'] as string} |`);
+  if (p.engineModel) {
+    lines.push(`| **Engine** | ${p.engineModel} |`);
   }
-  if (pRec['engineTier']) {
-    lines.push(`| **Tier** | ${pRec['engineTier'] as string} |`);
+  if (p.engineTier) {
+    lines.push(`| **Tier** | ${p.engineTier} |`);
   }
   lines.push(`| **Created** | ${p.createdAt} |`);
   if (p.decidedAt) lines.push(`| **Decided** | ${p.decidedAt} |`);

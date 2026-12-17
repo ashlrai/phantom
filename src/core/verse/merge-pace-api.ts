@@ -2,7 +2,7 @@
 import { mergeGraph } from '../fleet/merge-graph.js';
 import { fleetMergePace, type MergePaceReader } from '../fleet/merge-pace.js';
 import { readTaskCheckJobs } from '../../cli/fleet-task-check.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export function createMergePaceApi(read: MergePaceReader = readTaskCheckJobs, now: () => number = Date.now): ApiModule {

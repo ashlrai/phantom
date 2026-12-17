@@ -19,7 +19,8 @@ import {ConsumerInstallHeld, checkConsumerQuiescence, quiescenceHold, createCons
 import {applyConsumerOwnedUpdate, createDesktopUpdateDependencies, extractSignedAppArchive, keepReleaseRecord, planConsumerOwnedUpdate,
   planApprovedConsumerUpdate, verifyConsumerApprovalStage,
   type ConsumerOwnedUpdatePlan, type DesktopUpdateDependencies} from './qualified-update.js';
-import {consumerApprovalAuthority, type ConsumerApprovalAuthority, type ConsumerApprovalRequest} from './consumer-approval.js';
+import {confirmOwnerUpgrade, consumerApprovalAuthority, ownerUpgradeConfirmation,
+  type ConsumerApprovalAuthority, type ConsumerApprovalRequest, type OwnerUpgradeConfirmation} from './consumer-approval.js';
 import {verifyCompatibleUpdateManifest, verifyMinisign, verifyUpdateBundleRecord, type CompatibleUpdateManifest, type UpdateEnvelope} from './update-manifest.js';
 
 const {basename, join}=posix;
@@ -33,8 +34,10 @@ export interface ConsumerUpgradeDependencies extends ConsumerInstallDependencies
     post?: typeof appendBusInbox;
     authority?: ConsumerApprovalAuthority;
   };
+  ownerConfirm?: OwnerUpgradeConfirmation;
 }
-export interface ConsumerUpgradeOptions {mode:'upgrade'|'rollback'; apply:boolean; requireApp:boolean; to?:string}
+/** ownerConfirm: `--owner-confirm`, a Touch ID approval for one manual upgrade on a grant-less or worker host. */
+export interface ConsumerUpgradeOptions {mode:'upgrade'|'rollback'; apply:boolean; requireApp:boolean; to?:string; ownerConfirm?:boolean}
 type Release = {version:string; release:string};
 export interface ConsumerUpgradeResult {
   schema:'desktop-upgrade.v1'; mode:'upgrade'|'rollback';
@@ -42,6 +45,8 @@ export interface ConsumerUpgradeResult {
   applied:boolean; authorityResumed:boolean; installed:Release|null; candidate:Release|null; previous:Release|null;
   busAudit?: 'posted' | 'duplicate' | 'unavailable';
   ownerAction?: {reason:string; command:string; touchId:true};
+  /** This manual upgrade alone was approved with Touch ID. No grant was installed and authority stays where it was. */
+  ownerConfirmed?: {keyId:string; transaction:string; expiresAtMs:number};
   scheduleHint?: 'next-low-activity-window';
   path?: string; remedyCommand?: string; tightenedPaths?: readonly string[];
   app:{state:'current'|'update-available'|'needs-owner'|'absent'|'unknown'; reason:string|null};
@@ -90,6 +95,8 @@ interface Admission {
   selected?:NonNullable<ReturnType<ConsumerTransaction['selectLocalApp']>>;
   source?:ReturnType<ConsumerTransaction['inspectLocalApp']>;
   ownedPlan?: ConsumerOwnedUpdatePlan;
+  /** Expiry of an owner-confirmed (Touch ID) approval for this manual transaction. */
+  ownerConfirmedUntil?: number;
   retryCommand:string;
 }
 const appPaths=['/Applications/Phantom.app','/Applications/Ashlr.app'];
@@ -167,7 +174,7 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
     parents(deps.home,before.target,false,tightenedPaths);
     r.installed={version:versionAt(before.target),release:basename(before.target)};
     const a:Admission={deps,helper,io,before,aliases,destination:'',attempted:false,
-      retryCommand:`phm desktop install --${options.mode}${options.to&&semver.test(options.to)?' --to '+options.to:''}${options.requireApp?' --require-app':''} --apply`};
+      retryCommand:`phm desktop install --${options.mode}${options.to&&semver.test(options.to)?' --to '+options.to:''}${options.requireApp?' --require-app':''} --apply${options.ownerConfirm?' --owner-confirm':''}`};
     if(options.mode==='rollback') {
       need(!appPresent(io),'paired-rollback-required');
       let journal:Journal;
@@ -280,7 +287,19 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
       // that shows no grant blocks. No admission reader stays on the owner-confirmed
       // steps, because there is no grant evidence to contradict.
       if (admission && (admission.grantState === 'none' || !admission.active || !admission.grantId || !admission.envelopeDigest || !admission.surfaceDigest)) {
+        // A host with no grant to carry, or a node-pool worker that may never hold
+        // one, can still take this one manual upgrade with the owner's Touch ID.
+        // Paused, expired and revoked grants keep the hold: re-approve on that host.
+        let worker = false;
+        try { worker = deps.ownerConfirm?.worker() === true; } catch { worker = false; }
+        const confirmable = admission.grantState === 'none' || worker;
+        if (confirmable && options.ownerConfirm) {
+          await confirmManualUpgrade(a, r, options, deps.ownerConfirm, {stageId, digest, surface:m.authoritySurfaceDigest,
+            now:()=>ownedDeps?.now() ?? Date.now()});
+          return await manualPlan(a, r, options);
+        }
         r.state = 'held'; r.reason = 'update-grant-unavailable';
+        if (confirmable) r.remedyCommand = `${a.retryCommand} --owner-confirm`;
         if (r.app.state === 'update-available') {
           r.steps = [
             'A signed desktop update is available but was not applied.',
@@ -291,16 +310,49 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
             'Do not quit Phantom or replace the app while work is active or cannot be verified.',
           ];
         }
+        if (confirmable) r.steps.push(`To upgrade this host without a standing grant, engage Stop, quit Phantom, then run ${r.remedyCommand} from a terminal on this Mac (Touch ID).`);
         return freeze(r);
       }
     }
-    try {await quiescence(a,r,options.apply);}catch(error) {if(options.apply)throw error;}
-    r.steps=['phm authority stop','Close Phantom normally and drain work','phm authority resident stop','Switch managed CLI release; keep previous release'];
-    if(r.app.state==='update-available')r.steps.push('Install the paired signed Phantom.app');
-    if(r.daemon.restart.touchId===true)r.steps.push('phm authority grant (Touch ID)');
-    r.steps.push('phm authority resident start (owner confirmation)');
-    r.state='ready';const observed=freeze(r);admissions.set(observed,a);return observed;
+    return await manualPlan(a,r,options);
   }catch(error){r.reason=heldReason(error,r)??'inspection-unavailable';if(r.reason==='not-installed')r.steps=['phm desktop install'];return freeze(r);}
+}
+async function manualPlan(a:Admission,r:ConsumerUpgradeResult,options:ConsumerUpgradeOptions):Promise<ConsumerUpgradeResult> {
+  try {await quiescence(a,r,options.apply);}catch(error) {if(options.apply)throw error;}
+  r.steps=['phm authority stop','Close Phantom normally and drain work','phm authority resident stop','Switch managed CLI release; keep previous release'];
+  if(r.app.state==='update-available')r.steps.push('Install the paired signed Phantom.app');
+  if(r.daemon.restart.touchId===true)r.steps.push('phm authority grant (Touch ID)');
+  r.steps.push('phm authority resident start (owner confirmation)');
+  r.state='ready';const observed=freeze(r);admissions.set(observed,a);return observed;
+}
+const ownerConfirmRemedy:Record<string,string>={
+  'owner-confirmation-required':'Run the upgrade with --apply --owner-confirm from an interactive terminal on this Mac. Unattended runs never approve an upgrade.',
+  'owner-confirmation-unavailable':'Install or update the ashlr-custody helper on this Mac (phm authority setup), then retry. No grant was installed.',
+  'owner-confirmation-unverified':'The Touch ID approval did not verify against a compiled trust root for this Mac and this release. Nothing was changed.',
+};
+/**
+ * Touch ID for exactly this staged release, before anything is replaced. Stop and
+ * quiescence are checked first so the owner is not asked for a plan that would
+ * hold anyway. The carrier grant is signed but never installed, the resident is
+ * never resumed, and the approval covers only this inspection's transaction.
+ */
+async function confirmManualUpgrade(a:Admission,r:ConsumerUpgradeResult,options:ConsumerUpgradeOptions,confirm:OwnerUpgradeConfirmation|undefined,
+  candidate:{stageId:string; digest:string; surface:string; now:()=>number}):Promise<void> {
+  const hold=(reason:keyof typeof ownerConfirmRemedy):never=>{r.steps=[ownerConfirmRemedy[reason]!];throw new Held(reason);};
+  if(!confirm)return hold('owner-confirmation-unavailable');
+  let interactive=false;
+  try {interactive=confirm.interactive()===true;} catch {interactive=false;}
+  if(!options.apply||!interactive)hold('owner-confirmation-required');
+  await quiescence(a,r,true);
+  const now=candidate.now();
+  let grant:Awaited<ReturnType<OwnerUpgradeConfirmation['draft']>>;
+  try {grant=await confirm.draft(candidate.surface,now);}catch {return hold('owner-confirmation-unavailable');}
+  const binding={transaction:candidate.stageId,releaseDigest:candidate.digest,surfaceDigest:candidate.surface,
+    expiresAtMs:Math.min(now+approvalLifetime,grantExpiryMs(grant.expiresAt))};
+  const outcome=await confirmOwnerUpgrade(binding,grant,candidate.now);
+  if(!outcome.ok)hold(outcome.reason);
+  a.ownerConfirmedUntil=binding.expiresAtMs;
+  r.ownerConfirmed={keyId:(outcome as {keyId:string}).keyId,transaction:binding.transaction,expiresAtMs:binding.expiresAtMs};
 }
 function writeJournal(home:string,journal:Journal):void {
   const root=join(home,'.local/share/ashlr');parents(home,root,false);const temp=join(root,`.upgrade-${randomBytes(12).toString('hex')}`);
@@ -452,7 +504,9 @@ export async function applyConsumerDesktopUpgrade(observed:ConsumerUpgradeResult
     return freeze(r);
   }
   try {
-    deps.assertRunning();await quiescence(a,r,true);
+    deps.assertRunning();
+    if(a.ownerConfirmedUntil!==undefined)need((deps.ownedUpdate?.dependencies.now()??Date.now())<a.ownerConfirmedUntil,'owner-confirmation-expired');
+    await quiescence(a,r,true);
     need(canonicalJson(io.readCurrentPointer(current))===canonicalJson(a.before),'current-changed');assert.deepEqual(helper.inspectLocalAliases(io),a.aliases);
     if(a.manifest&&a.pins) {
       const archive=await readPinnedRuntimeArchive(a.pins);parents(deps.home,join(deps.home,'.local/share/ashlr/releases'),false,tightenedPaths);
@@ -546,6 +600,7 @@ export async function applyConsumerDesktopUpgrade(observed:ConsumerUpgradeResult
 export function createConsumerUpgradeDependencies():ConsumerUpgradeDependencies {
   const deps=createConsumerInstallDependencies();return {...deps,
     ownedUpdate: {dependencies:createDesktopUpdateDependencies(deps.trust,'consumer'), quit:quitVerifiedPhantom, authority:consumerApprovalAuthority},
+    ownerConfirm: ownerUpgradeConfirmation,
     smokeVersion:async launcher=> {
       const child=spawnSync(process.execPath,[launcher,'--version'],{encoding:'utf8',timeout:5000,maxBuffer:1024,env:{HOME:deps.home,PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C',LC_ALL:'C'}});
       const version=child.stdout?.trim();return !child.error&&child.status===0&&version&&semver.test(version)?version:null;

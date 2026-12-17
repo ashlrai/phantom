@@ -22,7 +22,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import {
   PLAYBOOK_ID_PATTERN,
   VERSE_PLAYBOOKS_PATH,

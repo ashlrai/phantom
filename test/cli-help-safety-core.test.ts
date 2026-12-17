@@ -157,6 +157,17 @@ describe('runs --help prints usage', () => {
     await expect(cmdRuns([])).resolves.toBe(0);
     expect(effects.listRuns).toHaveBeenCalled();
   });
+
+  it.each([
+    [['--jsn'], 'unknown option: --jsn (did you mean --json?). Run `phm runs --help`'],
+    [['show', 'abc'], 'To see one run, use `phm run show <id>`'],
+  ])('runs %j names the mistake, exits 2 and never lists runs', async (args, message) => {
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { errors.push(parts.join(' ')); });
+    await expect(cmdRuns(args)).resolves.toBe(2);
+    expect(errors.join('\n')).toContain(message);
+    expect(effects.listRuns).not.toHaveBeenCalled();
+  });
 });
 
 describe('setup --help prints usage', () => {
