@@ -28,6 +28,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { isSlackChannelId, isSlackTeamId, isSlackTs, parseSlackThreadRef } from '../agents/slack-network.js';
 import type { WorkBoardResult } from '../comms/work-board.js';
 import type { WorkItemEvidence, WorkItemState } from '../comms/work-item-state.js';
+import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 
@@ -558,6 +559,81 @@ export function appendBoardNotifyAttempts(
     chmodSync(path, 0o600);
     return { ok: true };
   } catch { return { ok: false }; }
+}
+
+/** Bounded newest-tail read of the attempt journal for pending-work
+ * surfaces (the unified comms inbox). Rows are validated one by one against
+ * the writer's contract above; damaged rows are counted, never guessed. */
+export interface BoardNotifyAttemptsRead {
+  state: 'ok' | 'missing' | 'degraded';
+  /** Validated rows, newest first. */
+  entries: BoardNotifyAttemptRow[];
+  /** The bounded tail cut older bytes: retained rows are a floor. */
+  truncated?: boolean;
+  /** Valid rows omitted only by the projection limit. */
+  projectionOmitted?: boolean;
+  /** Damaged stored rows skipped (bad JSON or off the writer's contract). */
+  skipped?: number;
+}
+
+const ATTEMPTS_TAIL_BYTES = 512 * 1024;
+const ATTEMPTS_PROJECTION_LIMIT = 4096;
+/** Non-delivered send statuses the writer can journal; 'sent'/'duplicate' never appear. */
+const ATTEMPT_SEND_OUTCOMES: ReadonlySet<string> = new Set(['refused', 'unavailable', 'no-sender']);
+
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Validate one persisted row against `boardNotifyAttemptRow`'s contract;
+ * null for anything the writer could not have produced. */
+function projectBoardNotifyAttemptRow(value: unknown): BoardNotifyAttemptRow | null {
+  if (!isPlainRecord(value) || value['v'] !== 1) return null;
+  const { at, itemId, state, channel, thread, stage, outcome, reason } = value;
+  if (typeof at !== 'string' || at.length > 64 || !Number.isFinite(Date.parse(at))) return null;
+  if (typeof itemId !== 'string' || itemId.trim() === '' || itemId.length > 128) return null;
+  if (typeof state !== 'string' || !(BOARD_NOTIFY_STATES as readonly string[]).includes(state)) return null;
+  if (typeof channel !== 'string' || channel.trim() === '' || channel.length > 64) return null;
+  if (!(thread === null || boundedString(thread, 256))) return null;
+  if (stage !== 'plan' && stage !== 'send') return null;
+  if (typeof outcome !== 'string' || outcome.length > 32) return null;
+  if (stage === 'plan' ? outcome !== 'drop' : !ATTEMPT_SEND_OUTCOMES.has(outcome)) return null;
+  if (!boundedString(reason, 256)) return null;
+  return { v: 1, at, itemId, state, channel, thread, stage, outcome, reason };
+}
+
+/** Never throws, locks or writes. 'missing' is a verified-absent journal; a
+ * cut tail, a torn final line or any damaged row degrades the read. */
+export async function readBoardNotifyAttemptsJournal(
+  options: { runsDir?: string; limit?: number } = {},
+): Promise<BoardNotifyAttemptsRead> {
+  const limit = Math.max(1, Math.min(options.limit ?? 500, ATTEMPTS_PROJECTION_LIMIT));
+  try {
+    const tail = await readLedgerTail(
+      boardNotifyAttemptsPath(boardNotifyDir(options.runsDir)), ATTEMPTS_TAIL_BYTES);
+    if (tail.state === 'missing') return { state: 'missing', entries: [] };
+    if (tail.state !== 'read') return { state: 'degraded', entries: [] };
+    const truncated = tail.truncated === true;
+    const text = tail.text;
+    const lines = text.split('\n').filter(line => line.length > 0);
+    const entries: BoardNotifyAttemptRow[] = [];
+    let projectionOmitted = false;
+    let skipped = 0;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let row: BoardNotifyAttemptRow | null = null;
+      try { row = projectBoardNotifyAttemptRow(JSON.parse(lines[i]!)); } catch { /* counted below */ }
+      if (row === null) { skipped += 1; continue; }
+      if (entries.length < limit) entries.push(row);
+      else projectionOmitted = true;
+    }
+    const degraded = truncated || skipped > 0 || (text.length > 0 && !text.endsWith('\n'));
+    return {
+      state: degraded ? 'degraded' : 'ok', entries,
+      ...(truncated ? { truncated: true } : {}),
+      projectionOmitted, skipped,
+    };
+  } catch {
+    return { state: 'degraded', entries: [] };
+  }
 }
 
 /** Public state keys and exact delta keys, plus internal provenance markers.
