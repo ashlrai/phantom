@@ -64,6 +64,8 @@ function makeProposal(title = 'Fixture proposal') {
 /** A fresh copy of the CLI whose lazy import of `module` fails, as on a broken install. */
 async function cmdWithMissing(module: 'store' | 'apply' | 'merge'): Promise<Cmd> {
   vi.resetModules();
+  // doMock registrations outlive resetModules; drop earlier ones so only the named module is missing.
+  for (const other of ['store', 'apply', 'merge'] as const) vi.doUnmock(`../src/core/inbox/${other}.js`);
   vi.doMock(`../src/core/inbox/${module}.js`, () => {
     throw new Error(`Cannot find module inbox/${module}.js\n    at internal-loader.js:12:3`);
   });
