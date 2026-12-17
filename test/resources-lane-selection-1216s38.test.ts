@@ -63,7 +63,7 @@ describe('fleet resources lane selection', () => {
     ['--lane'], ['--lane', '--json'], ['--lane', 'bad/name', '--json'],
     ['--lane', 'a'.repeat(81)], ['--lane', 'healthy', '--lane', 'zero', '--json'],
     ['--lane', 'healthy', '--help', '--json'], ['--help', '--lane', 'healthy'],
-  ])('rejects invalid arguments before reads: %j', async (...args) => {
+  ])('rejects invalid arguments before reads (#%#): %j', async (...args) => {
     const result = await run(args);
     expect(result.code).toBe(2);
     expect(result.read).not.toHaveBeenCalled();
