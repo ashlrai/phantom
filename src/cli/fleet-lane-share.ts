@@ -2,14 +2,15 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshnessAt, readQueueStatusReport,
+  statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+} from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_LANE_SHARE_SCHEMA = 'fleet.lane-share.v1';
 /** A lane with none running is marked starved once it has this many jobs queued. */
 export const FLEET_LANE_SHARE_STARVED_QUEUED = 10;
-/** Same freshness window `phm fleet unfed`, `phm fleet starved` and `phm fleet launchable` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
 
 export type FleetLaneShareMark = 'starved' | 'full';
 export type FleetLaneShareStatus = 'ok' | 'red';
@@ -36,7 +37,7 @@ export interface FleetLaneShareView {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * clock; null when the caller supplies no clock (freshness unknown).
    */
   statusFresh: boolean | null;
@@ -51,35 +52,6 @@ Exits 1 when a lane is starved while the admission reason starts with at_cap (qu
 Related: ashlr fleet admission, ashlr fleet trim.`;
 
 const COMMAND = 'phm fleet lane-share';
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-/** Drop control characters so a lane name or reason stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
-
-function admitReason(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') throw new Error('Invalid admit reason');
-  return plain(value) || null;
-}
 
 /** Starved outranks full: a lane parked with heavy backlog matters more than its bookkeeping target.
  * Starved needs room the lane may actually launch into and no hold — the same
@@ -97,10 +69,7 @@ export function laneMark(running: number, target: number, queued: number, held =
 /** Project only the fields the share view needs. Never copies the rest of the status file. */
 export function explainFleetLaneShare(value: unknown, now?: number): FleetLaneShareView {
   const status = record(value);
-  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const statusFresh = now === undefined || !Number.isFinite(now) ? null
-    : status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && now >= tickMs && now - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(status, now);
   const admission = record(status.admission);
   const cap = count(admission.cap);
   const reason = admitReason(admission.reason);

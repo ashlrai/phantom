@@ -14,6 +14,7 @@ import { abortableSleep, isAwaitMs, wireAwaitCancel } from '../util/await-suppor
 import {
   runResetReleaseOnce, type ResetReleaseResult, type RunResetReleaseOptions,
 } from './usage-reset-release.js';
+import { errorMessage } from '../util/errors.js';
 
 /** Finite caps keep an unattended watch bounded: 24 h overall, 1 h between passes. */
 export const RESET_WATCH_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -52,7 +53,6 @@ export interface ResetWatchDeps {
   probe?: (path: string) => 'stop' | 'go' | 'error';
 }
 
-const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 /** lstat only — a dangling symlink still counts as present; contents are never read. */
 const probePath = (path: string): 'stop' | 'go' | 'error' => {
   try { lstatSync(path); return 'stop'; } catch (error) {
@@ -125,7 +125,7 @@ export async function watchResetReleases(options: ResetWatchOptions,
         if ('stopped' in pending) { outcome = pending.stopped; break; }
         inFlight = false;
         pass = pending.value;
-      } catch (error) { inFlight = false; fail(message(error)); break; }
+      } catch (error) { inFlight = false; fail(errorMessage(error)); break; }
       passes += 1;
       released += pass.released.length;
       errors += pass.errors.length;
@@ -144,7 +144,7 @@ export async function watchResetReleases(options: ResetWatchOptions,
           const slept = await wait(sleep(slice, controller.signal));
           if ('stopped' in slept) { outcome = slept.stopped; break; }
         } catch (error) {
-          if (controller.signal.aborted) outcome = 'cancelled'; else fail(message(error));
+          if (controller.signal.aborted) outcome = 'cancelled'; else fail(errorMessage(error));
           break;
         }
         left -= slice;

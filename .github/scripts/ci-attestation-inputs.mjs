@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { releaseQualificationProfile, peelTagCommit } from '../../scripts/hosted-build-artifact.mjs';
 import { requireProducerEnvironment, requireRepositoryMetadata, requireRepositoryReference } from './github-repository-binding.mjs';
-const roles = ['mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
+const roles = [...Array.from({ length: 12 }, (_, i) => `linux-general-${i + 1}`), 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
 const hash = /^[a-f0-9]{40}$/;
 const integer = (value) => { assert.match(value ?? '', /^[1-9][0-9]*$/); const n = Number(value); assert.ok(Number.isSafeInteger(n)); return n; };
 const api = (path) => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));

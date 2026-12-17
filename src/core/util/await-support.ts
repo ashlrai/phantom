@@ -20,10 +20,20 @@ export type AwaitSleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise(resolve => {
-    if (signal?.aborted) { resolve(); return; }
-    const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done, { once: true });
+    if (signal?.aborted || ms <= 0) { resolve(); return; }
+    let settled = false;
+    // Held in a box: a synchronous setTimeout callback runs done() before the
+    // timer binding would be initialized, so a plain const would hit the TDZ.
+    const timer: { handle: ReturnType<typeof setTimeout> | undefined } = { handle: undefined };
+    const done = (): void => {
+      if (settled) return;
+      settled = true;
+      if (timer.handle !== undefined) clearTimeout(timer.handle);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    timer.handle = setTimeout(done, ms);
+    if (!settled) signal?.addEventListener('abort', done, { once: true });
   });
 }
 

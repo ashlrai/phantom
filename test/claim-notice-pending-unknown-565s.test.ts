@@ -90,7 +90,7 @@ describe('pending observation (565s)', () => {
     const dir = mk(); seed(dir, { prev: 'corrupt' });
     const { view } = await read(dir);
     expect(view.pendingObservation.state).toBe('unknown');
-    expect(view.sent.recent).toEqual([{ state: 'VERIFIED', claimId: claim.id, at: now - 5000, delivery: 'slack-sent' }]);
+    expect(view.sent.recent).toEqual([{ state: 'VERIFIED', claimId: claim.id, repo: 'fake-org/fake-repo', at: now - 5000, delivery: 'slack-sent' }]);
     const degraded = await read(dir, { readSendReceipts: () => ({ state: 'degraded', receipts: [] }) });
     expect(degraded.view.sent.recent[0]!.delivery).toBe('unknown');
   });

@@ -20,7 +20,7 @@ import { explainLaunchBlock, readLaunchWhyInput, type LaunchWhy } from '../fleet
 import { parseLaunchStall, type LaunchStallReport } from '../fleet/launch-stall-read.js';
 import { fsLaneStallReader, readFleetLaneStall, type FleetLaneStallView } from '../../cli/fleet-lane-stall.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_CONTROL_LAUNCH_STALL_PATH = '/api/verse/fleet/control/launch-stall';

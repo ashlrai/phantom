@@ -1,7 +1,7 @@
 /** Local evidence and offline evaluations only. Never probes accounts or contacts a model/provider. */
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { VERSE_PROACTIVE_AGENTS_PATH } from '../proactive/types.js';
 import { getProactiveProfilesStore, type ProactiveProfilesStore } from '../proactive/profiles.js';

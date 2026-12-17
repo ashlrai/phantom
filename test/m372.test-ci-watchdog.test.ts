@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-import { darwinCapacityDiagnostics } from '../scripts/test-ci-capacity-diagnostics.mjs';
+import { darwinCapacityDiagnostics, darwinReclaimableBytes } from '../scripts/test-ci-capacity-diagnostics.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const wrapper = resolve(here, '..', 'scripts', 'test-ci.mjs');
@@ -334,5 +334,17 @@ describe('value-free Darwin capacity observations', () => {
     const malformed = darwinCapacityDiagnostics({ totalBytes: 10, read: (file: string) =>
       file === '/usr/bin/vm_stat' ? '(page size of 4096 bytes)\nPages free: 2.\nPages free: 3.\n' : '0' });
     expect(malformed).toMatchObject({ vmFreeBytes: null, inactiveBytes: null, speculativeBytes: null, purgeableBytes: null, pressureLevel: null });
+  });
+
+  it('counts reclaimable Darwin pages only at normal pressure with every counter observed', () => {
+    const sample = { totalBytes: 7_516_192_768, vmFreeBytes: 1_227_177_984, inactiveBytes: 2_456_731_648,
+      speculativeBytes: 508_067_840, purgeableBytes: 17_186_816, pressureLevel: 1 };
+    // Hosted macos-15 sample: purgeable pages are inside inactive, so not added.
+    expect(darwinReclaimableBytes(sample)).toBe(1_227_177_984 + 2_456_731_648 + 508_067_840);
+    expect(darwinReclaimableBytes({ ...sample, pressureLevel: 2 })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, pressureLevel: null })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, inactiveBytes: null })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, totalBytes: 1_000 })).toBeNull();
+    expect(darwinReclaimableBytes(null)).toBeNull();
   });
 });

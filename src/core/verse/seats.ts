@@ -46,6 +46,7 @@ import { DEFAULT_LOCAL_MODEL_TAG } from '../run/model-catalog.js';
 import { getVerseHealthService, homeRelative, readNativeAccounts, readNativeProfileManifest } from './account-health.js';
 import type { SeatReadiness } from './health-types.js';
 import { seatReadiness } from './seat-readiness.js';
+import { formatTokens } from '../util/format-tokens.js';
 import {
   claudeAutoCompactAt,
   LOCAL_MIN_USABLE_WINDOW,
@@ -90,6 +91,7 @@ import {
   type VerseSeatUsability,
   type VerseSeatWindow,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Model catalogue — built per seat by model-windows.ts
@@ -208,10 +210,6 @@ interface ConnectionAccount {
   label: string;
   provider: NativeEngine;
   command: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function defaultAccountsRoot(): string {
@@ -689,12 +687,6 @@ function windowsSummary(windows: VerseSeatWindow[]): string | null {
     parts.push(`${w.id} window ${used}${reset}`);
   }
   return parts.length > 0 ? parts.join(' · ') : null;
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
 }
 
 function unknownHealth(): VerseSeatHealth {

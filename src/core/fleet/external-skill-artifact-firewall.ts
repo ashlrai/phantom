@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 
 import { projectExternalSkillCandidateMetadata } from './external-skill-audit.js';
+import { sha256Hex } from '../util/sha256.js';
 
 const PROTOCOL = 'external-skill-artifact-firewall-v1' as const;
 const PROJECTION_POLICY = 'skill-frontmatter-metadata-v1' as const;
@@ -241,13 +241,9 @@ const POLICY_MANIFEST = {
   projectionPolicy: PROJECTION_POLICY,
 } as const;
 
-export const EXTERNAL_SKILL_ARTIFACT_FIREWALL_POLICY_DIGEST = sha256(
+export const EXTERNAL_SKILL_ARTIFACT_FIREWALL_POLICY_DIGEST = sha256Hex(
   `ashlr:external-skill-artifact-firewall-policy:v1\0${JSON.stringify(POLICY_MANIFEST)}`,
 );
-
-function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 function authorityBoundary(): ExternalSkillArtifactAuthorityBoundaryV1 {
   return {
@@ -583,7 +579,7 @@ function parseBundle(bytes: Buffer): CaptureBundleV1 | null {
         content = Buffer.from(entry['contentBase64'], 'base64');
         if (content.toString('base64') !== entry['contentBase64'] ||
           content.length !== entry['byteLength'] ||
-          sha256(content) !== entry['contentDigest'] ||
+          sha256Hex(content) !== entry['contentDigest'] ||
           totalBytes > MAX_TOTAL_BYTES - content.length) {
           return null;
         }
@@ -688,11 +684,11 @@ function normalizeInput(value: unknown): NormalizedInput | null {
     const bundle = parseBundle(firstBundleBytes);
     const marker = parseMarker(firstMarkerBytes);
     if (bundle === null || marker === null) return null;
-    const bundleDigest = sha256(firstBundleBytes);
-    const captureDigest = sha256(
+    const bundleDigest = sha256Hex(firstBundleBytes);
+    const captureDigest = sha256Hex(
       `ashlr-external-skill-git-capture-v1\0${bundleDigest}`,
     );
-    const sourceIdentity = sha256([
+    const sourceIdentity = sha256Hex([
       'ashlr-external-skill-source-v1',
       bundle.objectFormat,
       bundle.commitOid,
@@ -776,7 +772,7 @@ function lengthPrefixed(value: string): Buffer {
 }
 
 function entryDigest(entry: ClassifiedArtifact): string {
-  return sha256(Buffer.concat([
+  return sha256Hex(Buffer.concat([
     Buffer.from('ashlr:external-skill-artifact-entry:v1\0', 'ascii'),
     lengthPrefixed(entry.path),
     lengthPrefixed(entry.kind),
@@ -819,7 +815,7 @@ export function evaluateExternalSkillArtifactFirewall(
     artifactClass: classifyPath(entry),
   }));
   const digests = classified.map(entryDigest);
-  const inventoryDigest = sha256(Buffer.concat([
+  const inventoryDigest = sha256Hex(Buffer.concat([
     Buffer.from('ashlr:external-skill-artifact-inventory:v1\0', 'ascii'),
     lengthPrefixed(EXTERNAL_SKILL_ARTIFACT_FIREWALL_POLICY_DIGEST),
     lengthPrefixed(input.marker.captureDigest),
@@ -850,7 +846,7 @@ export function evaluateExternalSkillArtifactFirewall(
           invalidArtifacts += 1;
           continue;
         }
-        projections.push(sha256(Buffer.concat([
+        projections.push(sha256Hex(Buffer.concat([
           Buffer.from('ashlr:external-skill-artifact-projection-entry:v1\0', 'ascii'),
           lengthPrefixed(metadata.name),
           lengthPrefixed(metadata.contentHash),
@@ -861,7 +857,7 @@ export function evaluateExternalSkillArtifactFirewall(
     }
   }
   const projectionDigest = unknownArtifactCount === 0 && invalidArtifacts === 0
-    ? sha256(Buffer.concat([
+    ? sha256Hex(Buffer.concat([
       Buffer.from('ashlr:external-skill-artifact-projection:v1\0', 'ascii'),
       lengthPrefixed(EXTERNAL_SKILL_ARTIFACT_FIREWALL_POLICY_DIGEST),
       lengthPrefixed(String(projections.length)),
@@ -885,7 +881,7 @@ export function evaluateExternalSkillArtifactFirewall(
     canonicalCaptureConsistencyVerified: true,
     repeatableSnapshotVerified: true,
     captureDigest: input.marker.captureDigest,
-    captureReceiptDigest: sha256(Buffer.concat([
+    captureReceiptDigest: sha256Hex(Buffer.concat([
       CAPTURE_RECEIPT_DIGEST_DOMAIN,
       input.markerBytes,
     ])),

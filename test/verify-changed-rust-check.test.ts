@@ -72,5 +72,7 @@ describe('runRustSyntaxCheck', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+    // Runs rustfmt twice; timed out at the 5 s unit-lane timeout on a loaded macOS runner
+    // (Mac exhaustive 3/4, run 49828174251).
+  }, 30_000);
 });

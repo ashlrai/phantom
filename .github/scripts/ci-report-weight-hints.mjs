@@ -94,7 +94,7 @@ export function convertOriginalReportHints(request) {
     runId: request.run.id, runAttempt: request.run.attempt, artifactId: qualification.producer.artifactId,
     artifactName: `ashlr-build-${request.run.id}-${request.run.attempt}`, requiredJobs: requiredJobPolicy(root), read });
   assert.deepEqual(official, qualification.official, 'saved original official closure differs');
-  assert.ok(Array.isArray(qualification.lanes) && new Set(qualification.lanes.map(lane => lane.artifactId)).size === 6, 'original artifact identities not unique');
+  assert.ok(Array.isArray(qualification.lanes) && qualification.lanes.length === 18 && new Set(qualification.lanes.map(lane => lane.artifactId)).size === qualification.lanes.length, 'original artifact identities not unique');
   for (const ref of qualification.lanes) {
     const artifact = read(`repos/${repository}/actions/artifacts/${ref.artifactId}`);
     const name = ref.role === 'web' ? `ashlr-build-${request.run.id}-${request.run.attempt}` : `ashlr-qualification-${ref.role}-${request.run.id}-${request.run.attempt}`;

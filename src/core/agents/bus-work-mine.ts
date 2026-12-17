@@ -116,7 +116,8 @@ import type { WorkItemState } from '../comms/work-item-state.js';
 import { readSubagentStoreSource, SUBAGENT_UNSETTLED_STATES, type SubagentStoreRecord } from '../comms/unified-inbox.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
-import { orgPlanePaths, orgRunsRoot, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
+import { orgPlanePaths, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import type { OrgPlane } from '../org/agent-plane-schema.js';
 
 /** Overrides for the shared task board (`phm bus board pending`) the board
@@ -5035,7 +5036,7 @@ function orgOutboxSearchText(event: BusWorkMineOrgOutboxEvent): string {
 function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefined,
   sinceMs: number | undefined, beforeMs: number | undefined): BusWorkMineOrgOutbox {
   const unavailable: BusWorkMineOrgOutbox = { status: 'unavailable', reason: 'org-store-unreadable' };
-  const orgRoot = options.runsRoot ?? orgRunsRoot();
+  const orgRoot = options.runsRoot ?? defaultRunsDir();
   try { lstatSync(orgPlanePaths(orgRoot).file); }
   catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'

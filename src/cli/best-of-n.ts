@@ -149,8 +149,7 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
 
   // ── Run best-of-N ────────────────────────────────────────────────────────
   const { resolveBestOfNCount, runBestOfN } = await import('../core/run/best-of-n.js');
-  const foundryAny = (cfg as unknown as Record<string, unknown>)['foundry'] as Record<string, unknown> | undefined;
-  const n = resolveBestOfNCount(nOverride ?? foundryAny?.['bestOfN']);
+  const n = resolveBestOfNCount(nOverride ?? cfg.foundry?.bestOfN);
 
   if (!jsonMode) {
     console.log(`\n${_bold_s}ashlr best-of-N${_reset}  ${_dim('M142 — Rubric-Supervised critic selection')}`);

@@ -38,6 +38,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fsyncDirectory } from '../util/durability.js';
 import { isIntegrationRecord as isRecord } from './dep-parser.js';
 import { GATEWAY_MCP_SERVER, isOwnGatewayEntry, legacyGatewayKeys } from './gateway-entry.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 /** Targets `wire` can write. */
 export type WritableEditorTarget = 'claude' | 'codex' | 'cursor' | 'gemini';
@@ -143,16 +144,13 @@ interface ExistingConfigSnapshot {
 
 type ConfigSnapshot = MissingConfigSnapshot | ExistingConfigSnapshot;
 
-function currentUserOwns(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function sameFile(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
 function safeConfigFile(stat: BigIntStats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && currentUserOwns(stat);
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid);
 }
 
 function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
@@ -227,7 +225,7 @@ function rejectUserControlledSymlinkAncestors(directory: string): void {
     // Root-owned platform aliases such as macOS /var -> private/var are part of
     // the trusted OS namespace. A symlink owned by this process' user is
     // mutable by that same user and therefore not accepted in a config path.
-    if (stat.isSymbolicLink() && currentUserOwns(stat)) {
+    if (stat.isSymbolicLink() && ownedByCurrentUser(stat.uid)) {
       throw new Error(`refusing user-controlled symlink in JSON config path: ${current}`);
     }
     const parent = dirname(current);
@@ -255,7 +253,7 @@ function publishJsonConfig(
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   rejectUserControlledSymlinkAncestors(directory);
   const directoryBefore = lstatSync(directory, { bigint: true });
-  if (!directoryBefore.isDirectory() || directoryBefore.isSymbolicLink() || !currentUserOwns(directoryBefore)) {
+  if (!directoryBefore.isDirectory() || directoryBefore.isSymbolicLink() || !ownedByCurrentUser(directoryBefore.uid)) {
     throw new Error(`refusing unsafe JSON config directory: ${directory}`);
   }
   const temporary = join(directory,
@@ -602,7 +600,7 @@ async function wireCodex(configPath: string, runCommand: CommandRunner): Promise
   const current = await runCommand('codex', getArgs, { env });
 
   if (current.launchError) {
-    return { ok: false, detail: `Codex CLI unavailable: ${current.launchError}` };
+    return { ok: false, detail: `Codex CLI unavailable: ${current.launchError}. Install it with \`npm i -g @openai/codex\`, then re-run \`phm wire codex\`.` };
   }
   if (current.ok) {
     const entry = parseCodexEntry(current.stdout);
@@ -615,10 +613,15 @@ async function wireCodex(configPath: string, runCommand: CommandRunner): Promise
     };
   }
   if (codexConfigError(current)) {
-    return { ok: false, detail: `refusing to write: Codex could not parse ${configPath}` };
+    return { ok: false, detail: `refusing to write: Codex could not parse ${configPath}. Move it aside with \`mv ${configPath} ${configPath}.bad\`, then re-run \`phm wire codex\`.` };
   }
   if (!codexServerNotFound(current)) {
     const detail = current.stderr.trim() || current.stdout.trim() || `exit ${current.code ?? 'unknown'}`;
+    // CODEX_HOME pointing at a folder that does not exist is the common cause: say how to fix it.
+    if (/CODEX_HOME points to[^\n]*does not exist/i.test(detail)) {
+      const home = dirname(configPath);
+      return { ok: false, detail: `the Codex home folder does not exist (${home}). Create it with \`mkdir -p ${home}\` (or unset CODEX_HOME), then re-run \`phm wire codex\`.` };
+    }
     return { ok: false, detail: `could not inspect Codex MCP registry; refusing to write: ${detail}` };
   }
 

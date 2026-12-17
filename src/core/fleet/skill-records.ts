@@ -37,6 +37,7 @@ import type {
 import { causalMetadata } from '../learning/causal.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { isPostMergeCreditReleaseLabel } from './post-merge-credit.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DEFAULT_READ_LIMIT = 100;
@@ -457,9 +458,6 @@ function appendRecords<T extends { ts: string }>(
   }
 }
 
-function ownedByCurrentUser(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function permissionsArePrivate(mode: number): boolean {
   return process.platform === 'win32' || (mode & 0o077) === 0;

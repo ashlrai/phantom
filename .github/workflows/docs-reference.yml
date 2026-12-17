@@ -3,11 +3,25 @@ name: Regenerate reference docs
 on:
   push:
     branches: [master]
+    paths:
+      - 'src/**'
+      - '!src/web-ui/**'
+      - '!src/raycast/**'
+      - 'schema/**'
+      - 'docs/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/docs-reference.yml'
   schedule:
     - cron: '37 11 * * *'
 
 permissions:
   contents: read
+
+concurrency:
+  group: docs-reference-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   reference:
@@ -21,8 +35,15 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
-          cache: npm
-      - run: npm ci
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Regenerate CLI and configuration references
         run: npm run --silent docs:sync -- --only cli-docs,cli-reference,config-reference,docs-llms --json
       - name: Prepare a patch for the normal PR workflow

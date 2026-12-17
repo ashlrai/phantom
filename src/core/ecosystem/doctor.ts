@@ -6,9 +6,10 @@
  * managers, package scripts, builds, or tests, and never writes files.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, resolve } from 'node:path';
+import { isDirectory } from '../util/fs-probes.js';
 import { DAY_MS, isPlainRecord } from './focus.js';
 
 export type EcosystemDoctorStatus = 'pass' | 'warn' | 'fail';
@@ -98,14 +99,6 @@ function summarize(checks: EcosystemDoctorCheck[]): EcosystemDoctorSummary {
     summary[check.status] += 1;
   }
   return summary;
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 export function nearestRepoRoot(startDir: string): string | null {

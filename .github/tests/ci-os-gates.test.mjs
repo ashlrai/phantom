@@ -87,6 +87,14 @@ test('changing the install smoke runner selects the cross-platform install jobs'
   assert.match(installBlock ?? '', /^ {2}- \.github\/scripts\/ci-install-smoke\.mjs\r?$/m);
 });
 
+test('pull-request install smokes skip the published release install on every OS', () => {
+  const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  for (const job of ['install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos']) {
+    const section = workflow.match(new RegExp(`^  ${job}:[\\s\\S]*?(?=^  [a-z0-9-]+:|\\Z)`, 'm'))?.[0] ?? '';
+    assert.match(section, /- name: Install the published release and run phm --version\r?\n {8}if: github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\r?\n {8}run: node \.github\/scripts\/ci-install-smoke\.mjs release/);
+  }
+});
+
 test('an OS gate passes on success or a path-gate skip and fails on failure or cancellation', () => {
   assert.equal(osGateDecision({ fast: { result: 'success' }, smoke: { result: 'skipped' } }).ok, true);
   assert.equal(osGateDecision({ fast: { result: 'failure' }, smoke: { result: 'success' } }).ok, false);

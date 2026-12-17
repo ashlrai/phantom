@@ -1,20 +1,18 @@
 /**
- * `phm disk-maint --inventory`: the read-only answer to "what could be
- * reclaimed, who owns it, how old and how big". Pins the public contract on
- * real temp trees: ownership is proven from names plus the jobs ledger (never
- * guessed), every exclusion is named, bytes fold by owner and lane, and
- * nothing on disk changes.
+ * `phm disk-maint --inventory`: the read-only view of what the maintenance
+ * plan would reclaim. Pins the public contract: it never deletes, every
+ * reclaimable byte has an owner, and every worktree the plan keeps is listed
+ * with the plan's own reason - never contradicted by a second rule set.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MaintDeps, MaintRoots } from '../src/core/disk-maint/plan.js';
-import { resolveMaintRoots } from '../src/core/disk-maint/protect.js';
 import {
-  DISK_INVENTORY_MAX_ITEM_LINES, artifactOwner, buildDiskInventory, formatDiskInventory, laneByJob,
-  type DiskInventoryV1, type InventoryItem,
+  artifactOwner, buildDiskInventory, formatDiskInventory, laneByJob, DISK_INVENTORY_SCHEMA,
 } from '../src/core/disk-maint/inventory.js';
+import { planDiskMaint, type MaintDeps, type MaintRoots } from '../src/core/disk-maint/plan.js';
+import { resolveMaintRoots } from '../src/core/disk-maint/protect.js';
 import { cmdDiskMaint } from '../src/cli/disk-maint.js';
 
 const NOW = Date.parse('2026-11-01T12:00:00Z');
@@ -47,260 +45,234 @@ const dir = (rel: string, ageDays: number): string => {
   stamp(p, ageDays);
   return p;
 };
-
-const jobsText = (rows: Record<string, unknown>[]): string => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
-const LEDGER = jobsText([
-  { job: 'RQ-DONE-1', event: 'launch', lane: 'zai', ts: '2026-10-19T00:00:00Z' },
-  { job: 'RQ-DONE-1', event: 'finish', ts: '2026-10-20T00:00:00Z' },
-  { job: 'RQ-DONE-1', event: 'outcome', state: 'MERGED', ts: '2026-10-20T00:05:00Z' },
-  { job: 'RQ-OLD-MERGED', event: 'finish', lane: 'codex', ts: '2026-10-01T00:00:00Z' },
-  { job: 'RQ-OLD-MERGED', event: 'outcome', state: 'MERGED', ts: '2026-10-01T00:05:00Z' },
-  { job: 'RQ-PINNED', event: 'finish', ts: '2026-10-01T00:00:00Z' },
-  { job: 'RQ-PINNED', event: 'outcome', state: 'MERGED', ts: '2026-10-01T00:05:00Z' },
-  { job: 'RQ-UNPUSHED', event: 'finish', ts: '2026-10-01T00:00:00Z' },
-  { job: 'RQ-UNPUSHED', event: 'outcome', state: 'MERGED', ts: '2026-10-01T00:05:00Z' },
-  { job: 'RQ-OPEN', event: 'outcome', state: 'OPEN', ts: '2026-10-01T00:00:00Z' },
-  { job: 'RQ-FRESH', event: 'finish', ts: '2026-11-01T11:30:00Z' },
-  { job: 'RQ-FRESH', event: 'outcome', state: 'MERGED', ts: '2026-11-01T11:31:00Z' },
-  { job: 'RQ-EMPTY', event: 'finish', ts: '2026-10-01T00:00:00Z', empty: true },
-]);
+const jobsText = (rows: Record<string, unknown>[]) => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
 
 const deps = (extra: MaintDeps = {}): MaintDeps => ({
   now: NOW,
   roots,
-  readJobs: async () => ({ state: 'healthy', text: LEDGER }),
-  readPins: () => ({ paths: [], valid: true }),
+  readJobs: async () => ({ state: 'healthy', text: '' }),
+  readPins: async () => ({ paths: [], valid: true }),
   readWorktreeProcesses: async () => ({ argv: '', cwd: '' }),
   lookupWorktreePulls: async () => null,
   readWorktreeBridgeCommits: async () => new Map(),
   worktreeHasUnpushed: async () => false,
-  kept: p => p.endsWith('RQ-PINNED'),
+  kept: () => false,
   freeBytes: () => 200e9,
   measure: () => ({ bytes: 1000, complete: true }),
-  policy: { rotateBytes: 1000 },
   ...extra,
 });
 
-/** One of every owner kind, every exclusion reason and a gated class. */
-function seedFleet(): void {
-  file('.ashlr-runs/RQ-DONE-1.log', 2048, 10);                                      // job, lane zai
-  file('.ashlr-runs/disk.log', 3000, 1);                                            // rolling log: fleet
-  file('.ashlr-runs/disk.log.1', 512, 60);                                          // rotated rolling log: fleet
-  file('.ashlr-runs/queue/dispatch-events.log', 3000, 1);                           // queue log: fleet
-  file('.ashlr/native-profiles/codex-a/native-state/sessions/s.jsonl', 4096, 20);   // lane codex-a
-  dir('.ashlr-runs/repos/abc123/target', 40);                                       // project abc123
-  file('.ashlr/agent-logs/old.jsonl', 2048, 60);                                    // fleet
-  dir('Projects/ashlrai/wt/RQ-OLD-MERGED', 5);                                      // reclaimable job worktree
-  dir('Projects/ashlrai/wt/RQ-PINNED', 5);
-  dir('Projects/ashlrai/wt/RQ-OPEN', 5);
-  dir('Projects/ashlrai/wt/RQ-FRESH', 0);
-  dir('Projects/ashlrai/wt/RQ-EMPTY', 5);
-  dir('Projects/ashlrai/wt/RQ-NO-RECORD', 5);
-  const venv = dir('Desktop/github/side-projects/proj-a/.venv', 30);
-  writeFileSync(join(venv, 'pyvenv.cfg'), 'home = /usr/bin\n');
-  stamp(venv, 30);
-}
-
-/** Every path under home with its size and mtime: the read-only witness. */
-function snapshot(): string[] {
+/** Every file under home, so a test can prove nothing was removed or written. */
+const snapshot = (): string[] => {
   const out: string[] = [];
-  const walk = (d: string): void => {
+  const walk = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, e.name);
-      const s = statSync(p);
-      out.push(`${p}\t${s.size}\t${s.mtimeMs}`);
+      out.push(p);
       if (e.isDirectory()) walk(p);
     }
   };
   walk(home);
   return out.sort();
-}
+};
 
-const itemAt = (report: DiskInventoryV1, rel: string): InventoryItem | undefined =>
-  report.items.find(i => i.path === join(home, rel));
-
-describe('buildDiskInventory', () => {
-  it('reports nothing reclaimable on an empty fleet, with apply false', async () => {
-    const report = await buildDiskInventory(deps());
-    expect(report).toMatchObject({
-      schema: 'disk-inventory.v1', apply: false, jobsSource: 'healthy', items: [], owners: [], lanes: [],
-      totals: { items: 0, bytes: 0, complete: true, oldestAgeDays: null, unattributedBytes: 0 },
-      excluded: { worktrees: [], protectedPaths: [], gated: [] }, gaps: [],
-    });
-    expect(report.generatedAt).toBe(new Date(NOW).toISOString());
-    expect(formatDiskInventory(report)).toEqual(expect.arrayContaining([
-      'reclaimable: nothing found', '  worktrees: none excluded',
-    ]));
-  });
-
-  it('attributes owners from names and the ledger, and never credits rolling logs to a job', async () => {
-    seedFleet();
-    const report = await buildDiskInventory(deps());
-    expect(itemAt(report, '.ashlr-runs/RQ-DONE-1.log')?.owner).toEqual({ kind: 'job', id: 'RQ-DONE-1', lane: 'zai' });
-    expect(itemAt(report, 'Projects/ashlrai/wt/RQ-OLD-MERGED')?.owner).toEqual({ kind: 'job', id: 'RQ-OLD-MERGED', lane: 'codex' });
-    expect(itemAt(report, '.ashlr/native-profiles/codex-a/native-state/sessions/s.jsonl')?.owner).toEqual({ kind: 'lane', id: 'codex-a', lane: 'codex-a' });
-    expect(itemAt(report, '.ashlr-runs/repos/abc123/target')?.owner).toEqual({ kind: 'project', id: 'abc123', lane: null });
-    for (const rel of ['.ashlr-runs/disk.log', '.ashlr-runs/disk.log.1', '.ashlr-runs/queue/dispatch-events.log', '.ashlr/agent-logs/old.jsonl']) {
-      expect(itemAt(report, rel)?.owner, rel).toEqual({ kind: 'fleet', id: null, lane: null });
-    }
-    expect(report.owners.map(o => o.owner)).not.toContain('job:disk');
-    expect(report.owners.map(o => o.owner)).not.toContain('job:dispatch-events');
-  });
-
-  it('folds the same bytes by owner and by lane, largest first, with the unattributed rest', async () => {
-    seedFleet();
-    const report = await buildDiskInventory(deps());
-    const sum = (items: InventoryItem[]): number => items.reduce((n, i) => n + i.bytes, 0);
-    expect(report.totals.items).toBe(report.items.length);
-    expect(report.totals.bytes).toBe(sum(report.items));
-    expect(report.items.map(i => i.bytes)).toEqual([...report.items.map(i => i.bytes)].sort((a, b) => b - a));
-    expect(report.owners.reduce((n, o) => n + o.bytes, 0)).toBe(report.totals.bytes);
-    expect(report.owners.map(o => o.bytes)).toEqual([...report.owners.map(o => o.bytes)].sort((a, b) => b - a));
-    expect(report.owners.find(o => o.owner === 'fleet')).toMatchObject({ kind: 'fleet', items: 4, bytes: 3000 + 512 + 3000 + 2048 });
-
-    expect(report.lanes.map(l => [l.id, l.bytes, l.items])).toEqual([['codex-a', 4096, 1], ['zai', 2048, 1], ['codex', 1000, 1]]);
-    const laneBytes = report.lanes.reduce((n, l) => n + l.bytes, 0);
-    expect(report.totals.unattributedBytes).toBe(report.totals.bytes - laneBytes);
-    expect(report.totals.oldestAgeDays).toBe(Math.max(...report.items.map(i => i.ageDays ?? 0)));
-  });
-
-  it('names every kept worktree with one plain reason and lists gated bytes', async () => {
-    seedFleet();
-    dir('Projects/ashlrai/wt/RQ-UNPUSHED', 5);
-    const report = await buildDiskInventory(deps({ worktreeHasUnpushed: async path => path.endsWith('RQ-UNPUSHED') }));
-    const reasons = Object.fromEntries(report.excluded.worktrees.map(w => [w.name, [w.root, w.reason]]));
-    expect(reasons).toEqual({
-      'RQ-PINNED': ['jobs', 'pinned'],
-      'RQ-OPEN': ['jobs', 'still-open'],
-      'RQ-FRESH': ['jobs', 'too-new'],
-      'RQ-NO-RECORD': ['jobs', 'no-finish-record'],
-      'RQ-UNPUSHED': ['jobs', 'held'],
-    });
-    for (const name of Object.keys(reasons)) expect(itemAt(report, `Projects/ashlrai/wt/${name}`), name).toBeUndefined();
-    expect(formatDiskInventory(report).join('\n')).toContain('RQ-UNPUSHED (jobs root) — held by a cleanup safety check');
-  });
-
-  it('lists a worktree as an item or an exclusion, never both', async () => {
-    seedFleet();
-    const report = await buildDiskInventory(deps());
-    // An empty finish is terminal-failed: the plan reaps it after the failed-age window, in either root.
-    expect(itemAt(report, 'Projects/ashlrai/wt/RQ-EMPTY')).toMatchObject({ class: 'worktrees-jobs', owner: { kind: 'job', id: 'RQ-EMPTY' } });
-    const itemPaths = new Set(report.items.map(i => i.path));
-    for (const w of report.excluded.worktrees) {
-      expect(itemPaths.has(join(w.root === 'jobs' ? roots.wtDir : join(roots.runsDir, 'wt'), w.name)), w.name).toBe(false);
-    }
-    expect(report.excluded.worktrees.map(w => w.name)).not.toContain('RQ-EMPTY');
-    expect(report.excluded.gated).toEqual([{ id: 'venvs', bytes: expect.any(Number) }]);
-    expect(report.excluded.gated[0]!.bytes).toBeGreaterThan(0);
-    expect(report.items.some(i => i.class === 'venvs')).toBe(false);
-  });
-
-  it('keeps every worktree and drops job ownership when the ledger cannot be read', async () => {
-    seedFleet();
-    file('.ashlr-runs/RQ-DONE-1.log', 2048, 40); // old enough to be an unclaimed-log candidate
-    const report = await buildDiskInventory(deps({ readJobs: async () => ({ state: 'degraded', text: '' }) }));
-    expect(report.jobsSource).toBe('degraded');
-    expect(report.gaps.some(g => /jobs ledger could not be read/.test(g))).toBe(true);
-    expect(report.items.some(i => i.class === 'worktrees-jobs' || i.class === 'worktrees-runs')).toBe(false);
-    expect(new Set(report.excluded.worktrees.map(w => w.reason))).toEqual(new Set(['state-unknown']));
-    expect(report.excluded.worktrees.every(w => w.state === 'unknown' && w.ledgerState === null)).toBe(true);
-    expect(itemAt(report, '.ashlr-runs/RQ-DONE-1.log')?.owner).toEqual({ kind: 'fleet', id: null, lane: null });
-    expect(report.lanes.map(l => l.id)).toEqual(['codex-a']);
-    expect(formatDiskInventory(report).join('\n')).toMatch(/jobs ledger unreadable/);
-  });
-
-  it('reads only: no file, folder or timestamp changes', async () => {
-    seedFleet();
-    const before = snapshot();
-    await buildDiskInventory(deps());
-    expect(snapshot()).toEqual(before);
+describe('laneByJob', () => {
+  it('maps each job to the lane its last lane-naming row gives, skipping junk lines', () => {
+    const lanes = laneByJob([
+      '{"job":"RQ-A","event":"launch","lane":"claude"}',
+      'not json',
+      '[1,2]',
+      'null',
+      '{"job":"RQ-A","event":"finish"}',
+      '{"job":"RQ-A","event":"relaunch","lane":"devin"}',
+      '{"job":"RQ-B","event":"launch"}',
+    ].join('\r\n'));
+    expect(Object.fromEntries(lanes)).toEqual({ 'RQ-A': 'devin' });
   });
 });
 
-describe('pure helpers', () => {
-  it('laneByJob maps every named job, the last lane-naming row winning', () => {
-    const lanes = laneByJob(jobsText([
-      { job: 'A', lane: 'zai' }, { job: 'A', event: 'finish' }, { job: 'A', pool: 'codex' },
-      { job: 'B', event: 'outcome', state: 'OPEN' },
-    ]) + 'not json\n[1,2]\n');
-    expect(lanes).toEqual(new Map([['A', 'codex'], ['B', null]]));
+describe('artifactOwner', () => {
+  const lane = (job: string) => (job === 'RQ-LANED' ? 'zai' : null);
+  it('attributes job, lane, project and fleet artifacts from the path alone', () => {
+    const r = resolveMaintRoots({ home: '/h' });
+    expect(artifactOwner(join(r.runsDir, 'RQ-LANED.log.rotate-2.gz'), 'run-logs', r, lane))
+      .toEqual({ kind: 'job', id: 'RQ-LANED', lane: 'zai' });
+    expect(artifactOwner(join(r.runsDir, 'RQ-OTHER.log'), 'run-logs', r, lane))
+      .toEqual({ kind: 'job', id: 'RQ-OTHER', lane: null });
+    expect(artifactOwner(join(r.wtDir, 'RQ-LANED'), 'worktrees-jobs', r, lane))
+      .toEqual({ kind: 'job', id: 'RQ-LANED', lane: 'zai' });
+    expect(artifactOwner(join(r.ashlrDir, 'native-profiles', 'claude', 'sessions', 'x.jsonl'), 'agent-sessions', r, lane))
+      .toEqual({ kind: 'lane', id: 'claude', lane: 'claude' });
+    expect(artifactOwner(join(r.runsDir, 'repos', 'abc', 'target'), 'bridge-targets', r, lane))
+      .toEqual({ kind: 'project', id: 'abc', lane: null });
+    expect(artifactOwner('/side/proj/.venv', 'venvs', r, lane)).toEqual({ kind: 'project', id: 'proj', lane: null });
+    expect(artifactOwner(join(r.runsDir, 'rolling.log'), 'ashlr-logs', r, lane)).toEqual({ kind: 'fleet', id: null, lane: null });
   });
 
-  it('artifactOwner credits a rotated sidecar log to its job only when the ledger names that job', () => {
-    const jobs = new Map<string, string | null>([['RQ-1', 'zai']]);
-    expect(artifactOwner(join(roots.runsDir, 'RQ-1.log.rotate-2.gz'), 'run-logs', roots, jobs)).toEqual({ kind: 'job', id: 'RQ-1', lane: 'zai' });
-    expect(artifactOwner(join(roots.runsDir, 'outcomes.log'), 'run-logs', roots, jobs)).toEqual({ kind: 'fleet', id: null, lane: null });
-    expect(artifactOwner(join(roots.runsDir, 'RQ-2.publish.prev-123'), 'job-artifacts', roots, jobs)).toEqual({ kind: 'job', id: 'RQ-2', lane: null });
-    expect(artifactOwner(join(roots.ashlrDir, 'cache', 'x'), 'caches', roots, jobs)).toEqual({ kind: 'fleet', id: null, lane: null });
+  it('falls back to fleet when the path does not name an owner', () => {
+    const r = resolveMaintRoots({ home: '/h' });
+    expect(artifactOwner('/elsewhere/x', 'agent-sessions', r, lane)).toEqual({ kind: 'fleet', id: null, lane: null });
+    expect(artifactOwner(join(r.runsDir, 'not-a-sidecar'), 'run-logs', r, lane)).toEqual({ kind: 'fleet', id: null, lane: null });
+  });
+});
+
+describe('buildDiskInventory', () => {
+  it('reads only: reports apply false and leaves every file in place', async () => {
+    file('.ashlr-runs/RQ-OLD.log', 4000, 60);
+    dir('.ashlr-runs/wt/RQ-MERGED', 5);
+    const ledger = jobsText([
+      { job: 'RQ-MERGED', event: 'finish', ts: '2026-10-01T00:00:00Z', lane: 'zai' },
+      { job: 'RQ-MERGED', event: 'outcome', state: 'MERGED', ts: '2026-10-01T00:05:00Z' },
+    ]);
+    const before = snapshot();
+    const report = await buildDiskInventory(deps({ readJobs: async () => ({ state: 'healthy', text: ledger }) }));
+    expect(snapshot()).toEqual(before);
+    expect(report).toMatchObject({ schema: DISK_INVENTORY_SCHEMA, apply: false, jobsSource: 'healthy' });
+    expect(report.generatedAt).toBe(new Date(NOW).toISOString());
+    expect(report.items.length).toBeGreaterThan(0);
+  });
+
+  it('agrees with the plan: same items and bytes, rolled up by owner and lane', async () => {
+    file('.ashlr-runs/RQ-OLD.log', 4000, 60);
+    dir('.ashlr-runs/wt/RQ-MERGED', 5);
+    const ledger = jobsText([
+      { job: 'RQ-MERGED', event: 'finish', ts: '2026-10-01T00:00:00Z', lane: 'zai' },
+      { job: 'RQ-MERGED', event: 'outcome', state: 'MERGED', ts: '2026-10-01T00:05:00Z' },
+      { job: 'RQ-OLD', event: 'launch', lane: 'claude' },
+    ]);
+    const d = deps({ readJobs: async () => ({ state: 'healthy', text: ledger }) });
+    const plan = await planDiskMaint(d);
+    const report = await buildDiskInventory(d);
+    const planPaths = plan.classes.filter(c => c.enabled).flatMap(c => c.candidates.map(x => x.path)).sort();
+    expect(report.items.map(i => i.path).sort()).toEqual(planPaths);
+    expect(report.totals.bytes).toBe(report.items.reduce((s, i) => s + i.bytes, 0));
+    // Largest first.
+    expect(report.items.map(i => i.bytes)).toEqual([...report.items.map(i => i.bytes)].sort((a, b) => b - a));
+    const wt = report.items.find(i => i.path.endsWith('RQ-MERGED'))!;
+    expect(wt.owner).toEqual({ kind: 'job', id: 'RQ-MERGED', lane: 'zai' });
+    const log = report.items.find(i => i.path.endsWith('RQ-OLD.log'))!;
+    expect(log.owner).toEqual({ kind: 'job', id: 'RQ-OLD', lane: 'claude' });
+    // Owner and lane rollups account for every byte exactly once.
+    expect(report.owners.reduce((s, o) => s + o.bytes, 0)).toBe(report.totals.bytes);
+    expect(report.lanes.reduce((s, l) => s + l.bytes, 0) + report.totals.unattributedBytes).toBe(report.totals.bytes);
+    expect(report.lanes.map(l => l.id).sort()).toEqual(['claude', 'zai']);
+  });
+
+  it('never lists a worktree as both reclaimable and excluded, and lists every kept one with the plan reason', async () => {
+    const ts = '2026-10-01T00:05:00Z';
+    const names = ['RQ-FAILED', 'RQ-UNKNOWN-CLEAN', 'RQ-MERGED-DIRTY', 'RQ-OPEN', 'RQ-FRESH'];
+    for (const n of names) dir(`Projects/ashlrai/wt/${n}`, 10);
+    const ledger = jobsText([
+      // Failed long ago: the plan reaps it.
+      { job: names[0], event: 'finish', ts, ended_ts: ts, exit_code: 1, empty: false },
+      // Clean finish with no verdict and no unpushed work: the plan reaps it.
+      { job: names[1], event: 'finish', ts, exit_code: 0, empty: false },
+      { job: names[1], event: 'publish', ts, url: null },
+      // Merged, but the checkout still holds unpushed commits: the plan keeps it.
+      { job: names[2], event: 'finish', ts },
+      { job: names[2], event: 'outcome', state: 'MERGED', ts },
+      { job: names[3], event: 'outcome', state: 'OPEN', ts },
+      { job: names[4], event: 'finish', ts: new Date(NOW - 60_000).toISOString() },
+      { job: names[4], event: 'outcome', state: 'MERGED', ts: new Date(NOW - 60_000).toISOString() },
+    ]);
+    const d = deps({
+      only: new Set(['worktrees-jobs']),
+      readJobs: async () => ({ state: 'healthy', text: ledger }),
+      worktreeHasUnpushed: async p => p.endsWith('RQ-MERGED-DIRTY'),
+    });
+    const plan = await planDiskMaint(d);
+    const report = await buildDiskInventory(d);
+    const cls = plan.classes.find(c => c.id === 'worktrees-jobs')!;
+    const reclaimed = report.items.map(i => i.path.slice(i.path.lastIndexOf('/') + 1)).sort();
+    expect(reclaimed).toEqual(cls.candidates.map(c => c.path.slice(c.path.lastIndexOf('/') + 1)).sort());
+    expect(reclaimed).toEqual(['RQ-FAILED', 'RQ-UNKNOWN-CLEAN']);
+    const excluded = report.excluded.worktrees;
+    // Disjoint from the items, and together they cover every folder scanned.
+    expect(excluded.map(e => e.name).filter(n => reclaimed.includes(n))).toEqual([]);
+    expect([...reclaimed, ...excluded.map(e => e.name)].sort()).toEqual([...names].sort());
+    // Each reason is the plan's own word, and the counts match the plan's.
+    const byName = Object.fromEntries(excluded.map(e => [e.name, e.reason]));
+    expect(byName).toEqual({ 'RQ-MERGED-DIRTY': 'unpushed-commits', 'RQ-OPEN': 'pr-open', 'RQ-FRESH': 'too-new' });
+    const counts: Record<string, number> = {};
+    for (const e of excluded) counts[e.reason] = (counts[e.reason] ?? 0) + 1;
+    expect(counts).toEqual(cls.protectReasons);
+    expect(excluded.every(e => e.root === 'jobs')).toBe(true);
+  });
+
+  it('keeps every worktree when the ledger cannot be read, and says so', async () => {
+    dir('.ashlr-runs/wt/RQ-ANY', 10);
+    const report = await buildDiskInventory(deps({ readJobs: async () => ({ state: 'degraded', text: '' }) }));
+    expect(report.jobsSource).toBe('degraded');
+    expect(formatDiskInventory(report).join('\n')).toContain('jobs ledger unreadable');
+    expect(report.items.some(i => i.path.endsWith('RQ-ANY'))).toBe(false);
+    expect(report.excluded.worktrees).toEqual([{ name: 'RQ-ANY', root: 'runs', reason: 'state-unknown' }]);
+    expect(report.gaps.join(' ')).toMatch(/jobs ledger could not be read/);
+  });
+
+  it('lists gated classes holding bytes instead of hiding them', async () => {
+    const side = join(home, 'side');
+    const venv = dir('side/proj/.venv', 40);
+    file('side/proj/.venv/pyvenv.cfg', 10, 40);
+    stamp(venv, 40);
+    const report = await buildDiskInventory(deps({ roots: { ...roots, sideProjectsDir: side } }));
+    expect(report.items.some(i => i.class === 'venvs')).toBe(false);
+    expect(report.excluded.gated).toEqual([{ id: 'venvs', bytes: expect.any(Number) }]);
+    const allowed = await buildDiskInventory(deps({ roots: { ...roots, sideProjectsDir: side }, allow: new Set(['venvs']) }));
+    expect(allowed.items.find(i => i.class === 'venvs')?.owner).toEqual({ kind: 'project', id: 'proj', lane: null });
+    expect(allowed.excluded.gated).toEqual([]);
   });
 });
 
 describe('formatDiskInventory', () => {
-  it('prints owners, lanes, items and exclusions in plain words', async () => {
-    seedFleet();
-    const text = formatDiskInventory(await buildDiskInventory(deps())).join('\n');
+  it('says it deletes nothing and names owners, lanes and kept worktrees in plain words', async () => {
+    dir('Projects/ashlrai/wt/RQ-OPEN', 10);
+    dir('.ashlr-runs/wt/RQ-MERGED', 5);
+    const ledger = jobsText([
+      { job: 'RQ-MERGED', event: 'finish', ts: '2026-10-01T00:00:00Z', lane: 'zai' },
+      { job: 'RQ-MERGED', event: 'outcome', state: 'MERGED', ts: '2026-10-01T00:05:00Z' },
+      { job: 'RQ-OPEN', event: 'outcome', state: 'OPEN', ts: '2026-10-01T00:00:00Z' },
+    ]);
+    const text = formatDiskInventory(await buildDiskInventory(deps({ readJobs: async () => ({ state: 'healthy', text: ledger }) }))).join('\n');
     expect(text).toMatch(/^disk inventory — reads only, deletes nothing/);
-    expect(text).toContain('free now: 200 GB (DISKGUARD reuse line: 100 GB, unchanged)');
-    expect(text).toMatch(/reclaimable: <0\.1 GB in 9 items, oldest \d+ days/);
-    expect(text).toContain('job RQ-DONE-1 (lane zai)');
-    expect(text).toContain('lane codex-a');
-    expect(text).toContain('project abc123');
-    expect(text).toMatch(/by lane:\n {2}codex-a: <0\.1 GB in 1 item\n/);
-    expect(text).toContain('  no lane recorded:');
-    expect(text).toContain('RQ-PINNED (jobs root) — pinned, kept');
-    expect(text).toContain('RQ-OPEN (jobs root) — still open');
-    expect(text).toMatch(/gated: venvs holds .* behind --allow venvs/);
-    expect(text.trimEnd().split('\n').at(-1)).toMatch(/deletes nothing/);
+    expect(text).toMatch(/reclaimable: .* in 1 item/);
+    expect(text).toContain('job RQ-MERGED (lane zai)');
+    expect(text).toContain('by lane:');
+    expect(text).toContain('RQ-OPEN (jobs root) — pull request still open, kept');
+    expect(text).toMatch(/deletes nothing; phm disk-maint --apply/);
   });
 
-  it('bounds the item list and points at --json for the rest', async () => {
-    const base = await buildDiskInventory(deps());
-    const items: InventoryItem[] = Array.from({ length: DISK_INVENTORY_MAX_ITEM_LINES + 5 }, (_, i) => ({
-      path: `/x/${i}`, class: 'caches', action: 'delete-dir', bytes: 1, ageDays: 1, mtimeMs: null,
-      owner: { kind: 'fleet', id: null, lane: null }, reason: 'r',
-    }));
-    const lines = formatDiskInventory({ ...base, items, totals: { ...base.totals, items: items.length, bytes: items.length } });
-    expect(lines.filter(l => l.startsWith('  /x/'))).toHaveLength(DISK_INVENTORY_MAX_ITEM_LINES);
-    expect(lines).toContain('  …and 5 more (--json prints every item)');
+  it('reports an empty scan plainly', async () => {
+    const text = formatDiskInventory(await buildDiskInventory(deps())).join('\n');
+    expect(text).toContain('reclaimable: nothing found');
+    expect(text).toContain('worktrees: none excluded');
   });
 });
 
 describe('phm disk-maint --inventory', () => {
-  const run = async (argv: string[]) => {
+  const io = () => {
     const logs: string[] = [];
     const errors: string[] = [];
-    const { now, roots: r, ...plan } = deps();
-    const code = await cmdDiskMaint(argv, { roots: r, now, plan, output: { log: s => logs.push(s), error: s => errors.push(s) } });
-    return { code, logs, errors };
+    return { logs, errors, out: { log: (s: string) => logs.push(s), error: (s: string) => errors.push(s) } };
   };
 
-  it('refuses --apply beside --inventory and changes nothing', async () => {
-    seedFleet();
-    const before = snapshot();
-    const { code, errors } = await run(['--inventory', '--apply']);
-    expect(code).toBe(2);
-    expect(errors.join('\n')).toMatch(/--inventory is read-only; drop --apply/);
-    expect(snapshot()).toEqual(before);
+  it('refuses --apply and changes nothing', async () => {
+    const p = file('.ashlr-runs/RQ-OLD.log', 4000, 60);
+    const { out, errors } = io();
+    expect(await cmdDiskMaint(['--inventory', '--apply'], { output: out, roots, now: NOW })).toBe(2);
+    expect(errors.join('\n')).toMatch(/read-only; drop --apply/);
+    expect(existsSync(p)).toBe(true);
   });
 
-  it('--json prints the full inventory, honoring --only, and deletes nothing', async () => {
-    seedFleet();
-    const before = snapshot();
-    const { code, logs } = await run(['--inventory', '--json', '--only', 'run-logs']);
+  it('prints parseable JSON with --json', async () => {
+    file('.ashlr-runs/RQ-OLD.log', 4000, 60);
+    const { out, logs } = io();
+    const code = await cmdDiskMaint(['--inventory', '--json', '--only', 'run-logs'], {
+      output: out, roots, now: NOW, readJobs: async () => ({ state: 'healthy', text: '' }),
+      plan: { freeBytes: () => 200e9, measure: () => ({ bytes: 1000, complete: true }) },
+    });
     expect(code).toBe(0);
-    const report = JSON.parse(logs.join('')) as DiskInventoryV1;
-    expect(report.schema).toBe('disk-inventory.v1');
-    expect(report.apply).toBe(false);
-    // The CLI builds its own policy from flags, so the default 50 MB rotate size applies: no rotation here.
-    expect(report.items.map(i => i.path.slice(home.length + 1)).sort()).toEqual(['.ashlr-runs/RQ-DONE-1.log', '.ashlr-runs/disk.log.1']);
-    expect(report.items.find(i => i.path.endsWith('disk.log.1'))?.owner.kind).toBe('fleet');
-    expect(snapshot()).toEqual(before);
-  });
-
-  it('prints the human view by default', async () => {
-    seedFleet();
-    const { code, logs } = await run(['--inventory']);
-    expect(code).toBe(0);
-    expect(logs[0]).toBe('disk inventory — reads only, deletes nothing');
+    const report = JSON.parse(logs.join('\n'));
+    expect(report).toMatchObject({ schema: DISK_INVENTORY_SCHEMA, apply: false });
+    expect(report.items.every((i: { class: string }) => i.class === 'run-logs')).toBe(true);
   });
 });

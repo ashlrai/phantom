@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type { AgentRecord } from './types.js';
+import { isRecord } from '../../util/is-record.js';
 
 const FILE_VERSION = 1;
 /** Archived agents kept (for Restore) — the oldest beyond this are dropped from the file. */
@@ -54,10 +55,6 @@ interface FileShape {
   agents: AgentRecord[];
   /** Board-level "resolved" marks for chats that have no agent record: sessionId → turnCount. */
   resolved: Record<string, number>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Tolerant field-by-field repair: a record from an older build gains the defaults it lacks. */

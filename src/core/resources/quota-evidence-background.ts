@@ -48,7 +48,7 @@ export function createQuotaEvidencePublisher(input: {
   let closing = false, faulted = false, ready = false, sequence = 0;
   const closeFlag = new Int32Array(new SharedArrayBuffer(4));
   type Job = { id: number; snapshot: QuotaEvidenceSnapshot; resolve(value: boolean): void; reject(error: Error): void;
-    owner?: ResourceQuotaRefreshOwner; startedAt?: number; deadline?: number; timer?: ReturnType<typeof setTimeout>; committed?: boolean };
+    owner?: ResourceQuotaRefreshOwner; startedAt?: number; deadline?: number; timer?: ReturnType<typeof setTimeout>; committed?: boolean; clockJumped?: boolean };
   let active: Job | null = null, latest: Job | null = null, closePromise: Promise<void> | undefined;
   function current(): void { if (closing || faulted || !isCurrent()) throw unavailable(); }
   function finish(job: Job, error?: Error): void { clearTimeout(job.timer); if (error) job.reject(error); else job.resolve(job.committed === true); }
@@ -62,6 +62,11 @@ export function createQuotaEvidencePublisher(input: {
     void stopWorker();
   }
   function validTime(job: Job): void {
+    // A forward wall-clock jump (sleep/wake, NTP step, or a test clock) expires the wall TTL
+    // while the monotonic deadline still holds. That snapshot is stale and must not commit,
+    // but the worker itself is healthy: fail this job without faulting the publisher.
+    if (job.startedAt !== undefined && job.deadline !== undefined && Date.now() >= job.startedAt + RESOURCE_SHARED_QUOTA_EVIDENCE_TTL_MS
+      && performance.now() < job.deadline) job.clockJumped = true;
     if (job.startedAt === undefined || job.deadline === undefined || Date.now() < job.startedAt ||
       Date.now() >= job.startedAt + RESOURCE_SHARED_QUOTA_EVIDENCE_TTL_MS || performance.now() >= job.deadline) throw unavailable();
     for (const row of job.snapshot.evidence.observations) if (Date.parse(row.expiresAt) > job.startedAt && Date.parse(row.expiresAt) <= Date.now()) throw unavailable();
@@ -123,6 +128,11 @@ export function createQuotaEvidencePublisher(input: {
     const row = value as Record<string, unknown>;
     if (row.type === 'ready' && Object.keys(row).length === 1 && !ready && !closing && !faulted) { ready = true; clearTimeout(startup); pump(); return; }
     if (row.type !== 'result' || Object.keys(row).sort().join(',') !== 'id,ok,type' || row.id !== active?.id || typeof row.ok !== 'boolean') { fault(); return; }
+    const settled = active;
+    if (settled && !row.ok && !settled.committed && settled.clockJumped) {
+      // Resolve false (superseded/not published) rather than reject: a rejection is a publication fault.
+      const stale = settled; active = null; finish(stale); pump(); return;
+    }
     if (!row.ok || !active?.committed) { fault(); return; }
     const done = active; active = null; finish(done); pump();
   });

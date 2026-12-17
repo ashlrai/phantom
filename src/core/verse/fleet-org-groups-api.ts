@@ -4,7 +4,7 @@
  * live map `phm map` prints (core/fleet/org-groups.ts); it reads nothing else.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { fleetOrgGroups, type FleetOrgGroups } from '../fleet/org-groups.js';
 import { readFleetLiveMap, throttledLiveMap } from './fleet-live-map-api.js';
 import type { FleetLiveMap } from '../fleet/live-map.js';

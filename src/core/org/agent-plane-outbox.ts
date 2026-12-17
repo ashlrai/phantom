@@ -19,11 +19,11 @@ import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import {
   ORG_STORE_MAX_BYTES,
   orgPlanePaths,
-  orgRunsRoot,
   readAgentPlane,
   refuseOrgStore,
   undeliveredLedgerEntries,
 } from './agent-plane-reader.js';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import {
   ORG_PLANE_STATUSES,
   ORG_PLANE_TIERS,
@@ -79,11 +79,11 @@ function envelopes(plane: OrgPlane): Array<{ revision: number; roleId: string; e
 }
 
 /** Read only: what an apply would replay. Never locks, writes, or posts. */
-export function previewOrgOutbox(root = orgRunsRoot()): OutboxEvent[] {
+export function previewOrgOutbox(root = defaultRunsDir()): OutboxEvent[] {
   return envelopes(readAgentPlane(root)).map(row => ({ revision: row.revision, roleId: row.roleId, id: row.envelope.id, state: 'planned' as const }));
 }
 
-export function applyOrgOutbox(root = orgRunsRoot(), deps: OutboxDeps = {}): OutboxResult {
+export function applyOrgOutbox(root = defaultRunsDir(), deps: OutboxDeps = {}): OutboxResult {
   const gate = deps.gate ?? localWriteGate;
   const post = deps.post ?? appendBusInbox;
   const write = deps.write ?? writePrivateFileAtomically;

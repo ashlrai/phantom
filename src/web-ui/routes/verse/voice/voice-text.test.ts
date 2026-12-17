@@ -82,10 +82,13 @@ describe('identifier biasing', () => {
   it('never throws and falls back to the spoken words when lookup fails or stalls', async () => {
     expect(await biasIdentifiers('browser pane dot rs', async () => { throw new Error('x'); })).toBe('browser pane dot rs');
     vi.useFakeTimers();
-    const pending = biasIdentifiers('browser pane dot rs', () => new Promise(() => {}), 50);
-    await vi.advanceTimersByTimeAsync(60);
-    expect(await pending).toBe('browser pane dot rs');
-    vi.useRealTimers();
+    try {
+      const pending = biasIdentifiers('browser pane dot rs', () => new Promise(() => {}), 50);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(await pending).toBe('browser pane dot rs');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

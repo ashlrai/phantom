@@ -13,10 +13,12 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import {
+  enumLookup,
   hasExactKeys as exactKeys,
   isCanonicalIsoTimestamp,
   strictPlainRecord as plainRecord,
 } from './protected-pr-handoff.js';
+import { isRecord } from '../util/is-record.js';
 
 export const STANDING_PERMIT_SHADOW_PROTOCOL = 'ashlr.standing-permit-shadow.v1' as const;
 export const STANDING_PERMIT_EVIDENCE_PROTOCOL = 'ashlr.standing-permit-evidence.v1' as const;
@@ -276,13 +278,17 @@ const CAPABILITY_EFFECT = new Map<StandingPermitCapabilityV1, StandingPermitEffe
   ['external-send', 'external-communication'],
   ['data-destruction', 'destructive'],
 ]);
-const CAPABILITIES = new Set(CAPABILITY_EFFECT.keys());
-const EFFECT_CLASSES = new Set(CAPABILITY_EFFECT.values());
-const BLAST_RADII = new Set<StandingPermitBlastRadiusV1>([
+const CAPABILITY_LOOKUP = enumLookup([...CAPABILITY_EFFECT.keys()]);
+const EFFECT_CLASS_LOOKUP = enumLookup([...CAPABILITY_EFFECT.values()]);
+const BLAST_RADIUS_LOOKUP = enumLookup<StandingPermitBlastRadiusV1>([
   'sandbox', 'repository', 'ecosystem', 'external', 'production',
 ]);
-const REVERSIBILITY = new Set<StandingPermitReversibilityV1>(['proven', 'best-effort', 'irreversible']);
-const BUDGET_UNITS = new Set<StandingPermitBudgetUnitV1>(['tokens', 'requests', 'usd-micros', 'compute-seconds']);
+const REVERSIBILITY_LOOKUP = enumLookup<StandingPermitReversibilityV1>([
+  'proven', 'best-effort', 'irreversible',
+]);
+const BUDGET_UNIT_LOOKUP = enumLookup<StandingPermitBudgetUnitV1>([
+  'tokens', 'requests', 'usd-micros', 'compute-seconds',
+]);
 const SAFE_STANDING_BLAST = new Set<StandingPermitBlastRadiusV1>(['sandbox', 'repository']);
 const STANDING_ELIGIBLE_CAPABILITIES = new Set<StandingPermitCapabilityV1>([
   'workspace-edit', 'model-dispatch',
@@ -296,11 +302,12 @@ const CONTRACT_KEYS = new Set([
   ...CONTRACT_INPUT_KEYS, 'protocol', 'mode', 'authority', 'selfActivating', 'policyEligible',
   'grantAuthority', 'executionAuthority', 'permitDigest',
 ]);
-const BINDING_KEYS = new Set([
+const BINDING_KEY_LIST: readonly (keyof StandingPermitBindingsV1)[] = [
   'principalDigest', 'workloadDigest', 'repositoryDigest', 'missionDigest', 'specDigest',
   'toolDigest', 'environmentDigest', 'budgetDigest', 'timeWindowDigest', 'acceptanceDigest',
   'rollbackDigest', 'revocationPolicyDigest',
-]);
+];
+const BINDING_KEYS: ReadonlySet<string> = new Set(BINDING_KEY_LIST);
 const WINDOW_KEYS = new Set(['validFrom', 'expiresAt']);
 const BUDGET_KEYS = new Set(['unit', 'maximumUnits']);
 const RECEIPT_KEYS = new Set([
@@ -329,10 +336,9 @@ function hash(domain: string, value: unknown): string {
     if (typeof item === 'string' || typeof item === 'boolean') return JSON.stringify(item);
     if (typeof item === 'number') return Number.isFinite(item) ? JSON.stringify(item) : 'null';
     if (Array.isArray(item)) return `[${item.map(canonicalJson).join(',')}]`;
-    if (typeof item === 'object') {
-      const row = item as Record<string, unknown>;
-      return `{${Object.keys(row).sort().map((key) =>
-        `${JSON.stringify(key)}:${canonicalJson(row[key])}`).join(',')}}`;
+    if (isRecord(item)) {
+      return `{${Object.keys(item).sort().map((key) =>
+        `${JSON.stringify(key)}:${canonicalJson(item[key])}`).join(',')}}`;
     }
     return 'null';
   };
@@ -343,7 +349,20 @@ function hash(domain: string, value: unknown): string {
 function validBindings(value: unknown): value is StandingPermitBindingsV1 {
   const row = plainRecord(value);
   return row !== null && exactKeys(row, BINDING_KEYS) &&
-    [...BINDING_KEYS].every((key) => digest(row[key]));
+    BINDING_KEY_LIST.every((key) => digest(row[key]));
+}
+
+function validWindow(value: unknown): value is StandingPermitWindowV1 {
+  const row = plainRecord(value);
+  return row !== null && exactKeys(row, WINDOW_KEYS) &&
+    canonicalTimestamp(row['validFrom']) && canonicalTimestamp(row['expiresAt']);
+}
+
+function validBudgetShape(value: unknown): value is StandingPermitBudgetV1 {
+  const row = plainRecord(value);
+  return row !== null && exactKeys(row, BUDGET_KEYS) &&
+    BUDGET_UNIT_LOOKUP.has(row['unit']) &&
+    typeof row['maximumUnits'] === 'number' && Number.isSafeInteger(row['maximumUnits']);
 }
 
 export function digestStandingPermitWindowV1(window: StandingPermitWindowV1): string {
@@ -358,46 +377,65 @@ export function createStandingPermitContractV1(value: unknown): StandingPermitCo
   const row = plainRecord(value);
   const issues: string[] = [];
   if (!row || !exactKeys(row, CONTRACT_INPUT_KEYS)) return { ok: false, permit: null, issues: ['invalid-input'] };
-  const window = plainRecord(row['window']);
-  const budget = plainRecord(row['budget']);
+  const windowRecord = plainRecord(row['window']);
+  const permitId = typeof row['permitId'] === 'string' && ID_RE.test(row['permitId']) ? row['permitId'] : null;
+  const capability = CAPABILITY_LOOKUP.get(row['capability']) ?? null;
+  const effectClass = EFFECT_CLASS_LOOKUP.get(row['effectClass']) ?? null;
+  const blastRadius = BLAST_RADIUS_LOOKUP.get(row['blastRadius']) ?? null;
+  const reversibility = REVERSIBILITY_LOOKUP.get(row['reversibility']) ?? null;
+  const bindings = validBindings(row['bindings']) ? row['bindings'] : null;
+  const parsedWindow = validWindow(row['window']) ? row['window'] : null;
+  const parsedBudget = validBudgetShape(row['budget']) ? row['budget'] : null;
+  const trustedSignerKeyId = digest(row['trustedSignerKeyId']) ? row['trustedSignerKeyId'] : null;
+  const requestedAt = canonicalTimestamp(row['requestedAt']) ? row['requestedAt'] : null;
+
   if (row['schemaVersion'] !== 1) issues.push('invalid-schema-version');
-  if (typeof row['permitId'] !== 'string' || !ID_RE.test(row['permitId'])) issues.push('invalid-permit-id');
-  if (!CAPABILITIES.has(row['capability'] as StandingPermitCapabilityV1)) issues.push('invalid-capability');
-  if (!EFFECT_CLASSES.has(row['effectClass'] as StandingPermitEffectClassV1)) issues.push('invalid-effect-class');
-  if (CAPABILITY_EFFECT.get(row['capability'] as StandingPermitCapabilityV1) !== row['effectClass']) {
+  if (permitId === null) issues.push('invalid-permit-id');
+  if (capability === null) issues.push('invalid-capability');
+  if (effectClass === null) issues.push('invalid-effect-class');
+  if ((capability !== null ? CAPABILITY_EFFECT.get(capability) : undefined) !== row['effectClass']) {
     issues.push('capability-effect-mismatch');
   }
-  if (!BLAST_RADII.has(row['blastRadius'] as StandingPermitBlastRadiusV1)) issues.push('invalid-blast-radius');
-  if (!REVERSIBILITY.has(row['reversibility'] as StandingPermitReversibilityV1)) issues.push('invalid-reversibility');
-  if (!validBindings(row['bindings'])) issues.push('invalid-bindings');
-  if (!window || !exactKeys(window, WINDOW_KEYS) || !canonicalTimestamp(window['validFrom']) ||
-    !canonicalTimestamp(window['expiresAt'])) issues.push('invalid-window');
-  if (!budget || !exactKeys(budget, BUDGET_KEYS) ||
-    !BUDGET_UNITS.has(budget['unit'] as StandingPermitBudgetUnitV1) ||
-    !Number.isSafeInteger(budget['maximumUnits']) || Number(budget['maximumUnits']) < 1) {
+  if (blastRadius === null) issues.push('invalid-blast-radius');
+  if (reversibility === null) issues.push('invalid-reversibility');
+  if (bindings === null) issues.push('invalid-bindings');
+  if (parsedWindow === null) issues.push('invalid-window');
+  if (parsedBudget === null || parsedBudget.maximumUnits < 1) {
     issues.push('invalid-budget');
   }
-  if (!digest(row['trustedSignerKeyId'])) issues.push('invalid-signer-key-id');
-  if (!canonicalTimestamp(row['requestedAt'])) issues.push('invalid-request-time');
-  if (window && canonicalTimestamp(window['validFrom']) && canonicalTimestamp(window['expiresAt'])) {
-    const start = Date.parse(window['validFrom']);
-    const end = Date.parse(window['expiresAt']);
+  if (trustedSignerKeyId === null) issues.push('invalid-signer-key-id');
+  if (requestedAt === null) issues.push('invalid-request-time');
+  if (windowRecord && canonicalTimestamp(windowRecord['validFrom']) && canonicalTimestamp(windowRecord['expiresAt'])) {
+    const start = Date.parse(windowRecord['validFrom']);
+    const end = Date.parse(windowRecord['expiresAt']);
     if (end <= start || end - start > STANDING_PERMIT_MAX_VALIDITY_MS) issues.push('invalid-validity-range');
-    if (canonicalTimestamp(row['requestedAt']) && Date.parse(row['requestedAt']) > start) {
+    if (requestedAt !== null && Date.parse(requestedAt) > start) {
       issues.push('window-precedes-request');
     }
   }
-  if (validBindings(row['bindings']) && window && exactKeys(window, WINDOW_KEYS) &&
-    canonicalTimestamp(window['validFrom']) && canonicalTimestamp(window['expiresAt']) &&
-    row['bindings'].timeWindowDigest !== digestStandingPermitWindowV1(window as unknown as StandingPermitWindowV1)) {
+  if (bindings !== null && parsedWindow !== null &&
+    bindings.timeWindowDigest !== digestStandingPermitWindowV1(parsedWindow)) {
     issues.push('time-window-digest-mismatch');
   }
-  if (validBindings(row['bindings']) && budget && exactKeys(budget, BUDGET_KEYS) &&
-    BUDGET_UNITS.has(budget['unit'] as StandingPermitBudgetUnitV1) && Number.isSafeInteger(budget['maximumUnits']) &&
-    row['bindings'].budgetDigest !== digestStandingPermitBudgetV1(budget as unknown as StandingPermitBudgetV1)) {
+  if (bindings !== null && parsedBudget !== null &&
+    bindings.budgetDigest !== digestStandingPermitBudgetV1(parsedBudget)) {
     issues.push('budget-digest-mismatch');
   }
-  if (issues.length > 0) return { ok: false, permit: null, issues: [...new Set(issues)].sort() };
+  if (
+    issues.length > 0 ||
+    permitId === null ||
+    capability === null ||
+    effectClass === null ||
+    blastRadius === null ||
+    reversibility === null ||
+    bindings === null ||
+    parsedWindow === null ||
+    parsedBudget === null ||
+    trustedSignerKeyId === null ||
+    requestedAt === null
+  ) {
+    return { ok: false, permit: null, issues: [...new Set(issues)].sort() };
+  }
 
   const permitWithoutDigest: Omit<StandingPermitContractV1, 'permitDigest'> = {
     schemaVersion: 1,
@@ -408,16 +446,16 @@ export function createStandingPermitContractV1(value: unknown): StandingPermitCo
     policyEligible: false,
     grantAuthority: false,
     executionAuthority: false,
-    permitId: row['permitId'] as string,
-    capability: row['capability'] as StandingPermitCapabilityV1,
-    effectClass: row['effectClass'] as StandingPermitEffectClassV1,
-    blastRadius: row['blastRadius'] as StandingPermitBlastRadiusV1,
-    reversibility: row['reversibility'] as StandingPermitReversibilityV1,
-    bindings: row['bindings'] as unknown as StandingPermitBindingsV1,
-    window: row['window'] as unknown as StandingPermitWindowV1,
-    budget: row['budget'] as unknown as StandingPermitBudgetV1,
-    trustedSignerKeyId: row['trustedSignerKeyId'] as string,
-    requestedAt: row['requestedAt'] as string,
+    permitId,
+    capability,
+    effectClass,
+    blastRadius,
+    reversibility,
+    bindings,
+    window: parsedWindow,
+    budget: parsedBudget,
+    trustedSignerKeyId,
+    requestedAt,
   };
   const permit: StandingPermitContractV1 = {
     ...permitWithoutDigest,
@@ -445,17 +483,52 @@ export function digestStandingPermitEvidenceReceiptV1(
 
 function validEvidenceReceipt(value: unknown): value is StandingPermitEvidenceReceiptV1 {
   const row = plainRecord(value);
-  if (!row || !exactKeys(row, RECEIPT_KEYS) || row['schemaVersion'] !== 1 ||
-    row['protocol'] !== STANDING_PERMIT_EVIDENCE_PROTOCOL || !Number.isSafeInteger(row['sequence']) ||
-    Number(row['sequence']) < 1 || (row['previousReceiptDigest'] !== null && !digest(row['previousReceiptDigest'])) ||
-    !digest(row['permitDigest']) || !digest(row['missionDigest']) || !digest(row['specDigest']) ||
-    !digest(row['killEpochDigest']) || !digest(row['revocationEpochDigest']) ||
-    !Number.isSafeInteger(row['budgetConsumedUnits']) || Number(row['budgetConsumedUnits']) < 0 ||
-    typeof row['killSwitchOn'] !== 'boolean' || typeof row['revoked'] !== 'boolean' ||
-    !canonicalTimestamp(row['recordedAt']) || !digest(row['signerKeyId']) ||
+  if (!row || !exactKeys(row, RECEIPT_KEYS)) return false;
+  const sequence = row['sequence'];
+  const previousReceiptDigest = row['previousReceiptDigest'];
+  const permitDigest = row['permitDigest'];
+  const missionDigest = row['missionDigest'];
+  const specDigest = row['specDigest'];
+  const killEpochDigest = row['killEpochDigest'];
+  const revocationEpochDigest = row['revocationEpochDigest'];
+  const budgetConsumedUnits = row['budgetConsumedUnits'];
+  const killSwitchOn = row['killSwitchOn'];
+  const revoked = row['revoked'];
+  const recordedAt = row['recordedAt'];
+  const signerKeyId = row['signerKeyId'];
+  const receiptDigest = row['receiptDigest'];
+  if (
+    row['schemaVersion'] !== 1 ||
+    row['protocol'] !== STANDING_PERMIT_EVIDENCE_PROTOCOL ||
+    typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 1 ||
+    (previousReceiptDigest !== null && !digest(previousReceiptDigest)) ||
+    !digest(permitDigest) || !digest(missionDigest) || !digest(specDigest) ||
+    !digest(killEpochDigest) || !digest(revocationEpochDigest) ||
+    typeof budgetConsumedUnits !== 'number' || !Number.isSafeInteger(budgetConsumedUnits) || budgetConsumedUnits < 0 ||
+    typeof killSwitchOn !== 'boolean' || typeof revoked !== 'boolean' ||
+    !canonicalTimestamp(recordedAt) || !digest(signerKeyId) ||
     row['authenticationClaim'] !== 'ed25519-v1' || row['appendOnly'] !== true ||
-    row['sourceState'] !== 'healthy' || !digest(row['receiptDigest'])) return false;
-  const { receiptDigest, ...unsigned } = row as unknown as StandingPermitEvidenceReceiptV1;
+    row['sourceState'] !== 'healthy' || !digest(receiptDigest)
+  ) return false;
+  const unsigned: Omit<StandingPermitEvidenceReceiptV1, 'receiptDigest'> = {
+    schemaVersion: 1,
+    protocol: STANDING_PERMIT_EVIDENCE_PROTOCOL,
+    sequence,
+    previousReceiptDigest,
+    permitDigest,
+    missionDigest,
+    specDigest,
+    killEpochDigest,
+    revocationEpochDigest,
+    budgetConsumedUnits,
+    killSwitchOn,
+    revoked,
+    recordedAt,
+    signerKeyId,
+    authenticationClaim: 'ed25519-v1',
+    appendOnly: true,
+    sourceState: 'healthy',
+  };
   return equalDigest(receiptDigest, digestStandingPermitEvidenceReceiptV1(unsigned));
 }
 
@@ -471,22 +544,16 @@ function validCurrentAnchor(value: unknown): value is StandingPermitCurrentEvide
     Number(row['minimumSequence']) <= Number(row['headSequence']) && canonicalTimestamp(row['observedAt']);
 }
 
-function invokeVerifier<T>(
-  verifier: StandingPermitEvidenceVerifierV1 | null | undefined,
-  method: 'verifyReceipt' | 'verifyCurrentAnchor',
-  target: T,
-): boolean {
-  const fn = verifier?.[method] as ((value: Readonly<T>) => boolean) | undefined;
-  if (typeof fn !== 'function') return false;
+function safeVerify(check: () => unknown): boolean {
   try {
-    return fn.call(verifier, target) === true;
+    return check() === true;
   } catch {
     return false;
   }
 }
 
 function sameBindings(left: StandingPermitBindingsV1, right: StandingPermitBindingsV1): boolean {
-  return [...BINDING_KEYS].every((key) => equalDigest(left[key as keyof StandingPermitBindingsV1], right[key as keyof StandingPermitBindingsV1]));
+  return BINDING_KEY_LIST.every((key) => equalDigest(left[key], right[key]));
 }
 
 function canary(name: StandingPermitCanaryNameV1, passed: boolean, reason: string): StandingPermitCanaryResultV1 {
@@ -520,9 +587,13 @@ export function evaluateStandingPermitCanariesV1(
     baseSequence <= Number.MAX_SAFE_INTEGER - receipts.length &&
     (baseSequence === 1 ? basePreviousReceiptDigest === null : digest(basePreviousReceiptDigest));
   const anchor = validCurrentAnchor(dependencies?.currentAnchor) ? dependencies.currentAnchor : null;
-  const anchorVerified = anchor !== null && invokeVerifier(dependencies?.verifier, 'verifyCurrentAnchor', anchor);
+  const anchorVerified = anchor !== null && safeVerify(() =>
+    typeof dependencies?.verifier?.verifyCurrentAnchor === 'function' &&
+    dependencies.verifier.verifyCurrentAnchor(anchor));
   const receiptsAuthenticated = structurallyValid && receipts.every((receipt) =>
-    invokeVerifier(dependencies?.verifier, 'verifyReceipt', receipt));
+    safeVerify(() =>
+      typeof dependencies?.verifier?.verifyReceipt === 'function' &&
+      dependencies.verifier.verifyReceipt(receipt)));
 
   const chainValid = structurallyValid && suffixBasisValid && receipts.every((receipt, index) =>
     receipt.sequence === baseSequence + index &&
@@ -593,7 +664,9 @@ export function evaluateStandingPermitCanariesV1(
     canary('signer', signerMatches, 'trusted-signer-mismatch'),
     canary('bound-contract', contractBound, 'contract-binding-mismatch'),
   ];
-  const blockers = canaries.filter((item) => !item.passed).map((item) => item.reason as string).sort();
+  const blockers = canaries
+    .flatMap((item) => (!item.passed && item.reason !== null ? [item.reason] : []))
+    .sort();
   const eligibilityBasis = {
     permitDigest: permit?.permitDigest ?? null,
     evaluatedAt: input?.evaluatedAt ?? '',

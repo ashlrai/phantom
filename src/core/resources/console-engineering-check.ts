@@ -10,7 +10,8 @@ import { portfolioControllerDirectory } from '../universe/portfolio-controller-s
 import { checkResourceGenerationRuntime, type ResourceGenerationRuntimeCheck } from '../universe/resource-runtime-check.js';
 import { prepareResourceConsoleEngineeringEnrollments, validateResourceConsoleEngineeringCatalog } from './console-engineering.js';
 import { matchesResourceConsoleProject, validateResourceConsoleProjects } from './console-projects.js';
-import { containsPath as contains, isCanonicalEngineeringPath, pathExistsStrict as present } from './engineering-shared.js';
+import { pathExistsStrict as present } from '../util/fs-probes.js';
+import { containsPath as contains, isCanonicalEngineeringPath } from './engineering-shared.js';
 import { decodeResourceConsoleState, previewResourceConsoleProjects } from './pool-supervisor.js';
 import { readResourceJson, resourcePoolStatus, readResourcePoolHistory } from './pool-runtime.js';
 import { validateResourcePool, validateResourceObservations } from './pool-policy.js';

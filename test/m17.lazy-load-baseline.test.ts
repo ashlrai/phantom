@@ -20,7 +20,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { makeConfig, nullSink, onePlan } from './helpers/m17-lazyload-fixture.js';
 
-const mockRunGoal = vi.fn();
+const { mockRunGoal, mockPlanSwarm } = vi.hoisted(() => ({
+  mockRunGoal: vi.fn(),
+  mockPlanSwarm: vi.fn(),
+}));
 vi.mock('../src/core/run/orchestrator.js', () => ({
   runGoal: mockRunGoal,
   saveRun: vi.fn(),
@@ -29,10 +32,13 @@ vi.mock('../src/core/run/orchestrator.js', () => ({
   planGoal: vi.fn(),
 }));
 
-const mockPlanSwarm = vi.fn();
 vi.mock('../src/core/swarm/planner.js', () => ({
   planSwarm: mockPlanSwarm,
 }));
+
+// Static import (after hoisted vi.mock calls) keeps cold runner.js transforms
+// out of the 5s unit testTimeout under parallel worker load.
+import { runSwarm } from '../src/core/swarm/runner.js';
 
 const origHome = process.env['HOME'];
 const origAshlrInSwarm = process.env['ASHLR_IN_SWARM'];
@@ -74,9 +80,8 @@ describe('M17/M21 lazy-load — baseline (all four modules load for real)', () =
   it('all four modules load unmocked, run completes "done", no [M17]/[M21] warnings logged', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const mod = await import('../src/core/swarm/runner.js');
     mockPlanSwarm.mockResolvedValueOnce(onePlan('baseline goal'));
-    const run = await mod.runSwarm(
+    const run = await runSwarm(
       { goal: 'baseline goal' },
       makeConfig(),
       { budget: { maxTokens: 1_000_000, maxSteps: 1000 }, parallel: 1, noCapture: true },

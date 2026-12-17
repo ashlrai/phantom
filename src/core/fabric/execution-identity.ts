@@ -26,6 +26,7 @@ import type {
   ExecutionIdentityRefV1,
 } from '../types.js';
 import { resolveEngineSpec } from '../run/engine-registry.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 export const EXECUTION_IDENTITY_V1_SCHEMA_VERSION = 1 as const;
 const EXECUTION_IDENTITY_V1_MAX_IDENTITIES = 32;
@@ -257,9 +258,6 @@ function privateMode(stat: { mode: number }, expected: number): boolean {
   return process.platform !== 'win32' && (stat.mode & 0o777) === expected;
 }
 
-function currentOwner(stat: { uid: number }): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function sameFile(left: { dev: number; ino: number }, right: { dev: number; ino: number }): boolean {
   return left.dev === right.dev && left.ino === right.ino;
@@ -271,7 +269,7 @@ function inspectPrivateLocator(locator: unknown): boolean {
         !isAbsolute(locator) || resolve(locator) !== locator || locator === parse(locator).root) return false;
     const named = lstatSync(locator);
     return !named.isSymbolicLink() && named.isDirectory() && realpathSync(locator) === locator &&
-      currentOwner(named) && privateMode(named, 0o700);
+      ownedByCurrentUser(named.uid) && privateMode(named, 0o700);
   } catch {
     return false;
   }
@@ -293,7 +291,7 @@ function readPrivateStore(
     const parent = dirname(path);
     const parentBefore = lstatSync(parent);
     if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory() ||
-        !currentOwner(parentBefore) || !privateMode(parentBefore, 0o700) ||
+        !ownedByCurrentUser(parentBefore.uid) || !privateMode(parentBefore, 0o700) ||
         realpathSync(parent) !== parent) return { ok: false, reason: 'private-store-unsafe' };
     const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
     try {
@@ -310,10 +308,10 @@ function readPrivateStore(
     executionIdentityTestHooks?.afterPrivateStoreOpen?.(path);
     const namedBefore = lstatSync(path);
     if (!opened.isFile() || opened.nlink !== 1 || opened.size <= 0 ||
-        opened.size > PRIVATE_STORE_MAX_BYTES || !currentOwner(opened) ||
+        opened.size > PRIVATE_STORE_MAX_BYTES || !ownedByCurrentUser(opened.uid) ||
         !privateMode(opened, 0o600) || namedBefore.isSymbolicLink() ||
         !namedBefore.isFile() || namedBefore.nlink !== 1 || namedBefore.size !== opened.size ||
-        !currentOwner(namedBefore) || !privateMode(namedBefore, 0o600) ||
+        !ownedByCurrentUser(namedBefore.uid) || !privateMode(namedBefore, 0o600) ||
         !sameFile(opened, namedBefore) || realpathSync(path) !== path) {
       return { ok: false, reason: 'private-store-unsafe' };
     }
@@ -330,14 +328,14 @@ function readPrivateStore(
         !sameFile(opened, openedAfter) || !sameFile(after, openedAfter) ||
         after.isSymbolicLink() || !after.isFile() || after.nlink !== 1 ||
         after.size <= 0 || after.size > PRIVATE_STORE_MAX_BYTES ||
-        !currentOwner(after) || !privateMode(after, 0o600) ||
+        !ownedByCurrentUser(after.uid) || !privateMode(after, 0o600) ||
         !openedAfter.isFile() || openedAfter.nlink !== 1 ||
         openedAfter.size <= 0 || openedAfter.size > PRIVATE_STORE_MAX_BYTES ||
-        !currentOwner(openedAfter) || !privateMode(openedAfter, 0o600) ||
+        !ownedByCurrentUser(openedAfter.uid) || !privateMode(openedAfter, 0o600) ||
         openedAfter.size !== opened.size || openedAfter.mtimeMs !== opened.mtimeMs ||
         openedAfter.ctimeMs !== opened.ctimeMs || byteLength !== openedAfter.size ||
         parentAfter.isSymbolicLink() || !parentAfter.isDirectory() ||
-        !currentOwner(parentAfter) || !privateMode(parentAfter, 0o700) ||
+        !ownedByCurrentUser(parentAfter.uid) || !privateMode(parentAfter, 0o700) ||
         realpathSync(parent) !== parent || realpathSync(path) !== path) {
       return { ok: false, reason: 'private-store-unsafe' };
     }

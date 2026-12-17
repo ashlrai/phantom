@@ -14,7 +14,6 @@
  * for context and never changed. `phm disk-maint schedule` installs the
  * daily launchd/systemd job.
  */
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -28,7 +27,7 @@ import { bytesToGb } from '../core/disk-maint/removal-plan.js';
 import { diskMaintSchedule } from '../core/disk-maint/schedule.js';
 import { isWorktreeJobId } from '../core/disk-maint/worktrees.js';
 import { buildDiskInventory, formatDiskInventory } from '../core/disk-maint/inventory.js';
-import { installScheduleUnits } from './steward.js';
+import { assertScheduleInstallable, installScheduleUnits } from './steward.js';
 
 const USAGE =
   'usage: phm disk-maint [--apply] [--json] [--inventory] [--only <class>]... [--allow <class>]... ' +
@@ -84,9 +83,7 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
       out.log('Re-run with --install to enable (report-only unless --apply).');
       return 0;
     }
-    if (process.getuid?.() === 0) throw new Error('Install disk-maint as a regular user, not root.');
-    const built = deps.built ?? (() => existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url))));
-    if (!built()) throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
+    assertScheduleInstallable(deps.built);
     const code = installScheduleUnits(units, { logName: worktrees ? 'disk-maint-worktrees.jsonl' : 'disk-maint.jsonl' });
     if (code !== 0) return code;
     out.log(`disk-maint scheduled ${worktrees ? 'every 30 minutes, worktrees only' : 'daily'} (${flags.has('--apply') ? 'apply' : 'report-only'}).`);
