@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { publishMeshObservation, readAgentMesh, MESH_FRESH_MS, MESH_TTL_MS, type MeshObservation } from '../src/core/agents/mesh.js';
 import { publishAgentMesh, scheduleAgentMesh, type MeshPublisherOptions } from '../src/core/agents/mesh-publisher.js';
-import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { localWriteGate } from '../src/core/agents/send-gate.js';
 import { readAgentInbox, sendDirectMessage } from '../src/core/agents/bus-unified.js';
 import { busBodySchema } from '../src/core/agents/bus-v2-schema.js';
@@ -267,6 +267,32 @@ describe('flat agent mesh', () => {
     }
     expect(await runAgentsCli(['bus', 'contract', '--contains', 'x'], out, err)).toBe(2);
     expect(await runAgentsCli(['edges', '--root', root, '--contains', 'x'], out, err)).toBe(0);
+  });
+
+  it('narrows the roster to one identity under --agent without widening on unknown refs', async () => {
+    publishMeshObservation(observation('claude'), options());
+    publishMeshObservation(observation('codex'), options());
+    registerAgentIdentity({ handle: 'reviewer', aliases: ['rev-alias'] }, options());
+    const handles = (agent: string) => readAgentMesh({ ...options(), agent }).agents.map(a => a.agent);
+    // Handle, agent:<handle>, stable id and alias all resolve like every other bus read's agent ref.
+    expect(handles('claude')).toEqual(['claude']);
+    expect(handles('agent:codex')).toEqual(['codex']);
+    expect(handles(stableAgentId('claude'))).toEqual(['claude']);
+    expect(handles('rev-alias')).toEqual(['reviewer']);
+    // Unknown refs, and case variants that must never fold onto a handle, answer an empty roster.
+    expect(handles('ghost')).toEqual([]);
+    expect(handles('Claude')).toEqual([]);
+    const out = vi.fn(), err = vi.fn();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--agent', 'claude', '--json'], out, err)).toBe(0);
+    const read = JSON.parse(out.mock.calls[0]![0]);
+    expect(read.agents.map((a: { agent: string }) => a.agent)).toEqual(['claude']);
+    expect(read.filters).toEqual({ agent: 'claude' });
+    out.mockClear();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--agent', 'ghost', '--json'], out, err)).toBe(0);
+    expect(JSON.parse(out.mock.calls[0]![0]).agents).toEqual([]);
+    for (const flags of [['--agent'], ['--agent', 'a', '--agent', 'b']]) {
+      expect(await runAgentsCli(['mesh', 'status', '--root', root, ...flags], out, err)).toBe(2);
+    }
   });
 
   it('keeps concurrent desktop sessions individually addressable', async () => {
