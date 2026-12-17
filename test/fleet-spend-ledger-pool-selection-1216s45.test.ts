@@ -59,7 +59,7 @@ describe('spend ledger pool selection', () => {
     expect(buildSpendLedgerReport(file, read, 'pool-extra-secret-marker')).toMatchObject({ selection: { matched: 0, observation: 'unknown', coverage: 'inconclusive' } });
     expect(buildSpendLedgerReport(file, readSpendLedger(file, { maxBytes: 1 }), 'pool')).toMatchObject({ truncated: { bytes: true }, selection: { observation: 'unknown', coverage: 'inconclusive' } });
   });
-  it.each([['--pool'], ['--pool', '--json'], ['--pool', 'a', '--pool', 'b'], ['--pool', 'bad/id'], ['--pool', 'a'.repeat(129)], ['--pool=pool']])('rejects invalid selectors before file access: %j', async (...args) => {
+  it.each([['--pool'], ['--pool', '--json'], ['--pool', 'a', '--pool', 'b'], ['--pool', 'bad/id'], ['--pool', 'a'.repeat(129)], ['--pool=pool']])('rejects invalid selectors before file access (#%#): %j', async (...args) => {
     const result = await run(['--file', '/nonexistent-pool-select', ...args]);
     expect(result.code).toBe(2);
     expect(result.output).not.toContain('Spend ledger is unavailable');
