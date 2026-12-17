@@ -49,6 +49,7 @@ describe('fleet spend-record stdin', () => {
     ['empty', () => Readable.from([])],
     ['malformed', () => Readable.from(['synthetic-private-marker'])],
     ['multiple', () => Readable.from([JSON.stringify(row) + JSON.stringify(row)])],
+    // eslint-disable-next-line require-yield -- the stream must fail before producing any chunk
     ['failure', () => Readable.from((async function* () { throw new Error('synthetic-private-marker'); })())],
     ['multibyte overflow', () => Readable.from(['é'.repeat(SPEND_ROW_MAX_BYTES / 2 + 1)])],
     ['interactive', () => Object.assign(Readable.from([]), { isTTY: true })],
