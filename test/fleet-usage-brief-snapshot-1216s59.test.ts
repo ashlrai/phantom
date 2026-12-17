@@ -32,7 +32,7 @@ async function snapshot(dir: string): Promise<unknown> {
   return Promise.all(entries.map(async entry => [entry.name, entry.isDirectory() ? await snapshot(join(dir, entry.name)) : await readFile(join(dir, entry.name), 'utf8')]));
 }
 
-it('selects only the requested stored snapshot and evaluates its measurement time without writes', async () => {
+it('usage-brief --runs-dir selects only the requested stored snapshot and evaluates its measurement time without writes', async () => {
   const a = await root('default-pool'); const b = await root('selected-pool');
   vi.stubEnv('ASHLR_RUNS_DIR', a); vi.useFakeTimers(); vi.setSystemTime(now);
   const beforeA = await snapshot(a); const beforeB = await snapshot(b);
@@ -52,7 +52,7 @@ it('selects only the requested stored snapshot and evaluates its measurement tim
   expect(ledger).not.toHaveBeenCalled();
 });
 
-it('does not fall back to the default for absent or malformed selected snapshots', async () => {
+it('usage-brief --runs-dir does not fall back to the default for absent or malformed selected snapshots', async () => {
   const a = await root('default-pool'); const b = await root();
   vi.stubEnv('ASHLR_RUNS_DIR', a); vi.useFakeTimers(); vi.setSystemTime(now);
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -70,7 +70,7 @@ it('does not fall back to the default for absent or malformed selected snapshots
   expect(ledger).not.toHaveBeenCalled();
 });
 
-it('rejects invalid selectors before invoking any reader', async () => {
+it('usage-brief --runs-dir rejects invalid selectors before invoking any reader', async () => {
   const read = vi.fn(async (): Promise<UsageHistoryV1> => ({ schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: iso(now), source_state: 'missing', pools: [] }));
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   for (const args of [
