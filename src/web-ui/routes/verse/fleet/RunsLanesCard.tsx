@@ -7,9 +7,7 @@ import { useQuery } from '../../../data/hooks.js';
 import { useNow } from '../autonomy/use-ticker.js';
 import { openDockPane } from '../dock/dock-store.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
-import { openInterjectDialog } from './interject-dialog-store.js';
 import { laneShort } from './lane-label.js';
-import { laneNeedsTell, laneTellPrefill } from './lane-tell.js';
 import { headerExtras, headerText, laneFill, laneNote, sortLanes } from './runs-lanes-model.js';
 import { runsLanesQuery } from './runs-lanes-queries.js';
 import { tickStaleness } from './tick-staleness.js';
@@ -35,7 +33,7 @@ export function RunsLanesCard() {
         <tbody>{sortLanes(data.lanes).map(lane => <tr key={lane.lane}>
           <th scope="row" title={lane.lane}><button type="button" className={styles.linkButton} onClick={() => openDockPane('fleet-lanes')} aria-label={`Open Lanes pane for ${lane.lane}`}>{laneShort(lane.lane)}</button></th><td>{laneFill(lane)}</td>
           <td title={laneNote(lane)}>{lane.queued > 0 ? <button type="button" className={styles.linkButton} onClick={() => openDockPane('fleet-queue')} aria-label={`Open Queue pane, ${lane.queued} queued in ${lane.lane}`}>{lane.queued}</button> : lane.queued}</td>
-          <td>{lane.tokensLastHour ?? '—'}</td><td>{lane.merged24h ?? '—'}</td><td>{laneNote(lane)}{!read.error && laneNeedsTell(lane) ? <> <button type="button" className={styles.linkButton} aria-label={`Tell the leaders about lane ${lane.lane}`} onClick={() => openInterjectDialog({ prefill: laneTellPrefill(lane) })}>Tell the leaders</button></> : null}</td>
+          <td>{lane.tokensLastHour ?? '—'}</td><td>{lane.merged24h ?? '—'}</td><td>{laneNote(lane)}</td>
         </tr>)}</tbody></table></div> : null}
   </section>;
 }
