@@ -32,11 +32,15 @@ const timestamp = (v: unknown): string | null => typeof v === 'string' && v.leng
 
 function project(row: UsageHistoryV1['pools'][number]) {
   const runway = row?.runway;
-  const verdict: Verdict = runway && Object.hasOwn(rank, runway.verdict) ? runway.verdict : 'unknown';
+  const used = number(row?.used_pct);
+  const observed = timestamp(row?.observed_at);
+  const reset = timestamp(row?.reset_at);
+  const invalidPace = runway?.verdict === 'on pace' && (used === null || used < 0 || used > 100 || observed === null || reset === null || Date.parse(reset) <= Date.parse(observed));
+  const verdict: Verdict = invalidPace ? 'unknown' : runway && Object.hasOwn(rank, runway.verdict) ? runway.verdict : 'unknown';
   return {
     pool: typeof row?.pool === 'string' && POOL.test(row.pool) ? row.pool : 'unknown', verdict,
-    reason: verdict === 'unknown' ? reasons.get(runway?.reason ?? '') ?? 'unknown_evidence' : null,
-    used_pct: number(row?.used_pct), observed_at: timestamp(row?.observed_at), reset_at: timestamp(row?.reset_at),
+    reason: invalidPace ? 'invalid_measurement_evidence' : verdict === 'unknown' ? reasons.get(runway?.reason ?? '') ?? 'unknown_evidence' : null,
+    used_pct: used, observed_at: observed, reset_at: reset,
     pace_per_hour: number(runway?.pace_per_hour), pace_6h_per_hour: number(runway?.pace_6h_per_hour),
     runway_hours: number(runway?.runway_hours), hours_to_reset: number(runway?.hours_to_reset),
     hours_early: number(runway?.hours_early), unspent_pct: number(runway?.unspent_pct),
