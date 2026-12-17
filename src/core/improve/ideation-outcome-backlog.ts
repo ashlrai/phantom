@@ -70,7 +70,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { foldJobsLedger, type OutcomeRow } from '../fleet/eval-report.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
@@ -98,8 +98,6 @@ export const IDEATION_OUTCOME_MAX_ITEMS = 4;
 const IDEATION_OUTCOME_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: ideation evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** The proposal-id shape the ideation schema enforces (src/core/research/ideation.ts); anything else is never quoted. */
 const SAFE_IDEA_ID = /^RQ-IDEA-[A-Z0-9][A-Z0-9-]{0,60}$/;
 /** Terminal non-merge outcome states — the same dead set ideationQuality applies. */
@@ -158,11 +156,6 @@ export interface IdeationOutcomeCell {
   examples: IdeationOutcomeExample[];
   /** Per-repo tallies where the ledger recorded a repo; 'unknown' collects the rest. */
   byRepo: IdeationOutcomeRepoTally[];
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded repo labels are unbounded; scrub secrets, flatten to one line and cap. */

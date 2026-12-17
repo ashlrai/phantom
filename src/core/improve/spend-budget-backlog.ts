@@ -57,7 +57,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { spendBudgetAuditPath } from '../spend/budget-store.js';
@@ -243,7 +243,7 @@ function spendBudgetItem(cell: AuditCell, repo: string, read: LedgerTailRead): C
 export async function spendBudgetBacklogItems(opts: SpendBudgetItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || (repo.split('/').pop() ?? repo).trim().toLowerCase() !== 'phantom') return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const nowMs = (opts.now ?? Date.now)();
     const windowMs = opts.windowMs ?? SPEND_BUDGET_WINDOW_MS;
     let read: LedgerTailRead;

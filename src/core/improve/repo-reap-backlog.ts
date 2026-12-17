@@ -111,7 +111,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -143,10 +143,6 @@ export const REPO_REAP_LOG_RELATIVE = join('queue', 'repo-reap.log');
 const MAX_TITLE_CHARS = 200;
 /** Distinct signatures/examples quoted inside one prompt before the remainder is summarized. */
 const PROMPT_EXAMPLES_MAX = 6;
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-const FLEET_REPO_NAME = 'phantom';
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 // ---------------------------------------------------------------------------
 // Reason vocabulary — mirrored from contrib/mac/repo_reap.py's Hold/Forbidden

@@ -92,7 +92,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -126,11 +126,6 @@ export const RUNS_HISTORY_TAIL_BYTES = 4 * 1024 * 1024;
 const RUNS_HISTORY_FILE_NAME = 'runs-history.jsonl';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: runs evidence is this install's lanes. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 /** The producer's shape bounds (MAX_LANES, MAX_LANE_CHARS, MAX_AT_CHARS in runs-history.ts), inlined so this reader validates the persisted contract without importing the sampler's module graph. */
 const MAX_LANES_PER_SAMPLE = 64;
 const MAX_LANE_CHARS = 80;

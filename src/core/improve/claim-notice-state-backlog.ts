@@ -92,7 +92,7 @@ import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -133,8 +133,6 @@ export const CLAIM_NOTICE_STATE_WARN_RATIO = 0.75;
 /** Clock-skew allowance on recorded `at` values before a row counts as
  * future-dated — the sibling folds' clock-drift tolerance. */
 const CLAIM_NOTICE_STATE_FUTURE_SKEW_MS = 60_000;
-/** The fleet's own repository label: the stores describe this install only. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Recorded schema strings are untrusted; flatten, scrub and cap before quoting. */
@@ -642,11 +640,6 @@ function claimNoticeStateItem(cell: ClaimNoticeStateCell, repo: string): CloudBa
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

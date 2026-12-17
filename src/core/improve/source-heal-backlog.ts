@@ -73,7 +73,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -103,8 +103,6 @@ const MAX_TITLE_CHARS = 200;
 const FIELD_MAX = 160;
 /** The writer's reasons are short constants (one carries an errno code); bound anyway. */
 const MAX_REASON_CHARS = 512;
-/** The fleet's own repository label: heal evidence is this install's source checkout, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's schema stamp (HEAL_SCHEMA in scripts/bridge-heal.mjs). */
 const HEAL_SCHEMA = 'phm.bridge.source-heal/1';
 /** The closed event vocabulary healSource records. */
@@ -140,11 +138,6 @@ export interface SourceHealRow {
   reason: string;
   tsgo: boolean;
   eslint: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

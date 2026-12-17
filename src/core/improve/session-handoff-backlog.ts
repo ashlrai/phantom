@@ -86,7 +86,7 @@ import { join } from 'node:path';
 
 import { handoffId, handoffPressure, parseHandoff, HANDOFF_LOG_BYTES } from '../agents/session-handoff-schema.js';
 import type { SessionHandoff } from '../agents/session-handoff-schema.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
@@ -119,8 +119,6 @@ const SESSION_HANDOFF_MAX_JOURNALS = 256;
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded lane/job text is unbounded; flatten, scrub and cap before use. */
 const FIELD_MAX = 160;
-/** The fleet's own repository label: handoff evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Stranded job ids quoted per prompt; the count stays exact. */
 const STRANDED_JOB_SAMPLE = 8;
 
@@ -381,11 +379,6 @@ function unreadableItem(count: number, repo: string, truncated: boolean): CloudB
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

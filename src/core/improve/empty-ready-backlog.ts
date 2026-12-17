@@ -79,7 +79,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -109,8 +109,6 @@ export const EMPTY_READY_WINDOW_HOURS = 168;
 const EMPTY_READY_TAIL_BYTES = 4 * 1024 * 1024;
 /** Journal path under the runs dir: export/caps-sweep.jsonl, the writer's own location. */
 export const EMPTY_READY_LEDGER_RELATIVE = join('export', 'caps-sweep.jsonl');
-/** The fleet's own repository label: dispatch evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the dispatcher writes (dispatchd lane names). */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** The writer's exact row name: 'EMPTY_READY ' + lane. */
@@ -160,11 +158,6 @@ export interface EmptyReadyCell {
   lastSeen: string | null;
   /** True when the source ledger's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const inWindow = (atMs: number, cutoffMs: number, nowMs: number): boolean =>

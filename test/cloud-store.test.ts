@@ -17,6 +17,8 @@ import {
   cloudBudgetPath,
   cloudHome,
   cloudTasksDir,
+  FLEET_REPO_NAME,
+  fleetRepoName,
   listCloudTasks,
   newCloudTaskId,
   readCloudBudget,
@@ -275,5 +277,24 @@ describe('ids', () => {
     expect(id.startsWith('ct_20260924T2331_')).toBe(true);
     const many = new Set(Array.from({ length: 200 }, () => newCloudTaskId(new Date())));
     expect(many.size).toBe(200);
+  });
+});
+
+describe('fleetRepoName / FLEET_REPO_NAME (the fleet-repo gate every improve backlog feed shares)', () => {
+  it('reduces any recorded repo spelling to the bare lowercased last path segment', () => {
+    expect(FLEET_REPO_NAME).toBe('phantom');
+    expect(fleetRepoName('phantom')).toBe('phantom');
+    expect(fleetRepoName('ashlrai/phantom')).toBe('phantom');
+    expect(fleetRepoName('AshlrAI/Phantom')).toBe('phantom');
+    expect(fleetRepoName('  ashlrai/ Phantom  ')).toBe('phantom');
+    expect(fleetRepoName('github.com/ashlrai/phantom')).toBe('phantom');
+  });
+
+  it('keeps other repos and degenerate input distinct from the fleet repo', () => {
+    expect(fleetRepoName('ashlrai/lexicon')).toBe('lexicon');
+    expect(fleetRepoName('ashlrai/phantom-secrets')).toBe('phantom-secrets');
+    expect(fleetRepoName('phantom/other')).toBe('other');
+    expect(fleetRepoName('ashlrai/phantom/')).toBe('');
+    expect(fleetRepoName('')).toBe('');
   });
 });

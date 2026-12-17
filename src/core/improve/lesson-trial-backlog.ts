@@ -71,7 +71,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN, listCloudTasks } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName, listCloudTasks } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readKnowledge } from '../learn/retro/store.js';
 import type { KnowledgeNoteV1 } from '../learn/retro/types.js';
@@ -85,8 +85,6 @@ export const LESSON_TRIAL_MAX_ITEMS = 8;
 const LESSON_TRIAL_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: lesson evidence is this repo's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
 const MAX_FIELD_CHARS = 96;
 /** Scope id for the all-notes effect row; byNote rows always carry a note id. */
@@ -118,11 +116,6 @@ export interface FailureLessonItemsOptions {
   minOccurrences?: number;
   limit?: number;
   holdout?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */

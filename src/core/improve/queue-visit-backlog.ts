@@ -64,7 +64,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { queueJournalPath } from '../queue/journal.js';
 import { estimateQueueStats, isQueueVisit, queueVisitKey, type QueueVisit } from '../queue/stats.js';
@@ -89,8 +89,6 @@ export const QUEUE_VISIT_MIN_STUCK = 2;
 export const QUEUE_VISIT_MIN_DAYS = 2;
 /** Bounded tail: twice the writer's own 4 MiB compaction bound covers the overshoot between sync passes. */
 const QUEUE_VISIT_TAIL_BYTES = 8 * 1024 * 1024;
-/** The fleet's own repository label: visit evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The dashboard's documented red band: offered load at or above measured service capacity. */
 const RHO_RED = 0.9;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -125,11 +123,6 @@ export interface QueueVisitItemsOptions {
   limit?: number;
   /** Clock anchoring the window and the stuck age (default: now, ms epoch). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

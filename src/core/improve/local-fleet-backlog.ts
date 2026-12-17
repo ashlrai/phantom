@@ -90,7 +90,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readLocalFleetSnapshot,
@@ -109,8 +109,6 @@ const LOCAL_FLEET_ITEM_HARD_MAX = 8;
 export const LOCAL_FLEET_MIN_DISPATCHED_TURNS = 8;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the snapshot is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 /** The readLocalFleetSnapshot result shape, named for option and fold signatures. */
 export type LocalFleetRead = LocalFleetSnapshotRead;
@@ -283,11 +281,6 @@ function adverseOutcomesPrompt(cell: Extract<LocalFleetCell, { kind: 'adverse-ou
     '',
     'A runtime that fails or hangs on about half its turns while never tripping the consecutive-failure park is the expensive middle case: it keeps accepting dispatches, burns the hang-watchdog timeout on each stall, and reports healthy between failures. Find the intermittent cause — a model that degenerates on certain prompts, a context window that overflows on long items, a runtime memory/vram ceiling hit under concurrent slots, or turns that exceed taskTimeoutMs and detach — using the per-turn detail and durationMs in the same `recent` tail. If the window is dominated by one already-fixed cause (a bad model pull, a since-corrected timeout) and the newest read shows the rate back under the bar — report no-change and name the evidence. ' + NO_CHANGE,
   ].join('\n');
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

@@ -99,7 +99,7 @@
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { TelemetryEvent } from '../metrics/telemetry.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
@@ -128,8 +128,6 @@ export const SESSION_OUTCOME_MIN_DAYS = 2;
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
 const FIELD_MAX = 160;
-/** The fleet's own repository label: session evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Distinct repo attributions quoted inside one prompt before the rest is summarized. */
 const PROMPT_REPO_SAMPLES_MAX = 4;
 
@@ -456,11 +454,6 @@ function sessionItem(cell: SessionOutcomeCell, fold: SessionOutcomeFold, invalid
     priority: 2,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

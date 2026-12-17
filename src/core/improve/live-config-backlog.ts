@@ -73,7 +73,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { LIVE_CONFIG_AUDIT_FILE, mutableKeySpec } from '../fleet/dynconfig.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -117,11 +117,6 @@ const VALUES_MAX = 64;
 const ACTOR_MAX = 120;
 /** The journal's path inside the fleet runs dir (dynconfig appends it). */
 const LIVE_CONFIG_AUDIT_RELATIVE = join('queue', LIVE_CONFIG_AUDIT_FILE);
-/** The repository name the writer's install describes; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 export interface LiveConfigItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */

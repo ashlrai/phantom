@@ -81,7 +81,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { listRetros, MAX_RETROS } from '../learn/retro/store.js';
 import type { RetroV1 } from '../learn/retro/types.js';
@@ -120,8 +120,6 @@ export const PLAYBOOK_OUTCOME_WINDOW_HOURS = 24 * 7;
 export const PLAYBOOK_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: playbook evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
 const MAX_FIELD_CHARS = 96;
 /** End kinds countPlaybookOutcomes buckets as `failed`; reverted is the other adverse side. */
@@ -147,11 +145,6 @@ export interface PlaybookOutcomeItemsOptions {
    * read when set. Used only to gate rows to still-resolvable playbooks.
    */
   playbooks?: readonly PlaybookV1[];
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */

@@ -70,7 +70,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   isJobControlAction,
@@ -102,8 +102,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_PROMPT_TALLIES = 4;
 /** Example job ids quoted inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** The fleet's own repository label: steering evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The `by` surface vocabulary the writer records (cli, desktop, mobile, ...); same shape readLedger accepts. */
 const BY_PATTERN = /^[a-z][a-z0-9-]{0,23}$/;
 
@@ -149,11 +147,6 @@ export interface JobControlJournalFold {
   undated: number;
   /** Retained-tail lines that failed JSON parse or never formed a valid request. */
   invalidRows: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);

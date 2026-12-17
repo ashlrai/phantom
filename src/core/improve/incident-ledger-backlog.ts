@@ -82,7 +82,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -132,8 +132,6 @@ const KINDS = new Set(['error', 'log-anomaly', 'bug-notice']);
 const TARGET_REVISION = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 /** pipeline.ts buildJob ids: INC-<12-hex fingerprint | 24-hex fingerprint+revision hash>(-<attempt>). */
 const JOB_ID = /^INC-(?:[a-f0-9]{12}|[a-f0-9]{24})(?:-\d+)?$/;
-/** The fleet's own repository label: ledger drift is install-wide evidence, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 type Bucket = 'regressed' | 'critical-open' | 'unparsed';
 
@@ -166,11 +164,6 @@ export interface IncidentLedgerRow {
   lastSeenMs: number;
   count: number;
   receiptedAtMs: number | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */

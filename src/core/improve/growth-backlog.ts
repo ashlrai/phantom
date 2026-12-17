@@ -52,7 +52,7 @@ import { join } from 'node:path';
 
 import { readGrowthJsonl, readMetricsJson } from '../growth/read.js';
 import { jobTimelines } from '../metrics/loop.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { isRecord } from '../util/is-record.js';
@@ -76,8 +76,6 @@ export const GROWTH_ELEVATED_RATIO = 1.5;
 const GROWTH_ELEVATED_RECENT_MS = 24 * 60 * 60 * 1000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: growth evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Series file names under <runs>/metrics/, the writer's own constants (growth/read.ts). */
 const PULLS_HOURLY_FILE = 'growth-pulls-hourly.jsonl';
 const COST_HOURLY_FILE = 'growth-cost-hourly.jsonl';
@@ -101,11 +99,6 @@ export interface GrowthItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now, ms epoch). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);

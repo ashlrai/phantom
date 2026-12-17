@@ -101,7 +101,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   loadPromptPromotions,
@@ -115,8 +115,6 @@ const MAX_TITLE_CHARS = 200;
 const FIELD_MAX = 120;
 /** Future-skew allowance on decidedAt/generatedAt stamps, same convention the sibling folds tolerate. */
 const PROMPT_VARIANT_FUTURE_SKEW_MS = 60_000;
-/** The fleet's own repository label: eval-registry evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The area label the outcome ledger's kindOf normalizes; one area per evidence family. */
 const PROMPT_VARIANT_AREA = 'prompt-variants';
 
@@ -127,11 +125,6 @@ export interface PromptVariantItemsOptions {
   rootDir?: string;
   /** Clock anchoring the future-skew check (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Registry-recorded strings are untrusted text; flatten, scrub and cap before use. */

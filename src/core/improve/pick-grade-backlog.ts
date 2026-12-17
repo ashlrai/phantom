@@ -82,7 +82,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { GRADE_WINDOWS, type GradeWindow } from '../fleet/pick-grader.js';
 import { foldPickGradeEvidence, selectorPickRecords } from '../fleet/pick-grade-sync.js';
@@ -126,8 +126,6 @@ const PROMPT_PICKS_MAX = 5;
 const PICK_ID_MAX = 200;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: grading evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 const GRADE_WINDOW_IDS = Object.keys(GRADE_WINDOWS) as GradeWindow[];
 
@@ -156,11 +154,6 @@ export interface PickGradeItemsOptions {
   limit?: number;
   /** Clock anchoring the due bars and window coverage (default: now). */
   now?: Date;
-}
-
-/** The repository name the fleet-machinery rule matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded pick ids are unbounded text; scrub, flatten and cap before prompt use. */

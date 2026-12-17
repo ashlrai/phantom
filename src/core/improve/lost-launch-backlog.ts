@@ -74,7 +74,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readLostLaunches,
@@ -104,8 +104,6 @@ const MAX_REASON_CHARS = 160;
 const MAX_PROMPT_TALLIES = 4;
 /** Example job ids quoted per cell inside one prompt; each must match the ledger id shape. */
 const MAX_EXAMPLES = 3;
-/** The fleet's own repository label: launch evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The job-id shape the runs dir and ledger use; anything else is never quoted into a prompt. */
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -149,11 +147,6 @@ export interface LostLaunchCell {
   /** ISO bounds of the cell's recorded launches; null when none carried a timestamp. */
   firstSeen: string | null;
   lastSeen: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
