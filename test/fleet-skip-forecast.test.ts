@@ -51,7 +51,7 @@ it('counts code 13 rows by repo and first path, filters time, and limits results
   expect(await readSkipForecast(6, readers)).toEqual(report);
 });
 
-it('counts the live code-13 spellings: skipped_empty+code and precheck_parked', async () => {
+it('counts the live code-13 spellings: skipped_empty+code and precheck_parked [fleet-skip-forecast]', async () => {
   const queue = '- READY RQ-L1 (repo=phantom): edit `src/live.ts`\n- READY RQ-L2 (repo=phantom): edit `src/parked.ts`';
   const jobs = [
     JSON.stringify({ event: 'skipped_empty', code: 13, job: 'RQ-L1', repo: 'phantom', ts: '2026-11-03T17:00:00Z' }),
@@ -68,7 +68,7 @@ it('counts the live code-13 spellings: skipped_empty+code and precheck_parked', 
   ]);
 });
 
-it('reads the runs root ASHLR_RUNS_DIR names, like the sibling fleet reads', async () => {
+it('reads the runs root ASHLR_RUNS_DIR names, like the sibling fleet reads [fleet-skip-forecast]', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'skip-forecast-runs-')); dirs.push(dir);
   await mkdir(join(dir, 'metrics'), { recursive: true });
   await mkdir(join(dir, 'queue'), { recursive: true });

@@ -106,9 +106,11 @@ it('maps real writer contention and retained capacity to exit 1', () => {
   if (lock.state !== 'acquired') throw new Error('fake lock unavailable');
   try { expect(f.run()).toMatchObject({ code: 1, receipt: { status: 'retryable' } }); }
   finally { releaseLocalStoreLock(lock.lock); }
-  writeFileSync(join(directory, 'messages.json'), JSON.stringify(Array.from({ length: 1023 }, (_, i) =>
-    ({ cursor: i + 1, receivedAt: 100, envelope: message(`seed-${i}`) }))), { mode: 0o600 });
-  expect(f.run()).toMatchObject({ code: 1, receipt: { status: 'full', accepted: [{ id: 'fake-a', cursor: 1024 }],
+  // Ordinary posts stop at 90% of the 1 MiB store since #8608, and the old
+  // 1024-message count limit is gone, so fill by bytes instead of by count.
+  writeFileSync(join(directory, 'messages.json'), JSON.stringify(Array.from({ length: 183 }, (_, i) =>
+    ({ cursor: i + 1, receivedAt: 100, envelope: { ...message(`seed-${i}`), body: { task: 'x'.repeat(5003) } } }))), { mode: 0o600 });
+  expect(f.run()).toMatchObject({ code: 1, receipt: { status: 'full', accepted: [{ id: 'fake-a', cursor: 184 }],
     failure: { index: 1, status: 'full' } } });
 }, 30000);
 

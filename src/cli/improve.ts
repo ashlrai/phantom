@@ -9,8 +9,11 @@
  *   discover [--repo owner/name] [--dry-run] [--json]        add backlog items from member issues, a red default branch and proposals
  *   promote  <id> --repo <dir> [--queue-merge] [--json]      evaluate the promotion gate; --queue-merge queues auto-merge when admitted
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
+ *   knowledge [--json] [--limit <1-200>]                     read-only report of the learned-knowledge store: notes, injection hits, trajectory outcomes, holdout trial
  *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
+ *   learning [--json] [--limit <1-200>]                      read-only harness learning-state report (the /api/verse/learning projection)
  *   experiment <verb> [args] [--json]                        runtime-policy experiment journal (improve.experiment.v1)
+ *   proposal-prs [--repo <dir>] [--limit <n>] [--json]       opened proposal PRs' live states and per-kind tallies
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,6 +21,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { appendProposalPr, gatherProposals, latestProposalPrs, openProposalPr, proposalPrState, readProposalPrs, renderProposal } from '../core/improve/loop.js';
 import type { ProposalKindCost } from '../core/improve/proposal-cost.js';
 import type { ExperimentObserveReport } from '../core/improve/experiment-observe.js';
+import { formatExperimentArmReview } from '../core/router/experiment-arms.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
@@ -32,8 +36,11 @@ const USAGE = `Usage:
   phm improve observe --repo <dir>
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
+  phm improve knowledge [--json] [--limit <1-200>]
   phm improve nightly [--json] [--limit <1-200>]
-  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|apply|policy> [args] [--json]`;
+  phm improve learning [--json] [--limit <1-200>]
+  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|apply|policy|report> [args] [--json]
+  phm improve proposal-prs [--repo <dir>] [--limit <n>] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -48,8 +55,11 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'discover': return discover(val('--repo'), args.includes('--dry-run'), args.includes('--json'));
     case 'promote': return promote(args[1], val('--repo'), !args.includes('--queue-merge'), args.includes('--json'));
     case 'lessons': return lessons(args.includes('--json'));
+    case 'knowledge': return knowledge(args.slice(1));
     case 'nightly': return nightly(args.slice(1));
+    case 'learning': return learning(args.slice(1));
     case 'experiment': return experiment(args.slice(1));
+    case 'proposal-prs': return proposalPrs(args, val);
     default: console.error(USAGE); return 2;
   }
 }
@@ -416,6 +426,40 @@ async function lessons(json: boolean): Promise<number> {
   return 0;
 }
 
+const KNOWLEDGE_USAGE = 'Usage: phm improve knowledge [--json] [--limit <1-200>]';
+
+/**
+ * `phm improve knowledge` — the learned-knowledge store as a report. Reads
+ * the same buildLessonsState projection GET /api/verse/learning/lessons
+ * serves (knowledge notes with their injection hits, the trajectory outcome
+ * tallies and cloud-holdout trial each note carries, recurring causes and
+ * the playbook veto lessons) so an agent can inspect what the fleet has
+ * learned and whether injected lessons correlate with runs that hold —
+ * evidence that previously reached only the Verse web panel and the
+ * adverse-only discover backlog folds. Read-only: nothing is written.
+ */
+async function knowledge(args: string[]): Promise<number> {
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--limit'] });
+  const limitRaw = args.includes('--limit') ? args[args.indexOf('--limit') + 1] : undefined;
+  const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+  if (bad) { console.error(bad.message); console.error(KNOWLEDGE_USAGE); return 2; }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) {
+    console.error(KNOWLEDGE_USAGE);
+    return 2;
+  }
+  const { buildLessonsState, lessonsStateLines } = await import('../core/learn/retro/knowledge.js');
+  let state;
+  try {
+    state = await buildLessonsState(Date.now());
+  } catch {
+    console.error('! could not read the learned-knowledge state');
+    return 1;
+  }
+  if (args.includes('--json')) { console.log(JSON.stringify(state, null, 2)); return 0; }
+  console.log(lessonsStateLines(state, limit === undefined ? {} : { limit }).join('\n'));
+  return 0;
+}
+
 const NIGHTLY_USAGE = 'Usage: phm improve nightly [--json] [--limit <1-200>]';
 
 async function nightly(args: string[]): Promise<number> {
@@ -473,6 +517,38 @@ function nightlyLines(report: NightlyReport): string[] {
   return lines;
 }
 
+const LEARNING_USAGE = 'Usage: phm improve learning [--json] [--limit <1-200>]';
+
+async function learning(args: string[]): Promise<number> {
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--limit'] });
+  const limitRaw = args.includes('--limit') ? args[args.indexOf('--limit') + 1] : undefined;
+  const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+  if (bad) { console.error(bad.message); console.error(LEARNING_USAGE); return 2; }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) {
+    console.error(LEARNING_USAGE);
+    return 2;
+  }
+  const { readHarnessLearning, harnessLearningLines } = await import('../core/learn/learning-report.js');
+  const report = await readHarnessLearning().catch(() => null);
+  if (report === null) {
+    console.error('! could not read the harness learning state');
+    return 1;
+  }
+  // --json emits the LearningStateV1 contract verbatim — the same document
+  // GET /api/verse/learning serves — so the CLI and the Growth panel can
+  // never disagree. --limit shapes only the text report.
+  if (args.includes('--json')) console.log(JSON.stringify(report.state, null, 2));
+  else console.log(harnessLearningLines(report, limit === undefined ? {} : { limit }).join('\n'));
+  // An unreadable store collapses to the baseline on every read path; the
+  // report says so on stderr and exits nonzero rather than pass the collapse
+  // off as the fleet's learning history.
+  if (!report.store.ok) {
+    console.error(`warn harness store unreadable: ${report.store.reason}`);
+    return 1;
+  }
+  return 0;
+}
+
 // ---------------------------------------------------------------------------
 // phm improve experiment — the improve.experiment.v1 operator surface.
 // Thin dispatch over src/core/improve/experiments.ts,
@@ -489,8 +565,10 @@ function nightlyLines(report: NightlyReport): string[] {
 // arms for queued tasks and stamps the labels onto router-queue.md
 // lines — dry-run by default, --apply rewrites the queue under ready.lock;
 // apply resolves each stamped job's arm policyDigest through the
-// policy-document store and appends the arm's prompt fragment to the
-// job's dispatch prompt file — dry-run by default, --apply writes.
+// policy-document store and applies the arm's policy before launch —
+// 'prompt' fragments append to the job's dispatch prompt file,
+// 'routing' lane hints write onto the job's preferred_lane queue
+// surfaces — dry-run by default, --apply writes.
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -506,7 +584,8 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment policy put <doc.json> [--json]
   phm improve experiment policy list [--json]
   phm improve experiment policy get <digest> [--json]
-  phm improve experiment policy resolve <id> [--json]`;
+  phm improve experiment policy resolve <id> [--json]
+  phm improve experiment report [--runs-dir <dir>] [--json]`;
 
 function experimentUsageError(message?: string): number {
   if (message) console.error(message);
@@ -569,6 +648,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'stamp': return experimentStampCmd(rest);
     case 'apply': return experimentApplyCmd(rest);
     case 'policy': return experimentPolicyCmd(rest);
+    case 'report': return experimentReportCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
 }
@@ -827,7 +907,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   } else {
     for (const arm of ['candidate', 'control'] as const) {
       const a = r.arms[arm];
-      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`);
+      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'} ${formatExperimentArmReview(a)}`);
     }
     for (const d of r.arms.deltas) {
       console.log(`  delta ${d.column}: candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} diff=${d.delta ?? 'unknown'} (n=${d.candidate_n}/${d.control_n})`);
@@ -839,11 +919,48 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  observedDelta candidate (${e.metric_column}): ${diff} (n=${ns}) — windowComplete/guardrailBreaches stay caller-supplied`);
     }
     for (const c of r.arms.other) {
-      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
+      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved} ${formatExperimentArmReview(c)}`);
     }
   }
   const degraded = observeEvidenceDegraded(r);
   return degraded ? 1 : 0;
+}
+
+/**
+ * Fleet-wide experiment report (src/core/improve/experiment-report.ts):
+ * the "publish prediction error, experiment yield and negative results"
+ * surface — folds the whole verified journal's yield plus each
+ * experiment's journaled and currently-measured prediction error.
+ * Read-only.
+ */
+async function experimentReportCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--runs-dir']);
+  const runsDir = experimentFlagValue(args, '--runs-dir');
+  if (positional.length !== 0 || (runsDir !== undefined && runsDir.trim() === '')) {
+    return experimentUsageError('Usage: phm improve experiment report [--runs-dir <dir>] [--json]');
+  }
+  const { experimentFleetReport } = await import('../core/improve/experiment-report.js');
+  const report = await experimentFleetReport({ ...(runsDir !== undefined ? { runsDir } : {}) });
+  const j = report.journal;
+  if (json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`journal ${j.state} rows=${j.rows} ${j.path}${j.head ? ` head=${j.head.slice(0, 12)}` : ''}`);
+    const y = report.yield;
+    console.log(`experiments=${y.experiments} by_state=${JSON.stringify(y.by_state)} ever_reached=${JSON.stringify(y.ever_reached)}`);
+    console.log(`measured cohort=${y.with_measured_cohort} journaled outcomes=${y.with_journaled_outcome} metric-unresolved=${y.metric_column_unresolved.length}`);
+    console.log(`prediction journaled=${y.prediction.journaled.bound_met}met/${y.prediction.journaled.bound_missed}missed-of-${y.prediction.journaled.measured} measured=${y.prediction.measured.bound_met}met/${y.prediction.measured.bound_missed}missed-of-${y.prediction.measured.measured}`);
+    for (const e of report.experiments) {
+      const md = e.prediction.measured;
+      const mdText = md === null ? 'unmeasured' : md.observed_delta === null ? `${md.column}:no-evidence` : `${md.column}:${md.observed_delta}(${md.bound_met === null ? 'unknown' : md.bound_met ? 'met' : 'missed'})`;
+      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidate_permille} metric=${e.metric.name} pred=${e.metric.predictedDelta} journaled=${e.prediction.journaled === null ? 'none' : `${e.prediction.journaled.observed_delta}(${e.prediction.journaled.bound_met ? 'met' : 'missed'})`} measured=${mdText}${e.measurement_note !== null ? ` note=${e.measurement_note}` : ''}`);
+    }
+    if (report.evidence.jobs_states.length > 0) console.log(`jobs evidence: ${report.evidence.jobs_states.join(', ')}`);
+  }
+  return ['missing', 'read'].includes(j.state) ? 0 : 1;
 }
 
 /**
@@ -895,10 +1012,12 @@ async function experimentStampCmd(args: string[]): Promise<number> {
 /**
  * Per-job policy application (src/core/improve/experiment-policy-apply.ts):
  * the consumer the stamp labels were missing — resolves each stamped
- * job's arm policyDigest through the policy-document store and appends
- * the arm's prompt fragment to the job's dispatch prompt file for
- * live 'prompt'-kind experiments. Read-only plan by default; --apply
- * writes the prompt overlays (tmp+rename, idempotent).
+ * job's arm policyDigest through the policy-document store and applies
+ * the arm's policy before launch: 'prompt' fragments append to the
+ * job's dispatch prompt file, 'routing' lane hints write onto the
+ * job's preferred_lane queue surfaces, for live per-job-kind
+ * experiments. Read-only plan by default; --apply writes the overlays
+ * (prompt tmp+rename, queue surfaces under ready.lock; idempotent).
  */
 async function experimentApplyCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -915,32 +1034,52 @@ async function experimentApplyCmd(args: string[]): Promise<number> {
   const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'].includes(res.journalState) ||
     ['unreadable', 'not-file', 'too-large', 'error'].includes(res.queueState) ||
     ['unreadable', 'not-file', 'error'].includes(res.jobsState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.readyState) ||
     ['unreadable', 'not-file', 'too-large'].includes(res.storeState);
   if (json) {
     console.log(JSON.stringify(res, null, 2));
     return res.error !== undefined || degraded ? 1 : 0;
   }
-  console.log(`journal=${res.journalState} live=${res.liveExperiments} prompt=${res.livePromptExperiments} store=${res.storeState}${res.storeCorrupt ? ` corrupt=${res.storeCorrupt}` : ''} queue=${res.queueState} jobs=${res.jobsState}${res.jobsTruncated ? ' (truncated)' : ''}`);
-  if (res.plan === null) {
+  console.log(`journal=${res.journalState} live=${res.liveExperiments} prompt=${res.livePromptExperiments} routing=${res.liveRoutingExperiments} store=${res.storeState}${res.storeCorrupt ? ` corrupt=${res.storeCorrupt}` : ''} queue=${res.queueState} jobs=${res.jobsState}${res.jobsTruncated ? ' (truncated)' : ''} ready=${res.readyState}`);
+  if (res.plan === null && res.routingPlan === null) {
     if (res.journalState === 'missing') console.log('no experiment journal — nothing to apply');
     else if (res.journalState !== 'read') console.log(`journal ${res.journalState} — unverifiable exposure applies nothing`);
-    else if (res.livePromptExperiments === 0) console.log('no live prompt-kind exposure — nothing to apply');
+    else if (res.livePromptExperiments === 0 && res.liveRoutingExperiments === 0) console.log('no live per-job-kind exposure — nothing to apply');
     else console.log(`queue=${res.queueState} — nothing to apply`);
   } else {
-    const c = res.plan.counts;
-    console.log(`  labeled=${c.labeled} planned=${c.planned} foreign=${c.foreignExperiment} badArm=${c.badArm} executed=${c.executed} default=${c.policyDefault} unknown=${c.policyUnknown} mismatch=${c.policyMismatch} invalid=${c.policyInvalid}${res.plan.overlaysTruncated ? ' (overlay cap reached; rerun to continue)' : ''}`);
-    for (const e of res.plan.experiments) {
-      console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+    if (res.plan !== null) {
+      const c = res.plan.counts;
+      console.log(`  prompt labeled=${c.labeled} planned=${c.planned} foreign=${c.foreignExperiment} badArm=${c.badArm} executed=${c.executed} default=${c.policyDefault} unknown=${c.policyUnknown} mismatch=${c.policyMismatch} invalid=${c.policyInvalid}${res.plan.overlaysTruncated ? ' (overlay cap reached; rerun to continue)' : ''}`);
+      for (const e of res.plan.experiments) {
+        console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+      }
+      for (const o of res.plan.overlays.slice(0, 20)) {
+        console.log(`  ${o.status} ${o.jobId} -> ${o.experimentId} arm=${o.arm} surface=${o.surface}`);
+      }
+      if (res.plan.overlays.length > 20) console.log(`  … ${res.plan.overlays.length - 20} more`);
     }
-    for (const o of res.plan.overlays.slice(0, 20)) {
-      console.log(`  ${o.status} ${o.jobId} -> ${o.experimentId} arm=${o.arm} surface=${o.surface}`);
+    if (res.routingPlan !== null) {
+      const c = res.routingPlan.counts;
+      console.log(`  routing labeled=${c.labeled} resolved=${c.resolved} planned=${c.planned} covered=${c.alreadyCovered} uncovered=${c.uncovered} queueEdits=${c.queueEdits} readyEdits=${c.readyEdits} noRow=${c.readyNoRow} invalidCell=${c.readyInvalid}${res.routingPlan.editsTruncated ? ' (edit cap reached; rerun to continue)' : ''}`);
+      for (const e of res.routingPlan.experiments) {
+        console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+      }
+      for (const o of [...res.routingPlan.queueEdits, ...res.routingPlan.readyEdits].slice(0, 20)) {
+        console.log(`  ${o.jobId} -> ${o.experimentId} arm=${o.arm} preferred_lane=${o.preferredLane}`);
+      }
+      const routingEditCount = res.routingPlan.queueEdits.length + res.routingPlan.readyEdits.length;
+      if (routingEditCount > 20) console.log(`  … ${routingEditCount - 20} more`);
     }
-    if (res.plan.overlays.length > 20) console.log(`  … ${res.plan.overlays.length - 20} more`);
     if (res.files !== null) {
       const f = res.files;
-      console.log(`  files applied=${f.applied} already=${f.alreadyApplied} missing=${f.promptMissing} unsafe=${f.promptUnsafe} tooLarge=${f.promptTooLarge} failed=${f.writeFailed}`);
-    } else {
-      console.log('dry run — pass --apply to write prompt overlays');
+      console.log(`  prompt files applied=${f.applied} already=${f.alreadyApplied} missing=${f.promptMissing} unsafe=${f.promptUnsafe} tooLarge=${f.promptTooLarge} failed=${f.writeFailed}`);
+    }
+    if (res.routingFiles !== null) {
+      const f = res.routingFiles;
+      console.log(`  queue surfaces attempts=${f.attempts} queueWrites=${f.queueWrites} readyWrites=${f.readyWrites} pending=${f.pending} failed=${f.writeFailed}`);
+    }
+    if (res.files === null && res.routingFiles === null) {
+      console.log('dry run — pass --apply to write overlays');
     }
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
@@ -1043,4 +1182,41 @@ async function experimentPolicyCmd(args: string[]): Promise<number> {
     default:
       return experimentUsageError(sub ? `unknown experiment policy verb: ${sub}` : 'Usage: phm improve experiment policy put|list|get|resolve ...');
   }
+}
+
+async function proposalPrs(args: string[], val: (n: string) => string | undefined): Promise<number> {
+  const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json'], values: ['--repo', '--limit'] });
+  if (bad) { console.error(bad.message); console.error(USAGE); return 2; }
+  const limitArg = val('--limit');
+  let limit: number | undefined;
+  if (limitArg !== undefined) {
+    limit = Number(limitArg);
+    if (!Number.isInteger(limit) || limit < 0) { console.error('--limit must be a non-negative integer'); return 2; }
+  }
+  const { buildProposalPrReport } = await import('../core/improve/proposal-pr-report.js');
+  const repo = val('--repo');
+  const report = buildProposalPrReport({
+    ...(repo ? { repoDir: repo } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
+  if (args.includes('--json')) { console.log(JSON.stringify(report, null, 2)); return report.journal === 'unreadable' ? 1 : 0; }
+  if (report.journal === 'missing') {
+    console.log('No opened proposal PRs recorded — the journal is missing (propose --open-pr has never run here).');
+    return 0;
+  }
+  if (report.journal === 'unreadable') {
+    console.error('! proposal PR journal is unreadable — recorded PRs and their states are unknown');
+    return 1;
+  }
+  console.log(`proposal PRs — ${report.proposals} recorded, ${report.resolution.resolved} state(s) resolved live (limit ${report.resolution.limit})`);
+  for (const row of report.rows) {
+    const title = row.title ? `  ${row.title.length > 60 ? `${row.title.slice(0, 57)}...` : row.title}` : '';
+    console.log(`  ${row.state.padEnd(11)} ${(row.kind ?? 'unclassified').padEnd(22)} ${row.proposalId} ${row.url}${title}`);
+  }
+  const t = report.tallies;
+  console.log(`tallies: open ${t.open} · merged ${t.merged} · closed ${t.closed} · unknown ${t.unknown} · unresolved ${t.unresolved}`);
+  for (const k of report.byKind) {
+    console.log(`  ${k.kind.padEnd(24)} total ${k.total} — open ${k.open}, merged ${k.merged}, closed ${k.closed}, unknown ${k.unknown}, unresolved ${k.unresolved}`);
+  }
+  return 0;
 }

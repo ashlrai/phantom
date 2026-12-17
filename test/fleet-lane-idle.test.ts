@@ -81,7 +81,7 @@ it('classifies invalid status without echoing its contents or reader errors', as
   expect(await cmdFleetLaneIdle([], async () => { throw new Error('private path'); })).toBe(2);
   expect(output.mock.calls.at(-1)![0]).not.toContain('private path');
 });
-it('exits 2 and flags the snapshot when status.json is stale, untimestamped or not a dispatchd status', async () => {
+it('exits 2 and flags the snapshot when status.json is stale, untimestamped or not a dispatchd status [fleet-lane-idle]', async () => {
   const now = Date.parse('2026-12-10T12:00:00.000Z');
   const lanes = { codex: lane() };
   const cases: Array<[string, string, string | null]> = [
@@ -126,7 +126,7 @@ it('holds the freshness boundary at two minutes', async () => {
   expect(over).toBe(2);
 });
 
-it('names the probed path and the no-fleet fix when no dispatcher status exists', async () => {
+it('names the probed path and the no-fleet fix when no dispatcher status exists [fleet-lane-idle]', async () => {
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
   expect(await cmdFleetLaneIdle(['--json'], async () => { throw enoent; })).toBe(2);

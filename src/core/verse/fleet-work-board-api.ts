@@ -63,7 +63,7 @@
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiModule } from './api-modules.js';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { ashlrHome } from '../cloud/store.js';
 import {
   listWorkBoard,
@@ -76,12 +76,14 @@ import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { busReadContains } from '../agents/bus-unified.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 import { workResultBody, type WorkResultBody } from '../comms/work-result-body.js';
 import { postBusReply, replyResult, type ReplyResult } from '../fleet/bus-reply-post.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { VERSE_FLEET_ORDER_STATE_PATH, handleFleetOrderStateApi } from './fleet-order-state-api.js';
 import { VERSE_FLEET_REVIEW_PICK_PATH, handleFleetReviewPickApi } from './fleet-review-pick-api.js';
+import { isRecord } from '../util/is-record.js';
 
 export const VERSE_FLEET_WORK_BOARD_PATH = '/api/verse/fleet/work-board';
 export const VERSE_FLEET_WORK_RESULT_PATH = `${VERSE_FLEET_WORK_BOARD_PATH}/result`;
@@ -97,7 +99,7 @@ export interface FleetWorkBoardApiDeps {
   read?: (opts: { root: string; now: number; limit?: number; channelRef?: string; state?: WorkItemState;
     since?: number; before?: number; channel?: string; topic?: string; id?: string;
     to?: string; with?: string; from?: string; excludeFrom?: string; priority?: BusPriority;
-    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; contains?: string }) => WorkBoardResult;
+    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; repo?: string; contains?: string }) => WorkBoardResult;
   /** Clock seam for tests; stamps asOf and feeds the classifier. */
   now?: () => Date;
   /** Poster seam for tests. Default: postBusReply() at the default fleet root, as the CLI. */
@@ -113,10 +115,6 @@ const RESULT_KEYS = new Set(['pr', 'head', 'tests', 'artifact', 'blocked']);
 const TOP_KEYS = new Set(['requestId', 'replyId', 'result']);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_CHARS && !CONTROL.test(value);
@@ -300,6 +298,14 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
       sendJson(res, 400, { error: 'key takes a v2 claim key (repo:, path:, queue: or pr:).' });
       return true;
     }
+    // `repo` takes the owner/name slug grammar every bus read's repo filter
+    // validates through `busWorkFeedRepoKey`, normalized to lowercase.
+    const repoRaw = params.get('repo');
+    const repo = repoRaw === null ? undefined : busWorkFeedRepoKey(repoRaw);
+    if (repoRaw !== null && repo === undefined) {
+      sendJson(res, 400, { error: 'repo takes an owner/name repo slug.' });
+      return true;
+    }
     const containsRaw = params.get('contains');
     const contains = containsRaw === null ? undefined : busReadContains(containsRaw);
     if (contains === null) {
@@ -328,6 +334,7 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
         ...(bodyKind === null ? {} : { bodyKind }),
         ...(result === null ? {} : { result: result as WorkResultOutcome }),
         ...(key === null ? {} : { key }),
+        ...(repo === undefined ? {} : { repo }),
         ...(contains === undefined ? {} : { contains }),
       });
     } catch {

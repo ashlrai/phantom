@@ -1053,6 +1053,21 @@ does the updater accept the replacement grant. Rollback keeps the previous
 grant and does not authorize a different resident. The resumed resident
 passes normal grant checks. The owner ask, hold, and final outcome use
 deduplicated Agent Bus IDs derived from the approval stage.
+Durable grants: `StandingGrantV1.expiresAt` is `string | null`. `null` means
+the grant holds until `phm authority revoke`, a newer grant or KILL; a dated
+grant keeps the 30-day cap. `configuredGrantLifetimeMs` returns `null` when
+`authority.grantLifetimeMs` is absent. Drafts are durable only when the custody
+helper reports `grantFeatures` `durable` and `signed-release` (helper 1.4.0);
+older helpers keep dated drafts. The optional signed field
+`surfacePolicy: 'signed-release'` lets a grant carry to a different authority
+surface only when `verifyReleaseAttestation` proves that surface came from a
+minisign-verified paired update manifest for the installed managed release
+(`release-records/<revision>.json`, written by the updater after the
+installed-byte check) and its version is not below any version the grant
+already ran. An unsigned, locally built or modified surface still voids it.
+`verifyStandingGrant` returns `carried` (the attestation, or `null`),
+`decideDeploy` accepts `carries`, and each first carry appends one
+`grant:surface-carried` ledger event.
 `phm desktop-update prepare --stage <id> --json` verifies the private staged
 app and the original CLI archive before Stop, including the app inventory and
 the candidate authority surface. It caches only the verified original package
@@ -1218,7 +1233,11 @@ tallies, `pending` unresolved fired reruns inside 24 hours, and
 records gain `recurringFlakes`, `flakeFixesQueued`, `verdictsPending` and
 `verdictsResolved` counts, plus `passError` — the scrubbed, capped marker
 set only when that repo's whole pass threw (the analyzer's own `errors`
-entries are partial-input markers, never a pass failure). An optional
+entries are partial-input markers, never a pass failure) — and the
+analyzer's verdict-level evidence slices `prsFreshness`/`prsUnknown`
+(freshness verdict counts), `masterKnown` (1/0) and `degradedReads`
+(the analyzer's unreadable-runs-lists/job-logs/master-ref/unparsed-
+failure-logs tallies), each absent when the report did not carry it. An optional
 `verdictCursor` records the last
 checked rerun (`at` from the successful call row, `repo`, `head`, and
 `runId`). Polling resumes after that position in timestamp and identity
@@ -1408,7 +1427,14 @@ all reached DONE re-queues as the next `RQ-CIBASE-*-G<n>` id while the
 failure is still observed on current evidence.
 `applyBaselineUpdates(report, gh?)` explicitly applies expected-head guarded
 updates only after current master test-pass and merged-fix ancestry evidence.
-Unknown evidence never authorizes mutation. See [CI baseline](docs/CI-BASELINE.md).
+Unknown evidence never authorizes mutation. The report's `degradedReads`
+object tallies the evidence reads the analysis could not complete —
+`runsLists` (workflow-runs lists that returned null), `jobLogs` (job-log
+evidence reads that returned null), `masterRef` (1 when the branches/master
+read could not name the tip sha) and `failureLogs` (failure-conclusion logs
+that parsed zero baseline failures) — the reads a freshness or master
+verdict rests on when they fail, tallied so a sensor drifting dark is
+visible as missing proof rather than clean. See [CI baseline](docs/CI-BASELINE.md).
 # Frontier CLI discovery and daemon health
 
 ## Router catalog refresh
@@ -1467,8 +1493,13 @@ filters, proposal deduplication and persistence always run again. Without a
 snapshot all reads are fresh. `runGhAsync`, `listIssuesAsync` and
 `githubCiStatusAsync` are abortable, never-throw read APIs; synchronous GitHub
 APIs retain their existing behavior. `runGhAsync` takes an optional per-call
-timeout (default unchanged) for reads that legitimately outlast it. CI-only
-reads do not fetch PR/issue counts.
+timeout (default unchanged) for reads that legitimately outlast it.
+`runGhAsyncOutcome` is the same read with the failure kept (`kind` exit /
+timeout / spawn / signal, exit status, bounded stderr tail) so a caller can
+tell gh's own API verdict — e.g. an HTTP 404 for an absent ref — from a
+transport failure that must not be reported as "the resource does not
+exist"; it is not snapshot-cached. CI-only reads do not fetch PR/issue
+counts.
 
 `SelfHealCycleResult.checkedRepos` lists repos whose detector ran or whose
 self-heal queue projections were pruned during the cycle. Both cycle entry
@@ -1544,6 +1575,7 @@ leaf `router/market-work-class.ts`, which report builders outside the
 outcomes closure may import directly; outcomes.ts re-exports it),
 `foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
+`foldQueueReroutes(text)`,
 `foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`,
 `foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`,
 `foldMergeQueueStages(text)`, `foldRewardSignals(text)`,
@@ -1658,7 +1690,23 @@ its `ts` is strictly newer than the standing jobs-ledger advisory's
 parseable timestamp; a market advisory fills the triple when no jobs
 advisory exists, an unorderable jobs advisory leaves the jobs verdict
 standing, and advisory rows naming jobs outside the jobs window join
-nothing. The market read degrades
+nothing. The same market tail's `queue_reroute` rows — the Leader's
+`routeExpiringCapacity` re-hints of READY rows toward under-target
+included lanes ahead of an expiring quota deadline — join through
+`foldQueueReroutes` under the same health and cutoff: each job's newest
+receipt (by finite epoch `ts`, a same-timestamp later append replacing
+the earlier one since these are move receipts, not re-evaluated
+verdicts) supplies `queue_reroute_from` (the receipt's `preferred_lane`
+hint the row carried, `null` for open work), `queue_reroute_to` (its
+`target_lane`, required — a receipt without a bounded target is
+skipped, never a routing move), `queue_reroute_reasons` (its
+`reason_codes` under the same dedup/bound/cap rules as
+`market_reasons`) and `queue_reroute_deadline_at` (its `deadline_at`
+ISO timestamp, bounded and date-parseable). The receipt is queue-side
+intent recorded before dispatch — independent of the route_decision
+verdict, so it stamps whether or not a decision joined — and a job
+absent from the map keeps every field null: unknown, not "no
+re-route ever". The market read degrades
 independently too:
 `RouterOutcomeRead.market_state` reports its health and
 `market_truncated` marks a cut tail; anything but `read` leaves
@@ -3651,7 +3699,14 @@ reason the stop fired, assembled only from status.json's own fields: the
 same-tick admission block's `gate_reason`/`reason`, or — when the
 dispatcher kept no reason string — the running/cap and launched/claim_limit
 comparisons; it is bounded plain text and stays null when the stop carried
-no readable detail or no stop was recorded. Every report carries `statusAsOf` (status.json's `last_tick`
+no readable detail or no stop was recorded. The one market skip status.json
+cannot record is dispatchd's desktop-update interlock
+(`desktop_update_interlock.held(H)` on `~/.ashlr/DESKTOP_UPDATE_STOP`), so an
+`admission_stopped` verdict that arrives with no recorded reason reports
+`desktop update interlock held` when the caller probed the sentinel as held
+(`UnfedMarketInputs.desktopInterlock`, which `readUnfedReport` fills from
+`desktopUpdateInterlockPresent()`); an absent, released or unprobed sentinel
+leaves the reason null rather than guessed. Every report carries `statusAsOf` (status.json's `last_tick`
 as ISO-8601, or null) and `statusFresh` (boolean, or null when no evaluation
 clock was supplied): fresh requires a `dispatchd.status.v1` schema, a
 parseable non-future `last_tick`, and an age within the same two-minute
@@ -3786,6 +3841,7 @@ export function getGitStatus(repoPath: string): GitStatus | null;
 // its branch with lastCommit null.
 
 export function getRemoteOrg(repoPath: string): { remote: string | null; org: string | null };
+export function getRemoteOrgAsync(repoPath: string): Promise<{ remote: string | null; org: string | null }>;
 // Parse `origin` remote URL; extract org from ashlrai/*, masonwyatt23/*, evero-consulting/* style paths.
 ```
 
@@ -3825,6 +3881,8 @@ Must detect symlinks and NOT double-count symlink targets that point into `githu
 ```ts
 export function buildIndex(cfg: AshlrConfig, opts?: BuildIndexOptions): AshlrIndex;
 // Scan cfg.roots, classify each entry, attach GitStatus for repos, compute `active` from staleDays.
+export function buildIndexAsync(cfg: AshlrConfig, opts?: BuildIndexOptions): Promise<AshlrIndex>;
+// Same index, but repos' git reads run off the event loop, 8 repos at a time (CLI/onboard/doctor use this).
 
 export function loadIndex(): AshlrIndex | null;   // read INDEX_PATH; null if absent/invalid
 export function writeIndex(i: AshlrIndex): void;   // write INDEX_PATH (mkdir -p CONFIG_DIR)
@@ -4050,6 +4108,19 @@ with `creditUnit: "usd"`.
 
 An unknown `creditAsOf` or `daysLeft` is `null`. `creditClosed` is never `null`: it is
 `false` unless the lane is known to be closed.
+
+## Pools burn target, waste alert and watch
+
+Every `pools.v1` row also carries `burnTargetPctPerHour` (remaining percent over the hours
+to the reset; `null` when usage or the reset is unknown) and `wasteAlert` (`true` when a
+current reading projects more than `POOLS_WASTE_ALERT_PCT` = 10% unused at the reset). A
+reader of an older server treats an absent `burnTargetPctPerHour` as `null` and an absent
+`wasteAlert` as `false`.
+
+[`pools-watch.ts`](src/core/fleet/pools-watch.ts) exports `runPoolsWatch(options): Promise<number>`
+(frames written), `formatPoolsWatchFrame(view, intervalS)`, `poolsWatchAlerts(view)`,
+`parsePoolsWatchInterval(raw)` and the `POOLS_WATCH_{DEFAULT,MIN,MAX}_INTERVAL_S` bounds
+(30, 5, 3600 seconds). `phm pools --watch` is the CLI over it; it never writes.
 
 ---
 
@@ -4990,11 +5061,17 @@ positively overlap another recorded Git interval on the same machine in a
 different lane; this does not imply a retry was caused by the overlap.
 Unknown fields and sample counts are `null`; observed zero is valid.
 Rows may also carry `repo`, the repository folder name (never a full path);
-rows without it fold into one `repo: null` entry. `git_contention.repositories`
-lists, per repository, `fetches`, `timed_fetches`, `slow_fetches` (at or above
-`slow_fetch_ms`, 5000), `fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`,
-`index_lock_failures` and `concurrent_index_lock_failures` (another lane's
-timed operation spans the failure, or another lane failed at the same instant).
+rows without it fold into one `repo: null` entry. Fetch and push rows may also
+carry `timed_out` as a boolean when the call hit its own timeout budget.
+`git_contention.repositories` lists, per repository, `fetches`,
+`timed_fetches`, `slow_fetches` (at or above `slow_fetch_ms`, 5000),
+`repeated_fetch_timeouts` (timed-out fetch rows whose recorded retries is a
+positive integer), `fetch_timeout_events` (all timed-out fetch rows),
+`slow_operations` (all timed operations at or above `slow_fetch_ms`),
+`fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`, `index_lock_failures` and
+`concurrent_index_lock_failures` (another lane's timed operation spans the
+failure, or another lane failed at the same instant). The per-machine lane fold
+adds, on `fetch`, `timed_out`, `repeated_timeouts` and `slow_operations` sums.
 `phm fleet job-latency --git [--json]` prints only this view as
 `fleet.git-diagnostics.v1`.
 
@@ -5011,7 +5088,11 @@ observations, fenced job placement and dispatcher lane hard caps. All missing
 measurements are null and source failures are explicit. No parameters or writes
 are accepted. Node beats may carry the closed numeric `HostStats` schema defined
 in `src/core/drive/nodes/state.ts`; legacy beats remain valid. This telemetry
-never changes routing authority. See [machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
+never changes routing authority. Node `state` is cadence-based: `ready` within
+max(90 s, 3 × the heartbeat cadence), `stale` until max(300 s, twice that),
+`offline` after. The additive `machines` array groups nodes per physical Mac,
+and lane `quotaOk` falls back to the pools-balance gate for promo lanes. See
+[machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
 
 ## Fleet session map (`fleet.sessions.v1`)
 
@@ -5185,7 +5266,13 @@ takes an injectable `readOrders`. `OrderTraceV1` gains the optional key
 tail of MASON-INBOX.md): `sources.inbox` then reports `'degraded'` — bounded
 coverage, not a failed read — while the orders the window did observe still
 list, and consumers that can use partial data name the bound as "may be
-incomplete" rather than "could not be read".
+incomplete" rather than "could not be read". `OrderTraceJob` gains the
+optional key `mergedAt` (ISO time of the job's merge evidence — the
+earliest parseable stamp across its merge rows, never later than the
+read's clock; set only on merged jobs whose evidence carried a stamp,
+absent means unknown), so consumers that need a merge's age read it off
+the same fold that proved the merge instead of re-reading
+metrics/jobs.jsonl.
 Reply (additive): the document gains a last top-level key
 `reply: {to: 'leader' | 'job' | 'none', mention: string | null, hint: string}`,
 built by the pure `sessionReply(session | null)` that the new import-free
@@ -6551,7 +6638,19 @@ citation the projection exposes (the unified inbox's `claim-drift`
 source applies the same rule, where `--job` never matches) and its
 `state` verdict describes the agent's whole claim surface, so a job
 filter cannot narrow the items without reporting a job-scoped VERIFIED
-the stores never proved. `jobs` reports the open feed jobs
+the stores never proved. `workClaims` is the agent's expired-unsettled
+rows of the durable work-claim journal - the same
+`listBusWorkClaims({state:'expired', owner})` read `agents bus work claims
+--state expired --owner <agent>` serves, at the digest's frozen instant -
+as `{status:'ok', source, claims, matched, truncated, owner,
+messageSkipped?}` or `{status:'unavailable'}`; `claims` lists only live
+leases, so a lease that lapsed without `complete`/`release` shows only
+here. Rows are `BusWorkClaimRow`, newest first, capped at 20 with
+`matched` the filtered total. The journal read's own filters apply (`job`,
+`key`, `bodyKind`, `from`/`excludeFrom`, `channel`, `topic`, `priority`,
+`since`/`before` on the claimed envelope's `receivedAt`, `contains`, `id`,
+`with`); `result`, `thread`, `inReplyTo` and `diverged` leave it whole.
+`jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
 envelope citations and any `work.result` report — plus `addressed`, `announced`, `freeKeys`,
@@ -8353,7 +8452,7 @@ label `agentLabels` reports or its display name, a participant when it is
 a substring of its participantId or displayName; the CLI narrows the
 channels section by channel name under the same `channel list --contains`
 rule, and a rejected needle answers `invalid` before the store is read),
-`agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
+`agentIdentityKeys(options?)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
 `from`/`excludeFrom`, `comms bus read|watch` `--to`/`--from`/`--exclude-from`,
@@ -10332,8 +10431,7 @@ its own flag-specific line for a non-ok result (`invalid: <reason>` or
 `<status>: <reason>`).
 
 `src/core/fleet/bus-transport-host.ts` is the host wiring that makes the bus
-transport router (`bus-transport.ts`, `bus-transport-file.ts`,
-`bus-transport-external.ts` — docs/AGENT-BUS.md "Transports and routing")
+transport router (`bus-transport.ts`, `bus-transport-file.ts` — docs/AGENT-BUS.md "Transports and routing")
 runnable: `createHostBusRouter(options?)` builds the one route table this
 host serves — a single file-bus transport claiming every role (`*`) at
 priority 0, dead letters recorded back into the same store by

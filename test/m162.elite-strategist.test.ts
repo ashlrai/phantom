@@ -42,6 +42,19 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 const mockComplete = vi.fn<[string, string], Promise<string>>();
+const mockEngineInstalled = vi.fn(() => false);
+const mockBuildEngineCommand = vi.fn();
+const mockSpawnEngine = vi.fn();
+
+vi.mock('../src/core/run/engines.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/run/engines.js')>();
+  return {
+    ...actual,
+    engineInstalled: (...args: unknown[]) => mockEngineInstalled(...args),
+    buildEngineCommand: (...args: unknown[]) => mockBuildEngineCommand(...args),
+    spawnEngine: (...args: unknown[]) => mockSpawnEngine(...args),
+  };
+});
 
 vi.mock('../src/core/run/provider-client.js', () => ({
   getActiveClient: vi.fn(async () => ({
@@ -94,7 +107,15 @@ vi.mock('../src/core/fleet/decisions-ledger.js', () => ({
 
 beforeEach(() => {
   mockComplete.mockReset();
+  mockEngineInstalled.mockReset().mockReturnValue(false);
+  mockBuildEngineCommand.mockReset();
+  mockSpawnEngine.mockReset();
 });
+
+import { computeNorthStar, northStarSummary } from '../src/core/vision/north-star.js';
+import { adoptBriefing, runStrategist } from '../src/core/vision/strategist.js';
+import { addDelta, getEntries } from '../src/core/vision/playbook.js';
+import { defaultStrategistModel } from '../src/core/run/model-catalog.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -160,8 +181,7 @@ function makeBriefingJson(overrides: Partial<{
 // ---------------------------------------------------------------------------
 
 describe('M162 — computeNorthStar', () => {
-  it('returns a valid NorthStarMetric from mocked quality metrics', async () => {
-    const { computeNorthStar } = await import('../src/core/vision/north-star.js');
+  it('returns a valid NorthStarMetric from mocked quality metrics', () => {
     const metric = computeNorthStar(mockCfgBase);
 
     expect(metric.computedAt).toBeTruthy();
@@ -174,39 +194,34 @@ describe('M162 — computeNorthStar', () => {
     expect(metric.trend).toBe('unknown');
   });
 
-  it('keeps factual merges raw while withholding substantive credit', async () => {
-    const { computeNorthStar } = await import('../src/core/vision/north-star.js');
+  it('keeps factual merges raw while withholding substantive credit', () => {
     const metric = computeNorthStar(mockCfgBase);
 
     expect(metric.raw.merged).toBe(6);
     expect(metric.substantiveMerges7d).toBe(0);
   });
 
-  it('computes engHoursSaved as substantiveMerges * 1.5', async () => {
-    const { computeNorthStar } = await import('../src/core/vision/north-star.js');
+  it('computes engHoursSaved as substantiveMerges * 1.5', () => {
     const metric = computeNorthStar(mockCfgBase);
 
     expect(metric.engHoursSaved7d).toBe(0);
   });
 
-  it('does not turn factual accept and empty rates into leverage credit', async () => {
-    const { computeNorthStar } = await import('../src/core/vision/north-star.js');
+  it('does not turn factual accept and empty rates into leverage credit', () => {
     const metric = computeNorthStar(mockCfgBase);
 
     expect(metric.raw.acceptRate).toBe(0.75);
     expect(metric.leverageScore).toBeNull();
   });
 
-  it('never throws on any input', async () => {
-    const { computeNorthStar } = await import('../src/core/vision/north-star.js');
+  it('never throws on any input', () => {
     expect(() => computeNorthStar(mockCfgBase)).not.toThrow();
     expect(() => computeNorthStar({} as AshlrConfig)).not.toThrow();
   });
 });
 
 describe('M162 — northStarSummary', () => {
-  it('returns a string containing key metric labels', async () => {
-    const { computeNorthStar, northStarSummary } = await import('../src/core/vision/north-star.js');
+  it('returns a string containing key metric labels', () => {
     const metric = computeNorthStar(mockCfgBase);
     const summary = northStarSummary(metric);
 
@@ -218,8 +233,7 @@ describe('M162 — northStarSummary', () => {
     expect(summary).not.toContain('Acceptance rate:');
   });
 
-  it('never throws on any metric shape', async () => {
-    const { northStarSummary } = await import('../src/core/vision/north-star.js');
+  it('never throws on any metric shape', () => {
     const zero = {
       substantiveMerges7d: 0, engHoursSaved7d: 0, leverageScore: null,
       trend: 'unknown' as const, computedAt: new Date().toISOString(),
@@ -241,7 +255,6 @@ describe('M162 — model plumbing', () => {
     // We verify the system prompt + user prompt are passed to complete() correctly.
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     // Should succeed and return a valid briefing (model was resolved and called).
@@ -254,7 +267,6 @@ describe('M162 — model plumbing', () => {
     // The important thing: it doesn't crash and uses whatever model is available.
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgWithStrategistModel);
 
     expect(briefing.generatedAt).toBeTruthy();
@@ -262,8 +274,7 @@ describe('M162 — model plumbing', () => {
     expect(briefing.proposedGoals.length).toBeGreaterThan(0);
   });
 
-  it('uses the source-owned current strategist defaults while respecting explicit configuration', async () => {
-    const { defaultStrategistModel } = await import('../src/core/run/model-catalog.js');
+  it('uses the source-owned current strategist defaults while respecting explicit configuration', () => {
     expect(defaultStrategistModel(mockCfgBase)).toBe('claude-fable-5-1');
     expect(defaultStrategistModel({ foundry: { claude5: { fable: false } } })).toBe('claude-opus-5-5');
     expect(mockCfgWithStrategistModel.foundry?.strategistModel).toBe('claude-opus-4-8');
@@ -317,7 +328,6 @@ describe('M162 — Elon-mode system prompt', () => {
       userPrompt = user;
       return makeBriefingJson();
     });
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(systemPrompt).toContain('THE OBJECTIVE: maximize receipt-qualified retained product/user value');
@@ -348,7 +358,6 @@ describe('M162 — briefing structure', () => {
   it('parses a briefing with THE BOTTLENECK in gapToVision', async () => {
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing.gapToVision).toContain('BOTTLENECK');
@@ -357,7 +366,6 @@ describe('M162 — briefing structure', () => {
   it('parses a briefing with THE MOVE in recommendedDirection[0]', async () => {
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing.recommendedDirection[0]).toContain('THE MOVE');
@@ -366,7 +374,6 @@ describe('M162 — briefing structure', () => {
   it('parses KILL-LIST items in recommendedDirection', async () => {
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     const killItems = briefing.recommendedDirection.filter((d) => d.includes('KILL-LIST'));
@@ -380,7 +387,6 @@ describe('M162 — briefing structure', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(capturedPrompts.length).toBeGreaterThan(0);
@@ -399,7 +405,6 @@ describe('M162 — briefing structure', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(capturedPrompts[0]).toContain('ACTIVE GOALS');
@@ -426,7 +431,6 @@ describe('M162 — goal focus discipline', () => {
       ],
     }));
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     // All 5 are kept — the constraint is in the prompt, not the parser.
@@ -442,7 +446,6 @@ describe('M162 — goal focus discipline', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     // Active goal titles should appear in the prompt from the mock listGoals.
@@ -460,7 +463,6 @@ describe('M162 — context wiring', () => {
 
     // The vi.mock for the context module isn't defined — strategist should
     // tolerate its absence via try/catch in gatherFleetState.
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     // Should succeed gracefully without context module.
@@ -471,7 +473,6 @@ describe('M162 — context wiring', () => {
   it('runStrategist never throws even when context import rejects', async () => {
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await expect(runStrategist(mockCfgBase)).resolves.toBeTruthy();
   });
 });
@@ -482,9 +483,6 @@ describe('M162 — context wiring', () => {
 
 describe('M162 — ACE playbook wiring', () => {
   it('adoptBriefing with acePlaybook=true appends strategy deltas', async () => {
-    const { adoptBriefing } = await import('../src/core/vision/strategist.js');
-    const { getEntries } = await import('../src/core/vision/playbook.js');
-
     const briefing = {
       generatedAt: new Date().toISOString(),
       project: null,
@@ -511,7 +509,6 @@ describe('M162 — ACE playbook wiring', () => {
 
   it('playbook context appears in user prompt when acePlaybook=true and entries exist', async () => {
     // Pre-populate playbook entries.
-    const { addDelta } = await import('../src/core/vision/playbook.js');
     addDelta('strategy', 'Always prune low-value scanners before adding new ones.');
 
     const capturedPrompts: string[] = [];
@@ -520,7 +517,6 @@ describe('M162 — ACE playbook wiring', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgWithAce);
 
     expect(capturedPrompts[0]).toContain('ACCUMULATED STRATEGY LESSONS');
@@ -537,7 +533,6 @@ describe('M162 — runStrategist full integrity', () => {
   it('returns valid StrategicBriefing shape', async () => {
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing.generatedAt).toBeTruthy();
@@ -553,7 +548,6 @@ describe('M162 — runStrategist full integrity', () => {
   it('degrades to fallback briefing when LLM unavailable — never throws', async () => {
     mockComplete.mockRejectedValueOnce(new Error('network failure'));
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing).toBeTruthy();
@@ -564,7 +558,6 @@ describe('M162 — runStrategist full integrity', () => {
   it('handles malformed JSON from LLM — returns fallback, never throws', async () => {
     mockComplete.mockResolvedValueOnce('This is definitely not JSON {{{');
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing).toBeTruthy();
@@ -574,7 +567,6 @@ describe('M162 — runStrategist full integrity', () => {
   it('persists briefing to ~/.ashlr/vision/briefings/', async () => {
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     const briefingsDir = path.join(tmpHome, '.ashlr', 'vision', 'briefings');
@@ -586,20 +578,15 @@ describe('M162 — runStrategist full integrity', () => {
 
 describe('M162 — Claude CLI inference boundary', () => {
   it('uses a real system prompt and disables tools, customizations, and ambient MCP', async () => {
-    vi.resetModules();
-    const buildCommand = vi.fn((_engine: string, prompt: string) => ({
+    mockEngineInstalled.mockReturnValue(true);
+    mockBuildEngineCommand.mockImplementation((_engine: string, prompt: string) => ({
       bin: 'claude',
       args: ['-p', prompt, '--model', 'claude-opus-4-8', '--output-format', 'json'],
       cwd: process.cwd(),
     }));
-    const spawnCommand = vi.fn(async () => ({
+    mockSpawnEngine.mockImplementation(async () => ({
       ok: true,
       output: JSON.stringify({ result: makeBriefingJson() }),
-    }));
-    vi.doMock('../src/core/run/engines.js', () => ({
-      engineInstalled: vi.fn(() => true),
-      buildEngineCommand: buildCommand,
-      spawnEngine: spawnCommand,
     }));
 
     const cliCfg = {
@@ -610,11 +597,10 @@ describe('M162 — Claude CLI inference boundary', () => {
         strategistModel: 'claude-opus-4-8',
       },
     } as unknown as AshlrConfig;
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(cliCfg);
 
-    const builtUserPrompt = buildCommand.mock.calls[0]?.[1];
-    const invoked = spawnCommand.mock.calls[0]?.[0];
+    const builtUserPrompt = mockBuildEngineCommand.mock.calls[0]?.[1];
+    const invoked = mockSpawnEngine.mock.calls[0]?.[0];
     expect(builtUserPrompt).toContain('BEGIN UNTRUSTED DATA');
     expect(builtUserPrompt).not.toContain('You are the CEO, chief engineer');
     const systemPromptIndex = invoked?.args.indexOf('--system-prompt') ?? -1;

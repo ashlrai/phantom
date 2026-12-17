@@ -644,7 +644,12 @@ describe('setup and the trust-root PR', () => {
     // overwrite; render against the same file with the roots emptied, as it
     // stood before Phase 0.
     const live = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'authority', 'trust-roots.ts'), 'utf8');
-    expect(renderTrustRootsWithKey(live, TEST_ROOT)).toBeNull();
+    // A Mac joining the fleet is appended after the roots already compiled in.
+    const appended = renderTrustRootsWithKey(live, TEST_ROOT);
+    expect(appended).toContain("keyId: 'se-p256-9c1330e3bd72cf3e'");
+    expect(appended).toContain(`keyId: '${TEST_ROOT.keyId}'`);
+    expect(renderTrustRootsWithKey(appended!, TEST_ROOT)).toBeNull();
+    expect(ts.transpileModule(appended!, { reportDiagnostics: true, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).diagnostics ?? []).toEqual([]);
     const source = live.replace(
       /export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>\[\] = Object\.freeze\(\[[\s\S]*?\n\]\);/u,
       'export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>[] = Object.freeze([]);',

@@ -662,7 +662,9 @@ describe('M355 skill records', () => {
       events: [{ eventId: newer.eventId }, { eventId: older.eventId }],
     });
 
-    writeFileSync(partition, ' ' + padding + rows);
+    // The diagnostics read is a complete corpus read, bounded at 16 MiB per corpus,
+    // so only a partition past that bound degrades the sample.
+    writeFileSync(partition, ' '.repeat(16 * 1024 * 1024 + 1 - Buffer.byteLength(rows)) + rows);
     expect(readSkillUseEventsWithDiagnostics()).toMatchObject({
       sourceState: 'degraded',
       eventState: 'degraded',

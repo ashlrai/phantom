@@ -24,6 +24,7 @@
  * is not being updated, so the Settings panel can tell the operator instead of
  * silently diverging.
  */
+import * as verseUiStoreLazy from '../routes/verse/verse-ui-store-lazy.js';
 import { useSyncExternalStore } from 'react';
 import {
   defaultUiSettings,
@@ -98,7 +99,7 @@ type Stores = {
 async function loadStores(): Promise<Stores> {
   const [appearance, verse] = await Promise.all([
     import('./appearance-store.js'),
-    import('../routes/verse/verse-ui-store.js'),
+    Promise.resolve(verseUiStoreLazy),
   ]);
   return { appearance, verse };
 }

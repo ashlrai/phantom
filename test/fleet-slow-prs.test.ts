@@ -60,7 +60,7 @@ it('registers the command and validates arguments before reading', async () => {
   expect(reader).not.toHaveBeenCalled();
   expect((await FLEET_SUBCOMMAND_LOADERS['slow-prs']!()).cmdFleetSlowPrs).toBe(cmdFleetSlowPrs);
 });
-it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+it('answers a --json usage failure with the typed envelope, not bare stderr [fleet-slow-prs]', async () => {
   const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const reader = vi.fn(async () => '');

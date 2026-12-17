@@ -319,7 +319,7 @@ describe('handleCommsImessage*Tool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-imessage-evidence-mcp]', () => {
   it('validates arguments identically on both surfaces', () => {
     expect(parseFleetImessagePathArgs({})).toEqual({});
     expect(parseFleetImessagePathArgs({ runsDir: '/tmp' })).toBeNull();

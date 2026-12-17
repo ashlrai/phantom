@@ -11,7 +11,7 @@
 import { visibleWindows } from './provider-windows.js';
 import { formatDurationMinutes } from './resource-usage-types.js';
 
-export const USAGE_LIMITS_SCHEMA = 'usage.limits.v1';
+const USAGE_LIMITS_SCHEMA = 'usage.limits.v1';
 
 type AccountState = 'checking' | 'observed' | 'signed-out' | 'unavailable';
 
@@ -84,14 +84,14 @@ export interface AccountLimitsSource {
   }[];
 }
 
-export interface AccountLimitsWindow extends WindowFacts {
+interface AccountLimitsWindow extends WindowFacts {
   id: string;
   label: string;
   /** The provider's own reset sentence (Claude), verbatim; null when it gave none. */
   resetDescription: string | null;
 }
 
-export interface AccountLimitsRow {
+interface AccountLimitsRow {
   id: string; label: string; provider: string; planType: string | null;
   state: AccountState; standing: AccountStanding;
   /** The probe's machine-readable reason, verbatim; null when it gave none. */
@@ -100,7 +100,7 @@ export interface AccountLimitsRow {
   windows: AccountLimitsWindow[];
 }
 
-export interface AccountLimitsReport {
+interface AccountLimitsReport {
   schema: typeof USAGE_LIMITS_SCHEMA;
   generatedAt: string;
   sampledAt: string;

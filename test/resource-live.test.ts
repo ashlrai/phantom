@@ -641,11 +641,12 @@ describe('default sources', () => {
     const runsDir = tmp();
     const sources = defaultResourceLiveSources({ runsDir, accountsRoot: '/accounts', resourceReaders: {
       readDevin: async () => ({ pool: 'devin', acuUsed: 100, acuLimit: 400, pctUsed: 25, resetAt: WEEKLY_RESET, source: 'devin-api-v3-org-cycle', fetchedAt: iso(NOW) }),
-      readZai: async () => ({ used: 12, limit: 100, unit: 'percent', resetsAt: WEEKLY_RESET, source: 'zai-lane-resources', asOf: iso(NOW) }),
+      readZai: async () => ({ used: 12, limit: 100, unit: 'percent', resetsAt: iso(NOW + 2 * HOUR), source: 'zai-lane-resources', asOf: iso(NOW) }),
       readGrants: async () => ({ state: 'healthy', rows: [{ state: 'recorded', capturedAt: iso(NOW), remainingUsdMicros: '30000000', totalUsdMicros: '50000000', admissionCutoff: null }] }) as never,
     } });
     expect(await sources.devin[0]!.read(NOW)).toMatchObject({ used: 100, limit: 400, unit: 'acu', source: 'devin-api-v3-org-cycle' });
-    expect(await sources['glm-lite'][0]!.read(NOW)).toMatchObject({ used: 12, source: 'zai-lane-resources' });
+    expect(await sources['glm-lite'][0]!.read(NOW)).toMatchObject({ used: 12, source: 'zai-lane-resources', stale_after: iso(NOW + 15 * 60_000) });
+    expect(await sources['glm-lite'][0]!.read(NOW + 15 * 60_000)).toBeNull();
     expect(sources['glm-lite'][0]!.tier).toBe('own-call');
     expect(await sources['claude-api'][0]!.read(NOW)).toMatchObject({ used: 20, limit: 50, unit: 'usd', source: 'claude-api-grant-store' });
     expect(await defaultResourceLiveSources({ runsDir })['claude-api'][0]!.read(NOW)).toBeNull();

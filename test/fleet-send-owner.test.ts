@@ -49,7 +49,7 @@ function deps(options: OwnerThreadOptions) {
 const acceptOwner = (options: OwnerThreadOptions, key: string, text = 'owner ping') =>
   acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text, idempotencyKey: key, at: NOW }, options);
 
-it('resolves through the fleet dispatcher and answers --help', async () => {
+it('resolves through the fleet dispatcher and answers --help [fleet-send-owner]', async () => {
   const log = console.log; const lines: string[] = [];
   console.log = (s?: unknown) => lines.push(String(s));
   try {

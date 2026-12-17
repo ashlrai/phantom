@@ -15,14 +15,13 @@ import {
   parseAgentBusDeadLettersArgs, readAgentBusDeadLetters,
 } from '../core/agents/bus-dead-letters-mcp.js';
 import type {
-  AgentBusDeadLettersArgs, AgentBusDeadLettersDeps, AgentBusDeadLettersFilters, AgentBusDeadLettersResult,
+  AgentBusDeadLettersArgs, AgentBusDeadLettersDeps, AgentBusDeadLettersResult,
 } from '../core/agents/bus-dead-letters-mcp.js';
 
 /** Largest `limit` the tool accepts — the same bound `phm agents bus dead-letters --limit` keeps. */
 export const FLEET_BUS_DEAD_LETTERS_LIMIT_MAX = AGENT_BUS_DEAD_LETTERS_LIMIT_MAX;
 export const FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT = AGENT_BUS_DEAD_LETTERS_LIMIT_DEFAULT;
 
-export type FleetBusDeadLettersFilters = AgentBusDeadLettersFilters;
 export type FleetBusDeadLettersArgs = AgentBusDeadLettersArgs;
 export type FleetBusDeadLettersDeps = AgentBusDeadLettersDeps;
 export type FleetBusDeadLettersResult = AgentBusDeadLettersResult;

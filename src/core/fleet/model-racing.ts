@@ -17,7 +17,6 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   existsSync,
-  mkdirSync,
   appendFileSync,
   readdirSync,
   readFileSync,
@@ -27,6 +26,7 @@ import type { AshlrConfig, EngineId, WorkItem, Proposal } from '../types.js';
 import { judgeProposal, type ManagerVerdict } from './manager.js';
 import { scoreVerdict } from './verdict-score.js';
 import { recordDecision } from './decisions-ledger.js';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 import { causalMetadataFromProposal } from '../learning/causal.js';
 import {
   runApiModelSandboxed,
@@ -102,12 +102,7 @@ function todayPath(): string {
 
 /** Ensure the racing directory exists. Never throws. */
 function ensureDir(): void {
-  try {
-    const dir = racingDir();
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  } catch {
-    // best-effort
-  }
+  tryEnsureDir(racingDir());
 }
 
 /**

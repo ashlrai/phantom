@@ -37,7 +37,10 @@ describe('post-merge observation', () => {
     const m = 'c'.repeat(40), r = 'd'.repeat(40);
     expect(revertOf(`${r}\x1fRevert "x"\n\nThis reverts commit ${m}.\x1e`, m, 'ashlrai/phantom', 5)).toBe(r);
     expect(revertOf(`${r}\x1fRevert "x" (#9)\n\nReverts ashlrai/phantom#5\x1e`, m, 'ashlrai/phantom', 5)).toBe(r);
+    expect(revertOf(`${r}\x1fRevert "x" (#9)\n\nReverts #5\x1e`, m, 'ashlrai/phantom', 5)).toBe(r);
     expect(revertOf(`${r}\x1fReverts ashlrai/phantom#55\x1e`, m, 'ashlrai/phantom', 5)).toBeNull();
+    expect(revertOf(`${r}\x1fReverts #55\x1e`, m, 'ashlrai/phantom', 5)).toBeNull();
+    expect(revertOf(`${r}\x1fReverts #5\x1e`, m, 'ashlrai/phantom', 0)).toBeNull();
   });
 
   it('records merges, then turns a reverted improvement into a regression', () => {

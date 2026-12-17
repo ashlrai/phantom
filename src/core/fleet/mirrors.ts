@@ -189,6 +189,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
 } from 'node:fs';
 import { chmod, copyFile, mkdir, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -220,6 +221,13 @@ export const MIRROR_NETWORK_TIMEOUT_MS = 10 * 60_000;
 export const MIRROR_LOCAL_TIMEOUT_MS = 2 * 60_000;
 /** How long a mirror operation waits for the repo lease (agents hold it for seconds). */
 export const MIRROR_LEASE_WAIT_MS = 5 * 60_000;
+/**
+ * A git lock file in a mirror this old was left by a killed git. Every git the
+ * mirror code starts is group-killed at MIRROR_NETWORK_TIMEOUT_MS at the
+ * latest, and git holds these locks for milliseconds, so three times that
+ * budget cannot belong to a running process.
+ */
+export const MIRROR_ABANDONED_LOCK_MS = 3 * MIRROR_NETWORK_TIMEOUT_MS;
 /** Mirrors synced in parallel by `prepareMirrorsForTick` (network-bound, but gentle on the machine). */
 export const MIRROR_TICK_CONCURRENCY = 2;
 /** One repo cannot occupy a prep worker for the entire tick. */
@@ -998,11 +1006,48 @@ async function git(ctx: SyncContext, args: readonly string[], network = false): 
   });
 }
 
+/**
+ * Remove git lock files a killed git left in the mirror's own `.git`.
+ *
+ * A mirror git that overruns its budget is SIGKILLed (`runGit`), and a kill
+ * between git writing `index.lock` and renaming it leaves the lock behind.
+ * Every later checkout then fails with "Unable to create '…/index.lock': File
+ * exists", so the repo stays paused as "mirror is not current" until someone
+ * deletes the file by hand (2026-12-14: nine mirrors, locks up to five weeks
+ * old, every standing tick held).
+ *
+ * This is the one place the fleet deletes a git lock, and only because all of
+ * these hold: the mirror is a private directory only the daemon writes; the
+ * caller holds the mirror's repo lease; the lock is a regular file we own; and
+ * it is older than MIRROR_ABANDONED_LOCK_MS. Locks in an operator's checkout
+ * are still only reported (sandbox/stale-git-locks.ts), and a linked sandbox
+ * worktree's own index lock (`.git/worktrees/<name>/`) is never touched.
+ */
+function clearAbandonedMirrorLocks(mirrorPath: string, base: string, nowMs: number = Date.now()): string[] {
+  const gitDir = join(mirrorPath, '.git');
+  const removed: string[] = [];
+  for (const name of ['index.lock', 'HEAD.lock', 'packed-refs.lock',
+    `refs/heads/${base}.lock`, `refs/remotes/origin/${base}.lock`]) {
+    const lock = join(gitDir, name);
+    try {
+      const stat = lstatSync(lock);
+      if (!stat.isFile() || !ownedByMe(stat.uid) || nowMs - stat.mtimeMs < MIRROR_ABANDONED_LOCK_MS) continue;
+      unlinkSync(lock);
+      removed.push(name);
+    } catch { /* absent, or not ours to remove: git reports it if it still blocks */ }
+  }
+  return removed;
+}
+
 /** Fetch `base` and hard-reset the mirror's working tree to it. Returns HEAD. */
 async function fetchAndReset(ctx: SyncContext, base: string): Promise<{ headSha: string } | { error: string }> {
   // The config is rewritten BEFORE any git reads it in this sync.
   writeMirrorConfig(ctx.path, ctx.originUrl, base);
   clearMirrorHooks(ctx.path);
+  const cleared = clearAbandonedMirrorLocks(ctx.path, base, ctx.deps.now?.().getTime());
+  if (cleared.length > 0) {
+    console.warn(`[ashlr] mirror ${ctx.identity.nameWithOwner}: removed abandoned git lock(s) ${cleared.join(', ')} left by a killed git`);
+  }
   const remoteRef = `refs/remotes/origin/${base}`;
   const fetched = await git(ctx, ['fetch', '--quiet', '--no-tags', '--prune', '--no-recurse-submodules',
     'origin', `+refs/heads/${base}:${remoteRef}`], true);

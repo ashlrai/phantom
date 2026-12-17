@@ -1,7 +1,7 @@
 /** Read-only peer-bus budget evidence for the Verse API. Metadata only; never writes. */
 import type { IncomingMessage } from 'node:http';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { PEER_MAX_HOPS, PEER_PAIR_LIMIT, PEER_WINDOW_MS } from '../agentnet/peer-bus.js';
 import {
   peerPairSelectorSchema,

@@ -612,8 +612,18 @@ executor lane: `foldLaneOutcomes`
 outcome per recorded `lane` — the jobs.jsonl `lane` cell or its
 `pool`/`arm` dialect alias the outcome fold resolved — reporting the
 same jobs, resolved, held, reverted, held-merge rate, CI first-pass
-rate, mean `cost_usd` and mean `wall_s` figures, plus the recorded
-empty-finish verdict. The lane is the fleet's primary routing
+rate, mean `cost_usd`, mean `wall_s` and recorded merge latency
+(`ttm_s_mean` over `ttm_known` — the opened-to-merged seconds the
+weight fold's per-group `ttm_s_mean` reads), plus the recorded
+empty-finish verdict and the merge-queue evidence the lane's
+standing PRs carried: `mq_known` coverage and the per-signal
+`mq_blocked`/`mq_check_failures`/`mq_required_check_failures`/
+`mq_checks_passed`/`mq_conflicts`/`mq_retries`/`mq_recuts` member
+counts — how many of the lane's merge-observed PRs recorded a formal
+block, a failed or merge-blocking check observation, the
+all-required-green `checks_passed` boundary, a merge conflict, a
+merge-retry request or a recut request. The lane is the fleet's
+primary routing
 dimension — the dispatch claim picks the executor and every routing
 label (sublane, ab, arm, lane_hint/lane_override, the market's
 preferred/chosen lanes) hangs off it — so this is the per-lane
@@ -622,15 +632,18 @@ outcome verdict the per-job `lane=` label, the `models` block's
 (`lanes.yield.v1`'s last-50-launches merge yield feeding the
 admission ranker), the lane-yield empty-rate verdict, `phm lanes
 health`'s operational tallies, the weight fold's (work_class, lane)
-proposals and lane-auto-score's fused index cannot show: which lanes
-actually produce held merges, first-pass CI and diffs at what cost
-and wall over the whole retained window — pooling every recorded
-outcome for the lane even when its model, tier, repo or class stayed
-unrecorded — and which lanes keep finishing empty while the market
-keeps routing them work. Cells sort by jobs descending then lane and
-cap at 64; the block covers the whole retained window, not just the
-`--limit` page, and stays empty when no retained outcome carried a
-recorded lane.
+proposals, lane-auto-score's fused index and the merge_queue_reasons /
+merge_signals blocks pooled across every lane cannot show: which lanes
+actually produce held merges, first-pass CI and diffs at what cost,
+wall and merge latency over the whole retained window — pooling every
+recorded outcome for the lane even when its model, tier, repo or
+class stayed unrecorded — which lanes keep finishing empty while the
+market keeps routing them work, and which lanes' PRs traverse the
+merge queue clean versus fighting a block, a red check, a conflict, a
+retry or a recut before they land. Cells sort by jobs descending then
+lane and cap at 64; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained outcome
+carried a recorded lane.
 The report's `tiers` block is the same rollup for the recorded queue
 tier: `foldTierOutcomes` (`src/core/router/tier-outcomes.ts`) tallies
 every retained-window outcome per recorded `tier` — an outcome joins a
@@ -2059,45 +2072,55 @@ per-job cost figures: `foldCostOutcomes`
 outcome per recorded (signal, band) pair — the outcome's standing
 `cost_usd` (a jobs-row cost field, the api-spend.jsonl join or the
 reward row's `cost.costUsd`), `tokens_total` (the finish row's
-recorded usage total), `acus` (the Devin lane's billed ACU spend)
-and `pool_pct_used` (the reward-signals ledger's
-`cost.pctUsedDelta` subscription-pool percentage points) — banded
-on each signal's fixed roughly-quadrupling ladder running cheap
-to steep: dollars `usd_0_1` … `usd_16_64` then `usd_64_plus`,
+recorded usage total), `acus` (the Devin lane's billed ACU spend),
+`pool_pct_used` (the reward-signals ledger's `cost.pctUsedDelta`
+in subscription-pool percentage points), and `modeled_cost_usd`
+(the summed USD estimate from `metrics/job-cost-model.jsonl`).
+The fixed bands grow roughly fourfold. Recorded dollars use
+`usd_0_1` … `usd_16_64` then `usd_64_plus`,
 tokens `tok_0_250k` … `tok_4m_16m` then `tok_16m_plus`, ACU
 `acu_0_2` … `acu_32_128` then `acu_128_plus`, pool points
 `pct_0_1` … `pct_16_64` then `pct_64_plus` (the figure's bounded
-[0, 100] tail). Each cell reports jobs, resolved, held and
+[0, 100] tail), and modeled dollars `mod_0_1` … `mod_16_64`
+then `mod_64_plus`. Each cell reports jobs, resolved, held and
 reverted merges, the held-merge rate, CI first-pass rate, mean
 `cost_usd`, mean `wall_s`, the recorded empty-finish verdict,
-`figure_known`/`figure_mean` — the exact in-band mean of the
-cell's own signal figure, the unit riding the signal column —
-and nothing else: the four units describe different billing
-evidence and are never summed, averaged or compared as one
-number. This is the per-band cost verdict no other surface
-shows: `phm router outcomes` prints the four cost labels per job
-but no aggregate; the weight fold reads the figures only as
-per-(work_class, lane) group means inside its evidence and
-unknown-cohort diagnostics; every sibling tally reports
-`cost_usd_mean` as a dependent measure — cost as an outcome,
-never cost as the signal under test; and the launch-cost block
-bands the first-minute process/CPU probe, a different evidence
-family from the per-job spend totals this block bands. Whether
-expensive, token-heavy, ACU-burning or pool-draining jobs merge,
-pass CI first time and finish cheap and fast at the same rate
-cheap ones did — and which recorded unit's bands separate held
-merges from reverted ones — had had no aggregate answer. An
-outcome joins one cell per recorded figure, so the same job can
-feed up to four cells across the four units; a null figure
-joins no cell for its signal, the no-recorded-figure cohort per
-unit staying untallied rather than guessed onto a band. Cells
-present signal by signal (`cost_usd`, `tokens_total`, `acus`,
-`pool_pct_used` — the fields' declaration order), each ladder
-cheap to steep, and cap at `COST_OUTCOMES_MAX_CELLS` (24 — the
-vocabulary is closed at twenty cells, the cap only bounds a
-pathological ledger or future band growth); the block covers the
-whole retained window, not just the `--limit` page, and stays
-empty when no retained outcome carried a recorded cost figure.
+and `figure_known`/`figure_mean` for the count and mean of its
+own signal. A subscription job with a USD estimate contributes
+to a `mod_*` band. The `usd_*` bands and `cost_usd_mean` use
+recorded USD spend. A job contributes one cell for each known
+signal, up to five. Cells appear in the signal order above and
+from lowest to highest band. The 25 possible cells fit within
+`COST_OUTCOMES_MAX_CELLS` (30). The block covers the whole retained
+window regardless of `--limit` and is empty when every figure is
+unknown.
+The report's `job_costs` block groups modeled spend by lane.
+`foldJobCostOutcomes` (`src/core/router/job-cost-outcomes.ts`)
+tallies every retained-window outcome per recorded lane over the
+modeled-spend cohort — the outcomes carrying both a lane and a
+recorded `modeled_cost_usd` — into jobs, `modeled_usd_mean`,
+resolved, held and reverted merges, the held-merge rate,
+`modeled_per_merge_usd` (the cohort's summed modeled spend over
+its held merges, the modeled analog of cost_per_merged_usd), CI
+first-pass rate, mean billed `cost_usd`, mean `wall_s` and the
+recorded empty-finish rate. `modeled_cost_usd` is the
+subscription lanes' only per-job dollar figure — lanes billed on
+a flat subscription record no `cost_usd` because no per-token
+invoice exists, so the modeled estimate from
+metrics/job-cost-model.jsonl is the only recorded evidence of
+what their work costs; the `costs` block's `cost_usd` bands never
+see them and the weight fold reads the figure only as a
+per-(work_class, lane) `modeled_cost_usd_mean` advisory. This is
+the per-lane modeled-cost verdict no other surface shows: which
+executor lanes' modeled spend actually buys held merges and at
+what modeled cost per merge. An outcome joins a cell only with
+both a recorded lane and a recorded modeled figure — outcomes
+whose modeled estimate never joined contribute to no cell, so
+cells describe each lane's modeled-evidence subset, not its whole
+retained window. Cells sort by summed modeled spend descending
+then lane and cap at `JOB_COST_OUTCOMES_MAX_CELLS` (64); the
+block covers the whole retained window and stays empty when no
+retained outcome carried a recorded modeled cost beside a lane.
 The report's `token_mix` block is the same rollup for the
 finish row's recorded token breakdown: `foldTokenMixOutcomes`
 (`src/core/router/token-mix-outcomes.ts`) tallies every
@@ -2503,6 +2526,56 @@ no-diff finishes and recurring reverted merges per recorded
 yielding nothing or keeps landing work that does not hold
 queues a session instead of waiting for someone to run the
 report.
+recorded a lane override.
+The report's `queue_reroutes` block is the same rollup for the
+Leader's recorded queue re-routes: `foldQueueRerouteOutcomes`
+(`src/core/router/queue-reroute-outcomes.ts`) tallies every
+retained-window outcome per recorded
+(`queue_reroute_from` → `queue_reroute_to`) pair — an outcome
+joins a cell when any `queue_reroute_*` field recorded a value,
+the receipt being atomic so a real join always carries the
+target half — reporting jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean `cost_usd`
+and mean `wall_s` figures, the recorded empty-finish verdict, a
+nested `reasons` tally of the cell's recorded reason codes
+(`resource_plan_under_target` behind every move plus
+`expiring_included_quota`/`expiring_reset_bank` naming the
+allowance deadline driving it) and three re-hint fidelity
+counts: `landed` when the standing claim lane equals the
+receipt's target, `diverged` on a different recorded lane, and
+`ran_from` when the job ran on the lane it was moved off — the
+subset of diverged that names the ignored hint specifically.
+The receipt is the Leader's `routeExpiringCapacity` pass
+(src/core/fleet/resource-queue-route.ts): on each live tick it
+rewrites under-target lanes' free ready.tsv slots toward the
+lane whose included quota or reset bank expires soonest and
+journals one `work-market.v1` `queue_reroute` row per moved
+row, which the outcome fold keeps newest-per-job under the
+same market-ledger health as the route_decision verdicts.
+This is queue-side intent recorded before dispatch — the
+market's own `route_decision` still evaluates the rewritten
+hint, so a later market pick, hysteresis release or lane
+change can legitimately diverge from the target — which is
+why the fidelity counts measure agreement, never a causal
+claim. `phm fleet unfed`'s `reroutes` field tallies the same
+receipts fleet-wide by reason and lane pair but joins no
+outcomes, and the improve queue-reroute backlog turns
+recurring receipts into queue items the same way — this block
+is the realized-yield verdict those surfaces cannot show:
+of the jobs re-hinted toward expiring quota, which recorded
+moves precede held merges and first-pass CI at what cost and
+wall, and whether jobs actually ran where the re-hint pointed.
+A job re-hinted twice tallies once under its newest receipt,
+so `merge_rate` is the rerouted cohort's realized yield —
+correlation, never a causal claim — and the untallied
+remainder is the never-rerouted cohort, never guessed onto a
+pair. Cells sort by jobs descending then the recorded pair
+with null halves first and cap at
+`QUEUE_REROUTE_OUTCOMES_MAX_CELLS` (128); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `queue_reroute_from=` text line per cell before the
+outcome rows, and stays empty when no retained outcome
+recorded a queue re-route.
 The report's `failure_classes` block is the same rollup for the
 recorded failure classification: `foldFailureClassOutcomes`
 (`src/core/router/failure-class-outcomes.ts`) tallies every

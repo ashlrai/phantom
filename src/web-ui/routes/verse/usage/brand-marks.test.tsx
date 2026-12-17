@@ -92,9 +92,10 @@ describe('brand marks in the Usage section', () => {
     expect(provider('gemini-workspace')).toBe('gemini');
     // "Ultra (Cursor + Grok pool)" is two companies' pool: its label must not pick one of them.
     expect(provider('ultra')).toBe('unknown');
-    expect(provider('zai')).toBe('unknown');
+    // Z.ai has its own mark (Lobe Icons ZAI), not a "Z" monogram.
+    expect(provider('zai')).toBe('zai');
     const zai = cells.find((c) => c.getAttribute('data-resource') === 'zai')!;
-    expect(zai.querySelector('svg text')!.textContent).toBe('Z');
+    expect(zai.querySelector('svg text')).toBeNull();
     for (const cell of cells) expect(cell.querySelectorAll('svg[data-provider]'), cell.getAttribute('data-resource') ?? '').toHaveLength(1);
   });
 

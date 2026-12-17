@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { Worker, isMainThread } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -133,6 +135,281 @@ function assertOpenFileIsCurrent(opened) {
   }
 }
 
+// Reading, hashing and snapshot-copying each closure file is independent, but
+// the serial walk paid every filesystem round trip in turn. Hosted Windows
+// spends tens of milliseconds per small file, so the copy scan of a partial
+// npm closure (721 files) passed the fixed 30 s deadline (30382 ms, full CI
+// run 49303129479). Regular-file reads now run on a small worker pool. The
+// walk stays serial and consumes results in the same entry order, so every
+// check, the record order, the digest and the reported error stay the same.
+// Each worker repeats the stable-read checks of openStableRegularFile on its
+// own descriptor, and the main thread re-checks every recorded identity
+// against its path once the tree is walked, so a file replaced while or after
+// its worker read it is still rejected.
+const SCAN_WORKER_LIMIT = 8;
+const SCAN_WORKER_PATH_BYTES = 32 * 1024;
+const SCAN_WORKER_ERROR_BYTES = 4 * 1024;
+const SCAN_WORKER_SOURCE = String.raw`
+'use strict';
+const { workerData } = require('node:worker_threads');
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const control = new Int32Array(workerData.control);
+const meta = new Float64Array(workerData.meta);
+const pathBytes = new Uint8Array(workerData.paths);
+const errorBytes = new Uint8Array(workerData.errors);
+const { TextEncoder, TextDecoder } = require('node:util');
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode &&
+  a.nlink === b.nlink && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+function readStable(path) {
+  const descriptor = fs.openSync(path, fs.constants.O_RDONLY | noFollow);
+  try {
+    const before = fs.fstatSync(descriptor);
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 ||
+      before.size > workerData.maxBytes) {
+      throw new Error('npm runtime file is not a bounded canonical regular file');
+    }
+    const pathIdentity = fs.lstatSync(path);
+    const bytes = Buffer.alloc(before.size);
+    const bytesRead = fs.readSync(descriptor, bytes, 0, bytes.length, 0);
+    const after = fs.fstatSync(descriptor);
+    if (!same(before, pathIdentity) || !same(before, after) || bytesRead !== after.size) {
+      throw new Error('npm runtime file changed during validation');
+    }
+    return { bytes, identity: before };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+for (;;) {
+  Atomics.wait(control, 0, 0);
+  const state = Atomics.load(control, 0);
+  if (state === 3) break;
+  if (state !== 1) continue;
+  let outcome = 2;
+  try {
+    const source = decoder.decode(pathBytes.subarray(0, Atomics.load(control, 1)));
+    const opened = readStable(source);
+    if (Atomics.load(control, 3) === 1) {
+      const target = decoder.decode(pathBytes.subarray(workerData.pathBytes,
+        workerData.pathBytes + Atomics.load(control, 2)));
+      fs.writeFileSync(target, opened.bytes, {
+        flag: 'wx',
+        mode: (opened.identity.mode & 0o111) === 0 ? 0o400 : 0o500,
+      });
+    }
+    const identity = opened.identity;
+    meta[0] = identity.ctimeMs;
+    meta[1] = identity.dev;
+    meta[2] = identity.ino;
+    meta[3] = identity.mode;
+    meta[4] = identity.mtimeMs;
+    meta[5] = identity.nlink;
+    meta[6] = identity.size;
+    meta[7] = opened.bytes.length;
+    const digest = createHash('sha256').update(opened.bytes).digest('hex');
+    for (let i = 0; i < 64; i += 1) errorBytes[workerData.errorBytes + i] = digest.charCodeAt(i);
+  } catch (error) {
+    outcome = -1;
+    const message = String(error && error.message !== undefined ? error.message : error);
+    const encoded = encoder.encode(message).subarray(0, workerData.errorBytes);
+    errorBytes.set(encoded, 0);
+    Atomics.store(control, 4, encoded.length);
+  }
+  Atomics.store(control, 0, outcome);
+  Atomics.notify(control, 0);
+}
+`;
+
+
+let scanPool;
+
+function createScanPool() {
+  const size = Math.max(1, Math.min(SCAN_WORKER_LIMIT, availableParallelism() - 1));
+  if (size < 2) return null;
+  const workers = [];
+  try {
+    for (let i = 0; i < size; i += 1) {
+      const control = new SharedArrayBuffer(5 * 4);
+      const meta = new SharedArrayBuffer(8 * 8);
+      const paths = new SharedArrayBuffer(2 * SCAN_WORKER_PATH_BYTES);
+      const errors = new SharedArrayBuffer(SCAN_WORKER_ERROR_BYTES + 64);
+      const worker = new Worker(SCAN_WORKER_SOURCE, {
+        eval: true,
+        // Workers need no environment; the closure scan reads only npm files.
+        env: {},
+        workerData: {
+          control, meta, paths, errors,
+          maxBytes: MAX_NPM_RUNTIME_FILE_BYTES,
+          pathBytes: SCAN_WORKER_PATH_BYTES,
+          errorBytes: SCAN_WORKER_ERROR_BYTES,
+        },
+      });
+      worker.unref();
+      const slot = {
+        worker,
+        control: new Int32Array(control),
+        meta: new Float64Array(meta),
+        paths: new Uint8Array(paths),
+        errors: new Uint8Array(errors),
+        task: null,
+        broken: false,
+      };
+      worker.on('error', () => { slot.broken = true; Atomics.notify(slot.control, 0); });
+      worker.on('exit', () => { slot.broken = true; Atomics.notify(slot.control, 0); });
+      workers.push(slot);
+    }
+  } catch {
+    for (const slot of workers) void slot.worker.terminate();
+    return null;
+  }
+  return { workers, queue: [], encoder: { encode: (text) => Buffer.from(text, 'utf8') },
+    decoder: { decode: (bytes) => Buffer.from(bytes).toString('utf8') } };
+}
+
+// Collects a finished task from its slot. Returns true when the slot was busy
+// and is now free.
+function scanPoolCollect(slot) {
+  if (slot.task === null) return false;
+  const state = Atomics.load(slot.control, 0);
+  if (slot.broken && state !== 2 && state !== -1) {
+    // A dead worker fails closed: its read is rerun inline with the serial checks.
+    slot.task.inline = true;
+    slot.task.done = true;
+    slot.task = null;
+    return true;
+  }
+  if (state !== 2 && state !== -1) return false;
+  const task = slot.task;
+  slot.task = null;
+  if (state === -1) {
+    const length = Atomics.load(slot.control, 4);
+    task.error = new Error(scanPool.decoder.decode(slot.errors.subarray(0, length)));
+  } else {
+    const m = slot.meta;
+    task.result = {
+      identity: { ctimeMs: m[0], dev: m[1], ino: m[2], mode: m[3], mtimeMs: m[4], nlink: m[5], size: m[6] },
+      sha256: scanPool.decoder.decode(slot.errors.subarray(SCAN_WORKER_ERROR_BYTES, SCAN_WORKER_ERROR_BYTES + 64)),
+      size: m[7],
+    };
+  }
+  task.done = true;
+  Atomics.store(slot.control, 0, 0);
+  return true;
+}
+
+function scanPoolDispatch() {
+  for (const slot of scanPool.workers) {
+    if (slot.broken) continue;
+    scanPoolCollect(slot);
+    if (slot.task !== null) continue;
+    const task = scanPool.queue.shift();
+    if (task === undefined) continue;
+    const source = scanPool.encoder.encode(task.source);
+    const target = task.target === undefined ? new Uint8Array(0) : scanPool.encoder.encode(task.target);
+    if (source.length > SCAN_WORKER_PATH_BYTES || target.length > SCAN_WORKER_PATH_BYTES) {
+      task.inline = true;
+      task.done = true;
+      continue;
+    }
+    slot.paths.set(source, 0);
+    slot.paths.set(target, SCAN_WORKER_PATH_BYTES);
+    Atomics.store(slot.control, 1, source.length);
+    Atomics.store(slot.control, 2, target.length);
+    Atomics.store(slot.control, 3, task.target === undefined ? 0 : 1);
+    slot.task = task;
+    Atomics.store(slot.control, 0, 1);
+    Atomics.notify(slot.control, 0);
+  }
+}
+
+function scanPoolSubmit(source, target) {
+  const task = { source, target, done: false };
+  scanPool.queue.push(task);
+  return task;
+}
+
+function scanPoolInline(task) {
+  const opened = openStableRegularFile(task.source, 'npm runtime file', MAX_NPM_RUNTIME_FILE_BYTES);
+  try {
+    if (task.target !== undefined) {
+      writeFileSync(task.target, opened.bytes, {
+        flag: 'wx',
+        mode: (opened.identity.mode & 0o111) === 0 ? 0o400 : 0o500,
+      });
+    }
+    return {
+      identity: fileIdentity(opened.identity),
+      sha256: createHash('sha256').update(opened.bytes).digest('hex'),
+      size: opened.bytes.length,
+    };
+  } finally {
+    closeSync(opened.descriptor);
+  }
+}
+
+function scanPoolAwait(task, checkDeadline) {
+  while (!task.done) {
+    checkDeadline();
+    scanPoolDispatch();
+    if (task.done) break;
+    const busy = scanPool.workers.find((slot) => slot.task === task);
+    if (busy === undefined) {
+      const alive = scanPool.workers.find((slot) => !slot.broken);
+      if (alive === undefined || !scanPool.queue.includes(task)) {
+        task.inline = true;
+        task.done = true;
+        break;
+      }
+      Atomics.wait(alive.control, 0, Atomics.load(alive.control, 0), 50);
+      continue;
+    }
+    const state = Atomics.load(busy.control, 0);
+    if (state === 1) Atomics.wait(busy.control, 0, 1, 50);
+  }
+  if (task.inline) return scanPoolInline(task);
+  if (task.error !== undefined) throw task.error;
+  return task.result;
+}
+
+function scanPoolDrain() {
+  if (scanPool === undefined || scanPool === null) return;
+  // Finish outstanding writes so no worker writes into a snapshot that is
+  // about to be removed, and drop queued reads.
+  scanPool.queue.length = 0;
+  for (const slot of scanPool.workers) {
+    const drainDeadline = process.hrtime.bigint() + BigInt(MAX_NPM_RUNTIME_SCAN_MS) * 1_000_000n;
+    while (slot.task !== null && !slot.broken) {
+      const state = Atomics.load(slot.control, 0);
+      if (state === 2 || state === -1) break;
+      if (process.hrtime.bigint() > drainDeadline) {
+        // A worker that neither finishes nor exits must not hang the caller.
+        slot.broken = true;
+        void slot.worker.terminate();
+        break;
+      }
+      Atomics.wait(slot.control, 0, state, 1000);
+    }
+    if (slot.task !== null) scanPoolCollect(slot);
+    slot.task = null;
+    if (!slot.broken) Atomics.store(slot.control, 0, 0);
+  }
+}
+
+function scanPoolStop() {
+  if (scanPool === undefined || scanPool === null) return;
+  scanPoolDrain();
+  for (const slot of scanPool.workers) {
+    Atomics.store(slot.control, 0, 3);
+    Atomics.notify(slot.control, 0);
+    void slot.worker.terminate();
+  }
+  scanPool = null;
+}
+
 function observeNpmRuntimeClosure(npmRoot, snapshotRoot) {
   const records = [];
   const started = process.hrtime.bigint();
@@ -154,7 +431,7 @@ function observeNpmRuntimeClosure(npmRoot, snapshotRoot) {
     }
   };
 
-  const visit = (directory, depth) => {
+  const visit = (directory, depth, pooled = false, deferredChecks = []) => {
     checkDeadline();
     if (depth > MAX_NPM_RUNTIME_DEPTH) {
       throw new Error('npm runtime closure exceeds traversal depth');
@@ -194,6 +471,20 @@ function observeNpmRuntimeClosure(npmRoot, snapshotRoot) {
       handle.closeSync();
     }
     entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    const pending = new Map();
+    if (pooled) {
+      // Queue this directory's regular files before walking its entries in
+      // order, so workers read ahead while the walk consumes results in order.
+      for (const entry of entries) {
+        if (entry.isSymbolicLink() || entry.isDirectory() || !entry.isFile()) continue;
+        const path = join(directory, entry.name);
+        pending.set(path, scanPoolSubmit(
+          path,
+          snapshotDirectory === undefined ? undefined : join(snapshotDirectory, entry.name),
+        ));
+      }
+      scanPoolDispatch();
+    }
     for (const entry of entries) {
       checkDeadline();
       const path = join(directory, entry.name);
@@ -246,10 +537,28 @@ function observeNpmRuntimeClosure(npmRoot, snapshotRoot) {
         continue;
       }
       if (entry.isDirectory()) {
-        visit(path, depth + 1);
+        visit(path, depth + 1, pooled, deferredChecks);
         continue;
       }
       if (!entry.isFile()) throw new Error('npm runtime closure contains a non-file entry');
+      if (pooled) {
+        const task = pending.get(path);
+        const result = scanPoolAwait(task, checkDeadline);
+        fileCount += 1;
+        totalBytes += result.size;
+        if (fileCount > MAX_NPM_RUNTIME_FILES || totalBytes > MAX_NPM_RUNTIME_BYTES) {
+          throw new Error('npm runtime closure exceeds resource limits');
+        }
+        records.push({
+          identity: result.identity,
+          path: logicalPath,
+          sha256: result.sha256,
+          size: result.size,
+          type: 'file',
+        });
+        deferredChecks.push({ identity: result.identity, path });
+        continue;
+      }
       const opened = openStableRegularFile(path, 'npm runtime file', MAX_NPM_RUNTIME_FILE_BYTES);
       try {
         fileCount += 1;
@@ -286,7 +595,27 @@ function observeNpmRuntimeClosure(npmRoot, snapshotRoot) {
     if (snapshotDirectory !== undefined) chmodSync(snapshotDirectory, 0o500);
   };
 
-  visit(npmRoot, 0);
+  const deferredChecks = [];
+  // Only Windows pays the per-file latency that the pool hides; Linux and
+  // macOS scans finish in well under a second serially, so they keep the
+  // serial walk unchanged.
+  const usePool = isMainThread && (process.platform === 'win32' || process.env.ASHLR_NPM_SCAN_POOL === '1');
+  if (usePool && (scanPool === undefined || scanPool === null)) scanPool = createScanPool();
+  const pooled = usePool && scanPool !== undefined && scanPool !== null;
+  try {
+    visit(npmRoot, 0, pooled, deferredChecks);
+    // Post-walk revalidation: every pooled file must still carry the identity
+    // its worker recorded, so a replacement after the worker read is caught.
+    for (const check of deferredChecks) {
+      checkDeadline();
+      const current = lstatSync(check.path);
+      if (!sameFileIdentity(check.identity, current)) {
+        throw new Error('npm runtime closure changed during validation');
+      }
+    }
+  } finally {
+    if (pooled) scanPoolDrain();
+  }
   return createHash('sha256')
     .update('ashlr:npm-runtime-closure:v1\n', 'utf8')
     .update(JSON.stringify(records), 'utf8')
@@ -733,7 +1062,7 @@ export function buildReleaseDependencyInventory() {
 }
 
 const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : null;
-if (invokedPath === import.meta.url) {
+if (invokedPath === import.meta.url && isMainThread) {
   try {
     if (findToolchainNpmCli() === null) {
       process.stderr.write('Skipping the release dependency inventory: this Node has no npm beside it.\n');
@@ -743,5 +1072,7 @@ if (invokedPath === import.meta.url) {
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;
+  } finally {
+    scanPoolStop();
   }
 }

@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
 import { scrubSecrets } from '../../util/scrub.js';
-import { liveSourcesSchema, type LiveSourcesConfig } from '../../usage/resource-live/config.js';
+import { parseLiveSources, type LiveSourcesConfig } from '../../usage/resource-live/config.js';
 import type { ResourceLiveSource } from '../../usage/resource-live/source-types.js';
 import { ANTHROPIC_COST_WORKER } from './anthropic-cost-worker.js';
 
 export function anthropicCostSource(config: NonNullable<LiveSourcesConfig['anthropicCost']>,
   run?: (nowMs: number) => Promise<string>): ResourceLiveSource {
-  const valid = liveSourcesSchema.safeParse({ anthropicCost: config }).success;
+  const valid = parseLiveSources({ anthropicCost: config }).success;
   const custodied = run ?? ((nowMs: number) => new Promise<string>((resolve, reject) => {
     execFile('phantom', ['exec', '--', process.execPath, '-e', ANTHROPIC_COST_WORKER,
       JSON.stringify({ ...config, observedAt: new Date(nowMs).toISOString() })],

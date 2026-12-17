@@ -48,7 +48,7 @@ describe('fleet supply work', () => {
       { title: 'Next roadmap item', source: 'docs/ROADMAP-NEXT.md:1' },
       { title: 'Docs roadmap item', source: 'docs/ROADMAP.md:1' },
     ]);
-    expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
+    expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: `${join('src', 'a.ts')}:1` }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
   });
 
@@ -2257,7 +2257,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; readOnly: true; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
-        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
+        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number; goodFirst?: true;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
@@ -2449,6 +2449,80 @@ describe('fleet supply work', () => {
         expect(await cmdFleetSupplyWork(args)).toBe(2);
       }
       for (const call of err.mock.calls) expect(call[0]).toContain('--skip');
+    });
+
+    it('limits the page to issues carrying the good first issue label with --good-first', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const labeled = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const, labels,
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const mergedReads: number[] = [];
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            labeled(11, 'Plain issue work'),
+            labeled(12, 'Starter issue work', ['good first issue']),
+            labeled(13, 'Cased starter work', [' Good First Issue ']),
+            labeled(14, 'Help wanted work', ['help wanted']),
+          ],
+          readMergedRefs: async (issue: number) => { mergedReads.push(issue); return { refs: [], truncated: false }; },
+        };
+        const { code, report } = await runContributor(['--contributor', '--good-first', '--json'], deps);
+        expect(code).toBe(0);
+        expect(report.goodFirst).toBe(true);
+        expect(report.available).toBe(2);
+        expect(report.emitted).toBe(2);
+        expect(report.items.map(i => i.ref)).toEqual(['GitHub issue #12', 'GitHub issue #13']);
+        // The dropped issues never pay a merged-reference read.
+        expect([...mergedReads].sort((a, b) => a - b)).toEqual([12, 13]);
+        // Source counts stay the unfiltered scan's.
+        expect(report.sources.issues).toMatchObject({ status: 'ok', count: 4 });
+        const first = await runContributor(['--contributor', '--good-first', '--n', '1', '--json'], deps);
+        expect(first.report.items.map(i => i.ref)).toEqual(['GitHub issue #12']);
+        expect(first.report.nextSkip).toBe(1);
+        const second = await runContributor(['--contributor', '--good-first', '--n', '1', '--skip', '1', '--json'], deps);
+        expect(second.report.items.map(i => i.ref)).toEqual(['GitHub issue #13']);
+        expect(second.report).not.toHaveProperty('nextSkip');
+        const plain = await runContributor(['--contributor', '--json'], contributorDeps(root));
+        expect(plain.report).not.toHaveProperty('goodFirst');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the good-first narrowing in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Starter issue work', source: 'GitHub issue #12', dataClass: 'public' as const,
+            labels: ['good first issue'],
+            guidance: 'Reference "Fixes #12" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+        };
+        expect(await cmdFleetSupplyWork(['--contributor', '--good-first'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain("'good first issue' label only - 1 of 3 scanned items carry the maintainer's starter mark");
+        expect(text).toContain('found 1 of 1 available');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses --good-first without --contributor before any source read', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--good-first', '--json'],
+        ['--lane', 'codex-personal', '--n', '5', '--good-first', '--json'],
+        ['--n', '5', '--good-first', '--json'],
+        ['--contributor', '--lane', 'codex-personal', '--good-first', '--json'],
+        ['--good-first=x', '--contributor', '--json'],
+        ['--good-first', '--good-first', '--contributor', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('--good-first');
     });
 
     it('names the mode flag an orphaned --n needs rather than a lane-id error', async () => {

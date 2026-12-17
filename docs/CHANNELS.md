@@ -190,7 +190,10 @@ phm channels status --json
 `phm comms setup-telegram` still discovers the chat id. `status` reports each
 channel's `configured`/`credential`/`paired` state plus `received`,
 `pendingOutbound`, and `lastSeenAt` — measured numbers, or `"unknown"` when a
-source cannot be read. `received` counts the bounded inbox tail; when the
+source cannot be read. Inbox `at` stamps are America/New_York wall times
+(`YYYY-MM-DD HH:MM`) the inbox writer records; every read parses them as
+Eastern on any host zone, so a non-Eastern host never shifts the 24 h
+counts, `lastSeenAt` or the floor verdict by its own UTC offset. `received` counts the bounded inbox tail; when the
 inbox file is larger than that tail the report carries
 `inboxTailTruncated: true` and every `received` is a proven floor of the
 observed window (the table marks it `≥n`), while `lastSeenAt` stays exact —
@@ -220,7 +223,21 @@ sends and never-claimed outbox replies, the same owed set the unified inbox's
 `leader-replies` source itemizes, counted only under a complete ledger fold
 and outbox coverage — for `pendingOutbound` — `phm imessage
 doctor` is its next step when not
-ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
+ready. One more outbound leg rides whichever channel the comms cycle would
+drain it on: the shared comms request queue's `pending` rows in
+`~/.ashlr/comms/requests.jsonl` (the same queue `phm comms status` reports and
+`runCommsCycle` sends through — telegram while `telegramEnabled`, the
+configured telegram channel itself while enabled but unable to send, iMessage
+otherwise; `sent` rows await a reply so they are inbound work, not outbound
+queue). A windowed tail, dropped damaged rows or an unreadable store reports
+`"unknown"` on that channel only, and a verified-missing store adds a real
+zero. Every owner-channel row (telegram, email, imessage and desktop) also
+counts the owner thread's recorded reply destinations still owed a confirmed
+delivery, the same set the unified inbox's `owner-delivery` items name and
+`phm comms status` reports as `undeliveredReplies`: `failed`, `pending` and
+unproven attempts all count, and an unreadable thread or a truncated or
+damaged receipts tail reports `unknown` rather than a count decided on
+partial evidence. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 
 The same `ChannelsStatus` rollup is served to MCP-connected agents as
@@ -231,7 +248,12 @@ no arguments, `unknown` stays `unknown`. Each row's `credential` enum
 serves as `credentialLocation` — the only key form both surfaces'
 wire scrubbers pass identically — and `next`/`lastSeenAt` are
 home/IP-sanitized with any remaining absolute-path token reduced to
-its basename, so a path or address never leaves.
+its basename, so a path or address never leaves. The fleet CLI serves
+the same object: `ashlr fleet channels-status [--json]` prints the
+identical `ChannelsStatus` projection and the same human lines through
+the shared `channelsStatusLines` renderer — an agent confined to
+`ashlr fleet` needs no `phm channels` shell-out, and every store root
+stays server-owned with no `--root`/`--runs-dir` retarget.
 
 ## Where to watch it
 
@@ -346,10 +368,13 @@ unanswered allowlisted teammate texts — each still listing on its own —
 plus one warn `teammate-reply-late` rollup per teammate whose oldest
 unanswered text crosses the shared five-minute late threshold, the same
 `teammateReplyGapFromInbox` verdict `phm comms status` reports as
-`replyGap`, both comms-status MCP tools embed and `phm comms diagnose`
-flags as the `teammate-reply-gap` blocked leg with the proven-late count
-as `replyGapLate` (`ok` and unproven `unknown` rows never list, so the
-rollup never invents an all-clear the bounded read cannot prove),
+`replyGap` (the human status read prints each proven-late row's
+unanswered backlog and names an unproven `unknown` coverage rather than
+a silent all-clear), both comms-status MCP tools embed and `phm comms
+diagnose` flags as the `teammate-reply-gap` blocked leg with the
+proven-late count as `replyGapLate` (`ok` and unproven `unknown` rows
+never list, so the rollup never invents an all-clear the bounded read
+cannot prove),
 unsettled Dot/Instinct teammate
 tasks (the same `imessage.teammate-tasks.v1` ledger `phm fleet
 imessage-tasks list` serves: queued, sending, pending, replied and expired
@@ -1231,7 +1256,7 @@ pending rather than a proven subset, and a verified-absent directory is
 `phm devin message <task-id> "<reply>"`, `phm devin list`, `phm devin
 status`) — and READY jobs in
 the dispatch
-router queue that no recorded launch proves ever started (the same
+router queue whose current wait no recorded launch proves started (the same
 `readStuckQueue` read `phm queue stuck` and the desktop Queue view
 serve, so the surfaces can never disagree: work sitting READY in
 `queue/router-queue.md` while every bus, board, feed and coordination
@@ -1293,7 +1318,16 @@ the source, since a throwing read is itself the degraded/unknown evidence
 and `unavailable`/`missing` never apply to a live probe that always
 resolves; deep links `phm fleet channel-health`, `phm channels slack
 status`, `phm imessage doctor`, `phm fleet comms-health --json`, `phm comms
-cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
+cycle`, `phm channels`) — and the `phm channels` overview's own
+failing/unknown verdicts the channel-health source does not already itemize
+(the same `readChannelsOverview` projection `phm channels` and
+`GET /api/channels` serve: a configured channel that cannot carry owner
+traffic — a missing Telegram credential, an invalid or paused email-drop
+config, a row whose health read failed — lists once as high `channel-blocked`
+or warn `channel-unknown`; `connected` and `not-set-up` rows never list, a
+channel channel-health already itemized never lists twice, and a throwing
+overview read reports `unavailable`; deep links `phm channels status --json`,
+`phm channels`) — and PARKED rows in the dispatch ready queue
 (the same `readFleetQueue` `depDetail` projection `phm fleet
 queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
 gap serve, over `<runsDir>/queue/ready.tsv` plus `metrics/jobs.jsonl`, so
@@ -1809,7 +1843,17 @@ as America/New_York wall time (null when it does not parse — unknown
 stays unknown), `expiresAt` null since an unserved order waits for a
 planner or an operator, never a guessed deadline; each item
 deep-linking `phm fleet orders --uncovered` and `phm fleet
-order-state`) — and open Leader-office assignments (the RQ work
+order-state`; the same trace read also emits each order merge
+notice the `queue/order-notices.jsonl` ledger has not terminally
+recorded once as warn `order-notice-pending`, non-blocking — the
+same `planOrderMergeNotices`/`readOrderNoticeLedger` fold `phm
+fleet order-notices` runs, so a merged order whose completion
+notice never reached its channel is pending work rather than
+invisible until the next self-tick retry — `since` null since the
+ledger keeps only terminal outcomes, the notice's job id its
+`--job` citation, deep-linking `phm fleet order-notices --json`,
+an unreadable ledger degrading the source to a stated floor)
+— and open Leader-office assignments (the RQ work
 `phm leader ask|assign` recorded in `~/.ashlr/vision/leader/office.json`,
 read through `readLeaderOfficePending` — the same `openAssignments` filter
 `phm leader status` applies to its `priorities`, every status but `done`,
@@ -2097,8 +2141,9 @@ one block. `--watch` streams the same filtered view as JSONL — one complete
 snapshot of the same `UnifiedInbox` JSON per interval (default 1000 ms;
 `--interval-ms` 1000–60000, `--max-samples` 1–10000) — so an agent or
 operator watches pending work arrive without polling; every view filter and
-`--limit` applies to each sample, the stream stays a stream that takes no
-`--frame`, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
+`--limit` applies to each sample, `--frame` decorates every emitted
+snapshot with the same bounded untrusted block the single read prints for
+that view, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
 emits the initial selection, then only items whose stable `<source>:<ref>`
 id was absent from the previous sample's page — additions to the visible
 page, never a delivery cursor; under it `items` is the newly-appeared
@@ -2152,8 +2197,9 @@ discipline under the read's own markers — with `--json` carrying it as
 or degraded store naming its `sourceState` inside the block rather than
 an invented empty page, and the head line carrying the same
 `tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
-the bounded tail or result limit hid rows, `--watch` staying a stream
-that takes no frame,
+the bounded tail or result limit hid rows, `--watch` staying a JSONL
+stream whose every snapshot carries the same `framed` block for the view
+it emits,
 and `post` taking none either. `phm fleet mason-inbox` is the fleet-CLI
 spelling of this `read` — the identical filter grammar, watch stream,
 frame block and honest `missing`/`degraded` states through the shared

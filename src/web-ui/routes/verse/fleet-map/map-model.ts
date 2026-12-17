@@ -7,7 +7,8 @@
 import type { FleetLiveMap, LiveMapEdge, LiveMapEdgeKind, LiveMapNode, LiveMapNodeKind } from '../../../../core/fleet/live-map.js';
 import type { MapEdge, MapEdgeAgent, MapEdgeRole } from '../../../../core/fleet/map-edges.js';
 import type { AgentsMessagePair } from '../../../../core/fleet/agents-messages.js';
-import { MAP_REPLAY_SCHEMA, type MapReplay, type MapReplayFrame, type ReplayFrameState } from '../../../../core/fleet/map-replay.js';
+import { MAP_REPLAY_SCHEMA } from '../../../../core/fleet/map-replay-schema.js';
+import type { MapReplay, MapReplayFrame, ReplayFrameState } from '../../../../core/fleet/map-replay.js';
 import { MAP_STATES, type MapFilter, type MapState } from '../../../../core/fleet/map-filter.js';
 import { narrowLaneHealth } from '../../../../core/fleet/lane-badge.js';
 import { apiGet } from '../../../data/client.js';

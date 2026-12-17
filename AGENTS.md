@@ -66,6 +66,14 @@ Synced from the Ashlr Fleet Constitution v3.0 (Nov 1, 2026). This overrides any 
 - Never commit secrets. Use Phantom Secrets placeholders.
 - Never force-push to the default branch.
 
+## Keychain reads (agents)
+
+Never run `security find-generic-password` (or `find-internet-password`, `dump-keychain -d`) yourself, and never loop over Keychain items: each read of an item whose access list does not name the caller raises a password dialog on Mason's screen, and a killed requester leaves the dialog frozen there. Code reads Keychain secrets only through `readKeychainSecret` (`src/core/secrets/keychain-read.ts`: metadata probe, persistent backoff, process-group kill, orphan-dialog cleanup); project secrets go through the Phantom Secrets CLI (`phantom exec`; inspect or clean with `phantom vault doctor` / `phantom vault gc`, dry run by default). `test/no-direct-keychain-reads.test.ts` fails the build on a direct read.
+
+## Agent-native merge standard
+
+Ordinary pull requests have no human merge gate. Every pull request enables auto-merge and lands through the merge queue. The queue stays under five minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and affected-only tests, including Windows. The full suite runs nightly and is required on release pull requests. A red push to master opens an auto-revert pull request on `revert/<sha>` that uses the same queue and the same required checks. Signing, notarization, the updater, the release workflow, and the ban on history rewrite are unchanged.
+
 ## Working in this repository
 - Node `>=22.15.0`. Install a single clone with `npm ci` (also what CI and releases use); several trusted local worktrees on one machine can share one store with `npm run install:worktree` (pnpm 10.28.2, same volume). Build with `npm run build`, run the CLI from source with `npm run dev -- <command>`; for `--json` output piped to a parser use `npx tsx src/cli/index.ts <command>` instead, because `npm run` prints its own banner on stdout.
 - Backend tests: `npm test` for all backend suites, or `npm run test:ci -- test/<file>.test.ts` for affected suites with the hermetic runner. Run tests with a temporary HOME, for example `HOME=$(mktemp -d) npm run test:ci -- test/agents-md-audit.test.ts`.
@@ -487,7 +495,7 @@ or installed-app acceptance. See [recovery evidence](docs/contracts/CONTRACT-M52
 
 ## Release autonomy audit
 
-The release autonomy command is awaiting top-level CLI wiring. Once wired, it will read the enrolled repositories' release gates and the local publish switch and offer a Markdown report for one repository. It proposes classifications without changing settings. Unknown evidence is not evidence of an absent gate. See [release autonomy](docs/RELEASE-AUTONOMY.md).
+`phm release autonomy [--json | --md] [--repo <name>]` reads the enrolled repositories' release gates and the local publish switch through read-only GitHub calls; `--repo <name> --md` prints a Markdown report for one repository. It proposes classifications without changing settings. Unknown evidence is not evidence of an absent gate. See [release autonomy](docs/RELEASE-AUTONOMY.md).
 
 Desktop update status: `phm app update status [--json]` reads the installed app bundle version and reports a staged candidate only when it is newer, plus host deferral and lease counts. Unknown job identities stay null. See [desktop updates](DESKTOP.md#background-update-discovery-and-local-status).
 
@@ -558,3 +566,5 @@ Provider-neutral [failover chains](docs/ROUTING.md#failover-chains) remain inert
 `phm route decide --input request.json --json` validates a closed set from local model, slot and admission snapshots. Local fast, one schema retry, existing Jev escalation and deterministic fallback share a 450 ms service budget. Advisory only; dispatcher observations append `metrics/route.explain.jsonl` without changing launches. See [typed routing](docs/ROUTING.md) for the request schema and a copy-paste offline example.
 
 App restart: `phm app restart --json` currently exits 1 with a held result and performs no restart. See [ownership audit and acceptance work](docs/APP-RESTART.md). Do not infer session survival from an app relaunch.
+
+Driver operation and planned cutover: [docs/DRIVER.md](docs/DRIVER.md).

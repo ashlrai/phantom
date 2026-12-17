@@ -138,9 +138,17 @@ export interface LedgerAcceptedGrant {
   seq: number;
   at: string;
   stageIds: string[];
-  expiresAt: string;
+  /** null = the grant lasts until revoked. */
+  expiresAt: string | null;
   authoritySurfaceDigest: string;
   envelopeDigest: string;
+}
+
+/** Signed-release surfaces a grant has carried to (`grant:surface-carried`). */
+export interface LedgerCarriedSurfaces {
+  digests: ReadonlySet<string>;
+  /** Every carried release version, in ledger order. */
+  versions: readonly string[];
 }
 
 export interface LedgerRolloutPosition {
@@ -223,6 +231,8 @@ export interface LedgerAuthorityIndex {
   /** Pause codes already ledgered per grant (so a pause is recorded once). */
   pausedCodes: ReadonlyMap<string, ReadonlySet<GrantPauseCode>>;
   expiredGrantIds: ReadonlySet<string>;
+  /** Per grant: the signed releases it carried to (absent = never carried). */
+  carried: ReadonlyMap<string, LedgerCarriedSurfaces>;
   lastSwitch: { to: AutonomySwitch; at: string } | null;
   /** Rollout evidence, oldest first. */
   evidence: readonly LedgerEvidenceRow[];
@@ -240,6 +250,7 @@ interface MutableIndex {
   rollout: Map<string, LedgerRolloutPosition>;
   pausedCodes: Map<string, Set<GrantPauseCode>>;
   expiredGrantIds: Set<string>;
+  carried: Map<string, { digests: Set<string>; versions: string[] }>;
   lastSwitch: { to: AutonomySwitch; at: string } | null;
   evidence: LedgerEvidenceRow[];
   recovered: { seq: number; at: string; grantSeqFloor: number } | null;
@@ -256,6 +267,7 @@ function emptyIndex(): MutableIndex {
     rollout: new Map(),
     pausedCodes: new Map(),
     expiredGrantIds: new Set(),
+    carried: new Map(),
     lastSwitch: null,
     evidence: [],
     recovered: null,
@@ -298,7 +310,7 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
         seq: entry.seq,
         at: entry.at,
         stageIds: Array.isArray(data['stageIds']) ? (data['stageIds'] as unknown[]).filter((s): s is string => typeof s === 'string') : [],
-        expiresAt: str(data['expiresAt']) ?? '',
+        expiresAt: str(data['expiresAt']),
         authoritySurfaceDigest: str(data['authoritySurfaceDigest']) ?? '',
         envelopeDigest: str(data['envelopeDigest']) ?? '',
       };
@@ -309,6 +321,10 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
       index.rollout.delete(grantId);
       index.pausedCodes.delete(grantId);
       index.expiredGrantIds.delete(grantId);
+      index.carried.delete(grantId);
+      // Installed on a signed release: that version is the carry floor from the start.
+      const releaseVersion = str(data['releaseVersion']);
+      if (releaseVersion) index.carried.set(grantId, { digests: new Set(), versions: [releaseVersion] });
       return;
     }
     case 'grant:revoked': {
@@ -330,6 +346,17 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
     case 'grant:expired': {
       const grantId = str(data['grantId']);
       if (grantId) index.expiredGrantIds.add(grantId);
+      return;
+    }
+    case 'grant:surface-carried': {
+      const grantId = str(data['grantId']);
+      const digest = str(data['surfaceDigest']);
+      const version = str(data['version']);
+      if (!grantId || !digest || !version) return;
+      const carried = index.carried.get(grantId) ?? { digests: new Set<string>(), versions: [] };
+      carried.digests.add(digest);
+      carried.versions.push(version);
+      index.carried.set(grantId, carried);
       return;
     }
     case 'switch:changed': {

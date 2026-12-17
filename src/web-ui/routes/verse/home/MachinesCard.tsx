@@ -82,9 +82,15 @@ export function MachinesCard({ visible = true, className = '', onOpenJob }: { vi
   const pool = narrowNodesPool(read.data);
   // Before the first read, or on an older server, the card stays hidden.
   if (!pool) return null;
+  const snapshotTime = Date.parse(pool.asOf);
+  const snapshotIso = Number.isFinite(snapshotTime) ? new Date(snapshotTime).toISOString() : null;
   return <section className={`${styles.card} ${className}`} aria-label="Machines">
     <h3 className={styles.title}>Machines</h3>
-    {read.status === 'error' ? <p className={styles.muted} role="status">Machines could not refresh. Showing the last reading.</p> : null}
+    {read.error || read.status === 'error'
+      ? <p className={styles.muted} role="status">Machines could not refresh. Showing the last reading.</p> : null}
+    <p className={styles.muted}>Snapshot: {snapshotIso
+      ? <time dateTime={snapshotIso}>{snapshotIso.slice(0, 16).replace('T', ' ')} UTC</time>
+      : 'time unknown'}</p>
     <p className={styles.line}>{pool.total.line}</p>
     {pool.nodes.length ? <>
       <p className={styles.muted}>{machinesSummary(pool)}</p>

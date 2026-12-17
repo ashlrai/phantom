@@ -447,12 +447,90 @@ vi.mock('../src/core/usage/frontier-usage.js', () => ({
 vi.mock('../src/core/fleet/status.js', () => ({
   buildFleetStatus: vi.fn(async () => FIXTURE_FLEET_STATUS),
 }));
+// Optional snapshot sections are outside this suite. Their real modules are
+// large import graphs, and the unit lane counts that cold load against the
+// first test's 5s timeout (fast gate bails on test/m210.dashboard.test.ts).
+// Stub them so buildSnapshot stays on the mocked panel sources. Fleet status
+// still goes through the mocked buildFleetStatus, including mockResolvedValueOnce.
+vi.mock('../src/core/web/fleet-status-cache.js', () => ({
+  getCachedFleetStatus: async (cfg: Parameters<typeof buildFleetStatus>[0]) => {
+    const status = await buildFleetStatus(cfg);
+    return { status, stale: false, ageMs: 0 };
+  },
+}));
+vi.mock('../src/core/quality/store.js', () => ({
+  loadPreviousReport: () => {
+    throw new Error('quality store is outside this suite');
+  },
+}));
+vi.mock('../src/core/goals/store.js', () => ({
+  listGoals: () => {
+    throw new Error('goals store is outside this suite');
+  },
+  listGoalsDetailed: () => {
+    throw new Error('goals store is outside this suite');
+  },
+}));
+vi.mock('../src/core/goals/advance.js', () => ({
+  progressOf: () => {
+    throw new Error('goals advance is outside this suite');
+  },
+  nextActionableMilestone: () => {
+    throw new Error('goals advance is outside this suite');
+  },
+}));
+vi.mock('../src/core/goals/open-goals.js', () => ({
+  isOpenGoal: () => {
+    throw new Error('open goals are outside this suite');
+  },
+}));
+vi.mock('../src/core/portfolio/backlog.js', () => ({
+  loadBacklog: () => {
+    throw new Error('backlog is outside this suite');
+  },
+}));
+vi.mock('../src/core/observability/forecast.js', () => ({
+  buildForecast: () => {
+    throw new Error('forecast is outside this suite');
+  },
+}));
+vi.mock('../src/core/learn/store.js', () => ({
+  listReports: () => {
+    throw new Error('learn store is outside this suite');
+  },
+}));
+vi.mock('../src/core/fleet/judge-trace.js', () => ({
+  readJudgeTracesDetailed: () => {
+    throw new Error('judge traces are outside this suite');
+  },
+}));
+vi.mock('../src/core/fleet/decisions-ledger.js', () => ({
+  readDecisionsDetailed: () => {
+    throw new Error('decisions ledger is outside this suite');
+  },
+}));
+vi.mock('../src/core/run/learned-router.js', () => ({
+  buildEngineScores: () => {
+    throw new Error('learned router is outside this suite');
+  },
+}));
+vi.mock('../src/core/web/visibility.js', () => ({
+  buildVisibilitySnapshot: async () => {
+    throw new Error('visibility is outside this suite');
+  },
+}));
+vi.mock('../src/core/fleet/runs-sessions.js', () => ({
+  getFleetSessions: async () => {
+    throw new Error('fleet sessions are outside this suite');
+  },
+}));
 
 // ---------------------------------------------------------------------------
 // Import under test
 // ---------------------------------------------------------------------------
 
 import { buildSnapshot } from '../src/core/dashboard.js';
+import { buildFleetStatus } from '../src/core/fleet/status.js';
 
 // ---------------------------------------------------------------------------
 // Reset mocks before each test

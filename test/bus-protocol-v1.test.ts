@@ -5,7 +5,7 @@ import { isClaimableWork, isTopicName, isTopicPattern, protocolIssue, protocolOf
 const envelope = (to: string, body: unknown) => ({ id: 'fake-1', from: 'fake-planner', to, priority: 'P2', ttl: 60000, body });
 const protocol = (fields: Record<string, unknown>) => ({ protocol: { version: 1, kind: 'task', ...fields } });
 
-describe('topic names and patterns', () => {
+describe('topic names and patterns [bus-protocol-v1]', () => {
   it('accepts namespaced names and refuses bare namespaces, unknown namespaces and malformed segments', () => {
     for (const topic of ['fleet.deploy', 'repo.phantom.main', 'human.mason', 'fleet.a-1_b.c']) expect(isTopicName(topic)).toBe(true);
     for (const topic of ['fleet', 'deploy', 'team.x', 'Fleet.deploy', 'fleet..x', 'fleet.-x', 'fleet.a.b.c.d.e', 'fleet.x ', `fleet.${'a'.repeat(65)}`]) {
@@ -29,7 +29,7 @@ describe('topic names and patterns', () => {
   });
 });
 
-describe('protocol validation on the envelope', () => {
+describe('protocol validation on the envelope [bus-protocol-v1]', () => {
   it('leaves legacy bodies untouched, including the work convention', () => {
     expect(validateBusEnvelope(envelope('agent-a', { kind: 'work', text: 'x' })).ok).toBe(true);
     expect(validateBusEnvelope(envelope('agent-a', null)).ok).toBe(true);
@@ -70,7 +70,7 @@ describe('protocol validation on the envelope', () => {
   });
 });
 
-describe('claimable work', () => {
+describe('claimable work [bus-protocol-v1]', () => {
   it('claims protocol tasks and the legacy work convention, never other kinds', () => {
     expect(isClaimableWork({ protocol: { version: 1, kind: 'task' } })).toBe(true);
     expect(isClaimableWork({ kind: 'work' })).toBe(true);

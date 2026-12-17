@@ -93,7 +93,10 @@ or `failed` with a plain reason.
 
 ## The delivery contract
 
-Every prompt Phantom sends is your task text followed by a fixed contract. The
+Every prompt Phantom sends is your task text, any task guidance that applies
+(a resolved playbook, approved lessons for the repo, and verified learned
+skills the factory selected for the task — metadata-only workflow hints, empty
+when no eligible card matches), followed by a fixed contract. The
 stored task keeps only your text. The contract tells the session to:
 
 1. create and work on the branch `ashlr-cloud/<taskId>`, starting from the
@@ -2662,7 +2665,7 @@ There are two ways to launch backlog items:
 **From the CLI.**
 
 ```sh
-ashlr cloud launch "Fix the flaky retry test" --repo ashlrai/ashlr-hub --base master
+ashlr cloud launch "Fix the flaky retry test" --repo ashlrai/phantom --base master
 ashlr cloud list [--all] [--json]
 ashlr cloud refresh                        # ask GitHub for PRs now
 ashlr cloud improve [--count N]            # launch backlog items now

@@ -1,3 +1,4 @@
+/* global setTimeout */
 /**
  * Self-heal for the source checkout whose node_modules the bridge clones.
  * Probes the same tools `phm doctor worktree` checks (tsgo, eslint), repairs

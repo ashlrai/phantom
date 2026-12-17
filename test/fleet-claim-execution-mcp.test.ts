@@ -104,7 +104,7 @@ describe('ashlr_fleet_claim_execution registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [fleet-claim-execution-mcp]', () => {
   it('accepts only an empty argument object — every store root stays server-owned', () => {
     expect(parseFleetClaimExecutionArgs({})).toEqual({});
   });

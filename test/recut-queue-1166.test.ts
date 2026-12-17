@@ -176,7 +176,7 @@ describe('phm fleet dispatch-events', () => {
   });
 
   it.each([['--since'], ['--unknown'], ['unexpected'], ['--json', '--json'], ['--since', 'bad']])(
-    'rejects invalid arguments %j', async (...args) => {
+    'rejects invalid arguments %j (row %#)', async (...args) => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       expect(await cmdFleetDispatchEvents(args)).not.toBe(0);
     });

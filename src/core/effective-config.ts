@@ -22,6 +22,7 @@ import { normalizeProtectedRemoteRegistry } from './autonomy/protected-pr-handof
 import { defaultConfig, loadConfig } from './config.js';
 import { resolveAutonomyControlMode } from './fleet/status.js';
 import { resolveEngineRegistry } from './run/engine-registry.js';
+import { isRecord } from './util/is-record.js';
 
 export type EffectiveConfigSource = 'configured' | 'default' | 'derived';
 
@@ -147,10 +148,6 @@ interface ResolvedDaemonConfig {
 }
 
 const CONFIG_PATH_AT_RUNTIME = () => join(homedir(), '.ashlr', 'config.json');
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function readRawConfig(configPath: string): RawConfigRead {
   if (!existsSync(configPath)) return { exists: false, parsed: false };

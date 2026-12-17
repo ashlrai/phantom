@@ -40,7 +40,7 @@ describe('reflect — dispatcher wiring (src/cli/index.ts)', () => {
     expect(indexSrc).toMatch(/const\s+loadReflectCmd\s*=\s*lazyCmd\s*\(/);
     // The loader must import the reflect command module and pick cmdReflect.
     expect(indexSrc).toMatch(/import\(\s*['"]\.\/reflect\.js['"]\s*\)/);
-    expect(indexSrc).toMatch(/m\.cmdReflect\s+as\s+Cmd/);
+    expect(indexSrc).toMatch(/\(\s*m\s*\)\s*=>\s*m\.cmdReflect\b/);
   });
 
   it("has a `case 'reflect':` in the dispatch switch that invokes the loader", () => {

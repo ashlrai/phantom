@@ -41,7 +41,7 @@ import { dirname, join } from 'node:path';
 import type { LedgerEntry } from '../authority/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
-import { routeKey, type RouteDemotion } from './dispatch-router.js';
+import { routeKey, type RouteDemotion } from './route-demotion.js';
 import type { GateId, RepoHold } from './fleet-types.js';
 import type { FleetMergeStateRead } from './fleet-merge-state.js';
 
@@ -54,7 +54,7 @@ export const BACKPRESSURE_LIMITS = Object.freeze({
 });
 
 /** Gates whose refusal says the WORK was bad (see the header). */
-export const WORK_JUDGING_GATES: ReadonlySet<GateId> = new Set<GateId>(['G1b', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7']);
+const WORK_JUDGING_GATES: ReadonlySet<GateId> = new Set<GateId>(['G1b', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7']);
 
 export type OutcomeKind = 'success' | 'reject' | 'revert';
 

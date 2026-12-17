@@ -150,7 +150,7 @@ describe('appendScheduledSyncPassError', () => {
   });
 });
 
-describe('journal path and file handling', () => {
+describe('journal path and file handling [improve-scheduled-sync-pass-journal]', () => {
   it('resolves the default journal path under the runs dir metrics/', () => {
     expect(scheduledSyncPassJournalPath('/tmp/runs')).toBe(join('/tmp/runs', SCHEDULED_SYNC_PASS_JOURNAL_RELATIVE));
     expect(SCHEDULED_SYNC_PASS_JOURNAL_RELATIVE).toBe(join('metrics', 'improve-scheduled-syncs.jsonl'));

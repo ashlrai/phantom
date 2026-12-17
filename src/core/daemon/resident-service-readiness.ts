@@ -30,6 +30,7 @@ import {
   type Platform,
   type ServiceInstallOptions,
 } from './service.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 const SERVICE_LABEL = 'ai.ashlr.daemon';
 const RELEASE_ID_RE = /^[0-9a-f]{40}$/;
@@ -422,7 +423,7 @@ function launchdAbsent(result: CommandObservation): boolean {
 }
 
 function exactDisabledState(output: string, label: string): boolean | null {
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(label);
   const matches = [...output.matchAll(
     new RegExp(`"${escaped}"\\s*=>\\s*(enabled|disabled)(?:\\s|$)`, 'g'),
   )];

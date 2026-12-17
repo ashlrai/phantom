@@ -44,7 +44,7 @@
  *   tmp dir cleanup in afterEach.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -171,9 +171,13 @@ vi.mock('../src/core/knowledge/index.js', () => ({
   scrubSecrets: vi.fn((s: string) => s),
 }));
 
-const { mockLoadGenome, mockCurateAntiPlaybooks } = vi.hoisted(() => ({
+const { mockLoadGenome, mockCurateAntiPlaybooks, mockEvalGovernance } = vi.hoisted(() => ({
   mockLoadGenome: vi.fn(),
   mockCurateAntiPlaybooks: vi.fn(),
+  mockEvalGovernance: vi.fn(),
+}));
+vi.mock('../src/core/observability/governance.js', () => ({
+  evalGovernance: (...args: unknown[]) => mockEvalGovernance(...args),
 }));
 vi.mock('../src/core/genome/store.js', () => ({
   loadGenome: (...args: unknown[]) => mockLoadGenome(...args),
@@ -374,10 +378,11 @@ beforeEach(() => {
   // prompts
   vi.mocked(systemPromptFor).mockReturnValue('MOCK_SYSTEM_PROMPT');
 
-  // knowledge
+  // knowledge & governance
   vi.mocked(scrubSecrets).mockImplementation((s: string) => s);
   mockLoadGenome.mockReturnValue([]);
   mockCurateAntiPlaybooks.mockReturnValue([]);
+  mockEvalGovernance.mockReturnValue({ level: 'ok', message: '' });
 
   // browser-verify defaults (not a web app, returns skipped)
   vi.mocked(isWebApp).mockReturnValue(false);
@@ -1276,9 +1281,14 @@ describe('runGoal — incomplete task graphs cannot report success', () => {
 });
 
 describe('runGoal — durable output precedes terminal state', () => {
+  let streaming: typeof import('../src/core/run/streaming.js');
+
+  beforeAll(async () => {
+    streaming = await vi.importActual<typeof import('../src/core/run/streaming.js')>('../src/core/run/streaming.js');
+  });
+
   it.each(['done', 'failed', 'cancel-task', 'cancel-synthesis', 'budget', 'redacted', 'engine-done', 'engine-failed', 'engine-cancelled'] as const)(
     'closes the real file sink before terminal publication: %s', async (outcome) => {
-      const streaming = await vi.importActual<typeof import('../src/core/run/streaming.js')>('../src/core/run/streaming.js');
       vi.mocked(endStreamSink).mockImplementation(streaming.endStreamSink);
       const runId = `stream-order-${outcome}`;
       const durableSink = streaming.fileSink(runId);
@@ -1359,6 +1369,7 @@ describe('runGoal — durable output precedes terminal state', () => {
         syncBuiltinESMExports();
       }
     },
+    15_000,
   );
 });
 
@@ -1367,21 +1378,19 @@ describe('M199 runGoal — governance block returns failed state (no throw)', ()
     const client = makeClient();
     vi.mocked(getActiveClient).mockResolvedValue(client as any);
 
-    // Mock governance module to block.
-    vi.doMock('../src/core/observability/governance.js', () => ({
-      evalGovernance: vi.fn(() => ({
-        level: 'over',
-        message: 'Monthly spend cap exceeded',
-      })),
-    }));
+    // Configure hoisted governance mock to block (reset to ok in beforeEach
+    // so it never leaks to other tests regardless of execution order).
+    mockEvalGovernance.mockReturnValue({
+      level: 'over',
+      message: 'Monthly spend cap exceeded',
+    });
 
     const cfg = makeConfig({ telemetry: { govAction: 'block' } as any });
     const state = await runGoal('any goal', cfg, makeOpts({ overBudget: false }));
 
-    // Even if governance module isn't loaded in this test (dynamic import is
-    // best-effort), the run must return a valid state and must never throw.
     expect(state).toBeDefined();
-    expect(['failed', 'done', 'running', 'aborted']).toContain(state.status);
+    expect(state.status).toBe('failed');
+    expect(state.result).toContain('Monthly spend cap exceeded');
   });
 });
 

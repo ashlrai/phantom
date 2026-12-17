@@ -73,7 +73,7 @@ async function call(deps: Parameters<typeof readFleetOrderState>[0]): Promise<Bo
   }
 }
 
-describe('fleet_order_state — held lanes', () => {
+describe('fleet_order_state — held lanes [recut-mcp-c387]', () => {
   it('a queued order with every job on a held lane reports BLOCKED with a sanitized dependency', async () => {
     const t = trace([
       order('11-13 22:29', [job('RQ-PHX-HELD1', 'queued', 'codex-personal'), job('RQ-PHX-HELD2', 'queued', 'codex-personal')]),

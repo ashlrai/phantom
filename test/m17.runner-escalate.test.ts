@@ -16,7 +16,7 @@
  *   - verifyOutput failure (tamper) on a dep → escalation + STOP
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -132,6 +132,7 @@ vi.mock('../src/core/swarm/rollback.js', () => ({
 // ---------------------------------------------------------------------------
 
 const origHome = process.env['HOME'];
+const origUserProfile = process.env['USERPROFILE'];
 const origAshlrInSwarm = process.env['ASHLR_IN_SWARM'];
 let tmpHome: string;
 
@@ -224,9 +225,12 @@ function depPlan(goal = 'dep plan'): SwarmPlan {
   };
 }
 
+beforeAll(ensureImported, 30_000);
+
 beforeEach(async () => {
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-m17-runner-'));
   process.env['HOME'] = tmpHome;
+  process.env['USERPROFILE'] = tmpHome;
   delete process.env['ASHLR_IN_SWARM'];
 
   runGoalUsagePerTask = { tokensIn: 10, tokensOut: 5, steps: 1, estCostUsd: 0 };
@@ -235,6 +239,14 @@ beforeEach(async () => {
   riskScanReason = '';
 
   vi.clearAllMocks();
+  mockPlanSwarm.mockReset();
+  mockRunGoal.mockReset();
+  mockVerifyOutput.mockReset();
+  mockSignOutput.mockReset();
+  mockRiskScan.mockReset();
+  mockShouldEscalate.mockReset();
+  mockSnapshotProject.mockReset();
+  mockRollbackTo.mockReset();
 
   // Re-wire mocks after clearAllMocks
   mockRunGoal.mockImplementation(async (goal: string) => makeRunState(goal));
@@ -277,7 +289,16 @@ beforeEach(async () => {
 
 afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
-  process.env['HOME'] = origHome;
+  if (origHome === undefined) {
+    delete process.env['HOME'];
+  } else {
+    process.env['HOME'] = origHome;
+  }
+  if (origUserProfile === undefined) {
+    delete process.env['USERPROFILE'];
+  } else {
+    process.env['USERPROFILE'] = origUserProfile;
+  }
   if (origAshlrInSwarm === undefined) {
     delete process.env['ASHLR_IN_SWARM'];
   } else {

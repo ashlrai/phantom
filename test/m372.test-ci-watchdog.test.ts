@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-import { darwinCapacityDiagnostics } from '../scripts/test-ci-capacity-diagnostics.mjs';
+import { darwinCapacityDiagnostics, darwinReclaimableBytes } from '../scripts/test-ci-capacity-diagnostics.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const wrapper = resolve(here, '..', 'scripts', 'test-ci.mjs');
@@ -83,21 +83,39 @@ describe('test-ci watchdog', () => {
     expect(argv).not.toContain('--fileParallelism=true');
   });
 
-  it('applies the test heap cap and emits a class-labelled RSS receipt on failure', () => {
+  // The coordinator runs with its own --max-old-space-size=2048 (heap limit about
+  // 2090 MiB on Node 22, 2240 MiB on Node 24); every worker and test child stays on the 1024 MiB test policy.
+  it('gives the Vitest coordinator exactly 2048 MiB of old space and emits a class-labelled RSS receipt on failure', () => {
     const result = runFixture(`
       import { getHeapStatistics } from 'node:v8';
       const heapMiB = getHeapStatistics().heap_size_limit / 1048576;
-      if (heapMiB < 1024 || heapMiB > 1152) process.exit(8);
-      console.log('heap-cap-ok'); process.exit(7);
+      if (heapMiB < 2048 || heapMiB > 2304) process.exit(8);
+      if (!process.execArgv.includes('--max-old-space-size=2048')) process.exit(9);
+      console.log('coordinator-heap-ok'); process.exit(7);
     `);
     expect(result.status).toBe(7);
-    expect(result.stdout).toContain('heap-cap-ok');
+    expect(result.stdout).toContain('coordinator-heap-ok');
     const receipt = result.stderr.split('\n').find(line => line.startsWith('[job-memory] '));
     expect(receipt).toBeDefined();
     const record = JSON.parse(receipt!.slice('[job-memory] '.length));
     expect(record.jobClass).toBe('test');
     expect(record.peakRssKiB).toBeGreaterThan(0);
     expect(record.pid).toEqual(expect.any(Number));
+  });
+
+  it('keeps every worker and test child on the 1024 MiB test heap cap, without the coordinator 2048', () => {
+    const result = runFixture(`
+      import { spawnSync } from 'node:child_process';
+      const probe = spawnSync(process.execPath, ['-e', \`const v8 = require('node:v8');
+        console.log(JSON.stringify({ heapMiB: v8.getHeapStatistics().heap_size_limit / 1048576, execArgv: process.execArgv, nodeOptions: process.env.NODE_OPTIONS ?? '' }));\`], { encoding: 'utf8' });
+      const child = JSON.parse(probe.stdout);
+      if (child.heapMiB < 1024 || child.heapMiB > 1152) process.exit(8);
+      if (child.execArgv.some((arg) => arg.includes('2048'))) process.exit(9);
+      if (!/(^|\\s)--max-old-space-size=1024(\\s|$)/.test(child.nodeOptions) || child.nodeOptions.includes('2048')) process.exit(10);
+      console.log('worker-heap-ok'); process.exit(7);
+    `);
+    expect(result.status).toBe(7);
+    expect(result.stdout).toContain('worker-heap-ok');
   });
 
   it('forwards shard argv without globally disabling project worker budgets', () => {
@@ -316,5 +334,17 @@ describe('value-free Darwin capacity observations', () => {
     const malformed = darwinCapacityDiagnostics({ totalBytes: 10, read: (file: string) =>
       file === '/usr/bin/vm_stat' ? '(page size of 4096 bytes)\nPages free: 2.\nPages free: 3.\n' : '0' });
     expect(malformed).toMatchObject({ vmFreeBytes: null, inactiveBytes: null, speculativeBytes: null, purgeableBytes: null, pressureLevel: null });
+  });
+
+  it('counts reclaimable Darwin pages only at normal pressure with every counter observed', () => {
+    const sample = { totalBytes: 7_516_192_768, vmFreeBytes: 1_227_177_984, inactiveBytes: 2_456_731_648,
+      speculativeBytes: 508_067_840, purgeableBytes: 17_186_816, pressureLevel: 1 };
+    // Hosted macos-15 sample: purgeable pages are inside inactive, so not added.
+    expect(darwinReclaimableBytes(sample)).toBe(1_227_177_984 + 2_456_731_648 + 508_067_840);
+    expect(darwinReclaimableBytes({ ...sample, pressureLevel: 2 })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, pressureLevel: null })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, inactiveBytes: null })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, totalBytes: 1_000 })).toBeNull();
+    expect(darwinReclaimableBytes(null)).toBeNull();
   });
 });

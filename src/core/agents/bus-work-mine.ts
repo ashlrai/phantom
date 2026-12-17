@@ -93,6 +93,7 @@ import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterContainsText, busDeadLetterReport
 import { BUS_PROTOCOL_KEY, BUS_PRIORITIES, isClaimableWork,
   type BusPriority } from '../fleet/bus-envelope.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
+import { listBusWorkClaims, type BusWorkClaimRow, type BusWorkClaimsOwnerMatch } from './bus-work-claims-list.js';
 import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirror-dispatch.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimDriftSource, type ClaimDriftState,
   type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
@@ -115,7 +116,8 @@ import type { WorkItemState } from '../comms/work-item-state.js';
 import { readSubagentStoreSource, SUBAGENT_UNSETTLED_STATES, type SubagentStoreRecord } from '../comms/unified-inbox.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
 import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
-import { orgPlanePaths, orgRunsRoot, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
+import { orgPlanePaths, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import type { OrgPlane } from '../org/agent-plane-schema.js';
 
 /** Overrides for the shared task board (`phm bus board pending`) the board
@@ -842,27 +844,14 @@ export interface BusWorkMineOptions {
    * whose `bus-claim` work ref overlaps (`node-job` refs are job ids,
    * never claim keys, and never match); `trail` keeps expired markers
    * whose `claimKey` overlaps — the `phm trail list --key` verdict;
-   * `agentSessions` keeps rescheduling sessions whose last recorded
-   * turn's `jobId` names a feed job the key provably blocks — the same
-   * `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
-   * `agent-sessions` items cite through their `jobIds`, resolved lazily
-   * over the digest's one shared feed read so a feed that cannot
-   * complete leaves every session unproven under `key`, the same
-   * "unknown stays out" rule the feed-dependent sections follow — a
-   * session recording no turn or a job the feed does not project never
-   * matches; `peers` keeps admitted peer mail whose body declares an overlapping
-   * key. `board` deliveries, `channels` memberships, `sendGate`'s gate
-   * verdict, `busMirror`'s mirror-lag verdict, `forum` posts,
-   * `peerDispatch` receipts, `subagents`
-   * records, `orgOutbox` events and `coordination` ledger records carry
-   * no claim-key citation their projections can prove — `board`,
-   * `channels`, `sendGate` and `busMirror` stay unfiltered like they do
-   * under `priority`/`channel` (a board
-   * delivery's underlying envelope is not exposed to the digest, and the
-   * verdict sections are fleet context, not per-item records), while
-   * `forum`, `peerDispatch`, `subagents`, `orgOutbox` and
-   * `coordination` come back honestly empty the same way they do under
-   * `job` — a record of those kinds provably names no claim scope.
+   * `agentSessions`, `peerDispatch` and `forum` keep items citing a job
+   * whose work-feed claim keys overlap the query through
+   * `busWorkFeedJobIdsBlockedByKey`. The forum uses each commitment's
+   * `jobId` and `reassignedJobId`. A feed that cannot complete leaves
+   * every cited job unproven. `peers` keeps admitted mail whose body
+   * declares an overlapping key. `board`, `subagents`, `orgOutbox` and
+   * `coordination` return zero matches because they lack claim-key
+   * evidence. `channels`, `sendGate` and `busMirror` stay whole.
    * `claimDrift` forwards the value to `readClaimStoreDrift`'s `key`
    * join — drift rows match only through a retained receipt whose body
    * declares an overlapping key, an unproven join reporting the
@@ -915,8 +904,8 @@ export interface BusWorkMineOptions {
    * status row names in the durable statuses registry — while an
    * unresolved/unknown referent names no provable scope and never
    * lists; `forum` posts carry no repo field their payload schema
-   * proves, so the section comes back honestly empty the same way it
-   * does under `job`/`key`; `subagents` and `orgOutbox` records provably
+   * proves, so the section reports zero matches under `repo`;
+   * `subagents` and `orgOutbox` records provably
    * name no repo the digest can read, so they come back honestly empty
    * the same way; `board`, `channels`, `sendGate` and `busMirror` stay
    * unfiltered like they do under every per-item filter — a board
@@ -1297,6 +1286,28 @@ export type BusWorkMineClaimDrift =
       total: number | null;
       items: BusWorkMineClaimDriftItem[];
       truncated: boolean }
+  | { status: 'unavailable' };
+
+/**
+ * The `workClaims` digest section: this agent's expired-unsettled rows of
+ * the durable per-envelope work-claim journal - claims whose lease lapsed
+ * without `complete`/`release`, which the live-only `claims` section can
+ * no longer show. The same `listBusWorkClaims({state:'expired', owner})`
+ * read `agents bus work claims` serves, at the digest's frozen instant.
+ * Every filter the journal read proves natively forwards (`job`, `key`,
+ * `bodyKind`, `from`/`excludeFrom`, `channel`, `topic`, `priority`,
+ * `since`/`before` on the claimed envelope's `receivedAt`, `contains`,
+ * `id`, `with`); `result`, `thread`, `inReplyTo` and `diverged` leave it
+ * whole - the read does not resolve those fields (unknown stays unfiltered).
+ */
+export type BusWorkMineWorkClaims =
+  | { status: 'ok'; source: 'missing' | 'available';
+      claims: BusWorkClaimRow[];
+      /** Rows the filters kept before the display cap. */
+      matched: number;
+      truncated: boolean;
+      owner: BusWorkClaimsOwnerMatch;
+      messageSkipped?: number }
   | { status: 'unavailable' };
 
 export type BusWorkMineJobs =
@@ -2525,6 +2536,7 @@ export type BusWorkMineResult =
       /** The divergence filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       diverged?: true;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
+      workClaims: BusWorkMineWorkClaims;
       jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced; statuses: BusWorkMineStatuses;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
@@ -2609,6 +2621,8 @@ const WORK_MINE_DEAD_LETTERS_MAX = 20;
 const WORK_MINE_CONTEXT_REPLIES_MAX = 20;
 /** Claim-store drift rows naming the agent a digest shows, verdict order; `total` keeps the true count. */
 const WORK_MINE_CLAIM_DRIFT_MAX = 20;
+/** Expired work-claim journal rows a digest shows, newest first; `matched` keeps the true total. */
+const WORK_MINE_WORK_CLAIMS_MAX = 20;
 /** Live announced jobs a digest shows, newest update first; `matched` keeps the true total. */
 const WORK_MINE_ANNOUNCED_MAX = 50;
 /** Feed-forgotten announced registry rows a digest shows, newest update first; `matched` keeps the true total. */
@@ -4860,6 +4874,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // complements — only drift rows naming this agent under any of its
   // labels list; `--id` narrows it, every other filter leaves it whole.
   const claimDrift = claimDriftSection(agent, identity, registry, options, nowMs);
+  const workClaims = workClaimsSection(agent, options, nowMs, contains);
   // Channel memberships come from the same registry read the other sections
   // resolve addressing through — no second store walk. A `missing` registry
   // is verified-empty; `unavailable` stays unknown, never an empty list. An
@@ -4921,7 +4936,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.provider === undefined ? {} : { provider: options.provider }),
     ...(options.tier === undefined ? {} : { tier: options.tier }),
     ...(options.diverged === true ? { diverged: true as const } : {}),
-    claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
+    claims, claimDrift, workClaims, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror };
 }
@@ -5021,7 +5036,7 @@ function orgOutboxSearchText(event: BusWorkMineOrgOutboxEvent): string {
 function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefined,
   sinceMs: number | undefined, beforeMs: number | undefined): BusWorkMineOrgOutbox {
   const unavailable: BusWorkMineOrgOutbox = { status: 'unavailable', reason: 'org-store-unreadable' };
-  const orgRoot = options.runsRoot ?? orgRunsRoot();
+  const orgRoot = options.runsRoot ?? defaultRunsDir();
   try { lstatSync(orgPlanePaths(orgRoot).file); }
   catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -5296,6 +5311,39 @@ function claimDriftSection(agent: string, identity: AgentIdentity | undefined,
     total: unknown ? null : slice.length,
     items: slice.slice(0, WORK_MINE_CLAIM_DRIFT_MAX),
     truncated: !unknown && slice.length > WORK_MINE_CLAIM_DRIFT_MAX };
+}
+
+/**
+ * The `workClaims` digest section: the agent's expired-unsettled journal
+ * rows (see `BusWorkMineWorkClaims`). No `limit` goes to the journal read -
+ * the display cap applies after every filter so `matched`/`truncated` stay
+ * honest. A non-ok read degrades the section to `unavailable`.
+ */
+function workClaimsSection(agent: string, options: BusWorkMineOptions,
+  nowMs: number, contains: string | undefined): BusWorkMineWorkClaims {
+  const listed = listBusWorkClaims({
+    root: options.root, now: nowMs, owner: agent, state: 'expired',
+    ...(options.job === undefined ? {} : { job: options.job }),
+    ...(options.key === undefined ? {} : { key: options.key }),
+    ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
+    ...(options.from === undefined ? {} : { from: options.from }),
+    ...(options.excludeFrom === undefined ? {} : { excludeFrom: options.excludeFrom }),
+    ...(options.channel === undefined ? {} : { channel: options.channel }),
+    ...(options.topic === undefined ? {} : { topic: options.topic }),
+    ...(options.priority === undefined ? {} : { priority: options.priority }),
+    ...(options.since === undefined ? {} : { since: options.since }),
+    ...(options.before === undefined ? {} : { before: options.before }),
+    ...(contains === undefined ? {} : { contains }),
+    ...(options.id === undefined ? {} : { id: options.id }),
+    // `to` carries the agent so the read's pairwise rule decides both legs.
+    ...(options.with === undefined ? {} : { to: agent, with: options.with }),
+  });
+  if (listed.status !== 'ok') return { status: 'unavailable' };
+  return { status: 'ok', source: listed.source,
+    claims: listed.claims.slice(0, WORK_MINE_WORK_CLAIMS_MAX), matched: listed.claims.length,
+    truncated: listed.claims.length > WORK_MINE_WORK_CLAIMS_MAX,
+    owner: listed.owner ?? { ref: agent, identity: null, registry: 'unavailable' },
+    ...(listed.messageSkipped === undefined ? {} : { messageSkipped: listed.messageSkipped }) };
 }
 
 /** The `--contains` fold every coordination haystack shares — the same lowercase/whitespace-collapse `busReadContains` applies to the needle. */
@@ -5720,6 +5768,22 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       lines.push(`  ${item.kind} id=${item.id} cursor=${item.cursor} received=${item.receivedAt}` +
         `${owners} leaseUntil=${item.leaseUntil}` +
         `${item.act === undefined ? '' : ` act=${item.act}`}`);
+    }
+  }
+
+  const workClaims = result.workClaims;
+  if (workClaims.status !== 'ok') {
+    lines.push('work-claims=unknown');
+  } else {
+    lines.push(`work-claims=${workClaims.matched} shown=${workClaims.claims.length}` +
+      `${workClaims.truncated ? '+truncated' : ''} source=${workClaims.source}` +
+      `${workClaims.messageSkipped === undefined ? '' : ` message-skipped=${workClaims.messageSkipped}`}`);
+    for (const row of workClaims.claims) {
+      const message = row.message.status === 'resolved'
+        ? ` [${row.message.priority} from ${row.message.from} to ${row.message.to}] ${row.message.summary}`
+        : ` message=${row.message.status}`;
+      lines.push(`  ${row.id} cursor=${row.cursor} owner=${row.owner} state=${row.state} ` +
+        `leaseUntil=${new Date(row.leaseUntil).toISOString()}${message}`);
     }
   }
 

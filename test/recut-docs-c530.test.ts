@@ -7,7 +7,7 @@ import { cmdFleetStuck } from '../src/cli/fleet-stuck.js';
 import { cmdFleetYield } from '../src/cli/fleet-yield.js';
 import { cmdQueueCoalesce } from '../src/cli/queue-coalesce.js';
 
-describe('fleet throughput guide command examples', () => {
+describe('fleet throughput guide command examples [recut-docs-c530]', () => {
   const dirs: string[] = [];
   afterEach(async () => {
     vi.restoreAllMocks();

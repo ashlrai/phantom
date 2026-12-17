@@ -270,7 +270,9 @@ describe('native MCP tool inventory', () => {
     expect(doctorBytes).toBeLessThanOrEqual(191);
     const roster = addedTools.find(tool => tool.name === 'phm_agent_roster')!;
     const rosterBytes = Buffer.byteLength(JSON.stringify(roster)) + 1;
-    expect(rosterBytes).toBeLessThanOrEqual(412);
+    // The closed roster-source provider enum measured 539 bytes with its comma.
+    // The fixed allowance has no unmeasured growth headroom.
+    expect(rosterBytes).toBeLessThanOrEqual(539);
     const visibility = addedTools.filter(tool => tool.name === 'phm_context_brief' || tool.name === 'phm_claim_acquire' || tool.name === 'phm_claim_release');
     const visibilityBytes = visibility.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
     expect(visibilityBytes).toBeLessThanOrEqual(1088);
@@ -347,14 +349,11 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(17518);
     const agentBusWorkStatuses = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_statuses')!;
     const agentBusWorkStatusesBytes = Buffer.byteLength(JSON.stringify(agentBusWorkStatuses)) + 1;
-    // ashlr_agent_bus_work_statuses measures 13,429 bytes with its comma
-    // after its to/with/priority/tier/channel/topic/id retained-feed
-    // announcement filters joined the argument set on top of the
-    // result-outcome/divergence verdict disclosures and the claim-holder
-    // `holder` and key claim-overlap filters — earlier filter additions
-    // grew it past the old 9,880 ceiling without a re-measure, so this
-    // restores the honest bound. No headroom.
-    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(13429);
+    // ashlr_agent_bus_work_statuses measures 14,185 bytes with its comma
+    // after its open/claimable candidate filters joined the argument set —
+    // the 13,429 ceiling was outgrown by their description clause and schema
+    // properties. No headroom.
+    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(14185);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
     // ashlr_comms_inbox measures 5,336 bytes with its comma after its key
@@ -471,8 +470,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusBoardBytes).toBeLessThanOrEqual(6028);
     const agentBusBoardRead = addedTools.find(tool => tool.name === 'ashlr_agent_bus_board_read')!;
     const agentBusBoardReadBytes = Buffer.byteLength(JSON.stringify(agentBusBoardRead)) + 1;
-    // ashlr_agent_bus_board_read measured 6,520 bytes with its comma; no headroom.
-    expect(agentBusBoardReadBytes).toBeLessThanOrEqual(6520);
+    // ashlr_agent_bus_board_read measured 6,520 bytes with its comma; #13593 added the
+    // 'capacity' op (enum value, op/peer/thread descriptions) for +665 bytes. It now
+    // measures 7,185 bytes with its comma; no headroom.
+    expect(agentBusBoardReadBytes).toBeLessThanOrEqual(7185);
     const agentBusBoardWrite = addedTools.find(tool => tool.name === 'ashlr_agent_bus_board_write')!;
     const agentBusBoardWriteBytes = Buffer.byteLength(JSON.stringify(agentBusBoardWrite)) + 1;
     // ashlr_agent_bus_board_write measured 4,772 bytes with its comma; no headroom.
@@ -516,8 +517,9 @@ describe('native MCP tool inventory', () => {
     // its since/before window filters joined the argument set on top of the
     // repo record, claim-key and contains filters — earlier additions grew it
     // past the old 5,012 ceiling without a re-measure, so this restores the
-    // honest bound. No headroom.
-    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(5766);
+    // honest bound. A later master change grew it to 5,794 bytes (+28) without a
+    // re-measure; re-measured here at master ba3a2968f. No headroom.
+    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(5794);
     const agentBusSeatMessage = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_message')!;
     const agentBusSeatMessageBytes = Buffer.byteLength(JSON.stringify(agentBusSeatMessage)) + 1;
     // ashlr_agent_bus_seat_message measured 3,195 bytes with its comma; no headroom.
@@ -571,8 +573,8 @@ describe('native MCP tool inventory', () => {
     expect(agentBusStatusBytes).toBeLessThanOrEqual(5130);
     const agentBusMesh = addedTools.find(tool => tool.name === 'ashlr_agent_bus_mesh')!;
     const agentBusMeshBytes = Buffer.byteLength(JSON.stringify(agentBusMesh)) + 1;
-    // ashlr_agent_bus_mesh measured 2,761 bytes with its comma; no headroom.
-    expect(agentBusMeshBytes).toBeLessThanOrEqual(2761);
+    // The four mesh selectors and the concise description total 1,198 bytes with the comma.
+    expect(agentBusMeshBytes).toBeLessThanOrEqual(1198);
     const agentBusTrail = addedTools.find(tool => tool.name === 'ashlr_agent_bus_trail')!;
     const agentBusTrailBytes = Buffer.byteLength(JSON.stringify(agentBusTrail)) + 1;
     // ashlr_agent_bus_trail measures 6,989 bytes with its comma after the
@@ -701,9 +703,10 @@ describe('native MCP tool inventory', () => {
     expect(commsWorkStateBytes).toBeLessThanOrEqual(3478);
     const commsWorkBoard = addedTools.find(tool => tool.name === 'ashlr_comms_work_board')!;
     const commsWorkBoardBytes = Buffer.byteLength(JSON.stringify(commsWorkBoard)) + 1;
-    // ashlr_comms_work_board measured 10,580 bytes with its comma after its
-    // claim-key overlap filter joined the argument set; no headroom.
-    expect(commsWorkBoardBytes).toBeLessThanOrEqual(10580);
+    // ashlr_comms_work_board measured 10,898 bytes with its comma after its
+    // repo scope filter joined the argument set on top of the claim-key
+    // overlap filter; no headroom.
+    expect(commsWorkBoardBytes).toBeLessThanOrEqual(10898);
     const commsWorkTrace = addedTools.find(tool => tool.name === 'ashlr_comms_work_trace')!;
     const commsWorkTraceBytes = Buffer.byteLength(JSON.stringify(commsWorkTrace)) + 1;
     // ashlr_comms_work_trace measured 2,793 bytes with its comma; no headroom.
@@ -767,7 +770,7 @@ describe('native MCP tool inventory', () => {
     // ashlr_agent_bus_seat_handoffs measures 5,766 bytes with its comma after
     // its since/before window filters joined the argument set on top of the
     // repo record, claim-key and contains filters; no headroom.
-    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(5766);
+    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(5794);
     const verbs = addedTools.find(tool => tool.name === 'phantom_fleet_verbs')!;
     const verbsBytes = Buffer.byteLength(JSON.stringify(verbs)) + 1;
     expect(verbsBytes).toBeLessThanOrEqual(228);

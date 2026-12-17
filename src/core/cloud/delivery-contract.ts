@@ -100,8 +100,11 @@ export function companionToolsBlock(servers: readonly string[]): string {
  * `companions` is companionToolsBlock() for the repo's `.mcp.json`; it
  * follows the lessons and adds the optional "toolsUsed" report field to the
  * contract. Empty ⇒ unchanged.
+ * `skills` is the rendered verified learned-skill guidance block
+ * (cloud/skill-guidance.ts); it sits with the other task guidance, after the
+ * lessons and before the companion block. Empty ⇒ unchanged.
  */
-export function buildCloudPrompt(task: CloudTaskV1, knowledge = '', playbook = '', companions = ''): string {
+export function buildCloudPrompt(task: CloudTaskV1, knowledge = '', playbook = '', companions = '', skills = ''): string {
   const example = JSON.stringify({
     status: 'done',
     summary: 'One or two plain sentences on what changed and why.',
@@ -117,6 +120,8 @@ export function buildCloudPrompt(task: CloudTaskV1, knowledge = '', playbook = '
     ...(playbook.trim() ? ['', playbook.trim()] : []),
     // 3.15: approved lessons for this repo / kind of task (learn/retro/inject.ts), before the contract.
     ...(knowledge.trim() ? ['', knowledge.trim()] : []),
+    // Verified learned-skill guidance (cloud/skill-guidance.ts), with the task guidance, before companions.
+    ...(skills.trim() ? ['', skills.trim()] : []),
     ...(companions.trim() ? ['', companions.trim()] : []),
     '',
     '---',

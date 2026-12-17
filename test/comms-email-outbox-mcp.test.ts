@@ -109,7 +109,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter reader sourceState honesty', () => {
+describe('adapter reader sourceState honesty [comms-email-outbox-mcp]', () => {
   it('reports missing-config with null counts, never an invented healthy outbox', async () => {
     const out = await readFleetEmailOutbox({ limit: 50 }, { runsDir });
     expect(out).toMatchObject({

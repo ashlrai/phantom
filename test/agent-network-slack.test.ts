@@ -21,10 +21,13 @@ import {
   SLACK_MEMBER_CAP, type SlackAudienceSnapshot,
 } from '../src/core/agents/slack-audience.js';
 import { readSlackJournal, recordSlackObservation, slackJournalPath } from '../src/core/agents/slack-journal.js';
+import { recordSlackOutbound, slackOutboundJournalPath } from '../src/core/agents/slack-outbound.js';
 import { buildSlackBridgeStatus, buildSlackMapReport } from '../src/core/agents/slack-status.js';
 import { type TeamIdentity } from '../src/core/agents/channel-policy.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { cmdChannels } from '../src/cli/channels.js';
+// Load the Slack command during collection so its setup has the file's import budget.
+import '../src/cli/channels-slack.js';
 
 const roots: string[] = [];
 function root(): string {
@@ -448,7 +451,71 @@ describe('channels slack CLI', () => {
     expect(status.comms.confirmedByMason).toBe(false);
     expect(status.journal).toMatchObject({ state: 'ok', ingested: 1, ignored: 0, lastAt: '2026-11-05T11:00:00Z' });
     expect(status.ready).toBe(true);
-    expect(status.next).toContain('-sec');
+    expect(status.next).toContain('phm channels slack probe --json');
+  });
+
+  it('counts every outbound outcome and claim-notice pass status', () => {
+    const runsDir = root();
+    const rows = [
+      { kind: 'delivery', status: 'sent' },
+      { kind: 'delivery', status: 'duplicate' },
+      { kind: 'delivery', status: 'uncertain' },
+      { kind: 'delivery', status: 'refused', reason: 'audience-unproved' },
+      { kind: 'notice-pass', status: 'completed', failed: 0 },
+      { kind: 'notice-pass', status: 'completed', failed: 2 },
+      { kind: 'notice-pass', status: 'dry-run' },
+      { kind: 'notice-pass', status: 'board-unavailable' },
+      { kind: 'notice-pass', status: 'ledger-unavailable' },
+      { kind: 'notice-pass', status: 'bindings-unavailable' },
+      { kind: 'notice-pass', status: 'prev-unavailable' },
+      { kind: 'notice-pass', status: 'error' },
+    ] as const;
+    const at = '2026-11-05T11:00:00.000Z';
+    for (const row of rows) {
+      expect(recordSlackOutbound({ ...row, at }, { runsDir })).toBe('recorded');
+    }
+    expect(buildSlackBridgeStatus({ runsDir }).outbound).toEqual({
+      state: 'ok', lastAt: at,
+      deliveries: { sent: 1, duplicate: 1, uncertain: 1, refused: 1 },
+      noticePasses: { completed: 2, degraded: 1, dryRun: 1, boardUnavailable: 1,
+        ledgerUnavailable: 1, bindingsUnavailable: 1, prevUnavailable: 1, error: 1 },
+    });
+  });
+
+  it('distinguishes missing, unreadable and partly readable outbound evidence', () => {
+    const runsDir = root();
+    const path = slackOutboundJournalPath(runsDir);
+    const outbound = () => buildSlackBridgeStatus({ runsDir }).outbound;
+    expect(outbound()).toEqual({
+      state: 'missing', lastAt: null,
+      deliveries: { sent: 0, duplicate: 0, uncertain: 0, refused: 0 },
+      noticePasses: { completed: 0, degraded: 0, dryRun: 0, boardUnavailable: 0,
+        ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0 },
+    });
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    expect(outbound()).toEqual({ state: 'degraded', lastAt: null });
+    rmSync(path, { recursive: true });
+
+    const at = '2026-11-05T11:00:00.000Z';
+    const row = JSON.stringify({ at, kind: 'delivery', status: 'refused' });
+    writeFileSync(path, `damaged row\n${row}\n`, { mode: 0o600 });
+    expect(outbound()).toMatchObject({
+      state: 'degraded', lastAt: at, skipped: 1,
+      deliveries: { sent: 0, duplicate: 0, uncertain: 0, refused: 1 },
+    });
+  });
+
+  it('reports projection coverage when valid outbound rows exceed the status window', () => {
+    const runsDir = root();
+    const path = slackOutboundJournalPath(runsDir);
+    mkdirSync(join(runsDir, 'slack-bridge'), { mode: 0o700 });
+    const older = JSON.stringify({ at: '2026-11-05T11:00Z', kind: 'delivery', status: 'refused' });
+    const newest = JSON.stringify({ at: '2026-11-05T11:01Z', kind: 'delivery', status: 'sent' });
+    writeFileSync(path, `${older}\n${`${newest}\n`.repeat(4096)}`, { mode: 0o600 });
+    expect(buildSlackBridgeStatus({ runsDir }).outbound).toMatchObject({
+      state: 'ok', projectionOmitted: true, lastAt: '2026-11-05T11:01:00.000Z',
+      deliveries: { sent: 4096, duplicate: 0, uncertain: 0, refused: 0 },
+    });
   });
 
   it('map prints the tables, routes a topic and refuses unknown ones', async () => {

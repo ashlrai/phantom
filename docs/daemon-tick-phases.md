@@ -90,7 +90,15 @@ signals: `repo-pass-error` (one or more repos' whole maintenance threw
 into `passError`), `repo-errors` (analyzer reports carrying `errors[]`
 degraded-evidence markers on repos whose pass completed — a throwing
 repo's `errors[]` also holds its passError message, so it stays the
-repo-pass-error cell) and `pass-error` (the pass threw before
+repo-pass-error cell), `repo-degraded-reads` (completed repos whose
+analyzer `degradedReads` tallies — unreadable runs lists, job logs,
+the master ref, unparsed failure logs — came back nonzero),
+`repo-master-unproven` (completed repos whose `masterKnown` recorded
+0 — master evidence could not prove the tip's checks) and
+`repo-prs-unverified` (completed repos whose every freshness verdict
+read `unknown` — no PR check evidence reached the grouping, the
+dark-sensor signature a renamed or disabled workflow leaves), plus
+`pass-error` (the pass threw before
 reporting, journaled by `appendCiRerunPassError`); `ci-rerun-pass-backlog.ts` folds recurring
 ones — three adverse rows across two UTC days, the signal still seen
 inside the last day, no clean pass since — into `improve discover`.
@@ -148,6 +156,19 @@ pass since — into `improve discover`, complementing
 failed-before-persist cycle never produces). There is no stall item:
 the job launches only while `foundry.selfImprove` is armed on the
 cadence, so silence is a designed absence.
+
+The on-tick maintenance wrappers — `auto-merge`, `self-heal`, `invent` and
+`backlog-refresh` — settle a thrown callee the same way. Each catch still
+logs its `console.warn` line and settles its stage observation `failed`,
+then rethrows so `runTickPhase` records the phase `degraded` rather than
+`ok`. Every call site runs inside `runPhase`, so the tick itself still
+continues and the caller sees exactly what the old swallow returned — a
+`null` merge result, an empty backlog, no post-heal refill — but the phase
+ledger now carries the failure for the tick-health backlog to fold into
+work. This matters for `runAutoMergePass` in particular: its "never
+throws" contract does not cover the unguarded dynamic
+`standing-merge-pass` import, so a module-load or standing-pass failure
+used to record `ok` on every tick it hit.
 
 Resident non-dry-run ticks keep self-heal and ancillary maintenance in-tick.
 Self-heal holds the outward mutation fence while verifying repositories, and
@@ -679,6 +700,21 @@ adverse rows that `learn-propose-pass-backlog.ts` folds into
 window. There is no stall item: the job launches only while
 self-improvement is armed on the cadence, so silence is a designed
 absence.
+A `hypothesis-promote` off-tick job on the same `selfImprove` cadence is
+the OPEN pool's road to the experiment queue
+(`src/core/learn/experiments.ts` `promoteOpenHypotheses`): Leader memos
+auto-promote only their own `hyp-*` hypotheses, so `loop-*`, `tuning-*`
+and insight hypotheses recorded by the producers above had no automated
+promotion path. The pass walks the OPEN pool oldest-first and calls
+`startExperiment` as `daemon` for at most 3 exercisable hypotheses per
+pass, and only while fewer than 4 experiments are queued or running —
+queue-only, never adopts, never spends; the idle/overnight runner and
+the adoption gate are unchanged. Unexercisable patches, configs already
+queued or running, and configs already measured to a verdict on the
+held-out task set are counted in their own buckets and stay OPEN (a
+cancelled or failed run stays re-queueable); `startExperiment` refusals
+are recorded verbatim. It is best-effort, never throws, and writes only
+through `startExperiment`'s own store mutation.
 An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
 the queue/dispatch writer `src/core/improve/activation.ts` names as the
 remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
@@ -721,9 +757,9 @@ degraded queue read now leaves adverse rows (`pass-error`,
 missing journal or queue stays a designed absence) instead of looking
 identical to a healthy pass over a quiet window.
 An `experiment-policy-apply` off-tick job on the same `selfImprove`
-cadence is the first consumer that turns a stamped arm into behavior
+cadence is the consumer that turns a stamped arm into behavior
 (`src/core/improve/experiment-policy-apply.ts`): for every live
-`improve.experiment.v1` record of kind `prompt` it resolves each
+`improve.experiment.v1` record of a per-job kind it resolves each
 READY/CLAIMED `router-queue.md` line's stamped `ab=`/`arm=` labels
 through the sibling `improve.policy-document.v1` store — the candidate
 arm's `candidate.policyDigest`, the control arm's `base.policyDigest` —
@@ -774,6 +810,33 @@ journals sit on the pass-journal cadence feed's watch list, so a dark
 producer surfaces as a staleness item. `routing`-kind exposure still
 stamps and tallies but has no consumer — its arms run identical
 policy until a dispatch-side lane decision consumer lands.
+and applies the document before launch, so the two arms run behavior
+that actually differs and `completedPerArm` measures a real policy
+delta instead of task-mix noise. For `prompt` experiments the
+document's prompt fragment is appended, delimited and bounded, to the
+job's dispatch prompt file (`queue/prompts/<job>.md`, the file restock
+generates and dispatchd reads at claim). For `routing` experiments the
+document's lane hint is written onto the job's `preferred_lane`
+surfaces — the `router-queue.md` envelope attrs (which restock and
+dispatchd's `from_envelope` read for spec-less rows) and the
+`ready.tsv` spec cell (which `requirements()` reads directly) — so the
+work market's `choose()` sees a hint that differs per arm; the lane
+value must satisfy the market's `[a-z][a-z0-9-]*` vocabulary and may
+not name a local lane (`codex-local`, `omlx` — a local pin would
+strand the arm's jobs behind `local_execution_required`) or the `any`
+no-preference sentinel. Only the stamp's own labels allocate overlays
+(never re-derived), jobs with an execution-or-terminal jobs-ledger row
+are skipped exactly like the stamp pass skips them, a digest with no
+stored document resolves `default` and runs the incumbent policy, and
+an unreadable store leaves every resolution `unknown` — nothing
+applies rather than a guessed policy. Prompt writes are tmp+rename
+inside `queue/prompts/` and idempotent through the overlay's
+`ab=<id>` marker; routing writes go through the dispatcher's
+`ready.lock` with a whole-file before-snapshot check and retry, and a
+surface already carrying the arm's lane counts covered, so a file
+restock regenerates, a pass that races a launch, or a queue rewrite
+self-heals on the next tick; `phm improve experiment apply [--apply]
+[--json]` runs the same pass by hand.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table
@@ -1080,6 +1143,32 @@ maintenance tick — and no stall item, since the stage's gates (the
 outcomeWatcher flag, the maintenance cadence, the metered and shared
 ancillary budgets, a stopped daemon) are designed silences the fold cannot
 see.
+
+The same ancillary maintenance's counterfactual-replay stage
+(`foundry.counterfactual`-gated) runs `runCounterfactualReplay` — the
+fleet's judge-drift measurement that re-judges judged proposals carrying a
+realized outcome with the current frontier judge and persists a
+secret-scrubbed `CounterfactualReport` to `~/.ashlr/fleet/calibration.json`,
+on roughly a every-twentieth-tick cadence with a pending-flag retry after an
+interrupted pass. Every completed replay also journals one bounded row to
+`metrics/improve-counterfactual-replay.jsonl`
+(`src/core/improve/counterfactual-replay-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying the
+report's measured tallies (replayed/agreements/disagreements plus the
+per-engine and per-source cell counts) and, on an empty run, the
+`no-replay` signal (replayed=0 with explanatory notes); a pass that throws
+before reporting journals `pass-error` via `appendCounterfactualReplayPassError`.
+Until the journal the whole report was awaited and dropped, so a replay that
+ran but measured nothing — or threw — left no pass-level trace while the
+persisted report only reaches `improve discover` on a successful write.
+Recurring adverse rows fold into `improve discover` through
+`counterfactual-replay-pass-backlog.ts` at the sibling feeds' recurring bars
+with a 24-hour recency bound and no stall item, since the stage's gates (the
+counterfactual flag, the maintenance cadence, the metered and shared ancillary
+budgets, a stopped daemon) are designed silences the fold cannot see; the
+persisted report's own degraded kappa/source cells stay owned by
+`counterfactual-calibration-backlog.ts`, which this feed deliberately does
+not re-item.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -1175,8 +1264,9 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
+| `hypothesis-promote` | 1 min        | `TICK_PHASE_HYPOTHESIS_PROMOTE_MS`; resident off-tick OPEN harness hypotheses → bounded experiment-queue drain |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
-| `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer |
+| `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer and 'routing'-arm → preferred_lane queue-surface hint writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `tune-weights-sync` | 2 min          | `TICK_PHASE_TUNE_WEIGHTS_SYNC_MS`; resident off-tick learned-weight proposal → router-weights.jsonl writer feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |

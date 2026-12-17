@@ -20,7 +20,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import {
   BROWSER_POLL_MAX_WAIT_MS,
@@ -53,6 +53,7 @@ import { firstPendingFolder } from './folder-io.js';
 import { discoverDevServers, sessionRoots } from './preview.js';
 import { getVerseEngine } from './verse-api.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
+import { isRecord } from '../util/is-record.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 /** A screenshot answer: an 8 MB image as base64 plus the envelope. */
@@ -62,10 +63,6 @@ const RESULT_BODY_BYTES = 12 * 1024 * 1024;
 let devServerLister: BrowserMcpDeps['devServers'] | null = null;
 export function setBrowserDevServerListerForTest(next: BrowserMcpDeps['devServers'] | null): void {
   devServerLister = next;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function queryOf(req: IncomingMessage): Map<string, string> | null {

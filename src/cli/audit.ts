@@ -46,9 +46,7 @@ let _readAudit: ReadAuditFn | null | undefined = undefined;
 async function loadReadAudit(): Promise<ReadAuditFn | null> {
   if (_readAudit === undefined) {
     try {
-      const mod = (await import('../core/sandbox/audit.js' as unknown as string)) as {
-        readAudit: ReadAuditFn;
-      };
+      const mod = await import('../core/sandbox/audit.js');
       _readAudit = mod.readAudit;
     } catch {
       _readAudit = null;

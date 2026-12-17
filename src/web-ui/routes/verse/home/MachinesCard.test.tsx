@@ -6,7 +6,7 @@ import { mockViewport, type ViewportMock } from '../shell/viewport.test-support.
 import { MachinesCard, narrowNodesPool } from './MachinesCard.js';
 import { JOB_CHIPS, machinesSummary, macTiles } from './machines-card-model.js';
 
-const state = vi.hoisted(() => ({ read: { status: 'success', data: undefined as unknown } }));
+const state = vi.hoisted(() => ({ read: { status: 'success', data: undefined as unknown, error: undefined as Error | undefined } }));
 vi.mock('../../../data/hooks.js', () => ({ useQuery: () => state.read, useRefetch: () => vi.fn() }));
 
 const GIB = 1024 ** 3, AT = '2026-11-17T12:00:00.000Z';
@@ -21,7 +21,7 @@ const POOL = pool([
 ]);
 let viewport: ViewportMock | null = null;
 const show = (data: unknown, width = 390, status = 'success', onOpenJob?: (job: string) => void) => {
-  viewport = mockViewport(width); state.read = { status, data }; return render(<MachinesCard onOpenJob={onOpenJob} />);
+  viewport = mockViewport(width); state.read = { status, data, error: status === 'error' ? new Error('unavailable') : undefined }; return render(<MachinesCard onOpenJob={onOpenJob} />);
 };
 const macs = () => within(screen.getByRole('list', { name: 'Macs in the pool' })).getAllByRole('listitem');
 afterEach(() => { cleanup(); viewport?.restore(); viewport = null; });
@@ -89,6 +89,19 @@ it('keeps the last reading but says it could not refresh', () => {
   show(POOL, 390, 'error');
   expect(screen.getByRole('status').textContent).toBe('Machines could not refresh. Showing the last reading.');
   expect(screen.getByText('3 Macs, 3 free slots (1 not measured)')).toBeTruthy();
+});
+
+it('keeps the snapshot time and failed-read warning through a pending retry', () => {
+  const { rerender } = show(POOL, 390, 'error');
+  expect(screen.getByText('2026-11-17 12:00 UTC').getAttribute('datetime')).toBe(AT);
+  state.read = { ...state.read, status: 'refreshing' };
+  rerender(<MachinesCard />);
+  expect(screen.getByRole('status').textContent).toMatch(/could not refresh/);
+  expect(screen.getByText('2026-11-17 12:00 UTC')).toBeTruthy();
+  state.read = { status: 'success', data: { ...POOL, asOf: '2026-11-17T12:01:00.000Z' }, error: undefined };
+  rerender(<MachinesCard />);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('2026-11-17 12:01 UTC')).toBeTruthy();
 });
 
 it('invites joining a Mac when none is known', () => {

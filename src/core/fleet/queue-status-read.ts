@@ -106,3 +106,69 @@ export function queueStatusFailureMessage(command: string, path: string, failure
   if (failure === 'unreadable') return `Cannot read queue status: ${path} exists but cannot be read.`;
   return `Cannot read queue status: ${path} is not a valid dispatchd status document.`;
 }
+
+/** The freshness window every fleet report applies to status.json's `last_tick`: two minutes. */
+export const QUEUE_STATUS_FRESH_MS = 120_000;
+
+/**
+ * status.json's `last_tick` freshness for a report verdict: fresh only when
+ * the document is a dispatchd.status.v1 status whose tick parses, is not in
+ * the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation clock.
+ * One rule for every report, so a dead dispatcher's last snapshot never reads
+ * as a live verdict in one command and a stale one in another. `statusAsOf`
+ * is the tick as ISO-8601, or null when absent or unparseable.
+ */
+export function queueStatusFreshness(status: unknown, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
+  const data = (typeof status === 'object' && status !== null && !Array.isArray(status) ? status : {}) as Record<string, unknown>;
+  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
+  return {
+    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
+    statusFresh: data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
+      && nowMs >= tickMs && nowMs - tickMs <= QUEUE_STATUS_FRESH_MS,
+  };
+}
+
+/**
+ * queueStatusFreshness for a caller whose clock is optional: `statusFresh` is
+ * null (unknown) when no finite clock is supplied, instead of a false that
+ * would read as "stale".
+ */
+export function queueStatusFreshnessAt(status: unknown, nowMs: number | undefined): { statusAsOf: string | null; statusFresh: boolean | null } {
+  const { statusAsOf, statusFresh } = queueStatusFreshness(status, nowMs ?? NaN);
+  return { statusAsOf, statusFresh: nowMs === undefined || !Number.isFinite(nowMs) ? null : statusFresh };
+}
+
+/**
+ * Field readers for the status projections. The throwing ones are meant to run
+ * inside readQueueStatusReport's project boundary, where a throw classifies
+ * the whole document as 'invalid'.
+ */
+export function statusRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
+  return value as Record<string, unknown>;
+}
+
+export function statusCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
+  return value;
+}
+
+/** A count that stays unknown (null) instead of failing the whole report. */
+export function statusMaybeCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** Drop control characters so a lane name or reason read from a queue file stays one plain line. */
+export function plainQueueText(value: string): string {
+  return Array.from(value, char => {
+    const code = char.codePointAt(0)!;
+    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
+  }).join('').trim();
+}
+
+/** The admission block's `reason`: null when absent or blank, one plain line otherwise. */
+export function statusAdmitReason(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new Error('Invalid admit reason');
+  return plainQueueText(value) || null;
+}

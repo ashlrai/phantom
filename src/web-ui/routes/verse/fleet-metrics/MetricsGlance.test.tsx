@@ -23,7 +23,7 @@ describe.each([['desktop width', 1440], ['390 px', 390]])('Metrics at %s', (_nam
     expect(tile('Merged per hour')).toBe('Merged per hour0.171 h 2 · 6 h 0.5 · 24 h 0.17');
     expect(tile('Median merge time')).toBe('Median merge time4m 30spublish to merge, last 24 hours');
     expect(tile('Empty rate')).toBe('Empty rate20%no lane over half empty');
-    expect(tile('Pools at risk')).toBe('Pools at risk06 unknown');
+    expect(tile('Pools at risk')).toBe('Pools at risk05 unknown');
     expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Lane', 'Jobs', 'Merged', 'Empty', 'Merge rate', 'Running / target']);
     expect(within(screen.getByRole('row', { name: /^claude/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['20', '12', '11%', '67%', '3 / 8']);
     expect(within(screen.getByRole('row', { name: /^codex-personal/ })).getAllByRole('cell').at(-1)!.textContent).toBe('unknown');
@@ -32,15 +32,15 @@ describe.each([['desktop width', 1440], ['390 px', 390]])('Metrics at %s', (_nam
     expect(meter.getAttribute('aria-valuenow')).toBe('40');
     expect(meter.getAttribute('aria-valuetext')).toBe('40% used · 24 h to reset · 0% projected unused · waste risk low');
     expect(screen.getAllByRole('meter')).toHaveLength(2);
-    expect(within(screen.getByRole('list', { name: 'Spend-down by pool' })).getAllByRole('listitem')).toHaveLength(8);
-    expect(screen.getAllByText('unknown: reading missing').length).toBe(6);
+    expect(within(screen.getByRole('list', { name: 'Spend-down by pool' })).getAllByRole('listitem')).toHaveLength(7);
+    expect(screen.getAllByText('unknown: reading missing').length).toBe(5);
   });
 
   it('marks a lane over half empty and a pool at risk in words, not colour alone', () => {
     viewport = mockViewport(width);
     render(<MetricsGlance report={report('empty-lane')} />);
     expect(tile('Empty rate')).toBe('Empty rate20%over half empty: devin');
-    expect(tile('Pools at risk')).toBe('Pools at risk1codex-personal · 6 unknown');
+    expect(tile('Pools at risk')).toBe('Pools at risk1codex-personal · 5 unknown');
     const devin = screen.getByRole('row', { name: /^devin/ });
     expect(devin.getAttribute('data-empty-high')).toBe('true');
     expect(within(devin).getAllByRole('cell')[2]!.textContent).toBe('60% (over half)');
@@ -53,7 +53,7 @@ describe.each([['desktop width', 1440], ['390 px', 390]])('Metrics at %s', (_nam
   it('shows stale and missing sources as unknown, never zero', () => {
     viewport = mockViewport(width);
     const stale = render(<MetricsGlance report={report('stale-usage')} />);
-    expect(tile('Pools at risk')).toBe('Pools at riskunknown8 unknown');
+    expect(tile('Pools at risk')).toBe('Pools at riskunknown7 unknown');
     expect(screen.queryAllByRole('meter')).toHaveLength(0);
     expect(screen.getAllByText('unknown: reading stale')).toHaveLength(2);
     expect(screen.getByRole('row', { name: /^claude/ })).toBeTruthy();

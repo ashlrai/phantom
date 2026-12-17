@@ -97,6 +97,7 @@ import {
   ledgerOutcomeState,
 } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; recurring PR cells and the reservation cell are a small set by construction. */
 export const RECUT_LOOP_BACKLOG_MAX_ITEMS = 8;
@@ -168,9 +169,6 @@ export interface RecutLoopItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 

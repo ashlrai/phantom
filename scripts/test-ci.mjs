@@ -9,7 +9,7 @@
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import * as nodeModule from 'node:module';
-import { tmpdir, userInfo } from 'node:os';
+import { freemem, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
@@ -66,17 +66,31 @@ const heartbeatIntervalMs = readPositiveDuration(
   DEFAULT_HEARTBEAT_INTERVAL_MS,
 );
 
-const memoryJob = boundedVitestJob(process.env, process.argv.slice(2));
-// Diagnose hosted Darwin capacity without changing the production policy inputs.
-// Copied watchdog fixtures may omit the optional observer; never expose its errors.
+// Hosted macOS reports only free pages through os.freemem(), so the shared
+// policy saw 1.7 GiB on a 7 GiB runner and serialized every project. On a
+// hosted Darwin runner at normal pressure, the policy instead sees reclaimable
+// memory (free + inactive + speculative pages); the same per-worker
+// budget and CPU cap still apply. Copied watchdog fixtures may omit the
+// optional observer; never expose its errors.
+let hostedDarwin = null;
 if (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
   try {
-    const { darwinCapacityDiagnostics } = await import('./test-ci-capacity-diagnostics.mjs');
-    console.error(`[test-ci-capacity] ${JSON.stringify({ ...darwinCapacityDiagnostics(),
-      selectedMaxWorkers: memoryJob.maxWorkers,
-      selectedUnitWorkers: Number(memoryJob.env.ASHLR_VITEST_UNIT_MAX_WORKERS),
-      policySerializesAllProjects: memoryJob.maxWorkers === 1 })}`);
+    const { darwinCapacityDiagnostics, darwinReclaimableBytes } = await import('./test-ci-capacity-diagnostics.mjs');
+    const sample = darwinCapacityDiagnostics();
+    const reclaimable = darwinReclaimableBytes(sample);
+    const reported = Math.min(freemem(), process.availableMemory());
+    hostedDarwin = { sample, freeBytes: reclaimable !== null && reclaimable > reported ? reclaimable : null };
   } catch { console.error('[test-ci-capacity] observer unavailable'); }
+}
+const memoryJob = hostedDarwin?.freeBytes == null
+  ? boundedVitestJob(process.env, process.argv.slice(2))
+  : boundedVitestJob(process.env, process.argv.slice(2), hostedDarwin.freeBytes);
+if (hostedDarwin) {
+  console.error(`[test-ci-capacity] ${JSON.stringify({ ...hostedDarwin.sample,
+    policyFreeBytes: hostedDarwin.freeBytes,
+    selectedMaxWorkers: memoryJob.maxWorkers,
+    selectedUnitWorkers: Number(memoryJob.env.ASHLR_VITEST_UNIT_MAX_WORKERS),
+    policySerializesAllProjects: memoryJob.maxWorkers === 1 })}`);
 }
 const extraArgs = memoryJob.args;
 const home = mkdtempSync(join(tmpdir(), 'ashlr-test-ci-home-'));
@@ -86,7 +100,14 @@ const memory = prepareJobMemory({ ...memoryJob.env, HOME: home }, 'test');
 const vitestBin = join(process.cwd(), 'node_modules', 'vitest', 'vitest.mjs');
 const progressReporter = fileURLToPath(new URL('./vitest-progress-reporter.mjs', import.meta.url));
 const hasExplicitReporter = extraArgs.some((arg) => arg === '--reporter' || arg.startsWith('--reporter='));
+// The Vitest coordinator keeps every file's result and console output for the whole
+// run, so a 6,800-file shard outgrows the 1 GiB test heap policy (V8 aborted at
+// the limit after 17 minutes, SIGABRT). The command-line flag outranks the
+// NODE_OPTIONS value, so the coordinator alone gets headroom; the pooled workers
+// keep the 1 GiB policy through NODE_OPTIONS.
+const COORDINATOR_MAX_OLD_SPACE_MIB = 2048;
 const args = [
+  `--max-old-space-size=${COORDINATOR_MAX_OLD_SPACE_MIB}`,
   vitestBin,
   'run',
   ...(!hasExplicitReporter ? ['--reporter=default'] : []),

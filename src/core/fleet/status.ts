@@ -84,6 +84,7 @@ import {
   type LearningEligibilityRefusalCode,
 } from '../learning/learning-eligibility.js';
 import { learningEpochFromTimestamp } from '../learning/causal.js';
+import { readSelectionPropensityTrajectoryIds } from '../learning/selection-propensity.js';
 import {
   inspectVerifiedSkillCorpus,
   SKILL_RETRIEVAL_POLICY_VERSION,
@@ -98,6 +99,7 @@ import { readEnrollmentRegistry } from '../sandbox/policy.js';
 import { loadQueuedAutonomyItemsDetailed } from '../portfolio/queued-autonomy.js';
 import {
   detectRepoExecutionProfile,
+  detectRepoExecutionProfiles,
   type RepoPackageManager,
   type RepoProjectKind,
 } from '../run/repo-profile.js';
@@ -2326,9 +2328,13 @@ function withholdAttemptJoinMetrics(
  * sources (the same spine summarizeTrajectoryLearning's 'complete' coverage
  * requires): false marks every member trajectory-source-incomplete, which is
  * the honest answer when the ledger tail the records were rebuilt from was
- * itself degraded. Post-merge population and selection-propensity evidence
- * have no production assembly yet, so those inputs stay absent and their
- * refusal codes report exactly that absence.
+ * itself degraded. Selection-propensity evidence is assembled from the
+ * authenticated policy-assignment receipt store
+ * (readSelectionPropensityTrajectoryIds): every receipt that survives store
+ * verification carries a schema-validated recorded selection probability for
+ * its dispatch trajectory, so its dispatchTrajectoryId joins the census
+ * exactly. Post-merge population evidence has no production assembly yet, so
+ * that input stays absent and its refusal codes report exactly that absence.
  */
 export function projectFleetTrajectoryEligibility(
   records: readonly TrajectoryRecord[],
@@ -2336,6 +2342,7 @@ export function projectFleetTrajectoryEligibility(
     trajectorySourceComplete: boolean;
     learningEpoch: string;
     maxMembers?: number;
+    selectionPropensityTrajectoryIds?: ReadonlySet<string>;
   },
   deps?: Parameters<typeof buildLearningEligibilityProjectionV1>[1],
 ): FleetTrajectoryEligibility {
@@ -2344,6 +2351,9 @@ export function projectFleetTrajectoryEligibility(
     trajectorySourceComplete: opts.trajectorySourceComplete,
     learningEpoch: opts.learningEpoch,
     ...(opts.maxMembers !== undefined ? { maxMembers: opts.maxMembers } : {}),
+    ...(opts.selectionPropensityTrajectoryIds !== undefined
+      ? { selectionPropensityTrajectoryIds: opts.selectionPropensityTrajectoryIds }
+      : {}),
   }, deps);
   if (!result.ok) {
     return {
@@ -2933,7 +2943,7 @@ export async function buildFleetStatus(
       ...(enrollmentRegistry.state === 'degraded'
         ? { registry: { state: 'degraded' as const, reason: enrollmentRegistry.reason } }
         : {}),
-      executionProfiles: buildRepoExecutionCoverage(enrolledRepos),
+      executionProfiles: await buildRepoExecutionCoverage(enrolledRepos),
       byTier: (['core-fleet', 'force-multiplier', 'inventory', 'supporting'] as StrategicTier[])
         .flatMap((tier) => {
           const row = byTier.get(tier);
@@ -4291,6 +4301,13 @@ export async function buildFleetStatus(
             trajectorySourceComplete: [dispatchSource, outcomeSource, evidenceSource, decisionSource, actionSource]
               .every(learningSourceAvailable),
             learningEpoch: learningEpochFromTimestamp(generatedAt),
+            // Dispatch-rooted members can carry a recorded selection
+            // probability when the daemon minted a policy-assignment receipt
+            // for their attempt; the bounded store read is skipped when no
+            // production trajectory exists to join against.
+            ...(trajectoryRecords.some((record) => record.coverage.dispatch)
+              ? { selectionPropensityTrajectoryIds: readSelectionPropensityTrajectoryIds() }
+              : {}),
           },
         );
       } catch {
@@ -7835,7 +7852,7 @@ async function buildActiveWorkStatus(): Promise<FleetActiveWorkStatus | undefine
   }
 }
 
-function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): NonNullable<FleetQueueRepoCoverage['executionProfiles']> {
+async function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): Promise<NonNullable<FleetQueueRepoCoverage['executionProfiles']>> {
   let reposWithProjects = 0;
   let reposWithVerifyCommands = 0;
   let reposWithVerifyContracts = 0;
@@ -7845,41 +7862,13 @@ function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): NonNull
   const missingVerifyCommands: NonNullable<NonNullable<FleetQueueRepoCoverage['executionProfiles']>['missingVerifyCommands']> = [];
   const missingExplicitMergeContracts: NonNullable<NonNullable<FleetQueueRepoCoverage['executionProfiles']>['missingExplicitMergeContracts']> = [];
 
-  for (const repo of enrolledRepos) {
-    try {
-      const profile = detectRepoExecutionProfile(repo);
-      if (profile.projects.length > 0) reposWithProjects++;
-      const projectKinds = [...new Set(profile.projects.map((project) => project.kind))].sort();
-      if (profile.verifyCommands.length > 0) reposWithVerifyCommands++;
-      else {
-        missingVerifyCommands.push({
-          repo,
-          name: basename(repo),
-          projectKinds,
-          reason: profile.noVerifyReason ?? 'no detected verify commands',
-        });
-      }
-      if (profile.verifyContract?.present) reposWithVerifyContracts++;
-      if (profile.verifyContract?.valid) reposWithValidVerifyContracts++;
-      if (profile.verifyContract?.mergeGradeExplicit && profile.verifyContractSource === 'tracked-clean') {
-        reposWithExplicitMergeContracts++;
-      }
-      else {
-        missingExplicitMergeContracts.push({
-          repo,
-          name: basename(repo),
-          projectKinds,
-          reason: profile.verifyContract?.mergeGradeExplicit
-            ? `ashlr.verify.json is ${profile.verifyContractSource}; merge contract must be tracked-clean`
-            : profile.verifyContract?.mergeGradeReason ?? 'missing ashlr.verify.json merge-profile contract',
-        });
-      }
-      for (const project of profile.projects) {
-        const repos = packageManagers.get(project.packageManager) ?? new Set<string>();
-        repos.add(repo);
-        packageManagers.set(project.packageManager, repos);
-      }
-    } catch {
+  // One batch: the per-repo git reads run concurrently instead of one blocking
+  // spawn after another (two per contract-bearing repo, on every status build).
+  const repos = [...enrolledRepos];
+  const profiles = await detectRepoExecutionProfiles(repos);
+  for (const [index, repo] of repos.entries()) {
+    const profile = profiles[index];
+    if (!profile) {
       // Read-only observability only; a broken profile scan should not hide queue status.
       missingVerifyCommands.push({
         repo,
@@ -7893,6 +7882,38 @@ function buildRepoExecutionCoverage(enrolledRepos: ReadonlySet<string>): NonNull
         projectKinds: [],
         reason: 'repo execution profile detection failed',
       });
+      continue;
+    }
+    if (profile.projects.length > 0) reposWithProjects++;
+    const projectKinds = [...new Set(profile.projects.map((project) => project.kind))].sort();
+    if (profile.verifyCommands.length > 0) reposWithVerifyCommands++;
+    else {
+      missingVerifyCommands.push({
+        repo,
+        name: basename(repo),
+        projectKinds,
+        reason: profile.noVerifyReason ?? 'no detected verify commands',
+      });
+    }
+    if (profile.verifyContract?.present) reposWithVerifyContracts++;
+    if (profile.verifyContract?.valid) reposWithValidVerifyContracts++;
+    if (profile.verifyContract?.mergeGradeExplicit && profile.verifyContractSource === 'tracked-clean') {
+      reposWithExplicitMergeContracts++;
+    }
+    else {
+      missingExplicitMergeContracts.push({
+        repo,
+        name: basename(repo),
+        projectKinds,
+        reason: profile.verifyContract?.mergeGradeExplicit
+          ? `ashlr.verify.json is ${profile.verifyContractSource}; merge contract must be tracked-clean`
+          : profile.verifyContract?.mergeGradeReason ?? 'missing ashlr.verify.json merge-profile contract',
+      });
+    }
+    for (const project of profile.projects) {
+      const users = packageManagers.get(project.packageManager) ?? new Set<string>();
+      users.add(repo);
+      packageManagers.set(project.packageManager, users);
     }
   }
 

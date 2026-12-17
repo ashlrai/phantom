@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, ownsLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { fsyncDirectory } from '../util/durability.js';
+import { assurePrivateStoragePath, type PrivateStorageMode } from '../util/private-storage.js';
 import { reapExpiredClaims } from './claim-lease-reap.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -84,20 +85,35 @@ function parseEvent(value: unknown): Event {
   if (value.kind === 'assign' && exact(value, ['version', 'kind', 'at', 'proposal']) && assignmentShape(value.proposal)) return value as unknown as Event;
   throw new Error('Invalid ledger');
 }
-function privateFile(fd: number): Stats {
+function privateFile(fd: number, path: string, windowsMode: PrivateStorageMode): Stats {
   const stat = fstatSync(fd);
-  if (!stat.isFile() || stat.nlink !== 1 || (typeof process.getuid === 'function' && stat.uid !== process.getuid()) || (stat.mode & 0o077) !== 0 || stat.size > MAX_BYTES) throw new Error('Unsafe ledger');
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_BYTES) throw new Error('Unsafe ledger');
+  // Windows reports mode 0o666 for every ordinary file, so the POSIX group/other
+  // mask cannot tell a private ledger from a public one. Keep that mask on
+  // POSIX. On Windows the private-storage ACL helper is the privacy check:
+  // secure-created applies the DACL when this process creates the file, and
+  // inspect-existing requires that same DACL on every later open.
+  if (process.platform === 'win32') {
+    // An empty file holds no ledger bytes, so a reader does not need its DACL.
+    // A writer must not append to that inode: a handle opened before the
+    // private DACL keeps its original access.
+    if (stat.size === 0 && windowsMode === 'inspect-existing') return stat;
+    const absolute = resolve(path);
+    if (!assurePrivateStoragePath(absolute, 'file', windowsMode, { anchorPath: dirname(absolute) }).ok) throw new Error('Unsafe ledger');
+    return fstatSync(fd);
+  }
+  if ((typeof process.getuid === 'function' && stat.uid !== process.getuid()) || (stat.mode & 0o077) !== 0) throw new Error('Unsafe ledger');
   return stat;
 }
 function readEvents(path: string, allowMissing = false): { events: Event[]; stat: Stats | null } {
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const before = privateFile(fd);
+    const before = privateFile(fd, path, 'inspect-existing');
     const bytes = Buffer.alloc(before.size);
     let offset = 0;
     while (offset < bytes.length) { const n = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!n) throw new Error('Short ledger'); offset += n; }
-    const after = privateFile(fd);
+    const after = privateFile(fd, path, 'inspect-existing');
     const named = lstatSync(path);
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || named.ino !== before.ino || named.dev !== before.dev || named.isSymbolicLink()) throw new Error('Changing ledger');
     const raw = bytes.toString('utf8');
@@ -170,11 +186,11 @@ function compactLedger(path: string, expected: Stats, events: Event[], lock: Non
   try {
     fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     created = true;
-    const opened = privateFile(fd);
+    const opened = privateFile(fd, temporary, 'secure-created');
     writeAll(fd, bytes);
     fsyncSync(fd);
     const named = lstatSync(temporary);
-    if (named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino || privateFile(fd).size !== bytes.length) throw new Error('Changing compacted ledger');
+    if (named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino || privateFile(fd, temporary, 'inspect-existing').size !== bytes.length) throw new Error('Changing compacted ledger');
     closeSync(fd); fd = undefined;
     requireUnchangedLedger(path, expected);
     if (!ownsLocalStoreLock(lock)) throw new Error('Lost ledger lock');
@@ -237,6 +253,39 @@ export function readFleetBoard(options: FleetCoordinationOptions = {}): FleetBoa
       expiredClaims: claims.filter(c => c.expiresAt <= now).length };
   } catch { return { schema: 'fleet.coordination.v1', state: 'unknown', claims: [], messages: [], proposals: [], expiredClaims: null }; }
 }
+/** Make the ledger directory private before any ledger file is created in it.
+ * The anchor is the directory itself, so the walk does not cross Temp. */
+function assureWindowsLedgerDirectory(directory: string): void {
+  const seen = assurePrivateStoragePath(directory, 'directory', 'inspect-existing', { anchorPath: directory });
+  if (seen.ok) return;
+  if (!assurePrivateStoragePath(directory, 'directory', 'secure-created', { anchorPath: directory }).ok) throw new Error('Unsafe ledger');
+}
+
+/** Publish bytes as a new file. An existing empty ledger is replaced, so a
+ * handle opened on that empty inode never sees the new bytes. */
+function replaceLedgerFile(path: string, bytes: Buffer, lock: NonNullable<ReturnType<typeof acquireLocalStoreLock>>): void {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  let fd: number | undefined;
+  let created = false;
+  try {
+    fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    created = true;
+    const opened = privateFile(fd, temporary, 'secure-created');
+    writeAll(fd, bytes);
+    fsyncSync(fd);
+    const named = lstatSync(temporary);
+    if (named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino || privateFile(fd, temporary, 'inspect-existing').size !== bytes.length) throw new Error('Changing ledger');
+    closeSync(fd); fd = undefined;
+    if (!ownsLocalStoreLock(lock)) throw new Error('Lost ledger lock');
+    renameSync(temporary, path);
+    created = false;
+    fsyncDirectory(dirname(path));
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    if (created) unlinkSync(temporary);
+  }
+}
+
 function mutate<T>(options: FleetCoordinationOptions, operation: (state: State, now: number) => FleetCoordinationResult<{ event: Event | null; value: T }>): FleetCoordinationResult<T> {
   const path = resolve(options.path ?? fleetCoordinationPath());
   const now = options.now ?? Date.now();
@@ -245,6 +294,7 @@ function mutate<T>(options: FleetCoordinationOptions, operation: (state: State, 
   try {
     if (!timestamp(now) || now > Number.MAX_SAFE_INTEGER - MAX_TTL_MS) return { ok: false, error: 'invalid-input' };
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (process.platform === 'win32') assureWindowsLedgerDirectory(dirname(path));
     lock = acquireLocalStoreLock(`${path}.lock`, 2000);
     if (!lock) return { ok: false, error: 'unavailable' };
     const ledger = readEvents(path, true);
@@ -271,8 +321,12 @@ function mutate<T>(options: FleetCoordinationOptions, operation: (state: State, 
       return { ok: true, value: result.value.value };
     }
     if (ledger.events.length + pending.length > MAX_ROWS) return { ok: false, error: 'unavailable' };
+    if (process.platform === 'win32' && (!ledger.stat || ledger.stat.size === 0)) {
+      replaceLedgerFile(path, bytes, lock!);
+      return { ok: true, value: result.value.value };
+    }
     fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
-    const stat = privateFile(fd);
+    const stat = privateFile(fd, path, 'inspect-existing');
     if (ledger.stat) {
       requireUnchangedLedger(path, ledger.stat);
       if (stat.ino !== ledger.stat.ino || stat.dev !== ledger.stat.dev) throw new Error('Changing ledger');

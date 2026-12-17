@@ -330,6 +330,28 @@ describe('repeatable Mac enrollment', () => {
     expect(out.approvalSteps).toBeUndefined();
     expect(deps.configure).not.toHaveBeenCalled();
   });
+  it('names the active witness and its remedy when a standby holds the join at the custody layer', async () => {
+    // A demoted reply is not the "live session / witness moved" case: the
+    // standby witness answered because the pool's active witness did not
+    // field the request — usually unreachable over SSH while the standby
+    // still counts it live. The held error must name which witness holds
+    // authority and point at restoring it (or waiting out the custody
+    // timeout), not send the operator to check live sessions.
+    deps.read.mockReturnValue(null);
+    deps.call.mockImplementation((_config, verb) => verb === 'status'
+      ? { demoted: false, result: { nodes: [] } }
+      : { schemaVersion: 1, active: 'primary', epoch: 4, demoted: true, result: { held: 'inactive-runner' } });
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(1);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as
+      { registered: boolean; error: { code: string; message: string; fix: string } };
+    expect(out).toMatchObject({ registered: false, error: { code: 'held' } });
+    expect(out.error.message).toContain("'primary'");
+    expect(out.error.message).toContain('custody');
+    expect(out.error.fix).toContain('primary witness is reachable');
+    expect(out.error.fix).toContain('phm node watch --json');
+    expect(out.error.fix).not.toContain('phm node status --json');
+    expect(deps.configure).not.toHaveBeenCalled();
+  });
   it('still enrolls when releasing the probe session fails, and says so', async () => {
     deps.call.mockImplementation((_config, verb) => {
       if (verb === 'leave') throw new Error('offline');

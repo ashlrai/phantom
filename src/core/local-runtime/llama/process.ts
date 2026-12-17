@@ -24,6 +24,7 @@
  */
 
 import { execFile, spawnSync } from 'node:child_process';
+import { abortableSleep } from '../../util/await-support.js';
 import type { LlamaLivenessFacts, LlamaOwnershipRecord } from './types.js';
 
 /** How long a graceful SIGTERM is given before SIGKILL. */
@@ -474,7 +475,5 @@ export async function terminateTree(
  * on disk. Every wait here is bounded, so holding the loop open costs nothing.
  */
 export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
+  return abortableSleep(ms);
 }

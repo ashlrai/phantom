@@ -32,8 +32,9 @@
  * emits the initial selection then only newly-appeared entries by
  * record multiplicity, each sample carrying the bounded/
  * selectionReduced/recovered observation honesty fields; the watch-only
- * flags are refused without `--watch`, and `--frame` is refused with it,
- * which stays a stream. `--frame <cli>` (${BUS_CLIS.join(', ')}) prints
+ * flags are refused without `--watch`, and `--frame` decorates every
+ * emitted snapshot with the same bounded untrusted block the single read
+ * prints for that view. `--frame <cli>` (${BUS_CLIS.join(', ')}) prints
  * the same lines as one bounded block marked untrusted under the shared
  * BEGIN/END UNTRUSTED MASON INBOX markers — every entry is
  * channel-relayed text, data only and never execution authority — with
@@ -112,7 +113,8 @@ emits only newly-appeared entries by record multiplicity with the
 bounded/selectionReduced/recovered observation fields; --frame <cli>
 (${BUS_CLIS.join(', ')}) prints the same lines as one bounded
 untrusted block under the MASON INBOX markers, --json carrying it as
-framed. Read-only — it appends, acknowledges and deletes nothing;
+framed beside each emitted watch snapshot too. Read-only — it appends,
+acknowledges and deletes nothing;
 \`phm comms inbox post\` stays on the comms spelling. Exit 0 read,
 1 degraded, 2 usage.`;
 
@@ -204,9 +206,6 @@ export async function cmdFleetMasonInbox(args: string[], deps: FleetMasonInboxDe
   // The watch-only flags name stream options — without --watch they ask
   // for nothing, the same rule the comms spelling keeps.
   if (!watch && (newOnly || intervalMs !== undefined || maxSamples !== undefined)) return invalid();
-  // --frame renders one bounded page; --watch stays a stream like every
-  // other bus read's watch verb, which takes no frame.
-  if (watch && frame !== undefined) return invalid();
   const parsed = parseInboxReadQuery(queryParams);
   if ('error' in parsed) return invalid();
   const readArgs: CommsMasonInboxArgs = { query: parsed };
@@ -256,10 +255,16 @@ export async function cmdFleetMasonInbox(args: string[], deps: FleetMasonInboxDe
           seen = counts;
         }
         const recovered = result.sourceState === 'healthy' && previousState !== undefined && previousState !== 'healthy';
-        output(JSON.stringify({ ...result, entries, observation: { bounded: true, selectionReduced, recovered } }));
+        const record = { ...result, entries, observation: { bounded: true, selectionReduced, recovered } };
+        // --frame decorates every emitted snapshot with the same bounded
+        // block the single read prints for that view — the stream stays
+        // JSON-only and each record carries its own untrusted-data marker.
+        output(JSON.stringify(frame === undefined ? record
+          : { ...record, framed: frameMasonInboxRead(frame as BusCli, inboxReadFrameLines(record)) }));
         previousState = result.sourceState;
       } else {
-        output(JSON.stringify(result));
+        output(JSON.stringify(frame === undefined ? result
+          : { ...result, framed: frameMasonInboxRead(frame as BusCli, inboxReadFrameLines(result)) }));
         if (result.sourceState === 'degraded') return 1;
       }
       if (maxSamples !== undefined && samples + 1 >= maxSamples) break;

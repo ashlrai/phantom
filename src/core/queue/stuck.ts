@@ -50,15 +50,23 @@ function waitingJobs(queue: string, first: ReadonlyMap<string, number>, launched
     const parsed = parseReadyLineEnq(line);
     if (!parsed) continue;
     const enq = parsed.enqueuedAtMs;
-    const start = enq !== null && Number.isSafeInteger(enq) && enq <= now ? enq : first.get(parsed.id);
+    const stamped = enq !== null && Number.isSafeInteger(enq) && enq <= now ? enq : null;
     const launchAt = launched.get(parsed.id);
-    if (launchAt !== undefined && (start === undefined || launchAt >= start)) continue;
-    jobs.push(start === undefined ? { id: parsed.id, age: 'unknown' } : { id: parsed.id, age_s: Math.floor((now - start) / 1000) });
+    // A recorded launch ends the wait the stamp or first mention evidenced:
+    // only an enq= stamp postdating it bounds the current stint, so a READY
+    // row re-queued after a launch — no stamp, or one that predates it —
+    // reports unknown age rather than dropping out of the read.
+    const start = launchAt === undefined
+      ? stamped ?? first.get(parsed.id)
+      : stamped !== null && stamped > launchAt ? stamped : null;
+    jobs.push(start === null || start === undefined
+      ? { id: parsed.id, age: 'unknown' }
+      : { id: parsed.id, age_s: Math.floor((now - start) / 1000) });
   }
   return jobs;
 }
 
-/** READY router jobs without a recorded launch, given the events text. */
+/** READY router jobs whose current wait has no recorded launch, given the events text. */
 export function stuckJobs(queue: string, events: string, now = Date.now()): StuckJob[] {
   const tally = stuckEventTally(now);
   for (const line of events.split('\n')) tally.add(line);

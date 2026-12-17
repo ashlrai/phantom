@@ -1,5 +1,4 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
@@ -13,7 +12,7 @@ afterEach(() => {
 });
 
 function setup(now = 100) {
-  const dir = mkdtempSync(join(tmpdir(), 'bus-result-filter-')); roots.push(dir);
+  const dir = mkdtempSync(join(process.env['HOME']!, 'bus-result-filter-')); roots.push(dir);
   return { dir, options: { root: join(dir, 'store'), now: () => now } satisfies BusInboxOptions };
 }
 
@@ -28,7 +27,7 @@ async function read(options: BusInboxOptions, args: string[]): Promise<string[]>
   return page.messages.map((row: { envelope: { id: string } }) => row.envelope.id);
 }
 
-it('keeps only work.result bodies reporting the requested outcome', async () => {
+it('keeps only work.result bodies reporting the requested outcome [comms-bus-result-filter]', async () => {
   const { options } = setup();
   post(options, 'r-failed', { kind: 'work.result', jobId: 'RQ-1', outcome: 'failed', reason: 'tests-red' });
   post(options, 'r-complete', { kind: 'work.result', jobId: 'RQ-1', outcome: 'complete' });
@@ -91,9 +90,11 @@ it('composes --result with the other read filters', async () => {
 });
 
 it('binds --result into checkpoint filter identity', async () => {
-  const { dir, options } = setup();
+  const { options } = setup();
+  // Post first so options.root exists and is ACL-hardened under the worker HOME
+  // trust anchor; macOS rejects a checkpoint directory outside that chain.
   post(options, 'k-fail', { kind: 'work.result', jobId: 'RQ-1', outcome: 'failed' });
-  const checkpoint = join(dir, 'checkpoint.json');
+  const checkpoint = join(options.root!, 'checkpoint.json');
   const state = () => JSON.parse(readFileSync(checkpoint, 'utf8')) as { filters: string };
 
   vi.spyOn(console, 'log').mockImplementation(() => {});

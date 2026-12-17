@@ -20,8 +20,9 @@ import {
   type AgentNetworkConfig, type SlackBridgeConfig,
 } from './slack-network.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from './slack-journal.js';
-import { readSlackSendReceipts } from './slack-send-receipts.js';
-import { bindSlackReplies, type InboundRequest } from './slack-reply-binding.js';
+import { readSlackOutboundJournal, type SlackOutboundDeliveryStatus, type SlackOutboundPassStatus, type SlackOutboundRead } from './slack-outbound.js';
+import { readSlackSendReceipts, type SlackSendReceiptRead } from './slack-send-receipts.js';
+import { bindSlackReplies, type InboundRequest, type SlackReplyBinding } from './slack-reply-binding.js';
 import {
   evaluateSlackAudience, slackAudienceRecipients, slackSendDecision,
   SLACK_AUDIENCE_GATES, SLACK_MEMBER_CAP,
@@ -68,6 +69,7 @@ export interface SlackBridgeStatus {
      */
     skipped?: number;
   };
+  outbound: SlackOutboundStatus;
   /**
    * Ingested requests bound by exact Leader reply key to a `sent` receipt. An
    * `attempted` send is never an answer; `uncertainSends` counts attempts never
@@ -104,6 +106,53 @@ export interface SlackBridgeStatus {
   /** Offline configuration does not establish a connected bot or receive route. */
   transport: { health: 'unknown'; observedAt: null; probeCommand: string };
   next?: string;
+}
+
+const NOTICE_PASS_FIELDS = {
+  completed: 'completed',
+  'dry-run': 'dryRun',
+  'board-unavailable': 'boardUnavailable',
+  'ledger-unavailable': 'ledgerUnavailable',
+  'bindings-unavailable': 'bindingsUnavailable',
+  'prev-unavailable': 'prevUnavailable',
+  error: 'error',
+} as const satisfies Record<SlackOutboundPassStatus, string>;
+
+interface SlackOutboundStatus {
+  state: SlackOutboundRead['state'];
+  lastAt: string | null;
+  /** Tallies cover retained, verified rows. An unreadable journal omits both tallies. */
+  deliveries?: Record<SlackOutboundDeliveryStatus, number>;
+  /** `degraded` counts the subset of completed passes with failed notices. */
+  noticePasses?: Record<(typeof NOTICE_PASS_FIELDS)[SlackOutboundPassStatus] | 'degraded', number>;
+  skipped?: number;
+  projectionOmitted?: boolean;
+}
+
+function readSlackOutboundStatus(runsDir?: string): SlackOutboundStatus {
+  const { state, entries, skipped, projectionOmitted } = readSlackOutboundJournal({ runsDir, limit: 4096 });
+  // A parsed journal supplies a skipped count even when all its rows are valid.
+  if (state === 'degraded' && skipped === undefined) return { state, lastAt: null };
+
+  const deliveries = { sent: 0, duplicate: 0, uncertain: 0, refused: 0 };
+  const noticePasses = {
+    completed: 0, degraded: 0, dryRun: 0, boardUnavailable: 0,
+    ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0,
+  };
+  for (const entry of entries) {
+    if (entry.kind === 'delivery') {
+      deliveries[entry.status]++;
+    } else {
+      noticePasses[NOTICE_PASS_FIELDS[entry.status]]++;
+      if (entry.status === 'completed' && (entry.failed ?? 0) > 0) noticePasses.degraded++;
+    }
+  }
+  return {
+    state, deliveries, noticePasses,
+    lastAt: entries[0] === undefined ? null : new Date(entries[0].at).toISOString(),
+    ...((skipped ?? 0) > 0 ? { skipped } : {}),
+    ...(projectionOmitted === true ? { projectionOmitted } : {}),
+  };
 }
 
 export interface SlackBridgeStatusOptions {
@@ -226,15 +275,57 @@ export function slackInboundRequests(entries: readonly SlackObservation[]): Inbo
   return requests;
 }
 
+interface SlackReplyEvidence {
+  journal: SlackJournalRead;
+  sends: SlackSendReceiptRead;
+  binding: SlackReplyBinding;
+  failed: SlackReplyBinding;
+  /** Request ids whose journal row proves durable bus ingress (posted or duplicate). */
+  durable: ReadonlySet<string>;
+  /** Keyed requests with durable ingress and no stored send, oldest first. */
+  unansweredByAge: InboundRequest[];
+  /** Every bus-failed row (keyed or not), oldest first. */
+  failedRows: InboundRequest[];
+}
+
+/**
+ * The journal + send-store + reply-binding pipeline `buildSlackBridgeStatus`
+ * and `readSlackOverdueRows` share: one bounded journal read, one send-store
+ * read, both reply bindings and the durable-ingress filter, so the status
+ * counters and the overdue notice can never disagree about the evidence.
+ */
+function readSlackReplyEvidence(options: { runsDir?: string; stateRoot?: string; now: () => Date }): SlackReplyEvidence {
+  const journal = readSlackJournal({ ...(options.runsDir ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  const requests = slackInboundRequests(journal.entries.filter((entry) => entry.bus !== 'failed'));
+  const failedRequests = slackInboundRequests(journal.entries.filter((entry) => entry.bus === 'failed'));
+  const sends = readSlackSendReceipts(options.stateRoot ? { stateRoot: options.stateRoot } : {});
+  const binding = bindSlackReplies({ requests, receipts: sends.receipts, now: options.now() });
+  // Failed bus appends never reached durable ingress and cannot consume sent
+  // evidence: they are reported as their own class, keyed or not.
+  const failed = bindSlackReplies({ requests: failedRequests, receipts: [], now: options.now() });
+  const failedRows = [...failed.unanswered, ...failed.unverified, ...failed.uncertain]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // Ordinary overdue needs a positively known Leader reply identity AND durable
+  // ingress. A keyed row whose ingress was never recorded is uncertain, not overdue.
+  const durable = new Set(journal.entries
+    .filter((e) => e.decision === 'ingested' && (e.bus === 'posted' || e.bus === 'duplicate') && e.requestId !== undefined)
+    .map((e) => e.requestId!));
+  const unansweredByAge = binding.unanswered.filter((r) => r.requestId !== undefined && durable.has(r.requestId))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return { journal, sends, binding, failed, durable, unansweredByAge, failedRows };
+}
+
 export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): SlackBridgeStatus {
   const now = options.now ?? (() => new Date());
   const config = loadAgentNetworkConfig({ ...(options.configPath ? { path: options.configPath } : {}), ...(options.home ? { home: options.home } : {}) });
   const bridge = config.slack !== undefined && config.slack !== 'invalid' ? config.slack : undefined;
-  const journal = readSlackJournal({ ...(options.runsDir ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  const { journal, sends, binding, failed, durable, unansweredByAge, failedRows } = readSlackReplyEvidence({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}),
+    ...(options.stateRoot ? { stateRoot: options.stateRoot } : {}),
+    now,
+  });
   let ingested = 0;
   let ignored = 0;
-  const requests = slackInboundRequests(journal.entries.filter((entry) => entry.bus !== 'failed'));
-  const failedRequests = slackInboundRequests(journal.entries.filter((entry) => entry.bus === 'failed'));
   const reasonRows = new Map<string, { count: number; lastAt: string }>();
   for (const entry of journal.entries) {
     if (entry.decision === 'ingested') {
@@ -254,20 +345,6 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
     .map(([reason, row]) => ({ reason, count: row.count, lastAt: row.lastAt }))
     .sort((a, b) => b.count - a.count || (a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0));
   const ignoredReasons = sortedReasons.slice(0, IGNORED_REASONS_MAX_ROWS);
-  const sends = readSlackSendReceipts(options.stateRoot ? { stateRoot: options.stateRoot } : {});
-  const binding = bindSlackReplies({ requests, receipts: sends.receipts, now: now() });
-  // Failed bus appends never reached durable ingress and cannot consume sent
-  // evidence: they are reported as their own class, keyed or not.
-  const failed = bindSlackReplies({ requests: failedRequests, receipts: [], now: now() });
-  const failedRows = [...failed.unanswered, ...failed.unverified, ...failed.uncertain]
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  // Ordinary overdue needs a positively known Leader reply identity AND durable
-  // ingress. A keyed row whose ingress was never recorded is uncertain, not overdue.
-  const durable = new Set(journal.entries
-    .filter((e) => e.decision === 'ingested' && (e.bus === 'posted' || e.bus === 'duplicate') && e.requestId !== undefined)
-    .map((e) => e.requestId!));
-  const unansweredByAge = binding.unanswered.filter((r) => r.requestId !== undefined && durable.has(r.requestId))
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const unknownIngress = binding.unanswered.length - unansweredByAge.length;
   // 'answered' also needs durable ingress; an exact key with unknown ingress is uncertain.
   const answeredDurable = binding.answered.filter((r) => r.requestId !== undefined && durable.has(r.requestId)).length;
@@ -304,6 +381,7 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       ...(journal.projectionOmitted === true ? { projectionOmitted: true } : {}),
       ...((journal.skipped ?? 0) > 0 ? { skipped: journal.skipped } : {}),
     },
+    outbound: readSlackOutboundStatus(options.runsDir),
     replies: {
       state: journal.state === 'degraded' || sends.state === 'degraded' ? 'degraded'
         : journal.state === 'missing' && sends.state === 'missing' ? 'missing' : 'ok',
@@ -328,6 +406,42 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
     next: nextStep(config.state, config.slack, bridge, slackIds, ingested, ignored, ignoredReasons[0]?.reason,
       journal.state !== 'ok' || journal.projectionOmitted === true),
+  };
+}
+
+/**
+ * The full overdue candidate set behind the Slack reply-overdue owner notice:
+ * every durably-ingressed keyed request with no stored send and every
+ * bus-failed journal row, each oldest first. `buildSlackBridgeStatus` exposes
+ * only five-row display samples (`unansweredSample`/`busFailedSample`); a
+ * backlog past them would otherwise never reach the notice, because the
+ * samples always name the same oldest rows. `state` and `projectionOmitted`
+ * carry the same fail-closed gates the status's `replies.state` and
+ * `journal.projectionOmitted` give the notice: anything but 'ok', or an
+ * omitted projection tail, means the lists are floors — callers must not act
+ * on them. Offline only: no socket, no Web API call, no credential read.
+ */
+export interface SlackOverdueRead {
+  /** Same verdict `replies.state` carries in the bridge status. */
+  state: 'ok' | 'missing' | 'degraded';
+  /** True when the bounded journal projection dropped valid older rows. */
+  projectionOmitted: boolean;
+  unanswered: InboundRequest[];
+  busFailed: InboundRequest[];
+}
+
+export function readSlackOverdueRows(options: { runsDir?: string; stateRoot?: string; now?: () => Date } = {}): SlackOverdueRead {
+  const evidence = readSlackReplyEvidence({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}),
+    ...(options.stateRoot ? { stateRoot: options.stateRoot } : {}),
+    now: options.now ?? (() => new Date()),
+  });
+  return {
+    state: evidence.journal.state === 'degraded' || evidence.sends.state === 'degraded' ? 'degraded'
+      : evidence.journal.state === 'missing' && evidence.sends.state === 'missing' ? 'missing' : 'ok',
+    projectionOmitted: evidence.journal.projectionOmitted === true,
+    unanswered: evidence.unansweredByAge,
+    busFailed: evidence.failedRows,
   };
 }
 
@@ -439,6 +553,18 @@ export function slackBridgeStatusLines(status: SlackBridgeStatus): string[] {
     `${status.journal.skipped !== undefined ? ` skipped=${status.journal.skipped} (damaged rows skipped)` : ''}`);
   const ignoredReasons = status.journal.ignoredReasons ?? [];
   lines.push(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
+  const { outbound } = status;
+  const outboundSummary = `outbound: ${outbound.state} last=${slackStatusCell(outbound.lastAt)}`;
+  if (outbound.deliveries && outbound.noticePasses) {
+    const { sent, duplicate, uncertain, refused } = outbound.deliveries;
+    const { completed, degraded, dryRun, boardUnavailable, ledgerUnavailable, bindingsUnavailable, prevUnavailable, error } = outbound.noticePasses;
+    lines.push(`${outboundSummary} sent=${sent} duplicate=${duplicate} uncertain=${uncertain} refused=${refused}` +
+      `${outbound.projectionOmitted ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
+      `${outbound.skipped !== undefined ? ` skipped=${outbound.skipped} (damaged rows skipped)` : ''}`);
+    lines.push(`notice passes: completed=${completed} degraded=${degraded} dryRun=${dryRun} boardUnavailable=${boardUnavailable} ledgerUnavailable=${ledgerUnavailable} bindingsUnavailable=${bindingsUnavailable} prevUnavailable=${prevUnavailable} error=${error}`);
+  } else {
+    lines.push(`${outboundSummary} (counts unknown)`);
+  }
   const r = status.replies;
   lines.push(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${slackStatusCell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
     `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);

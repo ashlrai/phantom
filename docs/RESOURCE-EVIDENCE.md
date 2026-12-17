@@ -256,6 +256,24 @@ eligible roles; a saved connection or tier label alone does not qualify a run.
 
 The visible resource bar and the open **Credit balances** disclosure share one recorded-balance query cache. The bar shows API promotion records separately from subscription meters; the disclosure shows each pool in detail. The authorized GET is `/api/verse/resources/credit-pools`; it accepts no query parameters, provider command, file path, or caller-selected identity. A cold request returns `warming` while the existing bounded worker reads private evidence. Stale and unavailable readings retain their qualifiers. The HTTP fast path uses existing in-memory collector status and identity snapshots.
 
+The resource bar's glance groups resources by provider. It comes from the authorized GET `/api/verse/resources/providers` (schema `provider-resources.v1`, built in `src/core/resources/provider-resources.ts`). That route takes no query parameters and makes bounded, read-only, no-follow reads of three fleet state files under the runs directory (`ASHLR_RUNS_DIR`, default `~/.ashlr-runs`):
+
+- `queue/pool-usage.json` (`pool-usage.v1`) for subscription windows and lane health;
+- `state/pools-balance.json` (`pools-balance.v1`; `ASHLR_POOLS_BALANCE` overrides the path) for org promo credit balances;
+- `state/resource-pool.json` for liveness of agents and runtimes with no quota.
+
+It also takes readings from readers the app already runs (`src/core/resources/provider-readings.ts`). None of these readers starts a provider command or reads a credential:
+
+- the Codex personal session logs, through the same reader `/api/verse/fleet/runs` uses;
+- verified `codex-personal` and `claude-weekly` readings in `state/resource-live.json`;
+- `metrics/claude-quota.json`, only while fresh;
+- the account collector's persisted `routing/capacity.json` seat;
+- for Dot, the newest message and acknowledged reply timestamps in its iMessage teammate log and ack journal.
+
+A window row (Codex CLI, Claude Max) shows the freshest verified candidate across all sources, and a live reading beats a stale one. Dot reads "Connected · verified · running" while its newest message or reply is under an hour old, and "Last seen …" after that. Claude Duet has its own weekly credit ($500) and a 24-hour cap, separate from the Claude Max limit. It reads them from claude.ai Settings > Usage (~/.ashlr-runs/bin/duet_usage_reader.py, refreshed on demand or by its launchd job) through pool_usage.py's claude-duet pool (spent_usd, limit_usd, daily_used_usd, daily_limit_usd), and shows a dollar bar of spend against the credit. Its reading goes stale after 90 minutes; with no reading yet the row says so instead of borrowing the Claude Max bar.
+
+Each row has a kind. A meter row shows what is left. A status row (an API key, an agent or a local runtime) has no limit, so it shows no bar. A shared row draws on another row's limit. Every row carries its reading's own `observedAt` and a `staleAfter` derived from its source's cadence: three times the cadence, clamped to 5–30 minutes. The client re-checks freshness against its own clock. Account identifiers never cross into the view.
+
 Credit records project only their account ID, pool kind, exact amount, original capture time, scope, source, and expiration. Private identity digests, credential paths, and collection generations do not enter the response. Native account evidence verifies the association, not a manually captured monetary balance. Internal capture requires paired fresh native witnesses and a matching generation at publication. A changed or unknown identity hides the amounts. This read surface neither captures new balances nor changes provider billing.
 
 The endpoint reads fixed local stores. Opening it does not start a model, provider probe, cloud scheduler, or dispatch. Missing records mean **unknown**, not zero dollars. A recorded deadline passing does not establish a newly refreshed balance or prove that a provider actually expired a grant.

@@ -120,7 +120,7 @@ test('the hosted secret jobs always scan and never reuse a receipt', () => {
   const shape = workflow.slice(workflow.indexOf('name: Secret-shape scan'), workflow.indexOf('name: Quick typecheck'));
   const scanJob = workflow.slice(workflow.indexOf('name: Secret scan (diff)'), workflow.indexOf('name: Merge Gate'));
   assert.match(shape, /perl \.github\/tests\/secret-shape\/scrub\.pl --check --allow-fixtures/);
-  assert.match(shape, /git diff --no-color --no-ext-diff/);
+  assert.match(shape, /git diff --no-color --no-ext-diff --no-textconv --text "\$\{base\}"/);
   assert.match(scanJob, /--log-opts="\$\{base\}\.\.\$\{HEAD_SHA\}"/);
   assert.match(scanJob, /pull_request\) base="\$\(git merge-base "\$PR_BASE" "\$HEAD_SHA"\)"/);
   assert.doesNotMatch(scanJob, /gitleaks detect/);

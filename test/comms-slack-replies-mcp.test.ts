@@ -130,7 +130,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-slack-replies-mcp]', () => {
   it('keeps the five-second bound the fleet server has always applied', () => {
     expect(COMMS_SLACK_REPLIES_TIMEOUT_MS).toBe(5_000);
     expect(FLEET_SLACK_REPLIES_TIMEOUT_MS).toBe(COMMS_SLACK_REPLIES_TIMEOUT_MS);
@@ -167,6 +167,7 @@ describe('replies projection', () => {
     teamIdentities: { slack: 2, total: 2 },
     comms: { confirmedByMason: true },
     journal: { state: 'ok', ingested: 3, ignored: 1, lastAt: '2026-01-01T00:00:00.000Z', ignoredReasons: [], ignoredReasonsOmitted: 0, projectionOmitted: true, skipped: 2 },
+    outbound: { state: 'degraded', lastAt: null },
     replies: {
       state: 'degraded', answered: 1, unanswered: 2, oldestUnansweredAt: '2026-01-01T00:10:00.000Z',
       uncertainSends: 1, unverified: 3, uncertainRequests: 2, rejected: 1, futureDated: 1,
@@ -273,7 +274,7 @@ describe('handleCommsSlackRepliesTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-replies-mcp]', () => {
   it('serves the identical document through the fleet-facing reader shapes', async () => {
     writeMixedHome();
     const document = { asOf: '2026-01-01T00:00:00.000Z', state: 'ok', answered: 3, unanswered: 1 };

@@ -236,7 +236,7 @@ describe('foldJobsLedgerRewards', () => {
     { current: ['ashlrai/lexicon', 'AshlrAI/Lexicon', undefined], expected: 'ashlrai/lexicon' },
     { current: ['ashlrai/lexicon', 'ashlrai/locus'], expected: null },
     { current: [undefined], expected: null },
-  ])('uses only repository evidence from the matching dispatch ($expected)', ({ current, expected }) => {
+  ])('uses only repository evidence from the matching dispatch ($expected) (row %#)', ({ current, expected }) => {
     const job = 'RQ-DISPATCH-REPO';
     const rows = [
       launch(job),

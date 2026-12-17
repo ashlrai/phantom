@@ -1938,6 +1938,20 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^(local|own_[a-f0-9]{32})$",
           "type": "string",
         },
+        "provider": {
+          "enum": [
+            "phantom",
+            "devin-cloud",
+            "devin-desktop",
+            "codex",
+            "claude",
+            "cursor",
+            "grok",
+            "ollama",
+            "omlx",
+          ],
+          "type": "string",
+        },
       },
       "type": "object",
     },
@@ -4158,6 +4172,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -5155,6 +5173,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "claimable": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "claims": {
           "description": "<description>",
           "type": "boolean",
@@ -5198,6 +5220,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "maximum": 512,
           "minimum": 1,
           "type": "integer",
+        },
+        "open": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "owner": {
           "description": "<description>",
@@ -7489,6 +7515,7 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "thread-hops",
             "thread-receipts",
             "tasks",
+            "capacity",
           ],
           "type": "string",
         },
@@ -8738,7 +8765,42 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "lane": {
+          "pattern": "^[\\x21-\\x7e]{1,128}(?![\\s\\S])",
+          "type": "string",
+        },
+        "provider": {
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+        "status": {
+          "enum": [
+            "active",
+            "idle",
+            "offline",
+            "unknown",
+          ],
+          "type": "string",
+        },
+      },
       "type": "object",
     },
     "name": "ashlr_agent_bus_mesh",

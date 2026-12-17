@@ -65,13 +65,13 @@ async function jsonResponse(res: Response, revision?: number): Promise<unknown> 
     || res.headers.get('content-type')?.includes('text/html')) {
     session = null;
     sessionRevision += 1;
-    (await import('./auth-store.js')).reportSessionExpired();
+    (await import('./auth-store-lazy.js')).reportSessionExpired();
     throw new RemoteClientError('Cloudflare Access sign-in expired. Reload this page to sign in again.', 401);
   }
   if (res.status === 401) {
     session = null;
     sessionRevision += 1;
-    (await import('./auth-store.js')).reportSessionExpired();
+    (await import('./auth-store-lazy.js')).reportSessionExpired();
     throw new RemoteClientError('Phone sign-in expired. Reload to sign in again.', 401);
   }
   let value: unknown;
@@ -98,7 +98,7 @@ export async function remoteApiGet<T>(path: string, signal?: AbortSignal): Promi
     if (revision === sessionRevision) {
       session = null;
       sessionRevision += 1;
-      (await import('./auth-store.js')).reportSessionExpired();
+      (await import('./auth-store-lazy.js')).reportSessionExpired();
     }
     throw new ApiError('Cloudflare Access sign-in expired. Reload to sign in again.', 401, path);
   }
@@ -106,7 +106,7 @@ export async function remoteApiGet<T>(path: string, signal?: AbortSignal): Promi
     if (revision === sessionRevision) {
       session = null;
       sessionRevision += 1;
-      (await import('./auth-store.js')).reportSessionExpired();
+      (await import('./auth-store-lazy.js')).reportSessionExpired();
     }
     throw new ApiError('Phone session expired.', 401, path);
   }

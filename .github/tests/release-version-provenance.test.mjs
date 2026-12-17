@@ -1,10 +1,11 @@
+/* global URL */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkPullRequest, judgeVersionProvenance, versionCarriers } from '../scripts/release-version-provenance.mjs';
+import { checkPullRequest, judgeVersionProvenance, MERGE_QUEUE_REF, resolveQueuedPullRequest, versionCarriers } from '../scripts/release-version-provenance.mjs';
 
 const at = (version, manifest = version) => ({ version, manifest });
 const releasePlease = 'release-please--branches--master--components--phantom';
@@ -81,15 +82,50 @@ test('git checkout: compares the merge base with the PR head and rejects bad ide
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('CI runs the provenance check on pull requests with untrusted values passed through env', () => {
+test('CI runs the provenance check on pull requests and merge groups with untrusted values passed through env', () => {
   const ci = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const step = ci.slice(ci.indexOf('- name: Require release-please provenance for version bumps'));
   assert.ok(step.length > 0 && ci.includes('- name: Require release-please provenance for version bumps'));
   const block = step.slice(0, step.indexOf('\n      - name:', 10) === -1 ? undefined : step.indexOf('\n      - name:', 10));
-  assert.match(block, /if: github\.event_name == 'pull_request'/);
+  assert.match(block, /if: github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'/);
+  // pull_request SHAs stay first. merge_group fills them when the pull_request
+  // payload is empty. Push is not this step and github.event.before is not a base.
+  assert.match(block, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.merge_group\.base_sha \}\}/);
+  assert.match(block, /HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.event\.merge_group\.head_sha \}\}/);
+  assert.doesNotMatch(block, /github\.event\.before/);
+  assert.doesNotMatch(block, /github\.sha/);
+  assert.doesNotMatch(block, /github\.event_name == 'push'/);
   assert.match(block, /HEAD_REF: \$\{\{ github\.event\.pull_request\.head\.ref \}\}/);
   assert.match(block, /HEAD_REPOSITORY: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}/);
+  assert.match(block, /MERGE_GROUP_HEAD_REF: \$\{\{ github\.event\.merge_group\.head_ref \}\}/);
+  assert.match(block, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(block, /node \.github\/scripts\/release-version-provenance\.mjs/);
+  // The shallow checkout's base is fetched by the step immediately above.
+  const fetchStep = ci.slice(ci.indexOf('- name: Fetch the candidate range'), ci.indexOf('- name: Require release-please provenance'));
+  assert.match(fetchStep, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.merge_group\.base_sha \}\}/);
+  assert.match(fetchStep, /fetch-depth: 1|node \.github\/scripts\/ci-fetch-range\.mjs/);
   // Branch names are attacker-controlled: never interpolate them into the script body.
   assert.doesNotMatch(block.slice(block.indexOf('run:')), /\$\{\{/);
+});
+
+test('a merge-queue run judges the queued PR by its real head branch', async () => {
+  const base = 'c8931a75d3d0b077c63f217163b14ad5719ee4c6';
+  const queueRef = 'refs/heads/gh-readonly-queue/master/pr-14429-' + base;
+  assert.match(queueRef, MERGE_QUEUE_REF);
+  const asked = [];
+  const readPull = async n => { asked.push(n); return { head: { ref: releasePlease, repo: { full_name: 'ashlrai/phantom' } } }; };
+  const queued = await resolveQueuedPullRequest({ mergeGroupHeadRef: queueRef, readPull });
+  assert.deepEqual(asked, [14429]);
+  assert.deepEqual(queued, { number: 14429, headRef: releasePlease, headRepository: 'ashlrai/phantom' });
+  assert.equal(judgeVersionProvenance({ base: at('4.0.7'), head: at('4.0.8'), ...queued }).ok, true);
+  // A bridge PR in the queue is still refused, as is a fork with a look-alike branch name.
+  const bridge = await resolveQueuedPullRequest({ mergeGroupHeadRef: queueRef, readPull: async () => ({ head: { ref: 'codex-bridge/RQ-UPKEEP-REL', repo: { full_name: 'ashlrai/phantom' } } }) });
+  assert.equal(judgeVersionProvenance({ base: at('4.0.7'), head: at('4.0.8'), ...bridge }).ok, false);
+  const fork = await resolveQueuedPullRequest({ mergeGroupHeadRef: queueRef, readPull: async () => ({ head: { ref: releasePlease, repo: { full_name: 'masonwyatt23/phantom' } } }) });
+  assert.equal(judgeVersionProvenance({ base: at('4.0.7'), head: at('4.0.8'), ...fork }).ok, false);
+  // Not a queue ref: nothing is read. A missing head fails closed.
+  for (const ref of [undefined, '', 'refs/heads/master', 'refs/heads/gh-readonly-queue/master/pr-0-' + base, 'refs/heads/gh-readonly-queue/master/pr-1-abc']) {
+    assert.equal(await resolveQueuedPullRequest({ mergeGroupHeadRef: ref, readPull: async () => { throw new Error('read'); } }), null);
+  }
+  await assert.rejects(resolveQueuedPullRequest({ mergeGroupHeadRef: queueRef, readPull: async () => ({}) }), /head unavailable/);
 });

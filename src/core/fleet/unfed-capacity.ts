@@ -11,13 +11,12 @@ import { diskGateFromPublished, diskGateReading, publishedDiskFreeGb, type RunsD
 import { countOf } from './dispatch-router.js';
 import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
+import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import { admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
-
-/** Same freshness rule as the spend projection: a dispatcher tick in the last two minutes. */
-const STATUS_FRESH_MS = 120_000;
 
 /** The pre-market deferral verdicts dispatchd's disk reuse-only mark
  * precedes: the post-selection deferral and the fix_main/drain
@@ -319,7 +318,7 @@ export interface UnfedReport {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * instant — the same rule metrics-glance and the spend projection apply.
    * Null when no evaluation clock was supplied (market.nowMs): freshness stays
    * unknown rather than guessed.
@@ -327,8 +326,9 @@ export interface UnfedReport {
   statusFresh: boolean | null;
   /**
    * The fleet-wide stop in effect this tick, in the dispatcher's own codes:
-   * `admission_stopped` when the launch gate (pause, disk hard stop or a
-   * tripped load gate) kept the market from running, `global_admission` when
+   * `admission_stopped` when the launch gate (pause, disk hard stop, a
+   * tripped load gate or the desktop-update interlock) kept the market
+   * from running, `global_admission` when
    * the per-tick launch budget or fleet-wide cap was spent. Read from
    * status.json's own admission verdict, with published blocked codes as
    * fallback evidence. Null when no stop is recorded.
@@ -339,8 +339,13 @@ export interface UnfedReport {
    * it kept them: the PAUSE file's parsed reasons (the same parse
    * pause-state.ts applies), the admission gate's reasons, the joined
    * `admission.reason`, or the cap/launch-budget comparison — bounded plain
-   * text assembled only from status.json's own fields. Null when no stop
-   * was recorded or the stop kept no readable detail.
+   * text assembled only from status.json's own fields, plus `desktop update
+   * interlock held` when an `admission_stopped` verdict arrives with no
+   * recorded reason and the caller probed the desktop-update interlock
+   * sentinel as held (the one market skip status.json cannot record). Null
+   * when no stop was recorded, the stop kept no readable detail and no
+   * sentinel evidence applies, or the sentinel was absent, released or
+   * unprobed.
    */
   fleetStopWhy: string | null;
   /** Ready rows still waiting (market-evaluated rows; see invalidRows). */
@@ -407,9 +412,6 @@ export interface UnfedReport {
   /** Leader re-hint accounting over the same window's queue_reroute rows. */
   reroutes: UnfedReroutes;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -500,11 +502,7 @@ function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode 
 export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null, diskGate?: UnfedDiskGate | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const nowMs = market?.nowMs;
-  const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
-    : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(data, market?.nowMs);
   const published = isRecord(data.unfed_capacity) ? data.unfed_capacity : null;
   // status.json's admission block carries dispatchd's codex-local gate
   // verdicts (local_mid, local_mid_cap, codex_local_healthy) — the same
@@ -649,6 +647,9 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const laneStop = publishedFleetStop(resources);
   const fleetStop = stop === 'admission_stopped' || laneStop === 'admission_stopped'
     ? 'admission_stopped' : stop ?? laneStop;
+  // status.json's reason describes its own verdict. When published codes
+  // raised the verdict past it, that text would name the wrong stop.
+  const recordedWhy = fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data);
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
@@ -657,9 +658,15 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     statusAsOf,
     statusFresh,
     fleetStop,
-    // status.json's reason describes its own verdict. When published codes
-    // raised the verdict past it, that text would name the wrong stop.
-    fleetStopWhy: fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data),
+    // The desktop-update interlock skips the launch fill without a
+    // status.json reason. Name it only for an admission_stopped verdict
+    // that arrived unexplained, and only when the caller probed the
+    // sentinel as held. A released, absent or unprobed sentinel stays
+    // unexplained rather than guessed, and a reason the tick did record
+    // stays ahead of the sentinel.
+    fleetStopWhy: recordedWhy
+      ?? (fleetStop === 'admission_stopped' && market?.desktopInterlock === true
+        ? 'desktop update interlock held' : null),
     waiting,
     invalidRows: strict?.invalid ?? null,
     diskGuardedRows: diskGuarded == null || hints === null ? null

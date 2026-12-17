@@ -20,11 +20,16 @@ import {
   type EmailDropConfig,
 } from '../comms/email-drop-config.js';
 import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/imessage.js';
+import { telegramEnabled } from '../integrations/telegram.js';
 import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
 import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from '../comms/leader-replies-ledger.js';
+import { readCommsQueue, type CommsQueueRead } from '../comms/requests.js';
+import { isOwnerChannel, type OwnerChannel } from '../comms/leader-mailbox.js';
+import { readOwnerUndeliveredReplies } from '../comms/owner-thread.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
+import { replyTime } from './mason-outbox.js';
 import { readInboxEntries } from './mason-inbox.js';
 
 export type ChannelCredential = 'environment' | 'config' | 'file' | 'none-needed' | 'missing';
@@ -43,7 +48,7 @@ export interface ChannelStatusRow {
   received: CountOrUnknown;
   /** `at` string of the newest attributed entry; null when none; 'unknown' when unreadable. */
   lastSeenAt: string | null | 'unknown';
-  /** Messages queued for the channel's outbound path. */
+  /** Outbound work the channel still owes: queued sends plus recorded owner-thread deliveries not yet confirmed. */
   pendingOutbound: CountOrUnknown;
   /** True when nothing stands between the channel and its next message. */
   ready: boolean;
@@ -80,6 +85,21 @@ export interface ChannelsStatusOptions {
   now?: () => Date;
   /** A shared-inbox read the caller already made, so one pass reads the file once. */
   inbox?: Awaited<ReturnType<typeof readInboxEntries>>;
+  /** A shared comms-queue read the caller already made (`readCommsQueue`), so one pass reads requests.jsonl once. */
+  requests?: CommsQueueRead;
+}
+
+/**
+ * One measured-or-unknown table cell, shared by the `phm channels status`
+ * rollup and the `phantom.channels.v1` overview table so the spellings can
+ * never disagree: null renders '-', booleans yes/no, 'unknown' and numbers
+ * pass through as their own words.
+ */
+export function channelCell(value: string | number | boolean | null | 'unknown'): string {
+  if (value === null) return '-';
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return String(value);
 }
 
 /** Map an inbox `source` label back to its channel kind. */
@@ -220,6 +240,45 @@ function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnkno
 }
 
 /**
+ * Pending comms requests still owed an outbound send — the same
+ * `requests.jsonl` queue `phm comms status` reports as "pending requests"
+ * and `runCommsCycle` drains through its telegram or iMessage leg. Only
+ * 'pending' rows are queued outbound: a 'sent' row already reached Mason
+ * and waits on a reply — inbound work, not outbound queue — while
+ * answered and expired rows are settled. The count is exact only under a
+ * complete queue read: a windowed tail, dropped damaged rows or an
+ * unreadable store leaves a proven floor the bare number cannot express,
+ * so it reports 'unknown' like every other leg; a verified-missing store
+ * is a real zero.
+ */
+function commsRequestsPendingOutbound(queue: CommsQueueRead): CountOrUnknown {
+  if (queue.status === 'unavailable') return 'unknown';
+  if (queue.status === 'missing') return 0;
+  if (queue.windowed === true || (queue.skipped ?? 0) > 0) return 'unknown';
+  return queue.pending ?? 'unknown';
+}
+
+/**
+ * The channel whose outbound leg `runCommsCycle` drains the shared comms
+ * request queue on — the same transport pick the cycle makes: telegram
+ * only while `telegramEnabled`; the configured telegram channel itself
+ * while it is enabled but cannot send yet (the cycle's poll-only early
+ * return leaves the queue owned by telegram — stalled, never rerouted to
+ * iMessage); and the iMessage leg for every other config, the only
+ * non-telegram send path the cycle knows.
+ */
+function commsRequestsChannel(cfg: AshlrConfig): 'telegram' | 'imessage' {
+  if (telegramEnabled(cfg)) return 'telegram';
+  if (cfg.comms?.enabled === true && cfg.comms.channel === 'telegram') return 'telegram';
+  return 'imessage';
+}
+
+/** Two outbound counts into one: either leg unproven makes the whole 'unknown' — a floor passed off as the total is the dishonesty every sibling leg already refuses. */
+function addOutboundCounts(a: CountOrUnknown, b: CountOrUnknown): CountOrUnknown {
+  return a === 'unknown' || b === 'unknown' ? 'unknown' : a + b;
+}
+
+/**
  * Leader replies still queued for the iMessage outbound path — the
  * `<imessageStateDir>/leader-sent.jsonl` send ledger `sendLeaderReplies`
  * appends, read through `readLeaderRepliesLedger`'s last-status-per-hash
@@ -278,6 +337,29 @@ async function imessagePendingOutbound(runsDir: string, now: () => Date): Promis
   return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length + leader;
 }
 
+/**
+ * Owner-thread reply destinations still owed a confirmed delivery, per
+ * channel: the `readOwnerUndeliveredReplies` items the unified inbox's
+ * `owner-delivery` source itemizes and `phm comms status` reports as
+ * `undeliveredReplies`. `failed`, `pending` and unproven attempts all count.
+ * Slack destinations fold into the map but have no row here. Exact only
+ * under a complete thread read AND receipts fold: an unreadable thread or a
+ * truncated/damaged receipts tail can hide a 'delivered' proof, so the whole
+ * leg is 'unknown'. A missing thread is a verified zero.
+ */
+function ownerDeliveryPendingOutbound(runsDir: string): ReadonlyMap<OwnerChannel, number> | 'unknown' {
+  const read = readOwnerUndeliveredReplies({ runsDir });
+  if (read.status !== 'ok') return 'unknown';
+  if (read.receiptsCoverage.truncated || read.receiptsCoverage.skipped > 0) return 'unknown';
+  const perChannel = new Map<OwnerChannel, number>();
+  for (const item of read.items) {
+    for (const destination of item.destinations) {
+      perChannel.set(destination.channel, (perChannel.get(destination.channel) ?? 0) + 1);
+    }
+  }
+  return perChannel;
+}
+
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
 
 export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Promise<ChannelsStatus> {
@@ -293,7 +375,10 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
     for (const entry of inbox.entries) {
       const kind = channelKindForSource(entry.source);
       if (kind === 'other') continue;
-      const ms = Date.parse(entry.at);
+      // `at` is the America/New_York wall stamp the inbox writer records —
+      // replyTime reads it in Eastern time on any host zone; Date.parse
+      // would shift every stamp by the host's UTC offset.
+      const ms = replyTime(entry.at);
       const row = seen.get(kind) ?? { received: 0, lastSeenAt: null, lastMs: Number.NEGATIVE_INFINITY };
       row.received++;
       if (Number.isFinite(ms) && ms >= row.lastMs) { row.lastMs = ms; row.lastSeenAt = entry.at; }
@@ -326,6 +411,13 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
 
   const mobileConfigured = existsSync(join(homeDir, '.ashlr', 'verse-remote.json'));
 
+  // The shared comms request queue is one outbound leg owned by whichever
+  // channel the comms cycle's transport pick names — read once here so the
+  // telegram and iMessage rows can never disagree about its depth.
+  const requestsQueue = opts.requests ?? readCommsQueue();
+  const requestsPending = commsRequestsPendingOutbound(requestsQueue);
+  const requestsChannel = commsRequestsChannel(cfg);
+
   // iMessage is a first-class INBOUND_CHANNELS member: config is
   // comms.enabled + comms.imessageHandle, verified senders are the
   // imessageAllow/imessageHandle allowlist, and readiness needs chat.db
@@ -336,6 +428,14 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
   const chatDbState = probeChatDb(join(homeDir, 'Library', 'Messages', 'chat.db'));
   const imessageReady = imessageConfigured && chatDbState === 'ok';
 
+  // The owner thread only fans out to owner channels; any other row kind
+  // (mobile, page, cli) carries no owner outbound, a verified 0.
+  const ownerPending = ownerDeliveryPendingOutbound(runsDir);
+  const ownerLeg = (kind: InboundChannel): CountOrUnknown => {
+    if (!isOwnerChannel(kind)) return 0;
+    return ownerPending === 'unknown' ? 'unknown' : ownerPending.get(kind) ?? 0;
+  };
+
   const rows: ChannelStatusRow[] = [
     {
       kind: 'telegram',
@@ -344,7 +444,9 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: telegramPaired(runsDir),
       received: receivedOf('telegram'),
       lastSeenAt: lastSeenOf('telegram'),
-      pendingOutbound: telegramPendingOutbound(homeDir),
+      pendingOutbound: addOutboundCounts(
+        addOutboundCounts(telegramPendingOutbound(homeDir), ownerLeg('telegram')),
+        requestsChannel === 'telegram' ? requestsPending : 0),
       ready: telegramConfigured && telegramCred !== 'missing',
       ...(telegramConfigured && telegramCred !== 'missing' ? {} : {
         next: telegramConfigured
@@ -359,7 +461,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: emailPairs === 'unknown' ? 'unknown' : emailPairs > 0,
       received: receivedOf('email'),
       lastSeenAt: lastSeenOf('email'),
-      pendingOutbound: emailPendingOutbound(emailConfig.config),
+      pendingOutbound: addOutboundCounts(emailPendingOutbound(emailConfig.config), ownerLeg('email')),
       ready: emailConfigured && !emailPaused,
       ...(emailPaused ? { paused: true } : {}),
       ...(emailConfigured && !emailPaused ? {} : {
@@ -377,7 +479,9 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: imessagePaired,
       received: receivedOf('imessage'),
       lastSeenAt: lastSeenOf('imessage'),
-      pendingOutbound: await imessagePendingOutbound(runsDir, now),
+      pendingOutbound: addOutboundCounts(
+        addOutboundCounts(await imessagePendingOutbound(runsDir, now), ownerLeg('imessage')),
+        requestsChannel === 'imessage' ? requestsPending : 0),
       ready: imessageReady,
       ...(imessageReady ? {} : {
         next: !imessageConfigured
@@ -407,7 +511,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: null,
       received: receivedOf(kind),
       lastSeenAt: lastSeenOf(kind),
-      pendingOutbound: 0,
+      pendingOutbound: ownerLeg(kind),
       ready: true,
     })),
   ];
@@ -419,6 +523,37 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
     ...(inbox.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
     channels: rows,
   };
+}
+
+/**
+ * The `phm channels status` human view as lines — the `inbox:` health line,
+ * the per-channel rollup table and each row's `next` step — shared by the
+ * `ashlr fleet channels-status` spelling so the surfaces can never disagree.
+ * A floor count reads "≥n" — never a complete total passed off as fact.
+ */
+export function channelsStatusLines(status: ChannelsStatus): string[] {
+  const lines = [
+    `inbox: ${status.inbox}  (${status.inboxTailTruncated === true ? 'bounded tail truncated — received counts are floors' : 'counts from the bounded inbox tail'})`,
+  ];
+  const head = ['channel', 'ready', 'credential', 'paired', 'received', 'pending', 'last seen'];
+  const body = status.channels.map((row) => [
+    row.kind,
+    channelCell(row.ready),
+    row.credential,
+    channelCell(row.paired),
+    // A floor count reads "≥n" — never a complete total passed off as fact.
+    row.received !== 'unknown' && status.inboxTailTruncated === true ? `≥${row.received}` : channelCell(row.received),
+    channelCell(row.pendingOutbound),
+    channelCell(row.lastSeenAt),
+  ]);
+  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
+  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join(' ').trimEnd();
+  lines.push(line(head));
+  for (const cols of body) lines.push(line(cols));
+  for (const row of status.channels) {
+    if (row.next) lines.push(`  ${row.kind}: ${row.next}`);
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------

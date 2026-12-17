@@ -162,6 +162,22 @@ describe('orderResultsBacklogItems', () => {
     expect(await orderResultsBacklogItems({ repo: 'ashlrai/phantom', now: NOW, runsDir })).toEqual([]);
   });
 
+  it('stamps owed receipts from merge-evidence fields the second ledger dialect cannot fold', async () => {
+    await seed();
+    // A merge row whose only stamp is the snake_case merged_at field and
+    // whose only link is pr_url: the trace's own merge fold proves the
+    // merge and carries the stamp, where the retired second jobs.jsonl
+    // pass (jobTimelines' event/phase dialect) saw no event and no
+    // timestamp field, skipped the row, and reported the merge age as
+    // unknown — silencing a receipt owed for days.
+    await writeFile(join(runsDir, 'metrics', 'jobs.jsonl'),
+      `${JSON.stringify({ job_id: JOB_ID, merged_at: new Date(NOW_MS - 4 * DAY).toISOString(), pr_url: PR_URL })}\n`);
+    const items = await orderResultsBacklogItems({ repo: 'ashlrai/phantom', now: NOW, runsDir });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain(JOB_ID);
+    expect(items[0]!.prompt).toContain(PR_URL);
+  });
+
   it('emits nothing on a missing runs dir or an empty plan', async () => {
     expect(await orderResultsBacklogItems({ repo: 'ashlrai/phantom', now: NOW, runsDir: join(home, 'nope') })).toEqual([]);
     await mkdir(join(runsDir, 'leader'), { recursive: true });

@@ -42,6 +42,7 @@ import {
   acquireDaemonServiceLifecycleFence,
   releaseDaemonServiceLifecycleFence,
 } from './service-lifecycle-fence.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Types (local — do NOT add to types.ts per file-ownership constraints)
@@ -429,10 +430,6 @@ function commandError(label: string, result: CommandResult): Error {
   return new Error(`${label} failed: ${result.stderr.trim() || result.stdout.trim() || 'exit non-zero'}`);
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function launchdAbsent(result: CommandResult): boolean {
   const output = `${result.stdout}\n${result.stderr}`;
   return !result.ok && /(?:could not find (?:specified )?service|service .* not found|no such process|not loaded)/i.test(output);
@@ -561,7 +558,10 @@ function launchdDisabled(domainTarget: string, label: string, timeoutMs?: number
   const matches = [...result.stdout.matchAll(
     new RegExp(`"${escapeRegExp(label)}"\\s*=>\\s*(enabled|disabled)(?:\\s|$)`, 'g'),
   )];
-  if (matches.length !== 1 || !matches[0]?.[1]) {
+  // A label with no override entry is launchd's default, which means enabled.
+  const mentions = result.stdout.match(new RegExp(`"${escapeRegExp(label)}"`, 'g'))?.length ?? 0;
+  if (mentions === 0 && matches.length === 0) return false;
+  if (mentions !== 1 || matches.length !== 1 || !matches[0]?.[1]) {
     throw new Error(`launchctl print-disabled did not contain exactly one native state for ${label}`);
   }
   return matches[0][1] === 'disabled';

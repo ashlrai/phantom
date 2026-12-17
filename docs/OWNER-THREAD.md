@@ -55,7 +55,7 @@ plan-log entries with their stable `plan-` ids — narrowed by
 `limit`/`contains`/`since`/`before`, off the one shared adapter
 `fleet_leader_replies` re-exports),
 `fleet_comms_thread` on the isolated fleet
-server (the same read with `limit` plus the same eight filters),
+server (the same read with `limit` plus the same nine filters),
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
 cannot see, with `before`/`limit` plus the same view slice),
 `fleet_mason_thread` (the same merged cross-channel read
@@ -174,7 +174,9 @@ with the same `framed` JSON field.
 `comms.owner-thread.v1` snapshot per interval (default 1000 ms;
 `--interval-ms` 1000..60000, `--max-samples` 1..10000) — so an agent
 waiting on the owner's next message never polls; every view filter and
-`--limit` applies to each sample and the stream takes no `--frame`.
+`--limit` applies to each sample and `--frame` decorates every emitted
+snapshot with the same bounded untrusted block the single read prints for
+that view.
 `--new-only` (requires `--watch`) emits the initial selection, then only
 messages whose `m<seq>` id was absent from the previous sample's page —
 additions to the visible page, never a delivery cursor; under it
@@ -389,7 +391,11 @@ are the only MCP reads that reach the archives `fleet_comms_thread`'s and
 `ashlr_comms_thread`'s live windows cannot see.
 
 `owner-pull` skips a channel that is not configured and enabled, and does
-nothing while `~/.ashlr/KILL` or the comms pause is set.
+nothing while `~/.ashlr/KILL` or the comms pause is set. A configured
+channel whose transport carries no pull source — every live transport,
+since each channel's inbound is push-based through its own bridge — is
+reported `pulled: false` with the reason and the real intake path as the
+next step, never a claimed empty poll.
 
 ## Adapters
 
