@@ -9,5 +9,3 @@
 .rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
 .row { min-width: 0; }
 .strip p { margin: var(--space-1) 0 0; }
-.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-top: var(--space-2); }
-.confirm p { flex-basis: 100%; color: var(--text-primary); }
