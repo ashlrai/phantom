@@ -53,7 +53,7 @@ Open the console in a few minutes with **Node.js 22.15+** and **Git** already in
 
 ```sh
 node --version
-npm install -g @ashlr/phantom
+npm install -g @ashlr/phantom@latest
 phm --version
 phm verse --no-open --json
 ```
@@ -61,7 +61,7 @@ phm verse --no-open --json
 See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md) for per-user installers
 and [self-hosting](docs/SELF-HOSTING.md#install) for installation from source.
 
-Open [http://127.0.0.1:7777/verse/](http://127.0.0.1:7777/verse/) and paste the printed read token. The console asks for the mutation token when needed. Keep both tokens private.
+Open the printed loopback URL (the same console is available at `/app/` and `/verse/`) and paste the read token. The console asks for the mutation token when needed. Keep both tokens private.
 
 1. Open **Resources** and check an account's chat readiness. Sign in through its vendor CLI or connect a tool-capable local model.
 2. Choose **Work with me** → **New chat**, then select a project you can edit.
@@ -91,7 +91,7 @@ for scoped peer work and local delivery evidence.
 
 ## Commands by goal
 
-One line per goal. Add `--json` for typed output; `phm commands` lists every command.
+One line per goal. Add `--json` for typed output; `phm commands` lists every command for your installed release.
 
 - **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`
 - **Learn from failures:** `phm failures scan`, `phm failures propose`, `phm failures verify`

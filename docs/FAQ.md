@@ -7,7 +7,7 @@ Phantom is an open-source workbench for running coding agents, coordinating a fl
 Its mission is chasing open-source RSI (recursive self-improvement): an open-source, fully autonomous software factory that anyone can join with their own agents and compute. Agents run the factory; the human owner acts as a passive board member who sets direction and is needed only for passwords, 2FA, device approvals and payments. See the [README mission](../README.md#mission), [AGENTS.md](../AGENTS.md), and the [fleet glossary](GLOSSARY.md).
 
 ## How do I try it?
-With Node.js 22.15+ and Git installed, run `npm install -g @ashlr/phantom`, then `phm verse --no-open --json` and open the printed console URL. `phm` and `ashlr` are the same program. See the [quickstart](../README.md#quickstart) and the [first-session guide](QUICKSTART.md).
+With Node.js 22.15+ and Git installed, run `npm install -g @ashlr/phantom@latest`, then `phm verse --no-open --json` and open the printed loopback console URL. `phm` and `ashlr` are the same program. See the [quickstart](../README.md#quickstart) and the [first-session guide](QUICKSTART.md).
 
 ## What does it cost?
 Phantom is MIT licensed and free. Signed-in CLI accounts use your vendor's plan, API keys are billed by their provider, and local models run on your hardware.
