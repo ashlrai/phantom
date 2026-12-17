@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import * as os from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cmdFleetHostload } from '../src/cli/fleet-hostload.js';
@@ -21,6 +22,8 @@ let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'host-owner-756s-'));
   await mkdir(join(dir, 'queue'));
+  // load1 is read live on every call; pin it so the reader and the CLI see one value.
+  vi.spyOn(os, 'loadavg').mockReturnValue([6.25, 6, 6]);
   vi.stubEnv('ASHLR_RUNS_DIR', dir);
   vi.stubEnv('ASHLR_JOBS_STOP_FILE', join(dir, 'stops.tsv'));
   vi.spyOn(backlog, 'readReleaseBacklog').mockResolvedValue({ schema: 'phantom.release-backlog.v1', checkedAt: new Date(now).toISOString(), counts: { ok: 0, due: 0, stale: 0, unknown: 0 }, repos: [] });
