@@ -156,7 +156,7 @@ function parseLog(text: string, job: string): RunEventLogRead {
     }
     const event = validateEvent(value, events.length + 1, line);
     if (event.job !== job) throw new RunEventLogError('invalid-log', `Foreign job event at line ${line}`);
-    if (kindById.has(event.id)) throw new RunEventLogError('invalid-log', `Duplicate event at line ${line}`);
+    // Ids are unique by construction: validateEvent pins id to `e<seq>` and seq to the record's position.
     if (event.parent !== null && !kindById.has(event.parent)) {
       throw new RunEventLogError('invalid-log', `Dangling parent at line ${line}`);
     }
@@ -191,14 +191,15 @@ export async function readRunEventLog(job: string, options: { runsDir?: string }
       if (!info.isFile() || info.size > MAX_LOG_BYTES) {
         throw new RunEventLogError('unsafe-log', 'Event log must be a regular file under the size cap');
       }
-      const buffer = Buffer.alloc(MAX_LOG_BYTES + 1);
+      // Read the bytes stat saw, a snapshot under the cap: an append that lands
+      // mid-read is left for the next read, and a torn last line stays deferred.
+      const buffer = Buffer.alloc(info.size);
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
         if (!bytesRead) break;
         size += bytesRead;
       }
-      if (size > MAX_LOG_BYTES) throw new RunEventLogError('unsafe-log', 'Event log exceeds size cap');
       text = buffer.toString('utf8', 0, size);
     } finally { await file.close(); }
   } catch (error) {
