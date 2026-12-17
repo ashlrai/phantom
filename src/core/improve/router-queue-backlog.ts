@@ -84,6 +84,8 @@ import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { pathEntryExists as exists } from '../util/fs-probes.js';
+
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ROUTER_QUEUE_LIMITS, routerQueueRoot } from '../fleet/router-queue.js';
@@ -409,14 +411,6 @@ function readContractFile(path: string, cap: number, label: string): ContractRea
 }
 
 /** Presence probe for the fail-closed paths that key on file existence, not content. */
-function exists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 type StoreRead =
   | { kind: 'absent' }
