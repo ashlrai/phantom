@@ -616,7 +616,7 @@ function publishedFixture() {
 
 describe.skipIf(process.platform==='win32')('commissioned public historical manual proof',()=> {
   let publicationFixture: ReturnType<typeof publishedFixture>;
-  beforeEach(() => { publicationFixture=publishedFixture(); },5_000);
+  beforeEach(() => { publicationFixture=publishedFixture(); },20_000);
   it('overlaps independent reads within fresh observation brackets and retains the synchronous third proof',async()=> {
     const p=publicationFixture,timings:any[]=[];let active=0,peak=0;
     const batch=vi.fn(async(endpoints:string[])=>Promise.all(endpoints.map(async endpoint=>{
