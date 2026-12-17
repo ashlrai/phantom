@@ -130,9 +130,25 @@ async function importPlaybook(): Promise<{
 // ---------------------------------------------------------------------------
 
 import { pad, makeColors, isTty } from './ui.js';
+import {
+  cliErrorMessage,
+  configLoadErrorMessage,
+  moduleUnavailableMessage,
+  writeCliError,
+} from './errors.js';
 import { parsePositiveInt } from './args.js';
 
 const { bold, dim, red, green, yellow, cyan, gray, magenta } = makeColors(isTty());
+
+async function loadGenomeConfig(): Promise<import('../core/types.js').AshlrConfig | null> {
+  try {
+    const { loadConfig } = await importConfig();
+    return loadConfig();
+  } catch (err) {
+    writeCliError(configLoadErrorMessage(err), err);
+    return null;
+  }
+}
 
 /**
  * Write a line to stdout. Routes through process.stdout.write (not console.log)
@@ -215,20 +231,20 @@ function parseRecallArgs(args: string[]): ParsedRecallArgs {
       i++;
     } else if (!arg.startsWith('--')) {
       if (result.query) {
-        result.usageError = `unexpected extra argument: ${arg}`;
+        result.usageError = `Unexpected extra argument "${arg}" because \`phm recall\` takes one quoted query. Wrap multi-word queries in quotes: \`phm recall "<query>"\`.`;
         return result;
       }
       result.query = arg;
       i++;
     } else {
-      result.usageError = `unknown flag: ${arg}`;
+      result.usageError = `Unknown flag "${arg}" for \`phm recall\`. Run \`phm recall --help\` to see supported options.`;
       return result;
     }
   }
 
   if (!result.query.trim()) {
     result.usageError =
-      'Usage: phm recall "<query>" [--limit N] [--no-embeddings] [--json]';
+      'Missing search query for `phm recall`. Run `phm recall "<query>" [--limit N] [--no-embeddings] [--json]`.';
   }
 
   return result;
@@ -321,22 +337,13 @@ export async function cmdRecall(args: string[]): Promise<number> {
   const parsed = parseRecallArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
   // Load config
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await importConfig();
-    cfg = loadConfig();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const cfg = await loadGenomeConfig();
+  if (!cfg) return 1;
 
   // Load recall function
   let recallFn: RecallFn;
@@ -344,10 +351,7 @@ export async function cmdRecall(args: string[]): Promise<number> {
     const mod = await importGenomeRecall();
     recallFn  = mod.recall;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/recall module (M7 not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('recall', 'the genome recall module'), err);
     return 1;
   }
 
@@ -362,9 +366,10 @@ export async function cmdRecall(args: string[]): Promise<number> {
       embeddings: !parsed.noEmbeddings,
     });
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Recall failed: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not search the genome (${cliErrorMessage(err)}). ` +
+      'Run `phm recall "<query>" --no-embeddings` for keyword-only search, check `phm genome`, or run `phm --debug recall "<query>"` for a stack trace.',
+      err,
     );
     return 1;
   }
@@ -431,20 +436,20 @@ function parseLearnArgs(args: string[]): ParsedLearnArgs {
       i++;
     } else if (!arg.startsWith('--')) {
       if (result.text) {
-        result.usageError = `unexpected extra argument: ${arg}`;
+        result.usageError = `Unexpected extra argument "${arg}" because \`phm learn\` takes one quoted note. Wrap multi-word notes in quotes: \`phm learn "<text>"\`.`;
         return result;
       }
       result.text = arg;
       i++;
     } else {
-      result.usageError = `unknown flag: ${arg}`;
+      result.usageError = `Unknown flag "${arg}" for \`phm learn\`. Run \`phm learn --help\` to see supported options.`;
       return result;
     }
   }
 
   if (!result.text.trim()) {
     result.usageError =
-      'Usage: phm learn "<text>" [--title <title>] [--project <name>] [--tags a,b] [--json]';
+      'Missing note text for `phm learn`. Run `phm learn "<text>" [--title <title>] [--project <name>] [--tags a,b] [--json]`.';
   }
 
   return result;
@@ -472,7 +477,7 @@ export async function cmdLearn(args: string[]): Promise<number> {
   const parsed = parseLearnArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -484,10 +489,7 @@ export async function cmdLearn(args: string[]): Promise<number> {
     appendHubEntry = mod.appendHubEntry;
     hubStorePath   = mod.hubStorePath;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/store module (M7 not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('learn', 'the genome store'), err);
     return 1;
   }
 
@@ -504,9 +506,10 @@ export async function cmdLearn(args: string[]): Promise<number> {
   try {
     entry = appendHubEntry(input);
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to write genome entry: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not write genome entry to ~/.ashlr/genome/hub.jsonl (${cliErrorMessage(err)}). ` +
+      'Check permissions and disk space with `phm doctor`, or run `phm --debug learn "<text>"` for a stack trace.',
+      err,
     );
     return 1;
   }
@@ -642,7 +645,7 @@ async function runTeach(
   const parsed = parseTeachArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -653,10 +656,7 @@ async function runTeach(
     appendHubEntry = mod.appendHubEntry;
     hubStorePath   = mod.hubStorePath;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/store module: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('genome --teach', 'the genome store'), err);
     return 1;
   }
 
@@ -673,9 +673,10 @@ async function runTeach(
   try {
     entry = appendHubEntry(input);
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to write teach entry: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not write teach entry to ~/.ashlr/genome/hub.jsonl (${cliErrorMessage(err)}). ` +
+      'Check permissions and disk space with `phm doctor`, or run `phm --debug genome --teach "<note>"` for a stack trace.',
+      err,
     );
     return 1;
   }
@@ -739,7 +740,7 @@ async function runConsolidate(
   const parsed = parseConsolidateArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -748,10 +749,7 @@ async function runConsolidate(
     const mod = await importConsolidate();
     consolidateGenomeFn = mod.consolidateGenome;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/consolidate module (M16 not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('genome consolidate', 'the genome consolidation module'), err);
     return 1;
   }
 
@@ -759,9 +757,10 @@ async function runConsolidate(
   try {
     result = await consolidateGenomeFn(cfg);
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Consolidation failed: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not consolidate genome entries (${cliErrorMessage(err)}). ` +
+      'Check genome store health with `phm genome`, or run `phm --debug genome consolidate` for a stack trace.',
+      err,
     );
     return 1;
   }
@@ -872,7 +871,7 @@ async function runExport(
   const parsed = parseExportArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -881,14 +880,21 @@ async function runExport(
     const mod = await importExport();
     exportGenomeFn = mod.exportGenome;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/export module (M16 not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('genome export', 'the genome export module'), err);
     return 1;
   }
 
-  const result = exportGenomeFn(cfg, parsed.dest, parsed.format);
+  let result: { ok: boolean; count: number; path: string };
+  try {
+    result = exportGenomeFn(cfg, parsed.dest, parsed.format);
+  } catch (err) {
+    writeCliError(
+      `Could not export genome to "${parsed.dest}" (${cliErrorMessage(err)}). ` +
+      'Check parent directory permissions or try another path like `phm genome export ./genome.json`, or run `phm --debug genome export <file>` for a stack trace.',
+      err,
+    );
+    return 1;
+  }
 
   if (parsed.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
@@ -912,8 +918,9 @@ async function runExport(
     out(bold('  phm genome export') + red('  — export failed'));
     out('');
     out(`  ${red('Failed to write to:')} ${gray(parsed.dest)}`);
-    process.stderr.write(
-      red('error: ') + `export failed (path: ${result.path})\n`,
+    writeCliError(
+      `Could not export genome to "${result.path}" because the destination file could not be written. ` +
+      'Check parent directory permissions or try another path like `phm genome export ./genome.json`.',
     );
     return 1;
   }
@@ -1008,7 +1015,7 @@ async function runPlaybook(
   const parsed = parsePlaybookArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -1019,10 +1026,7 @@ async function runPlaybook(
     buildPlaybookFn = mod.buildPlaybook;
     playbookTextFn  = mod.playbookText;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/playbook module (M16 not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('genome playbook', 'the genome playbook module'), err);
     return 1;
   }
 
@@ -1030,9 +1034,10 @@ async function runPlaybook(
   try {
     playbook = await buildPlaybookFn(parsed.goal, cfg, { limit: parsed.limit });
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'buildPlaybook failed: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not synthesize a playbook (${cliErrorMessage(err)}). ` +
+      'Check genome health with `phm genome`, or run `phm --debug genome playbook "<goal>"` for a stack trace.',
+      err,
     );
     return 1;
   }
@@ -1177,17 +1182,8 @@ export async function cmdGenome(args: string[]): Promise<number> {
   }
 
   // Load config — required by all paths
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await importConfig();
-    cfg = loadConfig();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const cfg = await loadGenomeConfig();
+  if (!cfg) return 1;
 
   // Route M16 subcommands
   const sub = detectSubcommand(args);
@@ -1200,7 +1196,7 @@ export async function cmdGenome(args: string[]): Promise<number> {
   const parsed = parseGenomeArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -1210,10 +1206,7 @@ export async function cmdGenome(args: string[]): Promise<number> {
     const mod = await importGenomeStore();
     genomeHealthFn = mod.genomeHealth;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load genome/store module (M7 not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('genome', 'the genome store'), err);
     return 1;
   }
 
@@ -1222,9 +1215,10 @@ export async function cmdGenome(args: string[]): Promise<number> {
   try {
     health = genomeHealthFn(cfg);
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'genomeHealth failed: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not read genome health (${cliErrorMessage(err)}). ` +
+      'Check ~/.ashlr/genome permissions with `phm doctor`, or run `phm --debug genome` for a stack trace.',
+      err,
     );
     return 1;
   }

@@ -17,25 +17,15 @@
  */
 
 import { pad, makeColors, isTty } from './ui.js';
-import { cliErrorMessage } from './errors.js';
-import { scrubSecrets } from '../core/util/scrub-secrets.js';
+import {
+  cliErrorMessage,
+  moduleUnavailableMessage,
+  writeCliError,
+  writeDebugStack,
+} from './errors.js';
 import type { EditorTarget, WritableEditorTarget } from '../core/integrations/editors.js';
 
 const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
-
-const STACK_FRAME = /^\s+at /;
-
-function writeDebugFrames(error: unknown): void {
-  if (process.argv[2] === '--debug' && error instanceof Error) {
-    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
-    if (frames?.length) process.stderr.write(scrubSecrets(frames.join('\n')) + '\n');
-  }
-}
-
-function writeCliError(message: string, error?: unknown): void {
-  process.stderr.write(red('error: ') + message + '\n');
-  writeDebugFrames(error);
-}
 
 // ---------------------------------------------------------------------------
 // Lazy import — degrade cleanly when the install is incomplete
@@ -53,11 +43,7 @@ async function loadEditorsModule(
   try {
     return await importEditors();
   } catch (err) {
-    writeCliError(
-      `\`phm ${command}\` could not load editor integration, so this Phantom install looks incomplete or out of date. ` +
-      `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`,
-      err,
-    );
+    writeCliError(moduleUnavailableMessage(command, 'editor integration'), err);
     return null;
   }
 }
@@ -263,7 +249,7 @@ export async function cmdWire(args: string[]): Promise<number> {
     try {
       result = await mod.wireEditor(target, opts);
     } catch (err) {
-      writeDebugFrames(err);
+      writeDebugStack(err);
       result = {
         ok: false,
         detail: cliErrorMessage(err),
