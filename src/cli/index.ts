@@ -968,7 +968,7 @@ function printCoreUsage(cmd: string, desc: string, rows: readonly (readonly [str
 let loadConfig: typeof import('../core/config.js').loadConfig;
 let saveConfig: typeof import('../core/config.js').saveConfig;
 let CONFIG_PATH: string;
-let buildIndex: typeof import('../core/index-engine.js').buildIndex;
+let buildIndexAsync: typeof import('../core/index-engine.js').buildIndexAsync;
 let loadIndex: typeof import('../core/index-engine.js').loadIndex;
 let writeIndex: typeof import('../core/index-engine.js').writeIndex;
 let planTidy: typeof import('../core/tidy.js').planTidy;
@@ -988,7 +988,7 @@ async function loadDesktopDeps(): Promise<void> {
     import('./status.js'),
   ]);
   ({ loadConfig, saveConfig, CONFIG_PATH } = config);
-  ({ buildIndex, loadIndex, writeIndex } = indexEngine);
+  ({ buildIndexAsync, loadIndex, writeIndex } = indexEngine);
   ({ planTidy, applyTidy } = tidy);
   ({ openInEditor } = open);
   ({ pick, selectionFailure } = picker);
@@ -996,13 +996,13 @@ async function loadDesktopDeps(): Promise<void> {
 }
 
 /** Ensure the index exists; auto-build if missing. Returns the index. */
-function requireIndex(cfg: AshlrConfig): AshlrIndex {
+async function requireIndex(cfg: AshlrConfig): Promise<AshlrIndex> {
   let idx = loadIndex();
   if (!idx) {
     // Informational chatter goes to stderr so stdout stays clean for capture
     // (e.g. `cd $(ashlr go foo --cd)`).
     console.error(dim('No index found — building now…'));
-    idx = buildIndex(cfg);
+    idx = await buildIndexAsync(cfg);
     writeIndex(idx);
   }
   return idx;
@@ -1159,7 +1159,7 @@ function persistConfigSet(
 
 // ─── Command: index ───────────────────────────────────────────────────────────
 
-function cmdIndex(args: string[]): void {
+async function cmdIndex(args: string[]): Promise<void> {
   if (wantsHelp(args)) {
     printCoreUsage('index', 'Rebuild the desktop index; print counts by category.', [
       ['phm index [--refresh]', 'build (or force-rebuild) the index, then show counts by category'],
@@ -1176,7 +1176,7 @@ function cmdIndex(args: string[]): void {
     } else {
       console.error(dim('Building index…'));
     }
-    idx = buildIndex(cfg);
+    idx = await buildIndexAsync(cfg);
     writeIndex(idx);
   }
 
@@ -1234,7 +1234,7 @@ async function cmdGo(args: string[]): Promise<void> {
   const query = queryArgs.join(' ');
 
   const cfg = loadConfig();
-  const idx = requireIndex(cfg);
+  const idx = await requireIndex(cfg);
 
   const candidates = filterItems(idx.items, query);
 
@@ -1361,7 +1361,7 @@ async function cmdStatus(args: string[]): Promise<void> {
     return;
   }
   const cfg = loadConfig();
-  const idx = requireIndex(cfg);
+  const idx = await requireIndex(cfg);
 
   const { repos, dirty, offSync, stale } = classifyRepos(idx, cfg.staleDays);
 
@@ -1655,7 +1655,7 @@ async function cmdStatus(args: string[]): Promise<void> {
 
 // ─── Command: ls ─────────────────────────────────────────────────────────────
 
-function cmdLs(args: string[]): void {
+async function cmdLs(args: string[]): Promise<void> {
   if (wantsHelp(args)) {
     printCoreUsage('ls', 'List all indexed items, optionally filtered by category.', [
       ['phm ls [category]', 'exact category match first, then partial match fallback'],
@@ -1664,7 +1664,7 @@ function cmdLs(args: string[]): void {
   }
   const catFilter = args.filter(a => !a.startsWith('--'))[0] ?? null;
   const cfg = loadConfig();
-  const idx = requireIndex(cfg);
+  const idx = await requireIndex(cfg);
 
   let items = idx.items;
   if (catFilter) {
@@ -1724,7 +1724,7 @@ async function cmdOpen(args: string[]): Promise<void> {
   }
   const query = args.filter(a => !a.startsWith('--')).join(' ');
   const cfg = loadConfig();
-  const idx = requireIndex(cfg);
+  const idx = await requireIndex(cfg);
 
   let chosen: IndexedItem | null = null;
 
@@ -2256,7 +2256,7 @@ async function main(): Promise<void> {
 
       case 'index':
         await loadDesktopDeps();
-        cmdIndex(rest);
+        await cmdIndex(rest);
         break;
 
       case 'go':
@@ -2271,7 +2271,7 @@ async function main(): Promise<void> {
 
       case 'ls':
         await loadDesktopDeps();
-        cmdLs(rest);
+        await cmdLs(rest);
         break;
 
       case 'open':
