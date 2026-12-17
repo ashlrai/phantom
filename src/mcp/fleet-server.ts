@@ -87,6 +87,11 @@ import { SURFACES } from '../core/fleet/surface-owner.js';
 import { NOTE as SESSION_HANDOFF_NOTE, parseFleetSessionHandoffArgs, readFleetSessionHandoff } from './fleet-session-handoff.js';
 import { NOTE as SESSION_HANDOFFS_NOTE, parseFleetSessionHandoffsArgs, readFleetSessionHandoffs } from './fleet-session-handoffs.js';
 import { NOTE as PEER_LEDGER_NOTE, parseFleetPeerLedgerArgs, readFleetPeerLedger, type FleetPeerLedgerArgs } from './fleet-peer-ledger.js';
+import { PEER_MESSAGE_KINDS } from '../core/agentnet/peer-inbox.js';
+import {
+  AGENT_BUS_PEER_INBOX_LIMIT_DEFAULT, AGENT_BUS_PEER_INBOX_LIMIT_MAX,
+  parseAgentBusPeerInboxArgs, readAgentBusPeerInbox, type AgentBusPeerInboxArgs,
+} from '../core/agents/bus-peer-inbox-mcp.js';
 import { NOTE as BRIDGE_CHECK_NOTE, parseFleetBridgeCheckArgs, readFleetBridgeCheck } from './fleet-bridge-check.js';
 import { parseFleetSurfaceOwnerArgs, readFleetSurfaceOwner } from './fleet-surface-owner.js';
 import { parseFleetClaimExecutionArgs, readFleetClaimExecution } from './fleet-claim-execution.js';
@@ -331,6 +336,7 @@ export interface FleetReaders {
   workStatuses?: (input: FleetWorkStatusesArgs) => Promise<unknown>;
   runtime?: () => Promise<unknown>;
   peerLedger?: (input: FleetPeerLedgerArgs) => unknown;
+  peerInbox?: (input: AgentBusPeerInboxArgs) => Promise<unknown>;
   sessionHandoff?: (input: { job: string }) => unknown;
   sessionHandoffs?: (input: SessionHandoffListFilter) => unknown;
   surfaceOwner?: (surface: string) => Promise<unknown>;
@@ -474,6 +480,7 @@ function fleetToolRoutes(readers: FleetReaders): Map<string, FleetRoute> {
     fleet_bus_stream: fleetRoute(parseFleetBusStreamArgs, (input, signal) => (readers.busStream ?? readFleetBusStream)(input, signal)),
     fleet_agent_inbox: fleetRoute(parseFleetAgentInboxArgs, input => (readers.agentInbox ?? readFleetAgentInbox)(input)),
     fleet_agent_follow: fleetRoute(parseFleetAgentFollowArgs, (input, signal) => (readers.agentFollow ?? readFleetAgentFollow)(input, signal)),
+    fleet_peer_inbox: fleetRoute(parseAgentBusPeerInboxArgs, input => (readers.peerInbox ?? readAgentBusPeerInbox)(input)),
     fleet_agent_work: fleetRoute(parseFleetAgentWorkArgs, input => (readers.agentWork ?? readFleetAgentWork)(input)),
     fleet_agent_wakes: fleetRoute(parseFleetAgentWakesArgs, input => (readers.agentWakes ?? readFleetAgentWakes)(input)),
     fleet_agent_messages: fleetRoute(parseFleetAgentMessagesArgs, input => (readers.agentMessages ?? readFleetAgentMessages)(input)),
@@ -629,6 +636,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     instructions: 'Read-only local persisted fleet observations. No tool starts, advances, pauses, or repairs the loop. Unknown or degraded evidence grants no execution authority.',
   });
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const peerLabel = { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' } as const;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
     {
       name: 'fleet_staging_inventory',
@@ -1677,6 +1685,38 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         fromAgent: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
         target: { type: 'string', pattern: '^[a-zA-Z0-9_.:/#-]{1,128}$' },
       }, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_peer_inbox',
+      description: 'Page admitted peer mail for the live callsigns an `agent` ref denotes. Shares the native `ashlr_agent_bus_peer_inbox` admission proofs and full `phm agentnet peers read` filter set. Pass `nextCursor` as `after` to resume. `limit` caps returned rows after filtering (1–100, default 50). `matched: true` adds the total and omitted count, both `null` when coverage cannot establish them. Each row reports `admittedFor` and the page reports store coverage. Read-only with server-owned stores.',
+      inputSchema: {
+        type: 'object', required: ['agent'], additionalProperties: false,
+        properties: {
+          agent: { ...peerLabel, description: 'Handle, agent:<handle>, stable agent ID or alias.' },
+          after: { type: 'integer', minimum: 0, default: 0, description: 'Resume after this cursor.' },
+          limit: { type: 'integer', minimum: 1, maximum: AGENT_BUS_PEER_INBOX_LIMIT_MAX, default: AGENT_BUS_PEER_INBOX_LIMIT_DEFAULT, description: 'Maximum rows after filtering.' },
+          matched: { type: 'boolean', description: 'Include the filtered total and the count beyond the page.' },
+          from: { ...peerLabel, description: 'Exact sender callsign or mapped topic.' },
+          excludeFrom: { ...peerLabel, description: 'Exact sender callsign or mapped topic to exclude.' },
+          to: { ...peerLabel, description: 'Exact recipient callsign or mapped topic.' },
+          with: { ...peerLabel, description: 'Two-way exchange with this peer. Requires to.' },
+          since: { type: 'string', description: 'Inclusive receipt cutoff as a duration, epoch ms or ISO time.' },
+          before: { type: 'string', description: 'Exclusive receipt cutoff in the same format as since.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring of the scrubbed body summary.' },
+          id: { ...peerLabel, description: 'Exact envelope ID.' },
+          kind: { ...peerLabel, description: 'Exact body kind. Must agree with bodyKind when both are supplied.' },
+          bodyKind: { ...peerLabel, description: 'Alias for kind.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES] },
+          peerKind: { type: 'string', enum: [...PEER_MESSAGE_KINDS], description: 'Kind inside a peer.message payload.' },
+          thread: { ...peerLabel, description: 'Exact conversation thread label.' },
+          replyTo: { ...peerLabel, description: 'Exact parent ID in the peer.message payload.' },
+          job: { ...peerLabel, description: 'Job ID cited by the body.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Outcome of a work.result body.' },
+          repo: { type: 'string', description: 'Repository scope as owner/name.' },
+          key: { type: 'string', description: 'Claim key that overlaps a claim key declared by the body.' },
+        },
+      },
       annotations,
     },
     {
