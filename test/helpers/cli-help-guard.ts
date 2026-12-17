@@ -189,8 +189,31 @@ const PINNED_ARGV: string[][] = [
 // CLI entry: fresh dist/ when available, otherwise the source through tsx
 // ---------------------------------------------------------------------------
 
+function ciCachedDistMatchesHead(): boolean {
+  if (process.env['CI'] !== 'true') return false;
+  const idPath = join(ROOT, 'dist', 'build-identity.json');
+  if (!existsSync(idPath)) return false;
+  try {
+    const identity = JSON.parse(readFileSync(idPath, 'utf8')) as {
+      revision?: unknown;
+      dirty?: unknown;
+    };
+    if (identity.dirty !== false || typeof identity.revision !== 'string') return false;
+    const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    return head.status === 0 && head.stdout.trim().toLowerCase() === identity.revision.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function distIsFresh(): boolean {
   if (!existsSync(join(ROOT, 'dist', 'cli', 'index.js'))) return false;
+  // CI restores dist/ from a content-addressed cache whose tar mtimes predate
+  // actions/checkout, then refreshes dist/build-identity.json for HEAD.
+  const trustCachedMtimes = ciCachedDistMatchesHead();
   const srcRoot = join(ROOT, 'src');
   const skip = new Set([join(srcRoot, 'raycast'), join(srcRoot, 'web-ui')]); // excluded by tsconfig.json
   const walk = (dir: string): boolean => {
@@ -200,7 +223,8 @@ function distIsFresh(): boolean {
         if (!skip.has(full) && !walk(full)) return false;
       } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
         const built = join(ROOT, 'dist', relative(srcRoot, full)).replace(/\.ts$/, '.js');
-        if (!existsSync(built) || statSync(built).mtimeMs < statSync(full).mtimeMs) return false;
+        if (!existsSync(built)) return false;
+        if (!trustCachedMtimes && statSync(built).mtimeMs < statSync(full).mtimeMs) return false;
       }
     }
     return true;
