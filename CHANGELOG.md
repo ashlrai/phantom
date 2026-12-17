@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.8 |
-| Latest dated changelog release (2026-12-17) | 4.0.8 |
+| Source package | 4.0.9 |
+| Latest dated changelog release (2026-12-17) | 4.0.9 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -226,6 +226,44 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.9] - 2026-12-17
+
+
+### Fixes
+
+* **ci:** release-please provenance reads the queued PR head in merge_group runs ([#14433](https://github.com/ashlrai/phantom/issues/14433)) ([2d82c03](https://github.com/ashlrai/phantom/commit/2d82c03a9bed305d2a71449859b6a3da61d0ad76))
+* clear fleet-registry-help and realio duplicate full-suite failures ([#14432](https://github.com/ashlrai/phantom/issues/14432)) ([f58cf30](https://github.com/ashlrai/phantom/commit/f58cf30145fc7195572532aaeefbe6b386d19d40))
+* regenerate stale site sitemap lastmod (site-seo) ([#14435](https://github.com/ashlrai/phantom/issues/14435)) ([a5826c0](https://github.com/ashlrai/phantom/commit/a5826c00a68662014bed1730adad1baeb3fed280))
+
+
+### Changes
+
+* **FIXUP-CI-phantom-regenerate-reference-997556:** FIXUP-CI-phantom-regenerate-reference-997556 ([#14442](https://github.com/ashlrai/phantom/issues/14442)) ([3428970](https://github.com/ashlrai/phantom/commit/342897028a22ac7b030169bef98c506ab4dd5c32))
+* **RQ-LF-CONSOLIDATE-PHANTOM-1216205024:** RQ-LF-CONSOLIDATE-PHANTOM-1216205024 ([#14456](https://github.com/ashlrai/phantom/issues/14456)) ([84f9f7d](https://github.com/ashlrai/phantom/commit/84f9f7d79a64c830067516952362b39a13317a94))
+* **RQ-LF-DEADCODE-PHANTOM-1216190382:** BRIDGE_NOTES — RQ-LF-DEADCODE-PHANTOM-1216190382 ([#14438](https://github.com/ashlrai/phantom/issues/14438)) ([9f5bd3e](https://github.com/ashlrai/phantom/commit/9f5bd3ee080c05cee1f2b0c0bf725700cff75710))
+* **RQ-LF-DOCSTRUTH-PHANTOM-1216201717:** RQ-LF-DOCSTRUTH-PHANTOM-1216201717: docstruth (phantom) ([#14452](https://github.com/ashlrai/phantom/issues/14452)) ([a1cfa75](https://github.com/ashlrai/phantom/commit/a1cfa75f8a0a0a99f0bfa0a506f0f7e5dd4f5ca9))
+* **RQ-LF-PERF-PHANTOM-1216183975:** RQ-LF-PERF-PHANTOM-1216183975: perf ([#14434](https://github.com/ashlrai/phantom/issues/14434)) ([93cf348](https://github.com/ashlrai/phantom/commit/93cf348c9bef043a7e4a697a14f9816fd08527d5))
+* **RQ-PHX-ATTENTIONFRESH1216S53:** Bridge notes: RQ-PHX-ATTENTIONFRESH1216S53 ([#14441](https://github.com/ashlrai/phantom/issues/14441)) ([27cd9b1](https://github.com/ashlrai/phantom/commit/27cd9b1867c929efb629c1d948683f7dbe7145f7))
+* **RQ-PHX-BUSREQUESTSUMMARYC1501:** RQ-PHX-BUSREQUESTSUMMARYC1501 ([#14440](https://github.com/ashlrai/phantom/issues/14440)) ([6ef3d61](https://github.com/ashlrai/phantom/commit/6ef3d61dcd14a26e645321791d499016ea41ea37))
+* RQ-PHX-HISTORYSTOREDONLY1216S41 ([#14386](https://github.com/ashlrai/phantom/issues/14386)) ([6eb074a](https://github.com/ashlrai/phantom/commit/6eb074af5f160787d470f7beca6d2cf630a4e372))
+* **RQ-PHX-REPOATTENTIONC1503:** Fleet repository attention ([#14447](https://github.com/ashlrai/phantom/issues/14447)) ([03cdae4](https://github.com/ashlrai/phantom/commit/03cdae4b3c85b5382bcc0060b1d5ea6adca8d6c0))
+* **RQ-PHX-SWITCHSTOPCONFIRMC1504:** Fleet switch stop confirmation ([#14455](https://github.com/ashlrai/phantom/issues/14455)) ([3aa7772](https://github.com/ashlrai/phantom/commit/3aa7772f645bd4202675adabf2051d8e8aff9f0a))
+* **RQ-UPKEEP-DOCS-phantom-20261216:** RQ-UPKEEP-DOCS-phantom-20261216 ([#14444](https://github.com/ashlrai/phantom/issues/14444)) ([42858a2](https://github.com/ashlrai/phantom/commit/42858a205605cd489ce93649e1825059f3e64a37))
+
+
+### Tests
+
+* **ci:** measured shard durations (Linux max shard work 497 s → 307 s) ([#14451](https://github.com/ashlrai/phantom/issues/14451)) ([3f921fd](https://github.com/ashlrai/phantom/commit/3f921fd3b69bd89e9213d4641082514c7863500d))
+* **ci:** move 124 name-only darwin matches to Linux; guard portable allowlist ([#14448](https://github.com/ashlrai/phantom/issues/14448)) ([44e202b](https://github.com/ashlrai/phantom/commit/44e202bf8cad6a09aa0ba47a6ad47a367f8ed2dd))
+* fix two full-suite failures (cruise backlog midnight-UTC fixture, locus doctor probe via execFile) ([#14436](https://github.com/ashlrai/phantom/issues/14436)) ([40f2d4d](https://github.com/ashlrai/phantom/commit/40f2d4d0796b6dad118bc07d300a6ce4d6afd63c))
+* remove 3 verbatim-copy test files (42 duplicate cases) ([#14453](https://github.com/ashlrai/phantom/issues/14453)) ([0870331](https://github.com/ashlrai/phantom/commit/08703318ebbd7572b97dd9a88f46c84a8ef03d98))
+
+
+### CI
+
+* **audit:** extend picomatch exceptions 30d + bump vite to 8.2.6 (GHSA-p4f5-76q4-ffq7) ([#14437](https://github.com/ashlrai/phantom/issues/14437)) ([159d0ad](https://github.com/ashlrai/phantom/commit/159d0adb173319117cd3ffaab6c693ec7f489ba0))
+* complete inventory on 12 Linux shards; Mac exhaustive runs only macOS-specific tests ([#14426](https://github.com/ashlrai/phantom/issues/14426)) ([a8052e4](https://github.com/ashlrai/phantom/commit/a8052e41a3b29f2540b03f1234ca487032ed5fc5))
 
 ## [4.0.8] - 2026-12-17
 
