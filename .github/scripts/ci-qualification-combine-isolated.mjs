@@ -1,6 +1,7 @@
 /* global process, console */
 // MAC-ISO-SPLIT: rebuild the mac-isolated qualification lane from the two
-// isolated shard lanes (mac-isolated-1, mac-isolated-2). The combined lane.json
+// isolated shard lanes (mac-isolated-1, mac-isolated-2 on macOS; mac-isolated-3, the
+// POSIX cases, on hosted Linux). The combined lane.json
 // and reports are exactly what the unsplit mac-isolated job produced: role
 // mac-isolated, reports isolated-01..14 in order, each shard lane bound to the
 // same source and run. Fails closed on any missing, duplicate or mismatched part.
@@ -14,7 +15,7 @@ import { normalizeReport, reportNames } from './ci-qualification-lane.mjs';
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
 export function combineIsolatedShards({ parts, root, parent }) {
-  assert.equal(parts.length, 2, 'two isolated shard lanes required');
+  assert.equal(parts.length, 3, 'three isolated shard lanes required');
   const lanes = parts.map((dir, i) => {
     const lane = readJson(join(dir, 'lane.json'));
     assert.equal(lane.schemaVersion, 1, 'lane schema differs');
@@ -23,9 +24,11 @@ export function combineIsolatedShards({ parts, root, parent }) {
     assert.deepEqual(lane.reports.map((r) => r.file), reportNames(lane.role), 'shard lane reports differ');
     return lane;
   });
-  const [a, b] = lanes;
-  assert.deepEqual(a.source, b.source, 'shard sources differ');
-  assert.deepEqual(a.run, b.run, 'shard runs differ');
+  const [a] = lanes;
+  for (const b of lanes.slice(1)) {
+    assert.deepEqual(a.source, b.source, 'shard sources differ');
+    assert.deepEqual(a.run, b.run, 'shard runs differ');
+  }
   const directory = realpathSync(mkdtempSync(join(parent, 'ashlr-qualification-mac-isolated-'))); chmodSync(directory, 0o700);
   const reports = join(directory, 'reports'); mkdirSync(reports, { mode: 0o700 });
   const byName = new Map();
@@ -56,9 +59,9 @@ export function combineIsolatedShards({ parts, root, parent }) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [one, two] = process.argv.slice(2);
-    if (!one || !two || process.argv.length !== 4) throw new Error('Usage: ci-qualification-combine-isolated.mjs <shard1-lane-dir> <shard2-lane-dir>');
-    const directory = combineIsolatedShards({ parts: [realpathSync(one), realpathSync(two)], root: realpathSync(process.cwd()), parent: realpathSync(process.env.RUNNER_TEMP) });
+    const [one, two, three] = process.argv.slice(2);
+    if (!one || !two || !three || process.argv.length !== 5) throw new Error('Usage: ci-qualification-combine-isolated.mjs <shard1-lane-dir> <shard2-lane-dir> <shard3-lane-dir>');
+    const directory = combineIsolatedShards({ parts: [realpathSync(one), realpathSync(two), realpathSync(three)], root: realpathSync(process.cwd()), parent: realpathSync(process.env.RUNNER_TEMP) });
     if (!process.env.GITHUB_OUTPUT) throw new Error('Missing GitHub step output');
     appendFileSync(process.env.GITHUB_OUTPUT, 'lane_dir=' + directory + '\n');
     console.log('Combined isolated qualification reports: ' + directory);
