@@ -7,7 +7,11 @@ import { readFleetStartStatus } from '../core/fleet/admission-status.js';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import { parseAdmissionCtl, type LoadAdmission } from '../core/fleet/load-owners.js';
-import { queueStatusFailureMessage, readQueueStatusDocument, type QueueStatusFailure } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshness, readQueueStatusDocument,
+  statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+  type QueueStatusFailure,
+} from '../core/fleet/queue-status-read.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { settleAdvice } from '../core/fleet/settle-advice.js';
 import { summarizeAdmission } from '../core/fleet/admission-summary.js';
@@ -52,7 +56,7 @@ export interface FleetAdmissionReport {
   status: FleetAdmissionStatus;
   /** status.json's `last_tick` as ISO-8601, or null when absent or unparseable. */
   statusAsOf: string | null;
-  /** Whether the snapshot is fresh enough to describe now; see statusSnapshotFreshness. */
+  /** Whether the snapshot is fresh enough to describe now; see queueStatusFreshness. */
   statusFresh: boolean;
   global: FleetAdmissionGlobal;
   lanes: FleetAdmissionLane[];
@@ -76,38 +80,9 @@ Other waits: ashlr fleet lane-idle.`;
 
 const COMMAND = 'phm fleet admission';
 
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
 function load(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Invalid load');
   return value;
-}
-
-/** Drop control characters so a lane name or reason stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
-
-function admitReason(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') throw new Error('Invalid admit reason');
-  return plain(value) || null;
 }
 
 /** The dispatcher's gate reasons, when present; anything else stays null. */
@@ -136,25 +111,6 @@ function laneReason(
 /** Reasons that park queued work fleet-wide; either is red past the queued threshold. */
 function blockingReason(reason: FleetAdmissionReason): boolean {
   return reason === 'admission closed' || reason === 'blocked by the global cap';
-}
-
-/** Same freshness window `phm fleet unfed` and the sibling lane reports apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
-
-/**
- * status.json's `last_tick` freshness for the admission verdict: fresh only
- * when the document is a dispatchd.status.v1 status whose tick parses, is not
- * in the future, and is within STATUS_FRESH_MS of the evaluation clock — the
- * identical rule the sibling lane reports apply, so a dead dispatcher's last
- * snapshot never reads as a live verdict.
- */
-function statusSnapshotFreshness(status: Record<string, unknown>, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
-  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
-  return {
-    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
-    statusFresh: status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
-      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS,
-  };
 }
 
 /** Project the admission block and each lane. Never copies the rest of the status file. */
@@ -191,7 +147,7 @@ export function explainFleetAdmission(value: unknown, guard: string | null = nul
     schema: FLEET_ADMISSION_SCHEMA,
     readOnly: true,
     status: lanes.some(lane => lane.status === 'red') ? 'red' : 'ok',
-    ...statusSnapshotFreshness(status, now),
+    ...queueStatusFreshness(status, now),
     global: {
       cap, running, load1: load(admission.load1), admit_reason: admitReason(admission.reason), at_cap: atCap,
       closed, non_cap_closed: nonCapClosed,
