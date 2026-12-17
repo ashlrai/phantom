@@ -16,6 +16,62 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.8](https://github.com/ashlrai/phantom/compare/v4.0.7...v4.0.8) (2026-12-17)
+
+
+### Fixes
+
+* **release:** let release-gate dispatch through a running full-suite CI run ([#14404](https://github.com/ashlrai/phantom/issues/14404)) ([8ddd0be](https://github.com/ashlrai/phantom/commit/8ddd0beaae37269c23c464229f83096e50b3c407))
+* **release:** send the job token on release cadence metadata reads ([#14418](https://github.com/ashlrai/phantom/issues/14418)) ([630f941](https://github.com/ashlrai/phantom/commit/630f941a3c4e31c11133dc8795016368b2b4b282))
+
+
+### Changes
+
+* **RQ-AGYFEED-FLAKY-PHANTOM-121607073:** ([#14288](https://github.com/ashlrai/phantom/issues/14288)) ([775a63e](https://github.com/ashlrai/phantom/commit/775a63ea83fac4f622e89a98f03f5ec3367d5eb8))
+* **RQ-EO-LAND-13939-1215:** Blocked: PR [#13939](https://github.com/ashlrai/phantom/issues/13939) still has a red Merge Gate on GitHub. The ([#13946](https://github.com/ashlrai/phantom/issues/13946)) ([32f9853](https://github.com/ashlrai/phantom/commit/32f9853701434534ee7cd77b5501e1b10f8db37f))
+* **RQ-FIXUP-API-PHANTOM-REVIEW-1215:** RQ-FIXUP-API-PHANTOM-REVIEW-1215: cross-model review of the ([#14031](https://github.com/ashlrai/phantom/issues/14031)) ([bb959c6](https://github.com/ashlrai/phantom/commit/bb959c6bbb92b48cc3b360e9739fc9ab456155e9))
+* RQ-GUARDIANOBSQ8 ([#14023](https://github.com/ashlrai/phantom/issues/14023)) ([456305e](https://github.com/ashlrai/phantom/commit/456305e6af872f92cfbb53f194380d9ce065910f))
+* **RQ-LF-CONSOLIDATE-PHANTOM-1216182468:** ([#14414](https://github.com/ashlrai/phantom/issues/14414)) ([7d63f39](https://github.com/ashlrai/phantom/commit/7d63f39ba70fbdc915e94a8841862368cfbdd92f))
+* **RQ-LF-DEADCODE-PHANTOM-1215192870:** RQ-LF-DEADCODE-PHANTOM-1215192870 ([#14127](https://github.com/ashlrai/phantom/issues/14127)) ([f67414f](https://github.com/ashlrai/phantom/commit/f67414f7e677f294fc3e97d761a8eee9a2cead19))
+* **RQ-LF-DOCSTRUTH-PHANTOM-1215173435:** RQ-LF-DOCSTRUTH-PHANTOM-1215173435 ([#14118](https://github.com/ashlrai/phantom/issues/14118)) ([89c6952](https://github.com/ashlrai/phantom/commit/89c6952d1d13e660028ca2b81db4227c2e98be53))
+* **RQ-LF-DOCSTRUTH-PHANTOM-1215224117:** RQ-LF-DOCSTRUTH-PHANTOM-1215224117 ([#14144](https://github.com/ashlrai/phantom/issues/14144)) ([3a65d75](https://github.com/ashlrai/phantom/commit/3a65d75c86912f50658657d21b8730ebdc25fd12))
+* RQ-LF-ERRMSG-PHANTOM-1216165819 ([#14393](https://github.com/ashlrai/phantom/issues/14393)) ([37ca12c](https://github.com/ashlrai/phantom/commit/37ca12c779f2f3873e07d1bc5a68343a646cafcd))
+* **RQ-LF-ERRMSG-PHANTOM-1216193189:** RQ-LF-ERRMSG-PHANTOM-1216193189 ([#14427](https://github.com/ashlrai/phantom/issues/14427)) ([1c84f56](https://github.com/ashlrai/phantom/commit/1c84f562a6cabe386c1a04b4ebeb0aa52621c1a5))
+* **RQ-LF-PERF-PHANTOM-1216033027:** BRIDGE_NOTES: RQ-LF-PERF-PHANTOM-1216033027 ([#14210](https://github.com/ashlrai/phantom/issues/14210)) ([6918a0a](https://github.com/ashlrai/phantom/commit/6918a0a9173c63495573029c83810c17e540f14f))
+* **RQ-LF-PERF-PHANTOM-1216181561:** BRIDGE_NOTES: RQ-LF-PERF-PHANTOM-1216181561 ([#14413](https://github.com/ashlrai/phantom/issues/14413)) ([e114b67](https://github.com/ashlrai/phantom/commit/e114b677ddc8795a727a7a06f6af3bb0c1dca132))
+* **RQ-LF-TESTGAP-PHANTOM-1216174440:** RQ-LF-TESTGAP-PHANTOM-1216174440 — test gap: 3 least-tested ([#14407](https://github.com/ashlrai/phantom/issues/14407)) ([e8c750f](https://github.com/ashlrai/phantom/commit/e8c750f1f6bc6953a0388793502029f42b826d09))
+* **RQ-LF-TESTGAP-PHANTOM-1216180554:** RQ-LF-TESTGAP-PHANTOM-1216180554: test gap, 3 least-tested u ([#14415](https://github.com/ashlrai/phantom/issues/14415)) ([0a18162](https://github.com/ashlrai/phantom/commit/0a1816273e47e25b65af56b1a70172dd9885b992))
+* **RQ-PHX-BRIEFFRESHNESS1216S48:** RQ-PHX-BRIEFFRESHNESS1216S48 ([#14408](https://github.com/ashlrai/phantom/issues/14408)) ([488f26c](https://github.com/ashlrai/phantom/commit/488f26ce6084bb7d751c22fccfd1becdf14f4f08))
+* **RQ-PHX-INCIDENTWHENC1476:** RQ-PHX-INCIDENTWHENC1476 ([#14317](https://github.com/ashlrai/phantom/issues/14317)) ([8dcef7f](https://github.com/ashlrai/phantom/commit/8dcef7f8df5c37fc64e9f4c784cc8819c8804a85))
+* **RQ-PHX-LANEHELDTELLC1498:** RQ-PHX-LANEHELDTELLC1498: "Tell the leaders" on held/saturat ([#14423](https://github.com/ashlrai/phantom/issues/14423)) ([6404de3](https://github.com/ashlrai/phantom/commit/6404de3bf76962b9e6afb4e5e0ccc9de6c7cc46b))
+* **RQ-PHX-LAUNCHREPEATSC1500:** RQ-PHX-LAUNCHREPEATSC1500 ([#14424](https://github.com/ashlrai/phantom/issues/14424)) ([dd4dfff](https://github.com/ashlrai/phantom/commit/dd4dfff3386d75b209781c41760a1d156aa06832))
+* RQ-PHX-LEDGERSELECT1216S45 ([#14395](https://github.com/ashlrai/phantom/issues/14395)) ([2a67d77](https://github.com/ashlrai/phantom/commit/2a67d770eb97022234244e7b46acea8fa31d15e3))
+* **RQ-PHX-MERGEOPENLOGC1475:** RQ-PHX-MERGEOPENLOGC1475 ([#14305](https://github.com/ashlrai/phantom/issues/14305)) ([d98c3d9](https://github.com/ashlrai/phantom/commit/d98c3d925dbaa014856e746e1a5382811625c279))
+* RQ-PHX-REACHUNKNOWNEXIT1216S34 ([#14367](https://github.com/ashlrai/phantom/issues/14367)) ([5098073](https://github.com/ashlrai/phantom/commit/50980737e9d0f0656f76db5b78a6c119a2eb3ba3))
+* RQ-PHX-READINGSROOT1216S40 ([#14384](https://github.com/ashlrai/phantom/issues/14384)) ([a2322c1](https://github.com/ashlrai/phantom/commit/a2322c135ab9553e16c557d11f5015e9bdb9a1ee))
+* RQ-PHX-RESOURCESLANESELECT1216S38 ([#14369](https://github.com/ashlrai/phantom/issues/14369)) ([12f3e33](https://github.com/ashlrai/phantom/commit/12f3e337018405d9c4a765ba460e3d57b6cac264))
+* **RQ-PHX-RW2-9531-ZA:** rewrite of [#9531](https://github.com/ashlrai/phantom/issues/9531): bridge: RQ-DEVINCLOUD-RQ-DVL-CXRSI-1795699 ([#13963](https://github.com/ashlrai/phantom/issues/13963)) ([6a8550d](https://github.com/ashlrai/phantom/commit/6a8550d6b693ca3bc95d70023735be4e9bdc1db7))
+* **RQ-PHX-RW3-13456-CPR2:** RQ-PHX-RW3-13456-CPR2 — recover RQ-PHX-RW3-13456-CP ([#14043](https://github.com/ashlrai/phantom/issues/14043)) ([2d1890c](https://github.com/ashlrai/phantom/commit/2d1890ca830af5a93c63508960b2ce5d8e53b9cd))
+* RQ-PHX-RW3-13603-CL ([#13983](https://github.com/ashlrai/phantom/issues/13983)) ([8c79883](https://github.com/ashlrai/phantom/commit/8c79883b79a1aeaf8cc7768b3849746a708af743))
+* **RQ-PHX-SLACKJOURNALLINEC1499:** RQ-PHX-SLACKJOURNALLINEC1499 ([#14422](https://github.com/ashlrai/phantom/issues/14422)) ([89306c3](https://github.com/ashlrai/phantom/commit/89306c32ad7bcf313139c0f134abdaac797d3279))
+* RQ-PHX-SPENDRECORDSTDIN1216S42 ([#14387](https://github.com/ashlrai/phantom/issues/14387)) ([1f9020b](https://github.com/ashlrai/phantom/commit/1f9020bbfca9e8a4c57ba88a5cc76f9e5a9411cd))
+* RQ-PHX-USAGEADDRECEIPT1216S39 ([#14376](https://github.com/ashlrai/phantom/issues/14376)) ([691599c](https://github.com/ashlrai/phantom/commit/691599c27da8dcdd90437291a2903be6fcd55a50))
+* **RQ-POOL-PHX-WEBUI-RAYCAST-1215:** RQ-POOL-PHX-WEBUI-RAYCAST-1215 ([#14032](https://github.com/ashlrai/phantom/issues/14032)) ([8f37f3d](https://github.com/ashlrai/phantom/commit/8f37f3d2709f9340e3b35ba0543c65ce6327f268))
+* **RQ-QUEUEQUALITYQ9Q8:** BRIDGE_NOTES ([#14059](https://github.com/ashlrai/phantom/issues/14059)) ([e13a7dd](https://github.com/ashlrai/phantom/commit/e13a7dd4596703c8975c4314aca81b6161bb3edc))
+* **RQ-TARGETRECOVERYQ8:** RQ-TARGETRECOVERYQ8: publish target preflight and safe recov ([#14090](https://github.com/ashlrai/phantom/issues/14090)) ([d62409b](https://github.com/ashlrai/phantom/commit/d62409b43508da8634bc592cdf0a460012b7844d))
+
+
+### Tests
+
+* delete 8 test files that duplicate another file case for case ([#14412](https://github.com/ashlrai/phantom/issues/14412)) ([422ecab](https://github.com/ashlrai/phantom/commit/422ecab297e05d478ddbe2448df790b4665f40e2))
+* let hosted Mac qualification shards use reclaimable memory so they stop running fully serial ([#14406](https://github.com/ashlrai/phantom/issues/14406)) ([76df6af](https://github.com/ashlrai/phantom/commit/76df6afa9be2b0b1075f0c7c072a3f99f23a6fe6))
+
+
+### CI
+
+* reuse the cached dependency graph across shallow histories by re-resolving stored content scans ([#14417](https://github.com/ashlrai/phantom/issues/14417)) ([aba74a0](https://github.com/ashlrai/phantom/commit/aba74a058b60d669d7723fb4396c6d012f7c55f3))
+* scheduled full runs no longer cancel an in-progress dispatched full run (MAS-31) ([#14410](https://github.com/ashlrai/phantom/issues/14410)) ([9587cbb](https://github.com/ashlrai/phantom/commit/9587cbb7bc2b2aa4f97b699a3565a41a937dfcf4))
+
 ## [Unreleased]
 
 ### Documentation
