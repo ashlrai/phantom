@@ -19,7 +19,6 @@ import type { AddressInfo } from 'node:net';
 import {
   buildTerminalScript,
   claudeDesktopOllamaState,
-  commandText,
   createAppsService,
   getAppsService,
   lastLocalThroughput,
@@ -43,6 +42,7 @@ import type { VerseEvent, VerseSession } from '../src/core/verse/types.js';
 import type { VerseAppRow, VerseAppsResponse } from '../src/core/verse/workbench-types.js';
 import type { AshlrConfig } from '../src/core/types.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
+import { shellJoin } from '../src/core/util/shell-quote.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures captured on this machine (2026-09-24)
@@ -325,8 +325,8 @@ describe('the Terminal script', () => {
     expect(script).toContain(`exec '/opt/homebrew/bin/codex'`);
     // Control characters never reach the terminal.
     expect(script).not.toContain('\u001b');
-    expect(commandText(['ollama', 'launch', 'claude', '--model', 'qwen3.8:27b'])).toBe('ollama launch claude --model qwen3.8:27b');
-    expect(commandText(['echo', 'a b'])).toBe(`echo 'a b'`);
+    expect(shellJoin(['ollama', 'launch', 'claude', '--model', 'qwen3.8:27b'])).toBe('ollama launch claude --model qwen3.8:27b');
+    expect(shellJoin(['echo', 'a b'])).toBe(`echo 'a b'`);
   });
 });
 
@@ -774,7 +774,6 @@ describe('warmVerseApps — the server-start warm-up', () => {
     await expect(warmVerseApps({} as AshlrConfig)).resolves.toBeUndefined();
   });
 });
-
 
 describe('completed local throughput source validity', () => {
   it('retains raw measured precision and original time, and refuses cancelled/nonfinite readings', async () => {

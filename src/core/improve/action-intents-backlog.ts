@@ -87,10 +87,11 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the six-verb vocabulary plus the volume cell stays well under this. */
 export const FLEET_ACT_MAX_ITEMS = 8;
@@ -115,8 +116,6 @@ type FleetActVerb = (typeof FLEET_ACT_VERBS)[number];
 const FLEET_ACT_VERB_SET: ReadonlySet<string> = new Set(FLEET_ACT_VERBS);
 /** randomUUID() shape — the only id recordFleetAction emits. */
 const FLEET_ACT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Normalized target labels quoted inside one prompt before the rest is summarized. */
@@ -143,20 +142,12 @@ export interface ActionIntentsItemsOptions {
   now?: Date;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 

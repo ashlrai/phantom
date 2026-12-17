@@ -84,11 +84,14 @@ import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { pathEntryExists as exists } from '../util/fs-probes.js';
+
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ROUTER_QUEUE_LIMITS, routerQueueRoot } from '../fleet/router-queue.js';
 import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
 export const ROUTER_QUEUE_MAX_ITEMS = 6;
@@ -114,8 +117,6 @@ const CONFIG_MAX_BYTES = 4096;
 const STATE_MAX_BYTES = 8 * 1024 * 1024;
 /** Job ids named inside one prompt before the remainder is counted. */
 const MAX_LISTED_IDS = 5;
-/** The fleet's own repository label: queue evidence is this install's bridge, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 // The writer's record contract, restated from src/core/fleet/router-queue.ts
 // (its constants are module-private): a read-only fold cannot import the
@@ -139,9 +140,6 @@ export interface RouterQueueItemsOptions {
   /** Clock anchoring staleness and the writer's 60-second future skew (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
 
@@ -411,14 +409,6 @@ function readContractFile(path: string, cap: number, label: string): ContractRea
 }
 
 /** Presence probe for the fail-closed paths that key on file existence, not content. */
-function exists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 type StoreRead =
   | { kind: 'absent' }
@@ -599,11 +589,6 @@ function readAudit(queueDir: string, nowMs: number): AuditRead | null {
     newestWholeFileAt,
     truncated: tail.truncated,
   };
-}
-
-/** The fleet's own repository label check, same last-segment rule as sibling feeds. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Recorded identifiers are unbounded text; scrub secrets, flatten to one line and cap. */

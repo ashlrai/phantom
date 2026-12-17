@@ -91,6 +91,13 @@ export interface UsageHistoryV1 {
   schema: typeof USAGE_HISTORY_SCHEMA; v: 1; generated_at: string;
   source_state: 'healthy' | 'missing' | 'degraded';
   pools: PoolUsageSeries[];
+  evidence?: 'stored-only';
+  readOnly?: true;
+}
+
+export type RecordLedgerUsageStatus = 'recorded' | 'unchanged' | 'failed';
+export interface RecordLedgerUsageResult {
+  status: RecordLedgerUsageStatus;
 }
 
 const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -325,21 +332,22 @@ export function projectUsageHistory(rows: readonly UsageReading[], nowMs: number
 let writes: Promise<unknown> = Promise.resolve();
 
 /** Append the ledger's readings to the stored history. Serialized within this process; never throws. */
-export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, nowMs: number): Promise<void> {
+export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, nowMs: number): Promise<RecordLedgerUsageResult> {
   const readings = ledgerUsageReadings(ledger);
-  if (!readings.length) return Promise.resolve();
-  const run = writes.then(async () => {
+  if (!readings.length) return Promise.resolve({ status: 'unchanged' });
+  const run = writes.then(async (): Promise<RecordLedgerUsageResult> => {
     const path = usageHistoryPath(runsDir);
     const raw = await readHistoryFile(path);
     // Never overwrite a file that exists but cannot be read or is not this schema.
-    if (raw !== undefined && !ownSchema(raw)) return;
+    if (raw !== undefined && !ownSchema(raw)) return { status: 'unchanged' };
     const next = appendUsageReadings(parseUsageHistory(raw, nowMs), readings, nowMs);
-    if (!next.changed) return;
+    if (!next.changed) return { status: 'unchanged' };
     await mkdir(join(runsDir, 'metrics'), { recursive: true, mode: 0o700 });
     await writePrivateFileAtomicallyAsync(`${path}.${randomUUID()}.tmp`, path,
       `${JSON.stringify({ schema: USAGE_HISTORY_SCHEMA, rows: next.rows })}\n`,
       { anchorPath: runsDir, label: 'usage history', beforePublish: () => undefined });
-  }).catch(() => undefined);
+    return { status: 'recorded' };
+  }).catch((): RecordLedgerUsageResult => ({ status: 'failed' }));
   writes = run;
   return run;
 }
@@ -351,10 +359,19 @@ export async function readUsageSamples(opts: { runsDir?: string; nowMs?: number 
 }
 
 /** Take a fresh ledger reading (recording it), then project every pool's current window. */
-export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string } = {}): Promise<UsageHistoryV1> {
+export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string; storedOnly?: boolean } = {}): Promise<UsageHistoryV1> {
   const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const nowMs = (opts.now ?? Date.now)();
   const result: UsageHistoryV1 = { schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(nowMs).toISOString(), source_state: 'missing', pools: [] };
+  if (opts.storedOnly) {
+    result.evidence = 'stored-only';
+    result.readOnly = true;
+    const raw = await readHistoryFile(usageHistoryPath(runsDir));
+    const rows = parseUsageHistory(raw, nowMs);
+    result.pools = projectUsageHistory(rows, nowMs).filter(p => opts.pool === undefined || p.pool === opts.pool);
+    result.source_state = raw !== undefined && !ownSchema(raw) ? 'degraded' : rows.length ? 'healthy' : 'missing';
+    return result;
+  }
   try {
     const { readResourceLedger } = await import('./runs-resource-ledger.js');
     const ledger = await readResourceLedger({ runsDir, now: () => nowMs, recordHistory: true });
@@ -363,7 +380,10 @@ export async function readUsageHistory(opts: { runsDir?: string; now?: () => num
     const current = ledgerUsageReadings(ledger);
     result.pools = projectUsageHistory(rows, nowMs, current).filter(p => opts.pool === undefined || p.pool === opts.pool);
     const damaged = raw !== undefined && !ownSchema(raw);
-    result.source_state = damaged || ledger.sources.status === 'degraded' ? 'degraded' : rows.length || current.length ? 'healthy' : 'missing';
+    const persistenceDegraded = ledger.sources.usageHistory === 'degraded';
+    result.source_state = damaged || ledger.sources.status === 'degraded' || persistenceDegraded
+      ? 'degraded'
+      : rows.length || current.length ? 'healthy' : 'missing';
   } catch { result.source_state = 'degraded'; }
   return result;
 }

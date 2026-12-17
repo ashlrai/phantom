@@ -1,6 +1,6 @@
 /** Thin argv adapter for `phm bus post|tail|ack <id> --by`, the append-only agent log. Exit 0 ok, 1 error, 2 usage. */
 import * as fs from 'node:fs';
-import { parseSince } from '../core/fleet/agent-messages.js';
+import { parseSince } from '../core/fleet/bus-envelope.js';
 import {
   AGENT_LOG_KINDS, AGENT_LOG_POST_KINDS, ackAgentLog, agentLogFile, formatAgentLogLine, postAgentLog, tailAgentLog,
   type AgentLogKind,

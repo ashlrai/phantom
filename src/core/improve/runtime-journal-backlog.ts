@@ -77,12 +77,13 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { runsJournalPath, RUNS_JOURNAL_MAX_BYTES } from '../fleet/fleet-runtime-journal.js';
 import { FLEET_ENGINES } from '../fleet/fleet-types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
 export const RUNTIME_JOURNAL_BACKLOG_MAX_ITEMS = 12;
@@ -93,8 +94,6 @@ export const RUNTIME_JOURNAL_WINDOW_HOURS = 168;
 export const RUNTIME_JOURNAL_MIN_ITEMS = 3;
 /** ...across at least this many distinct UTC days. */
 export const RUNTIME_JOURNAL_MIN_DAYS = 2;
-/** The fleet's own repository label: runtime-journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Exclusion reason kinds that mean the seat's eligibility EVIDENCE is broken or missing — never ordinary capacity or policy states. */
 export const RUNTIME_JOURNAL_ADVERSE_KINDS: ReadonlySet<string> = new Set([
   'unknown-usage',
@@ -143,14 +142,6 @@ export interface RuntimeJournalItemsOptions {
   /** Clock anchoring the window (default: now). */
   now?: Date;
 }
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {

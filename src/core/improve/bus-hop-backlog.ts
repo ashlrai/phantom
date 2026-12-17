@@ -62,7 +62,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { BUS_HOPLOG_MAX_BYTES, type BusHop } from '../fleet/bus-hoplog.js';
 import { readBusHopsDetailed, type BusHopReadResult } from '../fleet/bus-hoplog-reader.js';
@@ -95,8 +95,6 @@ const BUS_HOP_READ_MAX_ROWS = 10_000;
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded participant ids are unbounded text; flatten and cap before they reach a prompt. */
 const MAX_FIELD_CHARS = 96;
-/** The fleet's own repository label: bus evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface BusHopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -109,11 +107,6 @@ export interface BusHopItemsOptions {
   maxRows?: number;
   /** Most items one call emits (default BUS_HOP_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */

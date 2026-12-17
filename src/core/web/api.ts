@@ -2475,7 +2475,7 @@ export async function handleApi(
         return true;
       }
       const { persistOnboardLocalModels, persistOnboardPlanTier } = await import('../onboard.js');
-      const result = path === '/api/onboard/local-models' ? persistOnboardLocalModels(body) : persistOnboardPlanTier(body);
+      const result = path === '/api/onboard/local-models' ? persistOnboardLocalModels(body) : persistOnboardPlanTier(body, cfg);
       if (!result.ok) {
         sendJson(res, 400, { error: result.error });
         return true;

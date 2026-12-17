@@ -54,7 +54,6 @@ export { NON_OPERATOR_ENV_MARKERS } from './operator-context-markers.js';
 
 /** The one command that installs or restarts the resident service. */
 export const RESIDENT_START_COMMAND = 'ashlr authority resident start';
-export const RESIDENT_STOP_COMMAND = 'ashlr authority resident stop';
 export const RESIDENT_STATUS_COMMAND = 'ashlr authority resident status';
 
 /** A minted capability is good for this long — mint happens right before the install. */
@@ -300,11 +299,6 @@ export function currentOperatorContext(): OperatorContext {
 export function nativeGestureRefusal(): string | null {
   if (nativeGestureMemo === null || nativeGestureMemo.ok || nativeGestureMemo.reason === 'absent') return null;
   return nativeGestureMemo.reason;
-}
-
-/** Test hook: forget the per-process gesture verdict. */
-export function resetNativeGestureForTest(): void {
-  nativeGestureMemo = null;
 }
 
 /** PURE: why this is not the operator at a terminal, or null when it is. */

@@ -1,10 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../components/primitives/Toast.js';
 import { MockEventSource } from '../fixtures.test-support.js';
 import { PhantomApp } from '../VerseApp.js';
 import { resetVerseUi, setVerseSection } from '../verse-ui-store.js';
-import './ShellUpdates.js';
 import { activity, shellFetch } from './shell-fixtures.test-support.js';
 import { GearUpdateDot } from './GearUpdateDot.js';
 import { useSelfUpdateBadge } from './self-update-badge.js';
@@ -45,6 +44,9 @@ describe('GearUpdateDot', () => {
     const app = <ToastProvider><PhantomApp /></ToastProvider>;
     const view = render(app);
     try {
+      await act(async () => {
+        await Promise.all([import('./ShellUpdates.js'), import('./GearUpdateDot.js')]);
+      });
       const gear = await screen.findByRole('button', { name: `Settings and more, update: ${label}` });
       expect(await screen.findByTestId('gear-update-dot')).toHaveAttribute('title', label);
       vi.mocked(useSelfUpdateBadge).mockReturnValue(null);

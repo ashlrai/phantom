@@ -81,6 +81,7 @@ import {
   type StandingGrantV1,
   type GrantSurfacePolicy,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Strict parsing
@@ -96,10 +97,6 @@ const ENFORCEMENTS: readonly RepoEnforcement[] = ['server', 'local'];
 const MERGE_RISKS: readonly MergeRisk[] = ['low', 'medium'];
 
 class GrantSchemaError extends Error {}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function fail(reason: string): never {
   throw new GrantSchemaError(reason);
@@ -709,9 +706,6 @@ export function eliteDirectStage(
     criteria: criteria(10, 90, 10, 24),
   };
 }
-
-/** ashlr-hub's own repo (package.json repository) — the grant's `merge.selfRepo` rule applies to it. */
-export const SELF_REPO_NAME_WITH_OWNER = 'ashlrai/ashlr-hub';
 
 /** The fleet's drill repo (addendum §7) — created by `ashlr authority setup`. */
 export const FLEET_CANARY_REPO = 'ashlrai/fleet-canary';

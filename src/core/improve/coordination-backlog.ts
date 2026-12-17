@@ -82,11 +82,12 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { fleetCoordinationPath } from '../fleet/coordination.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are bounded by the window's own event diversity. */
 export const COORDINATION_MAX_ITEMS = 8;
@@ -111,8 +112,6 @@ const MAX_FIELD_CHARS = 96;
 const MAX_TASK_CHARS = 120;
 /** Repos / agents / days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_EXAMPLES = 3;
-/** The fleet's own repository label: coordination evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface CoordinationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -125,18 +124,10 @@ export interface CoordinationItemsOptions {
   now?: number;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isIdent = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128;
@@ -178,12 +169,12 @@ function parseEventLine(
   handoffs: ParsedEvents['handoffs'],
   returns: ParsedEvents['returns'],
 ): void {
-  if (!isObject(raw) || raw['version'] !== 1 || !isStamp(raw['at'])) return;
+  if (!isRecord(raw) || raw['version'] !== 1 || !isStamp(raw['at'])) return;
   const at = raw['at'] as number;
   const kind = raw['kind'];
   if (kind === 'claim' || kind === 'handoff') {
     const claim = raw['claim'];
-    if (!isObject(claim) || !isIdent(claim['id']) || typeof claim['repo'] !== 'string' || claim['repo'] === ''
+    if (!isRecord(claim) || !isIdent(claim['id']) || typeof claim['repo'] !== 'string' || claim['repo'] === ''
       || claim['repo'].length > 200 || typeof claim['task'] !== 'string' || claim['task'].trim() === ''
       || claim['task'].length > 1000 || !isIdent(claim['agent'])
       || !isStamp(claim['claimedAt']) || !isStamp(claim['expiresAt']) || (claim['expiresAt'] as number) <= (claim['claimedAt'] as number)
@@ -215,7 +206,7 @@ function parseEventLine(
     if (!isIdent(raw['id'])) return;
     // The plain reap shape carries no owner or reason — no current writer
     // produces it — so it stays out of every cell rather than guessing.
-    if (kind === 'reap' && isObject(raw) && raw['reason'] === 'lease-expired'
+    if (kind === 'reap' && isRecord(raw) && raw['reason'] === 'lease-expired'
       && raw['state'] === 'RELEASED' && isIdent(raw['owner'])
       && Object.keys(raw).length === 7) {
       leaseReaps.push({ owner: raw['owner'] as string, id: raw['id'] as string, at });
@@ -225,7 +216,7 @@ function parseEventLine(
   if (kind === 'return') {
     const message = raw['message'];
     if (!isIdent(raw['id']) || !isIdent(raw['agent']) || typeof raw['leaseHash'] !== 'string'
-      || !LEASE_HASH.test(raw['leaseHash']) || !isObject(message) || !isStamp(message['at']) || !isStamp(message['expiresAt'])) return;
+      || !LEASE_HASH.test(raw['leaseHash']) || !isRecord(message) || !isStamp(message['at']) || !isStamp(message['expiresAt'])) return;
     returns.push({ agent: raw['agent'] as string, at });
     return;
   }

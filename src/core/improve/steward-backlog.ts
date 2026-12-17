@@ -105,7 +105,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -124,8 +124,6 @@ export const STEWARD_TAIL_BYTES = 1024 * 1024;
 export const STEWARD_MIN_RUNS = 3;
 /** The writer's closed root-action vocabulary (StewardAction in src/core/steward/disk.ts). */
 const ACTION_VOCABULARY = new Set(['delete', 'archive', 'report']);
-/** The fleet's own repository label: steward evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -411,11 +409,6 @@ export function foldStewardEvidence(runs: readonly StewardRunReport[]): StewardR
   return cells.sort((a, b) => b.runs - a.runs || a.id.localeCompare(b.id));
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Id-safe fragment: backlog ids admit [A-Za-z0-9._-] only and cap at 120 chars total. */
 const idSafe = (value: string, cap: number): string =>
   value.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, cap) || 'unknown';
@@ -436,7 +429,7 @@ function coverageNote(coverage: StewardCoverage): string {
   return parts.length === 0 ? '' : ` Journal coverage: ${parts.join('; ')}.`;
 }
 
-const EVIDENCE = 'The evidence is ~/.ashlr/logs/steward.jsonl under the user\'s home — the stdout+stderr sink stewardSchedule (src/core/steward/schedule.ts) gives the daily `phm steward disk [--apply] --json` unit (launchd ai.ashlr.phm.steward / systemd phm-steward.{service,timer}), one pretty-printed StewardReport JSON document per completed run. runSteward (src/core/steward/disk.ts) measures the allowlisted agent-log roots — codex-sessions, codex-log, claude-projects, ashlr-logs, ashlr-runs under defaultStewardPolicy — against each root\'s retentionDays and quotaMB and reports exists/files/bytes/quotaBytes/overQuota/reclaimable per root plus the deleted/archived totals an --apply run recorded. Documents carry no timestamp, so this feed counts consecutive recorded runs, never days. Until now the journal\'s only surface was the log file itself — no fold ever read it; `phm steward disk --json` prints the same report live and improve/loop.ts\'s gatherProposals reads a live runSteward report for its steward-retention proposals, never the recorded series.';
+const EVIDENCE = 'The evidence is ~/.ashlr/logs/steward.jsonl under the user\'s home — the stdout+stderr sink stewardSchedule (src/core/steward/schedule.ts) gives the daily `phm steward disk [--apply] --json` unit (launchd ai.ashlr.phm.steward / systemd phm-steward.{service,timer}), one pretty-printed StewardReport JSON document per completed run. runSteward (src/core/steward/disk.ts) measures the allowlisted agent-log roots — codex-sessions, codex-log, claude-projects, ashlr-logs, and the fleet supervisor log root under ~/.ashlr-runs/supervisor in defaultStewardPolicy — against each root\'s retentionDays and quotaMB and reports exists/files/bytes/quotaBytes/overQuota/reclaimable per root plus the deleted/archived totals an --apply run recorded. Documents carry no timestamp, so this feed counts consecutive recorded runs, never days. Until now the journal\'s only surface was the log file itself — no fold ever read it; `phm steward disk --json` prints the same report live and improve/loop.ts\'s gatherProposals reads a live runSteward report for its steward-retention proposals, never the recorded series.';
 
 const NO_CHANGE = 'If the newest `phm steward disk --json` run shows the root back under quota, the streak was a bounded burst the later runs recovered from, the quota or retention was already retuned, the root\'s growth is a vendor session store\'s own retention the policy deliberately watches report-only, the scheduled unit was uninstalled or retimed, or the cause is owner-side or pinned ops machinery — report no-change and name the evidence.';
 

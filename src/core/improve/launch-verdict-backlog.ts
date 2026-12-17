@@ -95,7 +95,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -117,8 +117,6 @@ export const LAUNCH_VERDICT_MIN_JOBS = 3;
 export const LAUNCH_VERDICT_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
 export const LAUNCH_VERDICT_EVENTS_RELATIVE = 'dispatch-events.log';
-/** The fleet's own repository label: launch-verdict evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's job-id shape (dispatchd.py JID), bounded for the fold. */
 const JOB_ID = /^[A-Za-z0-9._-]{1,128}$/;
 /** The stricter prompt-safe job-id shape used for quoted examples. */
@@ -191,11 +189,6 @@ export interface LaunchVerdictFold {
   malformedLines: number;
   /** RQ-BATCH-* verdict rows excluded — bundle launches whose member evidence batch-lifecycle folds. */
   bundleRows: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

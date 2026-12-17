@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,7 +15,8 @@ import { listIssuesAsync, githubCiStatusAsync, runGhAsync } from '../src/core/in
 let root: string;
 let repos: string[];
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'backlog-snapshot-'));
+  // macOS tmpdir is a symlink (/var -> /private/var); the scan skips non-canonical repo paths.
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'backlog-snapshot-')));
   repos = ['a', 'b'].map(name => {
     const repo = join(root, name);
     mkdirSync(repo);

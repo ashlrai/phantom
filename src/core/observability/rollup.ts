@@ -10,9 +10,9 @@ import { neutralTokenEvidence, mergeTokenEvidence } from '../run/token-evidence.
  */
 
 import { execFile, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 
 import type {
   AshlrConfig,
@@ -198,6 +198,89 @@ interface CommitHistory {
 
 const commitHistory = new Map<string, CommitHistory>();
 
+// ---------------------------------------------------------------------------
+// On-disk persistence: a fresh process starts warm instead of respawning
+// `git log` for every indexed repo on each `phm status` / `phm pulse` /
+// dashboard poll. Entries persist with their stat signature, so validation
+// after a reload is exactly the check the in-memory cache already ran.
+// ---------------------------------------------------------------------------
+
+const COMMIT_HISTORY_DISK_VERSION = 1;
+/** Minimum gap between writes, so a polling daemon does not rewrite per tick. */
+const COMMIT_HISTORY_SAVE_MIN_MS = 5_000;
+let commitHistoryLoaded = false;
+let commitHistoryDirty = false;
+let commitHistorySavedMs = 0;
+
+function commitHistoryPath(): string {
+  // ASHLR_COMMIT_HISTORY_DIR relocates the cache — sandboxed agents and tests
+  // can point it at a writable dir when ~/.ashlr is read-only to them.
+  const override = process.env.ASHLR_COMMIT_HISTORY_DIR;
+  if (override) return join(override, 'commit-history.json');
+  return join(homedir(), '.ashlr', 'cache', 'commit-history.json');
+}
+
+function commitHistoryPersistEnabled(): boolean {
+  return process.env.ASHLR_COMMIT_HISTORY !== '0';
+}
+
+/** Read the persisted cache into commitHistory; any defect means "cold". */
+function ensureCommitHistoryLoaded(): void {
+  if (commitHistoryLoaded) return;
+  commitHistoryLoaded = true;
+  if (!commitHistoryPersistEnabled()) return;
+  let root: unknown;
+  try {
+    root = JSON.parse(readFileSync(commitHistoryPath(), 'utf8'));
+  } catch {
+    return; // missing or unreadable — first run pays the spawns once
+  }
+  try {
+    const entries = (root as { v?: number; entries?: unknown }).entries;
+    if ((root as { v?: number }).v !== COMMIT_HISTORY_DISK_VERSION || !Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (commitHistory.size >= MAX_COMMIT_HISTORY_ENTRIES) break;
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [repoPath, h] = entry as [unknown, unknown];
+      if (typeof repoPath !== 'string' || typeof h !== 'object' || h === null) continue;
+      const rec = h as Record<string, unknown>;
+      if ((rec.signature !== null && typeof rec.signature !== 'string') ||
+          typeof rec.coversFromMs !== 'number' || typeof rec.fetchedAt !== 'number' ||
+          !Array.isArray(rec.times) ||
+          !rec.times.every((t) => typeof t === 'number' && Number.isFinite(t))) continue;
+      commitHistory.set(repoPath, {
+        signature: rec.signature as string | null,
+        coversFromMs: rec.coversFromMs,
+        fetchedAt: rec.fetchedAt,
+        times: rec.times as number[],
+      });
+    }
+  } catch {
+    commitHistory.clear(); // corrupt shape — drop everything rather than trust it
+  }
+}
+
+/**
+ * Persist the cache atomically when it changed. Only repo paths, the stat
+ * fingerprint and committer timestamps are written — never diff content.
+ */
+function saveCommitHistory(): void {
+  if (!commitHistoryDirty || !commitHistoryPersistEnabled()) return;
+  const now = Date.now();
+  if (now - commitHistorySavedMs < COMMIT_HISTORY_SAVE_MIN_MS) return;
+  commitHistorySavedMs = now;
+  try {
+    const target = commitHistoryPath();
+    mkdirSync(dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ v: COMMIT_HISTORY_DISK_VERSION, entries: [...commitHistory] }), 'utf8');
+    renameSync(tmp, target);
+    commitHistoryDirty = false;
+  } catch {
+    // Best-effort cache: a failed save only means the next run respawns git.
+  }
+}
+
 function statPart(path: string): string {
   try {
     const st = statSync(path);
@@ -295,6 +378,7 @@ function storeHistory(repoPath: string, entry: CommitHistory): void {
     if (oldest !== undefined) commitHistory.delete(oldest);
   }
   commitHistory.set(repoPath, entry);
+  commitHistoryDirty = true;
 }
 
 function countFrom(entry: CommitHistory, sinceMs: number): number {
@@ -316,6 +400,7 @@ function fetchFromMs(sinceMs: number, now: number): number {
  */
 function countCommitsSince(repoPath: string, sinceMs: number): number {
   try {
+    ensureCommitHistoryLoaded();
     if (!existsSync(repoPath)) return 0;
     const now = Date.now();
     const signature = gitStateSignature(repoPath);
@@ -362,6 +447,7 @@ function execFileText(file: string, args: string[], cwd: string): Promise<string
  * actually refetched (for tests and the perf benchmark).
  */
 export async function warmCommitCounts(repoPaths: readonly string[], sinceMs: number): Promise<number> {
+  ensureCommitHistoryLoaded();
   const now = Date.now();
   const pending: Array<{ repoPath: string; signature: string | null }> = [];
   for (const repoPath of new Set(repoPaths)) {
@@ -389,6 +475,7 @@ export async function warmCommitCounts(repoPaths: readonly string[], sinceMs: nu
     }
   };
   await Promise.all(Array.from({ length: Math.min(ASYNC_GIT_CONCURRENCY, pending.length) }, worker));
+  saveCommitHistory();
   return pending.length;
 }
 
@@ -827,6 +914,8 @@ export function buildRollup(
     window,
   );
 
+  saveCommitHistory();
+
   return {
     window,
     since: sinceIso,
@@ -1028,6 +1117,9 @@ export async function getCachedRollup(
 export function invalidateRollupCache(): void {
   rollupCache.clear();
   commitHistory.clear();
+  commitHistoryLoaded = false;
+  commitHistoryDirty = false;
+  commitHistorySavedMs = 0;
 }
 
 // ---------------------------------------------------------------------------

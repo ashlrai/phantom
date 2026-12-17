@@ -72,7 +72,7 @@ full walkthrough and recovery steps.
 
    ```sh
    node scripts/verify-changed.mjs
-   npm run test:ci -- test/contributing-verify-changed.test.ts
+   HOME="$(mktemp -d)" npm run test:ci -- test/contributing-verify-changed.test.ts
    ```
 
    Replace the example test path with the suites for your change
@@ -81,6 +81,10 @@ full walkthrough and recovery steps.
    files check skipped documentation validation. The changed files check also
    runs the doc-facts suite when the diff can change a documented command, flag
    or script.
+
+   The example uses a POSIX shell. The `test:ci` runner also creates isolated
+   test homes itself, so the `npm run test:ci` command works from PowerShell
+   without the `HOME` prefix.
 
    `npm run gate` runs build, static checks and related tests together if you
    prefer one command. Never weaken a test to make a check pass.
@@ -97,17 +101,11 @@ full walkthrough and recovery steps.
    asks for the commands you ran and includes the safety checklist for changes
    to the autonomous path.
 
-6. **What hosted CI requires.** Pull requests and merge-queue commits run
-   the Ubuntu fast gate. CI also selects targeted macOS and Windows fast checks
-   for OS-sensitive changes and install smoke tests for cross-platform install
-   changes. `Merge Gate` is the one required check, and it passes when the two
-   secret scans, lane classification, the generated-file check and the Ubuntu
-   fast gate (typecheck plus affected tests) succeed. Quick typecheck and the
-   authority-drift check also run but are advisory. Exhaustive suites run on
-   master's six-hour schedule after merge; a red full run opens a fix-forward
-   issue for the failing commit. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
-   for details. GitHub may hold workflow runs on a first-time contributor's
-   fork pull request until a maintainer approves them.
+6. **What hosted CI requires.** [Merge Gate](#what-merge-gate-requires) is the
+   required check on the pull request and in the merge queue. GitHub may
+   hold workflow runs on a first-time contributor's fork pull request until a
+   maintainer approves them. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
+   for test selection.
 
 7. **How it merges.** Pull requests land through GitHub's merge queue with
    auto-merge, and the queue reruns the fast gate on the combined commit. You
@@ -119,17 +117,6 @@ full walkthrough and recovery steps.
    surfaces) also need the owner's review. If authority drift fails, run
    `npm run authority:regen` and list each new Tier-1 root in the pull
    request body.
-
-### Agent-native merge standard
-
-Ordinary pull requests have no human merge gate. Every pull request enables
-auto-merge and lands through the merge queue. The queue stays under five
-minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and
-affected-only tests, including Windows. The full suite runs nightly and is
-required on release pull requests. A red push to master opens an auto-revert
-pull request on `revert/<sha>` that uses the same queue and the same required
-checks. Signing, notarization, the updater, the release workflow, and the ban
-on history rewrite are unchanged.
 
 Changes that weaken a [safety invariant](#safety-invariants-contributors-must-never-weaken)
 are refused regardless of who opens them.
@@ -144,13 +131,14 @@ succeed for `Merge Gate` to pass:
 | Secret-shape scan, Secret scan (diff) | Fail closed on secret-shaped values in the diff |
 | Classify PR site lane | Sorts the change into the site, docs or full lane |
 | Check generated files | Checks canonical launcher digests and runs `node scripts/generate-docs-llms.mjs`; fails if the generated tree changes |
-| Fast gate (typecheck + affected tests) | Type checks, then runs the tests selected from the diff, including doc-reading tests for docs-only changes |
+| Fast gate (typecheck + affected tests) | Runs on Ubuntu and checks types, real-I/O lane membership (`npm run lint:realio-lane`), and tests selected from the diff, including doc-reading tests for docs-only changes |
 
-Tests that require a built `dist/` stay in the full suites, which build first;
-the fast gate has no build step. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
-for the advisory checks and full-suite schedule. A passing local check does
-not replace these hosted results or the owner review for
-[CODEOWNERS](.github/CODEOWNERS) paths.
+Quick typecheck and the authority-drift check are advisory on pull requests.
+Cross-platform installer changes also run Linux install smoke tests. Release
+pull requests run additional macOS and Windows checks. Full suites run on
+scheduled `master` jobs. Tests that need a built `dist/` run in the full suites, which build first.
+Run ESLint and documentation checks locally and review the hosted
+results for your commit.
 
 ### Updating a pull request
 
@@ -203,7 +191,7 @@ install, a build and a smoke test of the compiled CLI.
 npm run setup
 ```
 
-If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+If you already ran `npm ci` (or are on Windows PowerShell, where `npm run setup` does not invoke bash), run `npm run build`, then smoke-test the compiled
 CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
@@ -241,10 +229,16 @@ See [Dependency boundary](#dependency-boundary) below.
 To install the CLI while developing:
 
 ```sh
-./install.sh    # builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
+./install.sh    # macOS/Linux: builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
 ```
 
-`install.sh` is idempotent — re-run it after pulling changes. It creates only absent links and refuses to replace an unrelated file or link.
+On Windows (PowerShell 5.1 or 7), run the counterpart script from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Both `install.sh` and `install.ps1` are idempotent — re-run after pulling changes. They create only absent links or shims in `~/.local/bin` and refuse to replace an unrelated file or link.
 
 ---
 
@@ -268,8 +262,8 @@ To install the CLI while developing:
 | `npm run docs:sync` | Regenerate every generated docs surface (freshness blocks, site pages, CODEMAP inventory, llms indexes); `-- --check` reports drift without writing |
 | `node scripts/check-test-names.mjs` | Flag duplicate test names across `test/` that collide in name-keyed reports |
 | `node scripts/generate-cli-docs.mjs` | Regenerate `docs/cli.md` from `phm --help` output; `--check` compares without writing |
-| `npm run typecheck` | Strict backend, web and desktop type checks, without emitting files |
-| `npm run typecheck:fast` | The same projects through `tsgo`, the native compiler; what `npm run gate` phase A runs |
+| `npm run typecheck` | Strict backend, web and desktop type checks via `tsgo`, without emitting files |
+| `npm run typecheck:fast` | Single-command `tsgo` check over the same projects (`npx --no-install tsgo`); what `npm run gate` phase A runs |
 | `npm run gate` | Fast local gate: build, static checks, the tests related to your diff and the smoke set, against the merge-base with `origin/master`; `-- --base <ref>` picks another base and `-- --json` prints a machine-readable result. Local feedback only; it never pushes or contacts model providers |
 | `npm run gate:full` | The same static checks, then the complete backend and web suites |
 | `npm run test:fast` | Run the backend `unit` project through the `test:ci` runner and write per-file durations to `.ashlr-gate/test-fast-durations.json`, warning on files over 20 seconds |
@@ -404,7 +398,8 @@ pressure stay separate; diagnostic values never change admission or worker count
 
 Hosted CI includes exhaustive Ubuntu shards, named Windows portability contracts,
 four exhaustive Mac partitions, a separate Mac lane for all isolated suites
-(two at a time, each in its own home with one worker; locally they stay serial
+(split across two duration-balanced macOS shards plus a Linux POSIX shard, combined into `mac-isolated`, running
+two at a time, each in its own home with one worker; locally they stay serial
 unless `ASHLR_TEST_CI_ISOLATED_CONCURRENCY=2`), macOS queue coverage, native
 broker checks and the Windows service authority lane. None of these lanes runs
 on a pull request, in the merge queue or on a `master` push; there `Merge Gate`

@@ -78,7 +78,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readAutomergeCanaryStore,
@@ -99,8 +99,6 @@ const AUTOMERGE_CANARY_FUTURE_SKEW_MS = 60_000;
 export const AUTOMERGE_CANARY_MIN_OBSERVATIONS = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: canary evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 const ADVERSE_OUTCOMES = ['rejected', 'binding-mismatch', 'inspection-error'] as const;
 type AdverseOutcome = (typeof ADVERSE_OUTCOMES)[number];
@@ -170,11 +168,6 @@ export interface AutoMergeCanaryHealthCell {
   pendingEffect: string | null;
   terminalEpochs: number;
   revisions: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

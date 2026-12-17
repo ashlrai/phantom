@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
-import { darwinCapacityDiagnostics } from '../scripts/test-ci-capacity-diagnostics.mjs';
+import { darwinCapacityDiagnostics, darwinReclaimableBytes } from '../scripts/test-ci-capacity-diagnostics.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const wrapper = resolve(here, '..', 'scripts', 'test-ci.mjs');
@@ -113,7 +113,7 @@ describe('test-ci watchdog', () => {
       if (child.execArgv.some((arg) => arg.includes('2048'))) process.exit(9);
       if (!/(^|\\s)--max-old-space-size=1024(\\s|$)/.test(child.nodeOptions) || child.nodeOptions.includes('2048')) process.exit(10);
       console.log('worker-heap-ok'); process.exit(7);
-    `);
+    `, { idleMs: 4_000, hardMs: 4_500 });
     expect(result.status).toBe(7);
     expect(result.stdout).toContain('worker-heap-ok');
   });
@@ -192,7 +192,7 @@ describe('test-ci watchdog', () => {
       now = 120_000; reporter.onTestCaseResult(completed('unknown'));
       reporter.onTestModuleEnd(module);
       now = 150_000; reporter.onTestCaseResult(completed('passed'));
-    `);
+    `, { idleMs: 4_000, hardMs: 4_500 });
 
     expect(result.status).toBe(0);
     expect(result.error).toBeUndefined();
@@ -334,5 +334,17 @@ describe('value-free Darwin capacity observations', () => {
     const malformed = darwinCapacityDiagnostics({ totalBytes: 10, read: (file: string) =>
       file === '/usr/bin/vm_stat' ? '(page size of 4096 bytes)\nPages free: 2.\nPages free: 3.\n' : '0' });
     expect(malformed).toMatchObject({ vmFreeBytes: null, inactiveBytes: null, speculativeBytes: null, purgeableBytes: null, pressureLevel: null });
+  });
+
+  it('counts reclaimable Darwin pages only at normal pressure with every counter observed', () => {
+    const sample = { totalBytes: 7_516_192_768, vmFreeBytes: 1_227_177_984, inactiveBytes: 2_456_731_648,
+      speculativeBytes: 508_067_840, purgeableBytes: 17_186_816, pressureLevel: 1 };
+    // Hosted macos-15 sample: purgeable pages are inside inactive, so not added.
+    expect(darwinReclaimableBytes(sample)).toBe(1_227_177_984 + 2_456_731_648 + 508_067_840);
+    expect(darwinReclaimableBytes({ ...sample, pressureLevel: 2 })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, pressureLevel: null })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, inactiveBytes: null })).toBeNull();
+    expect(darwinReclaimableBytes({ ...sample, totalBytes: 1_000 })).toBeNull();
+    expect(darwinReclaimableBytes(null)).toBeNull();
   });
 });

@@ -87,7 +87,7 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
   const platform = useMemo(() => detectKeyPlatform(), []);
   // ⌃⌥⇧V (voice command mode) opens the palette with the spoken words as the query.
   const [query, setQuery] = useState(() => takePaletteQuery() ?? '');
-  const [active, setActive] = useState(0);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [argFor, setArgFor] = useState<WorkbenchCommand | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -137,21 +137,14 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
     return paletteView(buildPaletteItems(input), query, ui.recentActions, platform);
   }, [argFor, input, query, ui.recentActions, platform]);
 
-  // A new query highlights its best match (see PaletteView.best); a data
-  // refresh under an unchanged query only keeps the highlight on a real row,
-  // so it never yanks a highlight the operator arrowed to.
-  const highlightBestRef = useRef(query !== '');
-  const manuallySelectedRef = useRef(false);
-  const hadBacklogDataRef = useRef(backlog.data !== undefined);
-  const hadPhoneDataRef = useRef(phone.data !== undefined);
-  useEffect(() => {
-    if (((!hadBacklogDataRef.current && backlog.data !== undefined)
-      || (!hadPhoneDataRef.current && phone.data !== undefined)) && !manuallySelectedRef.current && query.trim()) {
-      highlightBestRef.current = true;
-    }
-    if (backlog.data !== undefined) hadBacklogDataRef.current = true;
-    if (phone.data !== undefined) hadPhoneDataRef.current = true;
-  }, [backlog.data, phone.data, query]);
+  // Async results can change both the best match and the position of a chosen row.
+  const selectedIndex = selectedKey === null ? -1 : view.flat.findIndex((item) => item.key === selectedKey);
+  const active = selectedIndex < 0 ? view.best : selectedIndex;
+
+  function selectRow(index: number) {
+    setSelectedKey(view.flat[index]?.key ?? null);
+  }
+
   // A spoken command while the palette is already open replaces the query.
   useEffect(() => {
     function onSpoken(event: Event) {
@@ -160,8 +153,7 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
       if (typeof spoken !== 'string' || !spoken) return;
       setArgFor(null);
       setQuery(spoken);
-      highlightBestRef.current = true;
-      manuallySelectedRef.current = false;
+      setSelectedKey(null);
       inputRef.current?.focus();
     }
     window.addEventListener(PALETTE_QUERY_EVENT, onSpoken);
@@ -171,17 +163,8 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
   const insertDictated = useCallback((chunk: string) => {
     const node = inputRef.current;
     setQuery((current) => insertDictation(current, chunk.replace(/[.!?]+$/, ''), node?.selectionStart ?? null, node?.selectionEnd ?? null).value);
-    highlightBestRef.current = true;
-    manuallySelectedRef.current = false;
+    setSelectedKey(null);
   }, []);
-  useEffect(() => {
-    if (highlightBestRef.current) {
-      highlightBestRef.current = false;
-      setActive(view.best);
-      return;
-    }
-    setActive((i) => (view.flat.length === 0 ? 0 : Math.min(i, view.flat.length - 1)));
-  }, [view]);
 
   useEffect(() => {
     const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
@@ -191,7 +174,7 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
   function enterArgument(command: WorkbenchCommand) {
     setArgFor(command);
     setQuery('');
-    setActive(0);
+    setSelectedKey(null);
   }
 
   async function changeLane(lane: PaletteLane) {
@@ -353,22 +336,18 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
     }
     switch (key) {
       case 'ArrowDown':
-        manuallySelectedRef.current = true;
         event.preventDefault();
-        if (count > 0) setActive((i) => (i + 1) % count);
+        if (count > 0) selectRow((active + 1) % count);
         return;
       case 'ArrowUp':
-        manuallySelectedRef.current = true;
         event.preventDefault();
-        if (count > 0) setActive((i) => (i - 1 + count) % count);
+        if (count > 0) selectRow((active - 1 + count) % count);
         return;
       case 'Home':
-        manuallySelectedRef.current = true;
-        if (count > 0) { event.preventDefault(); setActive(0); }
+        if (count > 0) { event.preventDefault(); selectRow(0); }
         return;
       case 'End':
-        manuallySelectedRef.current = true;
-        if (count > 0) { event.preventDefault(); setActive(count - 1); }
+        if (count > 0) { event.preventDefault(); selectRow(count - 1); }
         return;
       case 'Enter':
         event.preventDefault();
@@ -433,8 +412,7 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
             onChange={(e) => {
               setShown(null);
               setQuery(e.target.value);
-              highlightBestRef.current = true;
-              manuallySelectedRef.current = false;
+              setSelectedKey(null);
             }}
             onKeyDown={onKeyDown}
           />
@@ -481,7 +459,7 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
                       aria-selected={i === active}
                       className={styles.item}
                       data-tone={item.tone}
-                      onMouseMove={() => { if (i !== active) { manuallySelectedRef.current = true; setActive(i); } }}
+                      onMouseMove={() => { if (i !== active) setSelectedKey(item.key); }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => run(item)}
                     >

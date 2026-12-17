@@ -75,11 +75,12 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { RECHECK_RECORD_SCHEMA } from '../fleet/recheck-record.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are bounded by 2 verdicts + 8 section states + distinct reasons. */
 export const RECHECK_MAX_ITEMS = 8;
@@ -106,8 +107,6 @@ const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded text is bounded but still untrusted-shaped; flatten, scrub and cap before use. */
 const MAX_REASON_CHARS = 160;
 const MAX_REASON_KEY_CHARS = 200;
-/** The fleet's own repository label: recheck evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Verdict vocabulary the writer projects from FleetRecheckState; anything else is not a verdict row. */
 const VERDICT_STATES: ReadonlySet<string> = new Set(['VERIFIED', 'UNKNOWN', 'BLOCKED']);
 const NON_CLEAN_STATES: ReadonlySet<string> = new Set(['UNKNOWN', 'BLOCKED']);
@@ -133,11 +132,6 @@ export interface RecheckItemsOptions {
   logText?: string | null;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Ledger-recorded text is unbounded-shaped; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
@@ -151,8 +145,6 @@ interface RecheckRow {
   /** Per-section missing reasons, attribution kept; 'overall' list deliberately unused (it is their union). */
   reasons: Record<SectionName, string[]>;
 }
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The reason lists a section bucket carries; absent or malformed reads as no reasons, never a failed row. */
 function reasonList(v: unknown): string[] {
@@ -170,20 +162,20 @@ function reasonList(v: unknown): string[] {
 function parseRecheckLine(line: string): { atMs: number; row: Omit<RecheckRow, 'atMs'> } | null {
   let value: unknown;
   try { value = JSON.parse(line); } catch { return null; }
-  if (!isObj(value) || value['schema'] !== RECHECK_RECORD_SCHEMA) return null;
+  if (!isRecord(value) || value['schema'] !== RECHECK_RECORD_SCHEMA) return null;
   if (typeof value['asOf'] !== 'string') return null;
   const atMs = Date.parse(value['asOf']);
   if (!Number.isFinite(atMs)) return null;
   if (typeof value['overall'] !== 'string' || !VERDICT_STATES.has(value['overall'])) return null;
   const s = value['sections'];
-  if (!isObj(s)) return null;
+  if (!isRecord(s)) return null;
   const sections = {} as Record<SectionName, string>;
   for (const name of SECTION_NAMES) {
     const part = s[name];
-    if (!isObj(part) || typeof part['state'] !== 'string' || !VERDICT_STATES.has(part['state'])) return null;
+    if (!isRecord(part) || typeof part['state'] !== 'string' || !VERDICT_STATES.has(part['state'])) return null;
     sections[name] = part['state'];
   }
-  const missing = isObj(s['missing']) ? s['missing'] : {};
+  const missing = isRecord(s['missing']) ? s['missing'] : {};
   const reasons = {} as Record<SectionName, string[]>;
   for (const name of SECTION_NAMES) reasons[name] = reasonList(missing[name]);
   return { atMs, row: { overall: value['overall'], sections, reasons } };

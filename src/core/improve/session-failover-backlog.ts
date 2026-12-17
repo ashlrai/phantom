@@ -92,11 +92,12 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_MARKET_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; trigger × lane cells stay well under this on a real fleet. */
 export const SESSION_FAILOVER_MAX_ITEMS = 12;
@@ -114,8 +115,6 @@ const SESSION_FAILOVER_TAIL_BYTES = 32 * 1024 * 1024;
 export const SESSION_FAILOVER_MIN_JOBS = 3;
 /** ...across at least this many distinct UTC days — the sibling recurring-failures bar. */
 export const SESSION_FAILOVER_MIN_DAYS = 2;
-/** The fleet's own repository label: failover evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The producer's own label shape (session_handoff.py handoff_advice): job, lane and target all match it or no row exists. */
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 /** The producer's closed trigger vocabulary. */
@@ -190,20 +189,12 @@ export interface SessionFailoverCell {
   lowerBound: boolean;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Ledger-recorded strings are regex-bounded already; scrub and cap defensively before display. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const labelField = (value: unknown): string | null =>
   typeof value === 'string' && LABEL.test(value) ? value : null;

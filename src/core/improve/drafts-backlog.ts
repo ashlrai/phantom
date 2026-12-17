@@ -62,7 +62,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { assertMetadata } from '../connectors/profile.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -80,8 +80,6 @@ export const DRAFTS_READ_MAX = 1024 * 1024;
 export const DRAFTS_MIN_DROPPED = 3;
 /** Example offending line numbers quoted per failure class. */
 const DRAFTS_EXAMPLE_LINES_MAX = 5;
-/** The fleet's own repository label: the ledger describes this install's drafts machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -267,11 +265,6 @@ function draftsItem(tally: DroppedTally, truncated: boolean, totalLines: number,
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

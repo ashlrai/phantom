@@ -29,6 +29,7 @@ import {
   type SemanticPrivateStorageHarness,
   type SemanticPrivateStorageRequest,
 } from './helpers/semantic-private-storage.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // HOME isolation
@@ -46,10 +47,6 @@ function restoreEnvironment(
 ): void {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
 function installSemanticPrivateStorage(): void {
@@ -198,7 +195,14 @@ beforeAll(() => {
       'secure-created',
       { anchorPath: proofHome },
     );
-    for (let attempt = 1; !assurance.ok && assurance.reason === 'adapter-failed' && attempt < 3; attempt++) {
+    // A cold native adapter can time out as well as fail on a loaded runner;
+    // the production single-path assurance already retries timeouts, so the
+    // proof fixture does too. The exact-private-dacl expectation is unchanged.
+    for (
+      let attempt = 1;
+      !assurance.ok && (assurance.reason === 'adapter-failed' || assurance.reason === 'adapter-timeout') && attempt < 3;
+      attempt++
+    ) {
       assurance = assurePrivateStoragePath(
         proofPath,
         'directory',

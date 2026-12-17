@@ -83,7 +83,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { dispatchEventsCandidates } from '../fleet/dispatch-events-path.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
@@ -108,8 +108,6 @@ export const PLANNER_PASS_MIN_FAILURES = 3;
 export const PLANNER_PASS_MIN_DAYS = 2;
 /** Bounded tail for dispatch-events.log — the sibling fleet folds read the same log at 8 MiB. */
 const DISPATCH_EVENTS_TAIL_BYTES = 8 * 1024 * 1024;
-/** The fleet's own repository label: planner evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 const HOUR_MS = 3_600_000;
 
 /** The shared dispatch-events row shape planner-failover and fleet-brains parse. */
@@ -170,11 +168,6 @@ export interface PlannerPassEvidence {
   leaderRows: number;
   /** Executors whose cells met the recurrence bars, failures descending then slug ascending. */
   cells: PlannerPassCell[];
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded executor tokens are unbounded log text; scrub, strip control characters and cap before they reach a prompt or an id. */

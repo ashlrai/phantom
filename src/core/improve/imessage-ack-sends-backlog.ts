@@ -64,7 +64,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   IMESSAGE_ACK_SENDS_FILE, IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS, IMESSAGE_ACK_SENDS_WINDOW_MS, parseImessageAckSendJournal,
@@ -87,8 +87,6 @@ export const IMESSAGE_ACK_SENDS_MIN_DAYS = 2;
  * bound is the fold's own coverage choice, matching teammate-inbox's.
  */
 export const ACK_SENDS_TAIL_BYTES = 8 * 1024 * 1024;
-/** The fleet's own repository label: the journal describes this install's comms, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -269,11 +267,6 @@ function imessageAckSendItem(cell: ImessageAckSendCell, repo: string): CloudBack
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

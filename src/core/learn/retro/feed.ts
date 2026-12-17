@@ -109,11 +109,11 @@ import { revertedPrKeys as resolveRevertedPrKeys } from '../../improve/reverted.
 import { parseLedgerTs } from '../../metrics/loop.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../../router/outcomes.js';
 import { writePrivateFileAtomicallyAsync } from '../../util/private-file-write.js';
+import { isRecord } from '../../util/is-record.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
 import {
   inspectNightlyDirectory,
-  isRecord,
   learnHome,
   NIGHTLY_MAX_BYTES,
   NIGHTLY_MAX_RECORDS,

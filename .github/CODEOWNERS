@@ -418,6 +418,7 @@
 /test/devin-lane-adapter-contracts.test.ts @masonwyatt23
 /test/devin-pr-review.test.ts @masonwyatt23
 /test/devin-review-signal-report.test.ts @masonwyatt23
+/test/devin-task-attention.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
 /test/disk-gate.test.ts @masonwyatt23
 /test/dispatch-funnel-backlog.test.ts @masonwyatt23
@@ -525,6 +526,7 @@
 /test/fleet-merge-state-class.test.ts @masonwyatt23
 /test/fleet-merge-status-preservation-754s.test.ts @masonwyatt23
 /test/fleet-merge-status.test.ts @masonwyatt23
+/test/fleet-pool-readings-age-budget-1216s51.test.ts @masonwyatt23
 /test/fleet-post-merge-verify-31.test.ts @masonwyatt23
 /test/fleet-release-gate-start-05srq2.test.ts @masonwyatt23
 /test/fleet-release-gate-start-original-243s.test.ts @masonwyatt23
@@ -553,7 +555,6 @@
 /test/fleet-write-budget-cli.test.ts @masonwyatt23
 /test/fleet/merge-confidence.test.ts @masonwyatt23
 /test/friction-planner.test.ts @masonwyatt23
-/test/ft-promotion-policy.test.ts @masonwyatt23
 /test/gate-times.test.ts @masonwyatt23
 /test/gate.test.ts @masonwyatt23
 /test/gateway-anthropic-client.test.ts @masonwyatt23
@@ -1539,6 +1540,7 @@
 /test/merge-queue-loop.test.ts @masonwyatt23
 /test/merge-queue-resolve.test.ts @masonwyatt23
 /test/merge-temp-worktree-reaper.test.ts @masonwyatt23
+/test/merge-wait-diagnosis.test.ts @masonwyatt23
 /test/metrics-boundary.test.ts @masonwyatt23
 /test/metrics-loop-sync.test.ts @masonwyatt23
 /test/metrics-pillar.test.ts @masonwyatt23
@@ -1621,6 +1623,7 @@
 /test/publish-fetch-retry.test.ts @masonwyatt23
 /test/publish-resume-sweep.test.ts @masonwyatt23
 /test/publish-resume.test.ts @masonwyatt23
+/test/publish-target-preflight.test.ts @masonwyatt23
 /test/quarantine-ledger.test.ts @masonwyatt23
 /test/queue-dupcheck-gate.test.ts @masonwyatt23
 /test/receipt-key.test.ts @masonwyatt23
@@ -1805,6 +1808,7 @@
 /test/routing-capacity-history.test.ts @masonwyatt23
 /test/routing-censored-reward.test.ts @masonwyatt23
 /test/routing-complexity-invariants.test.ts @masonwyatt23
+/test/routing-eval-main.test.ts @masonwyatt23
 /test/routing-interactive-scope.test.ts @masonwyatt23
 /test/routing-off-policy-research.test.ts @masonwyatt23
 /test/routing-outcome-learning.test.ts @masonwyatt23
@@ -1818,6 +1822,7 @@
 /test/runtime-probe-event-loop.test.ts @masonwyatt23
 /test/safe-git-310b.test.ts @masonwyatt23
 /test/sandbox-create-two-phase.test.ts @masonwyatt23
+/test/sandbox-enroll-actionable-errors.test.ts @masonwyatt23
 /test/sandbox-git-supervisor.test.ts @masonwyatt23
 /test/sandbox-kernel-evidence-310.test.ts @masonwyatt23
 /test/sandbox-reservation-recovery.test.ts @masonwyatt23

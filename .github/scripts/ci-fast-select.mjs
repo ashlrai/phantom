@@ -14,9 +14,10 @@
 // smoke (the fixed smoke set), fallback (a bounded broader set). Nothing
 // ever skips tests silently: a missing, stale, or unparsable graph, a global
 // input, or a dynamic import the graph cannot resolve resolves to fallback.
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { changedPaths } from './ci-changed-paths.mjs';
 import { RESOLVER, SCHEMA as GRAPH_SCHEMA } from './ci-dep-graph.mjs';
@@ -101,7 +102,10 @@ const SLOW = new Set([...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_FILES]);
 const distBoundCache = new Map();
 
 function distBoundFiles(cwd) {
-  if (distBoundCache.has(cwd)) return distBoundCache.get(cwd);
+  let head = '';
+  try { head = git(cwd, ['rev-parse', 'HEAD']).trim(); } catch { return null; }
+  const cacheKey = `${cwd}\0${head}`;
+  if (distBoundCache.has(cacheKey)) return distBoundCache.get(cacheKey);
   let out = '';
   try {
     // One search of the commit. Per-file `git show` on a sparse checkout
@@ -109,13 +113,26 @@ function distBoundFiles(cwd) {
     out = git(cwd, ['grep', '-l', '-F', 'require-built-dist', 'HEAD', '--', 'test']);
   } catch (error) {
     if (error.status !== 1) {
-      distBoundCache.set(cwd, null);
+      distBoundCache.set(cacheKey, null);
       return null;
     }
   }
   const files = new Set(out.split('\n').filter(Boolean).map((file) => file.replace(/^HEAD:/, '')));
-  distBoundCache.set(cwd, files);
+  distBoundCache.set(cacheKey, files);
   return files;
+}
+
+function trackedPathSet(cwd, paths) {
+  if (paths.length === 0) return new Set();
+  try {
+    return new Set(git(cwd, ['ls-files', '-z', '--', ...paths]).split('\0').filter(Boolean));
+  } catch {
+    const alive = new Set();
+    for (const p of paths) {
+      try { if (git(cwd, ['ls-files', '--', p]).trim() !== '') alive.add(p); } catch { /* ignore */ }
+    }
+    return alive;
+  }
 }
 
 export function needsDist(cwd, file) {
@@ -348,8 +365,58 @@ export function githubScriptDependents(cwd, existing) {
   return index;
 }
 
+const PINNED_SOURCE_PATH = /^(?:src|scripts|test|\.github)\/[A-Za-z0-9_./-]+$/;
+const PINNED_TUPLE_PATTERN = /\[\s*'((?:src|scripts|test|\.github)\/[A-Za-z0-9_./-]+)'\s*,\s*'[0-9a-f]{64}'\s*,?\s*\]/g;
+
+function touchesPinnedSource(paths, existing, cwd) {
+  const candidates = paths.filter((p) => PINNED_SOURCE_PATH.test(p));
+  if (candidates.length === 0) return false;
+  const candidateSet = new Set(candidates);
+  if (cwd) {
+    // One fixed-string grep against HEAD works on both sparse and full checkouts
+    // and avoids reading all ~7k test files on every PR.
+    let out = '';
+    try {
+      const grepArgs = candidates.length <= 200
+        ? ['grep', '-l', '-F', ...candidates.flatMap((p) => ['-e', `'${p}'`]), 'HEAD', '--', 'test']
+        : ['grep', '-l', '-E', "'[0-9a-f]{64}'", 'HEAD', '--', 'test'];
+      out = git(cwd, grepArgs);
+    } catch (error) {
+      if (error.status !== 1) return false;
+    }
+    let matchingSuites = out.split('\n').filter(Boolean).map((f) => f.replace(/^HEAD:/, '')).filter((f) => TEST_FILE.test(f));
+    if (matchingSuites.length === 0) return false;
+    if (candidates.length <= 200) {
+      // Narrow to only suites that also contain a 64-hex sha256 literal so a
+      // widely-referenced path like src/cli/index.ts does not spawn git show
+      // per mentioning test file.
+      let shaOut = '';
+      try { shaOut = git(cwd, ['grep', '-l', '-E', "'[0-9a-f]{64}'", 'HEAD', '--', ...matchingSuites]); }
+      catch (error) { if (error.status !== 1) return false; }
+      matchingSuites = shaOut.split('\n').filter(Boolean).map((f) => f.replace(/^HEAD:/, ''));
+    }
+    for (const suite of matchingSuites) {
+      let text = '';
+      try { text = git(cwd, ['show', `HEAD:${suite}`]); } catch { continue; }
+      for (const m of text.matchAll(PINNED_TUPLE_PATTERN)) {
+        if (candidateSet.has(m[1])) return true;
+      }
+    }
+    return false;
+  }
+  for (const suite of existing) {
+    if (!TEST_FILE.test(suite)) continue;
+    let text = '';
+    try { text = readFileSync(new URL(`../../${suite}`, import.meta.url), 'utf8'); } catch { continue; }
+    for (const m of text.matchAll(PINNED_TUPLE_PATTERN)) {
+      if (candidateSet.has(m[1])) return true;
+    }
+  }
+  return false;
+}
+
 // Extra named tests for workflow and script edits, computed from paths only.
-export function domainTests(paths, existing, scriptDependents = null) {
+export function domainTests(paths, existing, scriptDependents = null, cwd = null) {
   const tests = new Set();
   const node = new Set();
   if (paths.some((p) => TIER1_PATH.some((re) => re.test(p)))) for (const t of TIER1_TESTS) tests.add(t);
@@ -360,6 +427,17 @@ export function domainTests(paths, existing, scriptDependents = null) {
   // unless it also adds the new hash to the reviewed pin set.
   if (paths.some((p) => p === '.github/workflows/ci.yml' || p === 'src/core/release-public-facts.ts')
       && existing.has('test/release-facts-ci-pin.test.ts')) tests.add('test/release-facts-ci-pin.test.ts');
+  // Suites that pin a source file by sha256 (['<path>', '<sha256>']) can be
+  // real-io, which the fast gate skips, so a PR editing a pinned file used to
+  // land and turn master red later (#14239 broke the m454 pins). Discover the
+  // pinned source paths from the test files and run the unit digest check on
+  // any diff that touches one of them, or the check itself.
+  const pinnedDigestTest = 'test/pinned-file-digests.test.ts';
+  if (existing.has(pinnedDigestTest)) {
+    if (paths.includes(pinnedDigestTest) || touchesPinnedSource(paths, existing, cwd)) {
+      tests.add(pinnedDigestTest);
+    }
+  }
   // The CLI registry anti-drift suite parses src/cli/index.ts's dispatch
   // switch as text — deliberately no import edge — so a diff that only
   // touches the switch gives related selection nothing to follow. Name it
@@ -441,13 +519,24 @@ function isAncestor(cwd, ancestor, descendant) {
   }
 }
 
-function blobHash(cwd, path) {
-  return git(cwd, ['rev-parse', `HEAD:${path}`]).trim();
+function blobHashes(cwd, paths) {
+  const map = new Map();
+  if (paths.length === 0) return map;
+  let out = '';
+  try { out = git(cwd, ['ls-tree', '-z', 'HEAD', '--', ...paths]); } catch { return map; }
+  for (const record of out.split('\0')) {
+    if (!record) continue;
+    const tab = record.indexOf('\t');
+    if (tab === -1) continue;
+    const oid = record.slice(record.lastIndexOf(' ', tab) + 1, tab);
+    map.set(record.slice(tab + 1), oid);
+  }
+  return map;
 }
 
 // A graph is fresh when it parses as phantom-dep-graph.v1, names the commit
-// it was built from, carries resolver 2, that commit is HEAD or an ancestor
-// of the PR base, and every changed source's blob hash matches HEAD.
+// it was built from, carries the current resolver, that commit is HEAD or an
+// ancestor of the PR base, and every changed source's blob hash matches HEAD.
 // Anything else fails closed.
 export function assessGraph({ cwd, graph, base, sources }) {
   if (!graph) return { ok: false, reason: 'dependency graph missing' };
@@ -466,12 +555,12 @@ export function assessGraph({ cwd, graph, base, sources }) {
       return { ok: false, reason: `dependency graph is stale: ${commit} is not an ancestor of the base` };
     }
   }
+  const hashes = blobHashes(cwd, sources);
   for (const path of sources) {
     const node = graph.files[path];
     if (!node || typeof node.hash !== 'string') return { ok: false, reason: `dependency graph is missing ${path}` };
-    let blob = '';
-    try { blob = blobHash(cwd, path); }
-    catch { return { ok: false, reason: `dependency graph is missing ${path}` }; }
+    const blob = hashes.get(path) ?? '';
+    if (!blob) return { ok: false, reason: `dependency graph is missing ${path}` };
     if (node.hash !== blob) return { ok: false, reason: `dependency graph is stale: ${path} hash does not match HEAD` };
     if (node.dynamic === true) return { ok: false, reason: `dynamic import in ${path}` };
     if (Array.isArray(node.unresolved) && node.unresolved.length > 0) {
@@ -496,7 +585,7 @@ function colocatedWeb(path, files) {
   return found;
 }
 
-function reverseReach(graph, sources) {
+function buildReverseIndex(graph) {
   const reverse = new Map();
   for (const [file, node] of Object.entries(graph.files)) {
     for (const imported of node.imports ?? []) {
@@ -505,6 +594,10 @@ function reverseReach(graph, sources) {
       else reverse.set(imported, [file]);
     }
   }
+  return reverse;
+}
+
+function reverseReach(reverse, sources) {
   const distance = new Map();
   const queue = sources.map((file) => ({ file, distance: 0 }));
   const seen = new Set(sources);
@@ -523,10 +616,20 @@ function reverseReach(graph, sources) {
   return distance;
 }
 
-function sourceHasTest(graph, source, files) {
+function sourceHasTest(reverse, source, files) {
   if (colocatedWeb(source, files).length > 0) return true;
-  for (const file of reverseReach(graph, [source]).keys()) {
-    if (TEST_FILE.test(file) || WEB_TEST.test(file)) return true;
+  const queue = [source];
+  const seen = new Set([source]);
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head];
+    head += 1;
+    for (const next of reverse.get(current) ?? []) {
+      if (seen.has(next)) continue;
+      if (TEST_FILE.test(next) || WEB_TEST.test(next)) return true;
+      seen.add(next);
+      queue.push(next);
+    }
   }
   return false;
 }
@@ -575,24 +678,30 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
   const testFiles = new Set(git(cwd, ['ls-files', '-z', '--', 'test']).split('\0').filter((f) => TEST_FILE.test(f)));
   const webFiles = webTests(cwd);
   const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0'));
-  const alive = paths.filter((p) => existing.has(p) || git(cwd, ['ls-files', '--', p]).trim() !== '');
+  const extraTracked = trackedPathSet(cwd, paths.filter((p) => !existing.has(p)));
+  const alive = paths.filter((p) => existing.has(p) || extraTracked.has(p));
+  const dist = distBoundFiles(cwd);
   const ranked = [];
   const web = [];
   const deferred = [];
+  const added = new Set();
   const add = (file, derived = false, into = ranked) => {
-    if (ranked.includes(file) || web.includes(file) || deferred.includes(file)) return false;
+    if (added.has(file)) return false;
     const known = into === web ? webFiles.has(file) : testFiles.has(file);
     if (!known) return false;
-    if (needsDist(cwd, file) || (derived && SLOW.has(file) && !TIER1_TESTS.includes(file))) {
+    const fileNeedsDist = into === web ? needsDist(cwd, file) : (dist ? dist.has(file) : needsDist(cwd, file));
+    if (fileNeedsDist || (derived && SLOW.has(file) && !TIER1_TESTS.includes(file))) {
+      added.add(file);
       deferred.push(file);
       return false;
     }
+    added.add(file);
     into.push(file);
     return true;
   };
   for (const p of alive) if (TEST_FILE.test(p)) add(p); // changed tests first
   for (const p of alive) if (WEB_TEST.test(p)) add(p, false, web);
-  const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
+  const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null, cwd);
   const node = [];
   for (const file of domain.node) {
     if (DIST_BOUND_NODE.has(file)) deferred.push(file);
@@ -613,27 +722,33 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
   const covered = graph?.schema === GRAPH_SCHEMA && graph.files && sources.every((p) => graph.files[p]);
   const orphans = [];
   if (covered && sources.length > 0) {
-    const distance = reverseReach(graph, sources);
+    const reverse = buildReverseIndex(graph);
+    const distance = reverseReach(reverse, sources);
     const derived = [];
-    const seen = new Set([...ranked, ...web, ...deferred]);
+    const derivedByFile = new Map();
+    const seen = new Set(added);
     for (const p of sources) {
       const stem = p.replace(/\.(?:ts|tsx|mjs|js)$/, '').split('/').pop();
       for (const file of testFiles) {
         if (!file.endsWith(`/${stem}.test.ts`) || seen.has(file)) continue;
-        derived.push({ file, web: false, distance: 1_000_000 });
+        const item = { file, web: false, distance: 1_000_000 };
+        derived.push(item);
+        derivedByFile.set(file, item);
         seen.add(file);
       }
     }
     for (const [file, step] of distance) {
       const asWeb = WEB_TEST.test(file);
       if (!asWeb && !testFiles.has(file)) continue;
-      const prior = derived.find((item) => item.file === file);
+      const prior = derivedByFile.get(file);
       if (prior) {
         if (step < prior.distance) prior.distance = step;
         continue;
       }
       if (seen.has(file)) continue;
-      derived.push({ file, web: asWeb, distance: step });
+      const item = { file, web: asWeb, distance: step };
+      derived.push(item);
+      derivedByFile.set(file, item);
       seen.add(file);
     }
     derived.sort((a, b) => a.distance - b.distance || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
@@ -644,7 +759,7 @@ export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = nul
       if (used >= limit) { capped += 1; continue; }
       if (add(item.file, true, item.web ? web : ranked)) used += 1;
     }
-    for (const source of sources) if (!sourceHasTest(graph, source, webFiles)) orphans.push(source);
+    for (const source of sources) if (!sourceHasTest(reverse, source, webFiles)) orphans.push(source);
     return { tests: ranked, web, capped, deferred, node, orphans };
   }
   for (const p of sources) {
@@ -687,11 +802,14 @@ function docReaderTests(cwd, needles) {
 
 export function selectDocs({ cwd, paths }) {
   const testFiles = new Set(git(cwd, ['ls-files', '-z', '--', 'test']).split('\0').filter((f) => TEST_FILE.test(f)));
+  const dist = distBoundFiles(cwd);
   const ranked = [];
   const deferred = [];
+  const added = new Set();
   const add = (f, derived = false) => {
-    if (!testFiles.has(f) || ranked.includes(f) || deferred.includes(f)) return;
-    if (needsDist(cwd, f) || (derived && SLOW.has(f))) { deferred.push(f); return; }
+    if (!testFiles.has(f) || added.has(f)) return;
+    added.add(f);
+    if ((dist ? dist.has(f) : needsDist(cwd, f)) || (derived && SLOW.has(f))) { deferred.push(f); return; }
     ranked.push(f);
   };
   for (const t of DOCS_TREE_TESTS) add(t);
@@ -756,7 +874,7 @@ function pinnedWeb(paths, files) {
 // colocated web test. Used whenever the precise set would be a guess.
 function broaden({ cwd, paths, reason, extraRequired = [] }) {
   const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0').filter(Boolean));
-  const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null);
+  const domain = domainTests(paths, existing, paths.some((p) => p.startsWith('.github/') || p.includes('scripts/')) ? githubScriptDependents(cwd, existing) : null, cwd);
   const changed = paths.filter((path) => TEST_FILE.test(path) && existing.has(path));
   const picked = selectFallback({ cwd, requiredTests: [...extraRequired, ...changed, ...domain.tests] });
   const node = [];
@@ -812,10 +930,8 @@ function planUnpinned({ cwd, paths, graph = null, base = null }) {
     const extra = paths.includes('package.json') ? [PACKAGE_FILES_TEST] : [];
     return broaden({ cwd, paths, reason: verdict.reason, extraRequired: extra });
   }
-  const alive = paths.filter((path) => {
-    try { return git(cwd, ['ls-files', '--', path]).trim() !== ''; }
-    catch { return false; }
-  });
+  const tracked = trackedPathSet(cwd, paths);
+  const alive = paths.filter((path) => tracked.has(path));
   const sources = alive.filter((path) => isSource(path));
   if (sources.length === 0) {
     const sel = selectRelated({ cwd, paths });
@@ -855,8 +971,97 @@ function planUnpinned({ cwd, paths, graph = null, base = null }) {
   return { ...verdict, ...sel, shards: [] };
 }
 
+// CODEOWNERS coverage: a new, removed or renamed file under test/ or src/ can
+// drift .github/CODEOWNERS. The dedicated authority-drift job runs the
+// CODEOWNERS test on every fast event but is advisory and not a Merge Gate
+// need, so #14264 added a protected test without its entry and merged. Append
+// the CODEOWNERS test to every selection mode here, including smoke, so the
+// required Fast gate fails that PR. The mode itself is left unchanged.
+function withCodeownersCoverage(result, cwd, paths) {
+  const test = TIER1_TESTS[0];
+  if (!Array.isArray(paths) || !paths.some((p) => /^(?:test|src)\//.test(p) || p === '.github/CODEOWNERS')) return result;
+  if (!Array.isArray(result?.tests) || result.tests.includes(test)) return result;
+  try { if (git(cwd, ['ls-files', '--', test]).trim() === '') return result; } catch { return result; }
+  return { ...result, tests: [...result.tests, test] };
+}
+
+// Web sibling suites (MAS-31): a component change can alter rendered text that
+// a sibling suite in the same directory asserts on, and the related cap (25)
+// can drop that suite. #14303 changed ObserveFacts.tsx and 58 derived web
+// suites were capped away, including ObservePane.test.tsx, which then failed
+// on master. Pin every web test in the same directory as a changed src/web-ui
+// file, outside the cap, in every selection mode. The largest web directories
+// measured about 30 s locally.
+export function withWebSiblings(result, cwd, paths) {
+  if (!Array.isArray(paths) || !result || typeof result !== 'object') return result;
+  const changed = paths.filter((p) => /^src\/web-ui\/.+\.(?:ts|tsx)$/.test(p));
+  if (changed.length === 0) return result;
+  const dirs = new Set(changed.map((p) => p.slice(0, p.lastIndexOf('/'))));
+  let files;
+  try { files = webTests(cwd); } catch { return result; }
+  const web = Array.isArray(result.web) ? [...result.web] : [];
+  for (const file of [...files].sort()) {
+    if (dirs.has(file.slice(0, file.lastIndexOf('/'))) && !web.includes(file)) web.push(file);
+  }
+  return { ...result, web };
+}
+
 export function plan(args) {
-  return pinScriptParseCheck(planUnpinned(args), args.cwd);
+  return withWebSiblings(withCodeownersCoverage(pinScriptParseCheck(planUnpinned(args), args.cwd), args.cwd, args.paths), args.cwd, args.paths);
+}
+
+// Real-io lane membership (MAS-31): lint:realio-lane only ran in the full
+// suite, so new tests that spawn real processes (#14292, #14323) merged and
+// broke master lint. Run the same check here. The select step starts on a
+// sparse checkout, so stage only the five checker/config modules from `head`
+// into a temp dir and let the checker read test/ and src/ straight from Git
+// blobs via --git-ref (avoids archiving and extracting 17k+ files to disk).
+const REALIO_CHECKER_FILES = Object.freeze([
+  'scripts/check-realio-lane-membership.mjs',
+  'scripts/realio-lane-inventory.mjs',
+  'scripts/realio-lane-known-fast-spawns.mjs',
+  'test/config/realio-lane-membership.mjs',
+  'test/config/serial-cpu-lane-membership.mjs',
+]);
+
+function stageGitFiles(cwd, head, files, destDir) {
+  const specs = files.map((file) => `${head}:${file}`);
+  const out = execFileSync('git', ['cat-file', '--batch'], {
+    cwd,
+    input: `${specs.join('\n')}\n`,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  let offset = 0;
+  for (let i = 0; i < files.length; i += 1) {
+    const headerEnd = out.indexOf(0x0a, offset);
+    if (headerEnd === -1) throw new Error(`missing git object header for ${files[i]}`);
+    const header = out.subarray(offset, headerEnd).toString('utf8');
+    const match = /^[0-9a-f]{40} blob (\d+)$/.exec(header);
+    if (!match) throw new Error(`missing checker file ${files[i]} at ${head}: ${header}`);
+    const size = Number(match[1]);
+    const start = headerEnd + 1;
+    const dest = join(destDir, files[i]);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, out.subarray(start, start + size));
+    offset = start + size + 1;
+  }
+}
+
+export function checkRealIoLane({ cwd, head = 'HEAD' }) {
+  const dir = mkdtempSync(join(tmpdir(), 'fast-gate-realio-'));
+  try {
+    stageGitFiles(cwd, head, REALIO_CHECKER_FILES, dir);
+    const run = spawnSync(
+      process.execPath,
+      [join(dir, 'scripts', 'check-realio-lane-membership.mjs'), '--git-ref', head, '--repo', cwd],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    );
+    return { ok: run.status === 0, output: ((run.stdout ?? '') + (run.stderr ?? '')).trimEnd() };
+  } catch (error) {
+    return { ok: false, output: 'real-io lane check could not run: ' + error.message };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -877,6 +1082,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   if (process.env.ASHLR_CI_FAST_SCOPE === 'master-union') {
     result = { paths: result.paths ?? [], ...masterUnion(result, cwd) };
+  }
+  const lane = checkRealIoLane({ cwd, head: /^[0-9a-f]{40}$/.test(process.env.ASHLR_CI_HEAD_SHA ?? '') ? process.env.ASHLR_CI_HEAD_SHA : 'HEAD' });
+  if (!lane.ok) {
+    console.error('lint:realio-lane failed in the Fast gate:\n' + lane.output);
+    process.exitCode = 1;
+  } else {
+    console.log('lint:realio-lane ok');
   }
   const out = process.env.RUNNER_TEMP ?? '.';
   writeFileSync(resolve(out, 'fast-gate-plan.json'), JSON.stringify(result, null, 2));

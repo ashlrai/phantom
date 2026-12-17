@@ -58,7 +58,7 @@ import { resolveSubscriptionMaxPercent } from '../config.js';
 import { displaySurfaceTarget, evaluateStandingAuthority } from '../authority/effective-config.js';
 import type { EffectivePolicy } from '../authority/types.js';
 import { getVerseAccountCollector, verseCollectorLive } from '../verse/accounts.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import {
   capacitySnapshotLastWrittenAt,
   markCapacitySnapshotWrittenAt,

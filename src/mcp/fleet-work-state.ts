@@ -16,6 +16,4 @@ export {
 } from '../core/comms/work-state-mcp.js';
 export type {
   CommsWorkStateArgs as FleetWorkStateArgs,
-  CommsWorkStateDeps as FleetWorkStateDeps,
-  CommsWorkStateResult as FleetWorkStateResult,
 } from '../core/comms/work-state-mcp.js';

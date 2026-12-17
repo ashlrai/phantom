@@ -93,7 +93,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import {
@@ -127,8 +127,6 @@ const MAX_FIELD_CHARS = 80;
 const MAX_EXAMPLES = 3;
 /** Days quoted inside one prompt's seen span. */
 const MAX_PROMPT_DAYS = 4;
-/** The fleet's own repository label: inbox evidence is this install's comms, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The `[src:… id:…]` marker's own id alphabet (inboxAckEntry) — anything else is never quoted. */
 const ENTRY_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 
@@ -180,11 +178,6 @@ export interface InboxAckFoldResult {
   cells: InboxAckCell[];
   /** Pending/no-channel rows whose entry timestamp could not be parsed — never aged, never counted. */
   unstamped: number;
-}
-
-/** The repository name the fleet-evidence vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Recorded text is bounded vocabulary but untrusted on disk; scrub, flatten and cap. */

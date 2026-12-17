@@ -66,7 +66,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   foldMergeQueueReasonOutcomes,
@@ -118,11 +118,6 @@ export interface MergeQueueBlockItemsOptions {
   mergeGap?: number;
   /** Most items one call emits (default MERGE_QUEUE_BLOCK_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

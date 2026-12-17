@@ -56,7 +56,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { CLAUDE_RATE_LIMIT_EVENTS_MAX_BYTES, claudeRateLimitEventsPath, parseClaudeRateLimitEventLine } from '../fabric/claude-rate-limit-event.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -77,8 +77,6 @@ export const RATE_LIMIT_MIN_WINDOWS = 2;
 export const RATE_LIMIT_EXHAUSTED_UTILIZATION = 1;
 /** utilization >= 0.75: the monitor's 'near' band (usedPct >= 75) — sustained pressure below the wall. */
 export const RATE_LIMIT_NEAR_UTILIZATION = 0.75;
-/** The fleet's own repository label: rate-limit evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
 const SKEW_MS = 300_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -105,11 +103,6 @@ export interface RateLimitItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

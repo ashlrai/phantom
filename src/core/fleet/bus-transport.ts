@@ -5,8 +5,7 @@
  * An agent addresses a role; the router picks a live transport for that role
  * by health and route priority, records a delivery receipt, retries with
  * exponential backoff and dead-letters after N attempts. The local file bus
- * (bus-transport-file.ts) and the external agent adapter shape
- * (bus-transport-external.ts) both implement {@link BusTransport}.
+ * (bus-transport-file.ts) implements {@link BusTransport}.
  *
  * Egress is off by default: a transport whose boundary is `external` (a human
  * or an outside service) is never selected unless the host passes the explicit

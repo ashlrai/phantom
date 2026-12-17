@@ -126,15 +126,14 @@ export async function isRepoAsync(dir: string): Promise<boolean> {
 }
 
 // The commands getGitStatus runs, shared with getGitStatusAsync so both ask
-// git exactly the same questions.
-const STATUS_BRANCH_ARGS: readonly string[] = ['rev-parse', '--abbrev-ref', 'HEAD'];
-// A repo with no commits yet (fresh `git init`) has no HEAD to rev-parse, but
-// symbolic-ref still names its branch; without it the repo would read as not
-// a repo and drop out of `phm status`.
-const STATUS_UNBORN_BRANCH_ARGS: readonly string[] = ['symbolic-ref', '--short', 'HEAD'];
-const STATUS_PORCELAIN_ARGS: readonly string[] = ['status', '--porcelain'];
-const STATUS_REV_COUNT_ARGS: readonly string[] = ['rev-list', '--left-right', '--count', '@{u}...HEAD'];
+// git exactly the same questions. One `status --porcelain=v2 --branch` answers
+// branch, dirty count and ahead/behind that used to take three spawns
+// (rev-parse, status, rev-list); only the last-commit time needs a second one.
+// A repo with no commits yet (fresh `git init`) reports its branch name here
+// too, so it still counts as a repo and stays in `phm status`.
+const STATUS_ARGS: readonly string[] = ['status', '--porcelain=v2', '--branch'];
 const STATUS_LAST_COMMIT_ARGS: readonly string[] = ['log', '-1', '--format=%cI'];
+const STATUS_BRANCH_ARGS: readonly string[] = ['rev-parse', '--abbrev-ref', 'HEAD'];
 
 /**
  * Returns a GitStatus snapshot for the repo at `repoPath`, or null when the
@@ -142,68 +141,53 @@ const STATUS_LAST_COMMIT_ARGS: readonly string[] = ['log', '-1', '--format=%cI']
  */
 export function getGitStatus(repoPath: string): GitStatus | null {
   if (!isRepo(repoPath)) return null;
-
-  // --- branch ---
-  const branchRaw = git(repoPath, [...STATUS_BRANCH_ARGS]) ?? git(repoPath, [...STATUS_UNBORN_BRANCH_ARGS]);
-  if (branchRaw === null) return null; // git not available / not a real repo
-  return gitStatusFrom(
-    branchRaw,
-    git(repoPath, [...STATUS_PORCELAIN_ARGS]),
-    git(repoPath, [...STATUS_REV_COUNT_ARGS]),
-    git(repoPath, [...STATUS_LAST_COMMIT_ARGS]),
-  );
+  const status = gitStatusFrom(git(repoPath, [...STATUS_ARGS]));
+  if (!status) return null; // git not available / not a real repo
+  return { ...status, lastCommit: git(repoPath, [...STATUS_LAST_COMMIT_ARGS]) || null };
 }
 
 /**
  * {@link getGitStatus} without blocking the event loop (see `gitAsync`): the
- * same four git commands and the same answer. After the branch read succeeds
- * the other three run concurrently; they are independent reads. Never rejects.
+ * same two git commands and the same answer, run concurrently. Never rejects.
  */
 export async function getGitStatusAsync(repoPath: string, signal?: AbortSignal): Promise<GitStatus | null> {
   if (!(await isRepoAsync(repoPath))) return null;
-  const branchRaw = await gitAsync(repoPath, STATUS_BRANCH_ARGS, signal)
-    ?? await gitAsync(repoPath, STATUS_UNBORN_BRANCH_ARGS, signal);
-  if (branchRaw === null) return null; // git not available / not a real repo
-  const [porcelain, revCount, lastCommit] = await Promise.all([
-    gitAsync(repoPath, STATUS_PORCELAIN_ARGS, signal),
-    gitAsync(repoPath, STATUS_REV_COUNT_ARGS, signal),
+  const [out, lastCommit] = await Promise.all([
+    gitAsync(repoPath, STATUS_ARGS, signal),
     gitAsync(repoPath, STATUS_LAST_COMMIT_ARGS, signal),
   ]);
-  return gitStatusFrom(branchRaw, porcelain, revCount, lastCommit);
+  const status = gitStatusFrom(out);
+  return status && { ...status, lastCommit: lastCommit || null };
 }
 
-/** The GitStatus four git outputs describe (a null output: that command failed). */
-function gitStatusFrom(
-  branchRaw: string,
-  porcelain: string | null,
-  revCount: string | null,
-  lastCommitRaw: string | null,
-): GitStatus {
-  const branch = branchRaw || 'HEAD'; // detached HEAD shows 'HEAD'
-
-  // --- dirty (number of changed lines in porcelain output) ---
-  const dirty =
-    porcelain === null || porcelain === ''
-      ? 0
-      : porcelain.split('\n').filter(Boolean).length;
-
-  // --- ahead / behind upstream ---
+/**
+ * The GitStatus (minus lastCommit) a `status --porcelain=v2 --branch` output
+ * describes; null when the command failed. Entry lines (changed, renamed,
+ * unmerged, untracked, ignored) each count once toward `dirty`, as in v1.
+ */
+function gitStatusFrom(output: string | null): GitStatus | null {
+  if (output === null) return null;
+  let branch = 'HEAD';
+  let dirty = 0;
   let ahead = 0;
   let behind = 0;
-  if (revCount !== null) {
-    // Output is "<behind>\t<ahead>" (left=upstream, right=HEAD)
-    const parts = revCount.split(/\s+/);
-    if (parts.length >= 2) {
-      behind = parseInt(parts[0] ?? '0', 10) || 0;
-      ahead = parseInt(parts[1] ?? '0', 10) || 0;
+  for (const line of output.split('\n')) {
+    if (!line) continue;
+    if (!line.startsWith('# ')) {
+      dirty++;
+    } else if (line.startsWith('# branch.head ')) {
+      const head = line.slice('# branch.head '.length);
+      branch = head === '(detached)' || head === '' ? 'HEAD' : head; // detached HEAD shows 'HEAD'
+    } else if (line.startsWith('# branch.ab ')) {
+      // "# branch.ab +<ahead> -<behind>"; absent when there is no upstream.
+      const m = /\+(\d+) -(\d+)/.exec(line);
+      if (m) {
+        ahead = parseInt(m[1] ?? '0', 10) || 0;
+        behind = parseInt(m[2] ?? '0', 10) || 0;
+      }
     }
   }
-  // If no upstream is configured, revCount is null → ahead/behind stay 0.
-
-  // --- last commit ISO timestamp ---
-  const lastCommit = lastCommitRaw || null;
-
-  return { branch, dirty, ahead, behind, lastCommit };
+  return { branch, dirty, ahead, behind, lastCommit: null };
 }
 
 /**
@@ -329,11 +313,23 @@ function originAuthorityFrom(fetchOut: string | null, pushOut: string | null): G
  *   https://github.com/<org>/<repo>.git
  *   git@github.com:<org>/<repo>.git
  */
-export function getRemoteOrg(repoPath: string): {
+export function getRemoteOrg(repoPath: string): RemoteOrg {
+  return remoteOrgFrom(git(repoPath, [...REMOTE_ARGS]));
+}
+
+/** {@link getRemoteOrg} without blocking the event loop. Never rejects. */
+export async function getRemoteOrgAsync(repoPath: string): Promise<RemoteOrg> {
+  return remoteOrgFrom(await gitAsync(repoPath, REMOTE_ARGS));
+}
+
+const REMOTE_ARGS: readonly string[] = ['remote', 'get-url', 'origin'];
+
+export interface RemoteOrg {
   remote: string | null;
   org: string | null;
-} {
-  const remote = git(repoPath, ['remote', 'get-url', 'origin']);
+}
+
+function remoteOrgFrom(remote: string | null): RemoteOrg {
   if (!remote) return { remote: null, org: null };
 
   // HTTPS: https://github.com/org/repo(.git)?

@@ -37,22 +37,34 @@ function publicPoolShareSnapshot(shares: PoolShareSnapshot): PoolShareSnapshot {
 }
 
 export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): Promise<number> {
-  if (args.some(arg => arg === '--help' || arg === '-h')) { console.log(USAGE); return 0; }
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(USAGE); return 0; }
   let runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   let json = false;
+  let hasRunsDir = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--json') json = true;
-    else if (arg === '--runs-dir' && args[i + 1] !== undefined && isAbsolute(args[i + 1]!)) runsDir = args[++i]!;
+    if (arg === '--json' && !json) json = true;
+    else if (arg === '--runs-dir' && !hasRunsDir && args[i + 1] !== undefined && isAbsolute(args[i + 1]!)) {
+      hasRunsDir = true;
+      runsDir = args[++i]!;
+    }
     // --json still answers with the report envelope — read off raw argv since
     // the failing token can precede the --json flag — so a --json consumer
     // never parses the stderr usage text for the verdict.
     else {
-      if (args.includes('--json')) console.log(JSON.stringify({ schema: POOL_SHARE_SCHEMA, readOnly: true, error: USAGE }));
+      if (args.includes('--json')) console.log(JSON.stringify({ schema: POOL_SHARE_SCHEMA, readOnly: true, error: 'Invalid pool options.' }));
       console.error(USAGE); return 2;
     }
   }
-  const { shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json'));
+  let shares: PoolShareSnapshot;
+  try {
+    ({ shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json')));
+  } catch {
+    const error = 'Pool usage is unavailable.';
+    if (json) console.log(JSON.stringify({ schema: POOL_SHARE_SCHEMA, readOnly: true, error }));
+    else console.error(error);
+    return 1;
+  }
   const safe = publicPoolShareSnapshot(shares);
   if (json) { console.log(JSON.stringify(safe)); return 0; }
   console.log(safe.next_pool === null ? 'Next job: unknown (no pool is known to have room)' : `Next job: ${safe.next_pool}`);

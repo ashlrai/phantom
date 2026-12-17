@@ -56,7 +56,7 @@ import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { mirrorPathFor } from '../fleet/mirrors.js';
 import { planResearchDigest, type ResearchPlan } from '../research/proposals.js';
@@ -82,8 +82,6 @@ const DIGEST_LIMIT = 20;
 const MIN_SCORE = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the research corpus is this repo's intake. */
-const FLEET_REPO_NAME = 'phantom';
 /** Digest filenames are repo-controlled text; flatten and scrub before they reach a prompt. */
 const MAX_DIGEST_NAME_CHARS = 120;
 /** Per-digest admitted counts named inside one item prompt. */
@@ -114,11 +112,6 @@ export interface ResearchIntakeItemsOptions {
   lint?: RestockLintOptions;
   /** Clock for digest staleness inside the plan (default: new Date()). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function digestName(name: string): string {

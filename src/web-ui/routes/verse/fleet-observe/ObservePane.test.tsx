@@ -74,7 +74,7 @@ it('renders every region from real snapshot data and opens a session log', async
   expect(humanSteps.getByText('2 steps remaining')).toBeInTheDocument();
   const decisions = humanSteps.getAllByRole('listitem');
   expect(decisions.map((row) => row.textContent)).toEqual([
-    'decision Example pending request (pending) · 12m ago',
+    'decision Example pending request (pending) · 12m ago Answer',
     'approval Example approved request (approved) · just now',
   ]);
   expect(decisions[0]).toHaveAttribute('title', pendingAt);

@@ -26,7 +26,8 @@ import type { ResourceConsoleSnapshot, ResourceConsoleTranscript } from './conso
 import { MissionConsoleRequestError, requestEngineeringMissionConsole } from './engineering-mission-console.js';
 import { beginEngineeringMissionInvocation } from './engineering-mission-invocations.js';
 import { MAX_MISSION_FEEDBACK_PROMPT_BYTES } from './engineering-mission-feedback.js';
-import { pathExistsStrict as present, pathsOverlap } from './engineering-shared.js';
+import { pathExistsStrict as present } from '../util/fs-probes.js';
+import { pathsOverlap } from './engineering-shared.js';
 
 export interface ResourceEngineeringMissionReport {
   schemaVersion: 1; missionId: string; state: 'completed' | 'stopped' | 'held'; reason: string;

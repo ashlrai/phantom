@@ -82,7 +82,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   activeCaps,
@@ -120,8 +120,6 @@ export const MODEL_CAPS_EXTENDED_RESET_MS = 72 * 60 * 60_000;
 const MAX_TITLE_CHARS = 200;
 /** Recorded lane strings quoted inside prompts, after a defensive re-scrub (the reader never bounds lane length). */
 const MAX_LANE_CHARS = 120;
-/** The fleet's own repository label: cap state is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 // Writer-side shapes mirrored from model-caps.ts so the fold parses
 // exactly the entries the sanctioned reader would keep.
 const MODEL_SAFE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -398,11 +396,6 @@ function extendedPrompt(cell: Extract<ModelCapsCell, { kind: 'extended' }>): str
     '',
     `Check the mark against the provider evidence: \`phm pools --json\` lists the capped model with capped_at and reset_at, \`phm jobs empty --by-family\` pool-cap rows carry the worker-log detections, and metrics/jobs.jsonl shows whether the lane kept producing through its fallback models. If the window is real, the fix is a capacity or routing decision — lane hints, tier remap, or a weight-proposal brief for the bench period; if the reset was misparsed (detectModelCap accepts only explicit ISO reset wording), that gap lives in src/core/fleet/model-caps.ts. ` + NO_CHANGE,
   ].join('\n');
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

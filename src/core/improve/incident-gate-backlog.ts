@@ -89,10 +89,11 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the class-key space is bounded by the writer's MAX_CLASSES. */
 export const INCIDENT_GATE_MAX_ITEMS = 8;
@@ -116,8 +117,6 @@ const FIELD_MAX = 200;
 const KEY_MAX = 300;
 /** Recorded refusal/error details quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 3;
-/** The fleet's own repository label: lane-error evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The ledger's path under the Ashlr home — the writer's own stateDir resolution (homedir()/.ashlr/fleet). */
 const INCIDENT_GATE_LEDGER_RELATIVE = join('.ashlr', 'fleet', 'incident-gates.jsonl');
 const LEDGER_SCHEMA = 1;
@@ -163,19 +162,12 @@ interface GateRow {
   detail: string | null;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Ledger-recorded text is unbounded-shaped; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Pure-ish: one ledger line → a row the fold can use, or null. Mirrors the
@@ -187,7 +179,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 function parseIncidentGateLine(line: string): Omit<GateRow, 'utcDay'> | null {
   let value: unknown;
   try { value = JSON.parse(line); } catch { return null; }
-  if (!isObj(value) || value['v'] !== LEDGER_SCHEMA || value['kind'] !== LEDGER_KIND) return null;
+  if (!isRecord(value) || value['v'] !== LEDGER_SCHEMA || value['kind'] !== LEDGER_KIND) return null;
   if (typeof value['ts'] !== 'string') return null;
   const atMs = Date.parse(value['ts']);
   if (!Number.isFinite(atMs)) return null;

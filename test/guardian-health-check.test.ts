@@ -53,6 +53,19 @@ describe('guardian health check', () => {
     const none = collect({ statusFile: join(dir, 'nope'), logFile: join(dir, 'nope') });
     expect(none).toEqual({ statusMtimeMs: null, loaded: null, logLines: null });
   });
+  it('drops the partial first line when the log is larger than the tail window', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'guardian-health-'));
+    const log = join(dir, 'g.log');
+    // The 64 KiB tail window starts inside "terror", so its first fragment reads "error bytes".
+    // Long lines keep the window under the 200-line cap, so the fragment would survive it.
+    const window = 'error bytes\n' + `${'tick ok'.padEnd(1023, '.')}\n`.repeat(63) + `${'end'.padEnd(1011, '.')}\n`;
+    expect(window.length).toBe(64 * 1024);
+    writeFileSync(log, 'x'.repeat(1000) + '\nt' + window);
+    const e = collect({ logFile: log });
+    expect(e.logLines).toHaveLength(64);
+    expect(e.logLines?.[0]).toMatch(/^tick ok/);
+    expect(diagnose({ ...fresh, logLines: e.logLines }).checks.log.state).toBe('ok');
+  });
   it('runs through the registry and prints unknown for empty input', () => {
     const out = spawnSync(process.execPath, [resolve('tools/registry.mjs'), 'run', 'guardian-health-check', '{}'], { encoding: 'utf8' });
     expect(JSON.parse(out.stdout).overall).toBe('unknown');

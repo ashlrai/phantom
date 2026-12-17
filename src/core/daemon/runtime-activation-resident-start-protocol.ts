@@ -18,10 +18,10 @@ import {
   equalSha256Digest as sameDigest,
   isCanonicalTimestamp as canonicalTimestamp,
   runtimePermitKeyId,
-  sha256Hex as sha256,
   strictDataRecord as dataRecord,
   verifyEd25519RuntimePermit,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 
 export const RUNTIME_ACTIVATION_RESIDENT_START_PROTOCOL =
   'runtime-activation-resident-start-v1' as const;

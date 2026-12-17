@@ -132,7 +132,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -160,8 +160,6 @@ export const CATALOG_REFRESH_RUN_STALE_MS = 15 * 24 * 60 * 60 * 1000;
 export const CATALOG_REFRESH_RUN_FUTURE_SKEW_MS = 60_000;
 /** The writer's schema literal (refreshCatalog's report in src/core/routing/catalog-refresh.ts). */
 const REPORT_SCHEMA = 'router.catalog-refresh.v1';
-/** The fleet's own repository label: catalog evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -495,11 +493,6 @@ export function foldCatalogRefreshRunEvidence(
     },
     skewedReports,
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function coverageNote(coverage: CatalogRefreshRunCoverage, skewedReports: number): string {

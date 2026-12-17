@@ -91,11 +91,12 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readKnowledge, readKnowledgeHits, type HitTotals } from '../learn/retro/store.js';
 import type { KnowledgeNoteV1, KnowledgeScope } from '../learn/retro/types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is the two consumption-gap kinds. */
 export const KNOWLEDGE_SERVE_MAX_ITEMS = 2;
@@ -112,8 +113,6 @@ export const KNOWLEDGE_SERVE_STALE_DAYS = 30;
 export const KNOWLEDGE_SERVE_MIN_STALE = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: knowledge evidence is this repo's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
 const MAX_FIELD_CHARS = 96;
 /** Example note snippets quoted inside one prompt before the rest is summarized. */
@@ -145,20 +144,12 @@ export interface KnowledgeServeItemsOptions {
   limit?: number;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Store-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // Fold — the approved corpus against the recorded hits

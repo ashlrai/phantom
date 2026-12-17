@@ -600,7 +600,7 @@ async function wireCodex(configPath: string, runCommand: CommandRunner): Promise
   const current = await runCommand('codex', getArgs, { env });
 
   if (current.launchError) {
-    return { ok: false, detail: `Codex CLI unavailable: ${current.launchError}` };
+    return { ok: false, detail: `Codex CLI unavailable: ${current.launchError}. Install it with \`npm i -g @openai/codex\`, then re-run \`phm wire codex\`.` };
   }
   if (current.ok) {
     const entry = parseCodexEntry(current.stdout);
@@ -613,10 +613,15 @@ async function wireCodex(configPath: string, runCommand: CommandRunner): Promise
     };
   }
   if (codexConfigError(current)) {
-    return { ok: false, detail: `refusing to write: Codex could not parse ${configPath}` };
+    return { ok: false, detail: `refusing to write: Codex could not parse ${configPath}. Move it aside with \`mv ${configPath} ${configPath}.bad\`, then re-run \`phm wire codex\`.` };
   }
   if (!codexServerNotFound(current)) {
     const detail = current.stderr.trim() || current.stdout.trim() || `exit ${current.code ?? 'unknown'}`;
+    // CODEX_HOME pointing at a folder that does not exist is the common cause: say how to fix it.
+    if (/CODEX_HOME points to[^\n]*does not exist/i.test(detail)) {
+      const home = dirname(configPath);
+      return { ok: false, detail: `the Codex home folder does not exist (${home}). Create it with \`mkdir -p ${home}\` (or unset CODEX_HOME), then re-run \`phm wire codex\`.` };
+    }
     return { ok: false, detail: `could not inspect Codex MCP registry; refusing to write: ${detail}` };
   }
 

@@ -43,13 +43,13 @@ import {
   redeemFrameTicket,
   resetPreviewCaches,
   resolveArtifactFile,
-  shellQuote,
 } from '../src/core/verse/preview.js';
 import { setPreviewDiscoveryDepsForTest } from '../src/core/verse/preview-api.js';
 import { invalidateVerseSeatCache, resetVerseEngine } from '../src/core/verse/verse-api.js';
 import { isLoopbackPreviewUrl } from '../src/core/verse/workbench-types.js';
 import { createHash } from 'node:crypto';
 import { readAuthHeaders, readSseAuth, startServer } from './helpers/authenticated-web-server.js';
+import { shellWord } from '../src/core/util/shell-quote.js';
 
 let tmp: string;
 
@@ -113,7 +113,7 @@ describe('dev servers — package.json scripts', () => {
     expect(rows.map((r) => [r.label, r.port])).toEqual([["npm run dev", 5173], ["npm run 'x'\\''; rm -rf ~'", 3000]]);
     write('pnpm-lock.yaml', '');
     expect(readPackageScripts(tmp)[0]!.command).toBe('pnpm run dev');
-    expect(shellQuote('dev:web')).toBe('dev:web');
+    expect(shellWord('dev:web')).toBe('dev:web');
   });
 
   it('ignores an unreadable or huge package.json', () => {

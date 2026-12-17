@@ -69,7 +69,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   LEADER_THREAD_ID_RE,
@@ -100,8 +100,6 @@ const MAX_EXAMPLES = 3;
 const MAX_PROMPT_TALLIES = 4;
 /** Days quoted inside one prompt's seen span. */
 const MAX_PROMPT_DAYS = 4;
-/** The fleet's own repository label: thread evidence is this install's comms, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface LeaderThreadItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -149,11 +147,6 @@ export interface LeaderThreadCell {
   lastMs: number | null;
   /** True when the source read was degraded: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet-evidence vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Recorded text is bounded vocabulary but untrusted on disk; scrub, flatten and cap. */

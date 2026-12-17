@@ -68,7 +68,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubPrivateText } from '../util/scrub.js';
@@ -96,8 +96,6 @@ const FLAG_ID_RE = /^RQ-DESKTOP-FRICTION-[0-9a-f-]{36}$/;
 const PROMPT_SAMPLES_MAX = 4;
 /** Each quoted excerpt is flattened to one line and capped before it reaches a prompt. */
 const EXCERPT_MAX_CHARS = 280;
-/** The fleet's own repository label: flag evidence is this install's console, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface FrictionFlagItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -117,11 +115,6 @@ export interface FrictionFlagRow {
   surface: string;
   /** The stored description, still untrusted raw text. */
   description: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

@@ -80,7 +80,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { feedbackDigest, type FeedbackSubmission } from '../fleet/feedback-cycle.js';
 import { readFeedbackQueued, type FeedbackQueuedEntry } from '../fleet/feedback-queue-record.js';
@@ -109,8 +109,6 @@ export const FEEDBACK_SUBMISSION_MIN_DAYS = 2;
 export const FEEDBACK_STALLED_GRACE_HOURS = 72;
 /** The jobs ledger shares the router outcome fold's bounded tail. */
 const FEEDBACK_JOBS_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
-/** The fleet's own repository label: feedback evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Submission job ids are the pipeline's own mint: RQ-PHX-FB<dedupe hash>. */
 const SAFE_SUBMISSION_ID = /^RQ-PHX-FB[A-Z0-9]{3,40}$/;
 /** The writer's recorded source vocabulary (feedback-queue-record.ts SOURCES). */
@@ -157,11 +155,6 @@ export interface FeedbackSubmissionsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

@@ -58,9 +58,10 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the lane vocabulary is a dozen names at most. */
 export const LANE_IDLE_BACKLOG_MAX_ITEMS = 8;
@@ -85,8 +86,6 @@ export const LANE_IDLE_MIN_RATE = 0.5;
 export const LANE_IDLE_MIN_DAYS = 2;
 /** Journal path under the runs dir, mirroring ROUTER_MARKET_LEDGER_RELATIVE's convention. */
 export const LANE_IDLE_LEDGER_RELATIVE = join('metrics', 'fleet-ledger-idle-samples.jsonl');
-/** The fleet's own repository label: lane evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the sampler writes (dispatchd lane names). */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -111,15 +110,7 @@ export interface LaneIdleItemsOptions {
   now?: Date;
 }
 
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 

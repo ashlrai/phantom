@@ -47,10 +47,22 @@ function ageReservation(home: string): void {
   utimesSync(home, old, old);
 }
 
+// The first fence in a fresh fixture home proves the Windows private DACL
+// through a native adapter process, which can time out on a cold, loaded
+// runner. Retrying the fixture's priming call is harness-only: every attempt
+// goes through the unchanged production fence, and the test still fails if
+// the authority root never proves exact.
+const PREPARE_AUTHORITY_ROOT_ATTEMPTS = process.platform === 'win32' ? 3 : 1;
+
 function prepareSandboxAuthorityRoot(): void {
-  const fence = acquireOutwardMutationFence();
-  if (!fence) throw new Error('reservation fixture could not prepare sandbox authority root');
-  releaseOutwardMutationFence(fence);
+  for (let attempt = 1; attempt <= PREPARE_AUTHORITY_ROOT_ATTEMPTS; attempt++) {
+    const fence = acquireOutwardMutationFence();
+    if (fence) {
+      releaseOutwardMutationFence(fence);
+      return;
+    }
+  }
+  throw new Error('reservation fixture could not prepare sandbox authority root');
 }
 
 beforeEach(() => {

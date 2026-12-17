@@ -1,5 +1,5 @@
 /** GET /api/verse/fleet/agent-roster. The Observe pane's roster feed. Read-only. */
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { collectAgentRoster, ROSTER_SOURCES, type AgentRoster, type AgentRosterDeps } from '../fleet/agent-roster.js';
 import { VERSE_AGENT_ROSTER_PATH } from './agent-roster-path.js';

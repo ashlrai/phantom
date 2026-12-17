@@ -88,12 +88,13 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventName, ledgerJobId, ledgerLane, ledgerPhase } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; park reasons are a small closed vocabulary. */
 export const PRECHECK_PARK_MAX_ITEMS = 8;
@@ -113,8 +114,6 @@ export const PRECHECK_PARK_MIN_ROWS = 3;
  * truncation as a lower bound.
  */
 const PRECHECK_PARK_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
-/** The fleet's own repository label: park evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Job ids name log files; the same bounded shape the sibling jobs-ledger readers enforce. */
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on ledger timestamps. */
@@ -152,14 +151,6 @@ export interface PrecheckParkItemsOptions {
   /** Clock anchoring the window (default: now). */
   now?: Date;
 }
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {
