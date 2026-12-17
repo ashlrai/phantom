@@ -68,6 +68,7 @@ import { leaderRoot } from '../vision/leader-memo.js';
 import { releaseAnnounceJournalPath, releaseLiveObservationsPath } from '../fleet/release-live-announce.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -128,10 +129,6 @@ interface ObservationRow {
   live: boolean;
   published: JournalMilestone | null;
   feedReady: JournalMilestone | null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function utcDay(tsMs: number): string {
