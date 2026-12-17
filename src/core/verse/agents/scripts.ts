@@ -23,8 +23,8 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 
-import { shellJoin } from '../preview.js';
 import type { ScriptKind, WorkspaceEnv } from './types.js';
+import { shellJoin } from '../../util/shell-quote.js';
 
 const LOG_MAX_BYTES = 256 * 1024;
 

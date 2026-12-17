@@ -49,6 +49,7 @@ import {
   ownsLocalStoreLock,
   releaseLocalStoreLock,
 } from './local-store-lock.js';
+import { sha256Hex } from '../util/sha256.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_COMMIT_BYTES = 1024 * 1024;
@@ -238,10 +239,6 @@ class CaptureFailure extends Error {
   constructor(readonly reason: ExternalSkillGitCaptureFailureReason) {
     super(reason);
   }
-}
-
-function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function asciiBytesCompare(left: string, right: string): number {
@@ -1014,7 +1011,7 @@ export function captureExternalSkillGitObject(
       if (node.kind === 'file') {
         const bytes = node.bytes!;
         const mode = '644';
-        node.portableDigest = sha256(Buffer.concat([
+        node.portableDigest = sha256Hex(Buffer.concat([
           Buffer.from(`file\0${mode}\0${bytes.length}\0`, 'utf8'), bytes,
         ]));
         return node.portableDigest;
@@ -1022,7 +1019,7 @@ export function captureExternalSkillGitObject(
       if (node.kind === 'symlink') {
         const bytes = node.bytes!;
         const resolved = Buffer.from(node.resolvedTarget!, 'utf8');
-        node.portableDigest = sha256(Buffer.concat([
+        node.portableDigest = sha256Hex(Buffer.concat([
           Buffer.from(`symlink\0${bytes.length}\0`, 'utf8'), bytes,
           Buffer.from(`\0${resolved.length}\0`, 'utf8'), resolved,
         ]));
@@ -1055,7 +1052,7 @@ export function captureExternalSkillGitObject(
           mode: node.mode,
           gitOid: node.gitOid,
           byteLength: node.bytes?.length ?? 0,
-          contentDigest: node.bytes ? sha256(node.bytes) : null,
+          contentDigest: node.bytes ? sha256Hex(node.bytes) : null,
           contentBase64: node.bytes ? node.bytes.toString('base64') : null,
         };
       });
@@ -1065,15 +1062,15 @@ export function captureExternalSkillGitObject(
       commitOid: input.commitOid,
       commitTreeOid,
       packTreeOid,
-      packSubdirHash: sha256(packSubdir),
+      packSubdirHash: sha256Hex(packSubdir),
       portablePackDigest,
       entries,
     };
     const bundleBytes = canonicalBundleBytes(bundle);
     if (bundleBytes.length > MAX_BUNDLE_BYTES) throw new CaptureFailure('capture-limit');
-    const bundleDigest = sha256(bundleBytes);
-    const captureDigest = sha256(`ashlr-external-skill-git-capture-v1\0${bundleDigest}`);
-    const sourceIdentity = sha256([
+    const bundleDigest = sha256Hex(bundleBytes);
+    const captureDigest = sha256Hex(`ashlr-external-skill-git-capture-v1\0${bundleDigest}`);
+    const sourceIdentity = sha256Hex([
       'ashlr-external-skill-source-v1', format, input.commitOid, commitTreeOid,
       packTreeOid, bundle.packSubdirHash,
     ].join('\0'));
@@ -1092,7 +1089,7 @@ export function captureExternalSkillGitObject(
       promotionEligible: false,
     };
     const markerBytes = canonicalMarkerBytes(marker);
-    const captureReceiptDigest = sha256(Buffer.concat([
+    const captureReceiptDigest = sha256Hex(Buffer.concat([
       CAPTURE_RECEIPT_DIGEST_DOMAIN,
       markerBytes,
     ]));

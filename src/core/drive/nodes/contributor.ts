@@ -9,6 +9,7 @@ import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './prov
 import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode, planRoutes } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
+import { shellWord } from '../../util/shell-quote.js';
 
 /**
  * Contributor fleet surface (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md,
@@ -1973,14 +1974,6 @@ export interface ContributorBlocker {
   fix: string;
 }
 
-/** POSIX single-quote one shell word — a checkout path with spaces or
- *  metacharacters would otherwise split the `cd`, `safe.directory` and
- *  `git -C` commands the fixes print into pieces the shell cannot run.
- *  Plainly-safe paths pass through bare so the common case stays readable. */
-function shellQuote(word: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
-}
-
 /** Every blocking verdict in the same priority order contributorNextStep
  *  applies — the "fix this first" order the documented fork pull-request
  *  path hits them: a runtime below the floor dead-ends every command, git
@@ -2029,7 +2022,7 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
     const elsewhere = v.checkout.foundElsewhere;
     fixes.push({ verdict: 'checkout', fix: typeof elsewhere === 'string' && elsewhere.length > 0
-      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${shellQuote(elsewhere)}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
+      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${shellWord(elsewhere)}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
       : `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.` });
   }
   // gitRepo verdicts only exist beside a resolved checkout root — the probe
@@ -2037,13 +2030,13 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   // without a root treats it as unreported rather than inventing a fix.
   const gitRepoRoot = v.checkout?.present === true ? v.checkout.root : null;
   if (gitRepoRoot !== null && v.gitRepo === 'unsafe') {
-    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${shellQuote(gitRepoRoot)}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
+    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${shellWord(gitRepoRoot)}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'no-repo') {
     fixes.push({ verdict: 'gitRepo', fix: `Re-clone — the checkout tree at ${gitRepoRoot} has no .git, so branch, commit and push have no repository to work in; a tarball or copied directory is not a checkout.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
-    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${shellQuote(gitRepoRoot)} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
+    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${shellWord(gitRepoRoot)} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
   }
   // The tree verdict leads the deps verdict it gates — and the registry
   // route fix that sits between them: `npm ci` installs node_modules but

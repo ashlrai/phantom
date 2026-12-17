@@ -15,6 +15,7 @@ import {
   type KeyObject,
 } from 'node:crypto';
 import { isAbsolute, relative, sep } from 'node:path';
+import { sha256Hex } from '../util/sha256.js';
 
 export type RuntimeJsonValue =
   | null
@@ -65,10 +66,6 @@ export interface VerifyEd25519RuntimePermitOptions {
   keyIdPattern: RegExp;
   maxRoots?: number;
   requireOrderedRootWindow?: boolean;
-}
-
-export function sha256Hex(value: string | Buffer): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 export function equalSha256Digest(left: string, right: string): boolean {
