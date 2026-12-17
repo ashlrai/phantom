@@ -198,6 +198,8 @@ jobs:
       # (run 49210292824). Push does not run this step and does not use
       # github.event.before. The checkout is fetch-depth 1; the preceding
       # "Fetch the candidate range" step already fetches this same base SHA.
+      # merge_group has no head ref either: when the version carriers changed,
+      # the script reads the queued PR named by merge_group.head_ref.
       - name: Require release-please provenance for version bumps
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -205,6 +207,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          MERGE_GROUP_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           node --test .github/tests/release-version-provenance.test.mjs
           node .github/scripts/release-version-provenance.mjs
