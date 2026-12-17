@@ -15,6 +15,7 @@ import {inspectSignedAppArchive,extractSignedAppArchive,verifyInstalledRuntimeAr
 import {qualifiedFixture} from '../.github/tests/helpers/hosted-artifact-fixture.mjs';
 import {artifactInstallFailure,applyInspectedDesktopArtifacts,assertPairedHostedProof,inspectDesktopArtifactInstall,parseArtifactInstallArguments,readFinalizedDesktopArtifacts,runDesktopArtifactInstall,verifyManualDesktopSource,withArtifactInstallTiming} from '../scripts/install-desktop-artifacts.mjs';
 import {censusExecutionLeases} from '../src/core/sandbox/execution-leases.js';
+import {requireBuiltDist} from './helpers/require-built-dist.js';
 import {startTsxChild} from './helpers/throughput-310b.js';
 import type {CompatibleUpdateManifest,DesktopUpdateProfileName,UpdateTrust} from '../src/core/desktop/update-manifest.js';
 
@@ -640,7 +641,13 @@ describe.skipIf(process.platform==='win32')('commissioned public historical manu
   const suiteFinalizers: Array<() => void> = [];
   let sharedBase: ReturnType<typeof publishedFixtureBase>;
   let publicationFixture: ReturnType<typeof publishedFixture>;
-  beforeAll(() => { sharedBase = publishedFixtureBase(suiteFinalizers); }, 30_000);
+  beforeAll(() => {
+    requireBuiltDist(
+      ['dist/authority-surface.json', 'dist/core/desktop/update-manifest.js', 'dist/core/desktop/qualified-update.js'],
+      resolve(import.meta.dirname, '..'),
+    );
+    sharedBase = publishedFixtureBase(suiteFinalizers);
+  }, 30_000);
   afterAll(() => { for (const fn of suiteFinalizers.splice(0).reverse()) fn(); });
   beforeEach(() => { publicationFixture=publishedFixture(sharedBase); },5_000);
   it('overlaps independent reads within fresh observation brackets and retains the synchronous third proof',async()=> {
