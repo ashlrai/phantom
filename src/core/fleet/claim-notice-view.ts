@@ -29,13 +29,13 @@ import { claimNoticeDir, claimNoticeFileDeps, claimNoticePaths, readClaimNoticeS
   readClaimThreadBindings, runClaimNoticePass, type ClaimNoticeSendDeps } from './claim-notice-send.js';
 
 export const CLAIM_NOTICE_VIEW_ROWS = 20;
-export const CLAIM_NOTICE_VIEW_TEXT = 300;
+const CLAIM_NOTICE_VIEW_TEXT = 300;
 /** Slack `ts` is written when the API call lands; a ledger row and its
  * receipt differ by queueing and clock skew, not intent. */
-export const CLAIM_NOTICE_RECEIPT_SKEW_MS = 120_000;
+const CLAIM_NOTICE_RECEIPT_SKEW_MS = 120_000;
 
 /** Cap on agent/repo/claimId strings copied into the view (labels are untrusted). */
-export const CLAIM_NOTICE_UNBOUND_TEXT = 128;
+const CLAIM_NOTICE_UNBOUND_TEXT = 128;
 
 export type ClaimNoticeDeliveryWord = 'slack-sent' | 'no-slack-receipt' | 'unknown';
 
@@ -62,7 +62,7 @@ export interface ClaimNoticeView {
   generatedAt: string;
   source: 'ok' | 'missing' | 'unreadable';
   bindings: number;
-  sent: { total: number; recent: Array<{ state: string; claimId: string; at: number; delivery: ClaimNoticeDeliveryWord }> };
+  sent: { total: number; recent: Array<{ state: string; claimId: string; repo?: string; at: number; delivery: ClaimNoticeDeliveryWord }> };
   /** Counts over the listed `sent.recent` rows plus the send-store state they were read under. */
   delivery: ClaimNoticeDeliverySummary;
   pending: Array<{ state: string; threadKey: string; text: string }>;
@@ -164,7 +164,7 @@ export async function readClaimNoticeView(opts: ClaimNoticeViewOpts = {}): Promi
     if (recent.length >= CLAIM_NOTICE_VIEW_ROWS) break;
     const parsed = parseClaimNoticeKey(row.key);
     if (parsed !== null) {
-      recent.push({ state: parsed.state, claimId: parsed.claimId, at: row.at,
+      recent.push({ state: parsed.state, claimId: parsed.claimId, repo: parsed.repo, at: row.at,
         delivery: classify(parsed.claimId, parsed.repo, row.at, row.key) });
     }
   }

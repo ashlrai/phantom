@@ -170,6 +170,28 @@ export interface OutsidePrOutcomeJournalRow {
 }
 
 /**
+ * The standing verdict one merged-PR row supports for kept/reverted
+ * tallies — the single classification every journal fold shares, so a
+ * rule learned on one feed can never drift from its siblings again.
+ * The standing revert ledger scans default-branch history only, so a
+ * row journaled `baseIsDefault: false` — recorded evidence the merge
+ * targeted a non-default branch — leaves even a 'no' verdict
+ * unverifiable and tallies 'unknown', never 'kept'. A 'yes' is
+ * positive default-branch evidence and stays 'reverted' whatever the
+ * base; `baseIsDefault: null` (pre-fields rows, unreadable base
+ * evidence) never reclassifies the journaled verdict — absent evidence
+ * is not counter-evidence.
+ */
+export type OutsidePrStandingVerdict = 'reverted' | 'unknown' | 'kept';
+export function outsidePrStandingVerdict(
+  row: Pick<OutsidePrOutcomeJournalRow, 'reverted' | 'baseIsDefault'>,
+): OutsidePrStandingVerdict {
+  if (row.reverted === 'yes') return 'reverted';
+  if (row.reverted === 'unknown' || row.baseIsDefault === false) return 'unknown';
+  return 'kept';
+}
+
+/**
  * One outside PR closed without merging. Same recorded-evidence fields
  * the outcome row carries minus the merge-only ones: `closedAt` is gh's
  * close stamp (the evidence clock), `createdAt` the open stamp for

@@ -115,16 +115,16 @@ export interface AutopilotMemo {
   actions: AutopilotActionMemo[];
 }
 
-export const AUTOPILOT_ACTION_KINDS: readonly AutopilotActionKind[] = ['update-branch', 'drain-task', 'fixup-task'];
+const AUTOPILOT_ACTION_KINDS: readonly AutopilotActionKind[] = ['update-branch', 'drain-task', 'fixup-task'];
 /** Per-PR cap: at most this many autopilot acts inside the rolling window. */
 export const AUTOPILOT_MAX_ACTIONS_PER_PR = 3;
-export const AUTOPILOT_ACTION_WINDOW_MS = 24 * 60 * 60 * 1000;
+const AUTOPILOT_ACTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** Retained rows; the cap reads only the ones still inside the window. */
-export const AUTOPILOT_MEMO_MAX_ACTIONS = 32;
+const AUTOPILOT_MEMO_MAX_ACTIONS = 32;
 const MAX_AUTOPILOT_DETAIL_CHARS = 300;
 
 /** Actions this record still counts against the cap at `nowMs`. */
-export function autopilotActionsWithin(record: Pick<FleetMergeStateV1, 'autopilot'>, windowMs: number, nowMs: number): AutopilotActionMemo[] {
+function autopilotActionsWithin(record: Pick<FleetMergeStateV1, 'autopilot'>, windowMs: number, nowMs: number): AutopilotActionMemo[] {
   return (record.autopilot?.actions ?? []).filter((action) => {
     const at = Date.parse(action.at);
     return Number.isFinite(at) && nowMs - at < windowMs;
@@ -226,7 +226,7 @@ export type FleetMergeStateRead =
 // ---------------------------------------------------------------------------
 
 /** `~/.ashlr/authority/fleet-merge` — agent-unreadable under confinement (U2). */
-export function fleetMergeStateDir(): string {
+function fleetMergeStateDir(): string {
   return join(homedir(), '.ashlr', 'authority', 'fleet-merge');
 }
 

@@ -14,7 +14,8 @@ import { readLaneTargets } from '../core/fleet/runs-lane-targets.js';
 import { routeToEligibleLane, type LaneRouteDecision } from '../core/fleet/lane-route-eligibility.js';
 import { buildFleetLiveSnapshot } from '../core/verse/fleet-live-api.js';
 import { computeLaneHealth, laneHealthLine, stuckBadge } from '../core/fleet/lane-health.js';
-import { readPauseState, pauseLine, defaultPauseDir, type PausePaths } from '../core/fleet/pause-state.js';
+import { readPauseState, pauseLine, type PausePaths } from '../core/fleet/pause-state.js';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { readLanePressure, type ReadLanePressureDeps } from '../core/fleet/lane-memory-pressure.js';
 import { lanePoolWait, type PoolWait } from '../core/fleet/lane-pool-wait.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -80,7 +81,7 @@ async function lanesCaps(flags: string[]): Promise<number> {
   }
   const table = ORG_LANES.map(lane => ({ lane, ...laneCapabilities(lane) }));
   if (file === undefined) {
-    if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.v1', capabilities: LANE_CAPABILITIES, lanes: table })));
+    if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.v1', readOnly: true, capabilities: LANE_CAPABILITIES, lanes: table })));
     else for (const row of table) console.log(`${row.lane}: ${LANE_CAPABILITIES.map(c => `${c} ${capWord(row[c])}`).join(', ')}`);
     return 0;
   }
@@ -91,7 +92,7 @@ async function lanesCaps(flags: string[]): Promise<number> {
     const { ok, missing } = laneCanRun(lane, needs);
     return { lane, ok, missing, reason: ok ? null : `${lane} lacks ${missing.join(', ')}` };
   });
-  if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.check.v1', needs, lanes })));
+  if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.check.v1', readOnly: true, needs, lanes })));
   else {
     console.log(needs.length ? `This job needs: ${[...new Set(needs.map(n => n.capability))].join(', ')}.` : 'This job needs no special capability.');
     for (const l of lanes) console.log(l.ok ? `${l.lane}: can run` : `${l.lane}: skipped, ${l.reason}`);
@@ -146,7 +147,7 @@ async function lanesRoute(flags: string[], runsDir: string, jobsBytes: number): 
   }
   if (json) {
     console.log(JSON.stringify(sanitizePublicJson({
-      schema: 'lanes.route.v1', lane: decision.lane, testOnly: decision.testOnly, skipped: decision.skipped,
+      schema: 'lanes.route.v1', readOnly: true, lane: decision.lane, testOnly: decision.testOnly, skipped: decision.skipped,
       targetsState: targets.sourceState, statusState: state.sources.status, ledgerKnown: ledger !== null,
       ledgerTruncated: ledgerRead.truncated,
       size: size ?? null, named: named ?? null, since: new Date(since).toISOString(),
@@ -184,12 +185,12 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     console.log(USAGE);
     return 0;
   }
-  const runsDir = deps.runsDir ?? defaultPauseDir();
+  const runsDir = deps.runsDir ?? defaultRunsDir();
   const jobsBytes = deps.jobsLedgerBytes ?? LANES_JOBS_TAIL_BYTES;
   if (args.length === 1 && args[0] === '--json') {
     const state = await readFleetRunsDirState({ runsDir });
     const pause = await readPauseState(deps, runsDir);
-    console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.dispatchd.v1', lastTick: state.lastTick,
+    console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.dispatchd.v1', readOnly: true, lastTick: state.lastTick,
       sourceState: state.sources.status, pause, pauseLine: pauseLine(pause), lanes: state.lanes.map(l => ({ ...l, poolWait: laneWait(l, Date.now()) })) })));
     return 0;
   }
@@ -199,7 +200,7 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     const state = await readFleetRunsDirState({ runsDir });
     const now = Date.now();
     const lanes = state.lanes.map(l => ({ lane: l.lane, ...laneWait(l, now) }));
-    if (flags.length) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.pool.v1', lastTick: state.lastTick, lanes })));
+    if (flags.length) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.pool.v1', readOnly: true, lastTick: state.lastTick, lanes })));
     else if (!lanes.length) console.log('No lane readings. Pool state is unknown.');
     else for (const l of lanes) console.log(`${l.lane}: ${l.words}`);
     return 0;

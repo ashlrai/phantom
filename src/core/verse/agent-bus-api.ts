@@ -1,6 +1,6 @@
 /**
  * Durable local bus, shared with `phm comms bus`:
- * GET /api/verse/agent-bus[?after=0&limit=50&matched=true&to=…&from=…&excludeFrom=…&with=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&channel=eng&groupTopic=general&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
+ * GET /api/verse/agent-bus[?after=0&limit=50&matched=true&to=…&from=…&excludeFrom=…&with=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&key=<claimKey>&repo=<owner/name>&channel=eng&groupTopic=general&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
  * reads a cursor page (limit 1..100) narrowed by the shared bus page filter
  * set — the same predicates `phm comms bus read|watch`, `fleet bus-follow`
  * and the fleet MCP `fleet_bus_inbox` apply, resolved through
@@ -47,7 +47,7 @@
  * `result` keeps only `work.result` bodies whose own `outcome` strictly
  * equals one `WORK_RESULT_OUTCOMES` code — the same outcome vocabulary the
  * work feed's `--result` filter validates.
- * GET /api/verse/agent-bus/edges[?windowMinutes=60&from=claude&to=devin&with=peer&excludeFrom=bot&channel=eng&topic=deploy&since=2h&priority=P1&kind=handoff&job=RQ-1&thread=t-1&bodyKind=note&result=complete&key=repo:ashlrai/phantom&contains=deploy]
+ * GET /api/verse/agent-bus/edges[?windowMinutes=60&from=claude&to=devin&with=peer&excludeFrom=bot&channel=eng&topic=deploy&since=2h&priority=P1&kind=handoff&job=RQ-1&thread=t-1&bodyKind=note&result=complete&key=repo:ashlrai/phantom&repo=ashlrai/phantom&contains=deploy]
  * is the same `fleet.edges.v1` link projection `phm fleet edges` and the
  * `fleet_agent_edges` MCP tool serve: `windowMinutes` keeps only links whose
  * receipts fall inside the trailing 1..1440-minute window, `from`/`to` keep
@@ -58,14 +58,16 @@
  * links under the same label rule inverted, `channel`/`topic` keep only
  * links whose receipts are addressed to `group:<channel>:*` or parse to
  * that topic component, and `since`/`before`/`priority`/`kind`/`job`/
- * `thread`/`bodyKind`/`result`/`key`/`contains` apply the shared row-slice
+ * `thread`/`bodyKind`/`result`/`key`/`repo`/`contains` apply the shared row-slice
  * vocabulary every other bus read enforces before its projection — the
  * `[since, before)` receipt-time window, one P0–P3 band, one classified
  * message kind, one job citation, one v2 thread label, one body-kind
  * discriminator, one work-result outcome, one claim-key scope a body's
  * `claimKeys` entry or own `claimKey` overlaps under the same
  * `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read's key
- * filter applies, and one summary needle —
+ * filter applies, one repo scope a body's own `repo` slug or
+ * repo-scoped claim keys prove under the same `busBodyRepoMatch` verdict
+ * every bus read's repo filter applies, and one summary needle —
  * every value validated by the shared `parseFleetEdgesQuery`
  * rules, so an HTTP read, a CLI read and an MCP read can never disagree
  * about what a filter keeps; any other parameter or malformed value is a 400.
@@ -101,7 +103,7 @@ import { answerApproval, listApprovals, type ApprovalAnswerResult } from '../fle
 import { executeBusClaimBody, BUS_CLAIM_HTTP_STATUS, type BusClaimResult } from '../agents/bus-claims.js';
 import { busOperationBodyKind, busOperationBodyRefusal } from '../agents/bus-v2-schema.js';
 import { OPERATOR_SENDER_ID } from '../fleet/channel-envelope.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 const PATH = '/api/verse/agent-bus';
@@ -181,7 +183,7 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
     try { params = new URL(req.url ?? path, 'http://localhost').searchParams; }
     catch { sendJson(res, 400, { error: 'Invalid query.' }); return true; }
     const allowed = method === 'GET' && path === PATH ? [...BUS_PAGE_QUERY_PARAMS]
-      : method === 'GET' && path === MESSAGES ? ['since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to', 'result', 'key', 'limit']
+      : method === 'GET' && path === MESSAGES ? ['since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to', 'result', 'key', 'repo', 'limit']
       : method === 'GET' && path === WORK_FEED ? [...WORK_FEED_PARAMS]
       : method === 'GET' && path === `${PATH}/edges` ? [...FLEET_EDGES_QUERY_PARAMS] : [];
     if ([...params.keys()].some(key => !allowed.includes(key) || params.getAll(key).length !== 1)) {
@@ -225,6 +227,7 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
           to: params.get('to') ?? undefined,
           result: params.get('result') ?? undefined,
           key: params.get('key') ?? undefined,
+          repo: params.get('repo') ?? undefined,
           limit: params.get('limit') ?? undefined });
         if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
         const result = (deps.messages ?? readAgentMessages)(parsed.query);

@@ -141,7 +141,7 @@ import { postShipProposalsForApproval } from '../src/core/comms/merge-requests.j
 import { registerCommsHandlers } from '../src/core/comms/handlers.js';
 import { postRequest, listRequests, markSent, resolveRequest } from '../src/core/comms/requests.js';
 import { createProposal, setStatus, loadProposal } from '../src/core/inbox/store.js';
-import { cmdComms } from '../src/cli/comms.js';
+import { cmdComms, COMMS_DISABLED_MESSAGE } from '../src/cli/comms.js';
 import type { AshlrConfig } from '../src/core/types.js';
 import type { ManagerReport, ManagerVerdict } from '../src/core/fleet/manager.js';
 import type { QualityMetrics } from '../src/core/types.js';
@@ -571,9 +571,34 @@ describe('cmdComms ask-merges', () => {
     expect(reqs.length).toBeGreaterThan(0);
   });
 
-  it('ask-merges returns 1 when comms disabled', async () => {
+  it('ask-merges returns 1 when comms disabled, with the setup commands', async () => {
     mockLoadConfig.mockResolvedValue(makeCfg({ comms: { enabled: false } }));
-    const exitCode = await cmdComms(['ask-merges']);
-    expect(exitCode).toBe(1);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const exitCode = await cmdComms(['ask-merges']);
+      expect(exitCode).toBe(1);
+      expect(errSpy).toHaveBeenCalledWith(COMMS_DISABLED_MESSAGE);
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(COMMS_DISABLED_MESSAGE).toContain('`phm comms setup-telegram`');
+    expect(COMMS_DISABLED_MESSAGE).toContain('`phm config set comms.enabled true`');
+    // A phone number would be coerced to a number by `config set`; the example must stay a string.
+    expect(COMMS_DISABLED_MESSAGE).toContain('`phm config set comms.imessageHandle you@icloud.com`');
+    expect(COMMS_DISABLED_MESSAGE).toContain('`phm comms status`');
+  });
+
+  it('an unknown subcommand prints the full usage and the help command', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdComms(['nope'])).toBe(2);
+      const text = errSpy.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(text).toContain('unknown comms subcommand: nope');
+      // The usage line lists every routed verb, including the ones the old line dropped.
+      for (const verb of ['email-cycle', 'setup-email', 'inbox', 'requests', 'thread']) expect(text).toContain(verb);
+      expect(text).toContain('Run `phm comms --help`');
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 });

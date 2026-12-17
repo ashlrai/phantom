@@ -52,17 +52,17 @@ describe('fleet stray-slots check', () => {
       lanes: [], summary: { slotsLost: 0, selectedLanes: ['DevIn'], passed: true },
     });
     expect(await cmdFleetStraySlots(['--lane', 'missing', '--check'], readers())).toBe(0);
-    expect(log.mock.calls[1][0]).toContain('Observed 0 lost slot(s): PASS');
+    expect(log.mock.calls[1][0]).toContain('Observed 0 lost slots: PASS');
     expect(log.mock.calls[1][0]).toContain('not proof a provider is available');
   });
 
   it('explains the count and the job and PID evidence in text check mode', async () => {
     const { log } = output();
     expect(await cmdFleetStraySlots(['--check', '--lane', 'devin'], readers())).toBe(1);
-    expect(log.mock.calls[0][0]).toContain('devin: 1 slots lost');
+    expect(log.mock.calls[0][0]).toContain('devin: 1 slot lost');
     expect(log.mock.calls[0][0]).toContain('fake-finished pid=101');
     expect(log.mock.calls[0][0]).toContain('fake-finished pid=102');
-    expect(log.mock.calls[0][0]).toContain('Observed 1 lost slot(s): FAIL');
+    expect(log.mock.calls[0][0]).toContain('Observed 1 lost slot: FAIL');
     expect(log.mock.calls[0][0]).not.toContain('fake-active');
     expect(log.mock.calls[0][0]).not.toContain('fake-launch');
   });
@@ -78,7 +78,7 @@ describe('fleet stray-slots check', () => {
       ] },
     ] });
     expect(await cmdFleetStraySlots([], readers())).toBe(0);
-    expect(log.mock.calls[1][0]).toBe('codex: 1 slots lost\n  fake-other pid=106 age=120s\ndevin: 1 slots lost\n  fake-finished pid=101 age=120s\n  fake-finished pid=102 age=120s');
+    expect(log.mock.calls[1][0]).toBe('codex: 1 slot lost\n  fake-other pid=106 age=120s\ndevin: 1 slot lost\n  fake-finished pid=101 age=120s\n  fake-finished pid=102 age=120s');
     expect(await cmdFleetStraySlots(['--lane', 'devin', '--json'], readers())).toBe(0);
     expect(JSON.parse(log.mock.calls[2][0])).toEqual({ lanes: [JSON.parse(log.mock.calls[0][0]).lanes[1]] });
   });
@@ -89,10 +89,37 @@ describe('fleet stray-slots check', () => {
       expect(await cmdFleetStraySlots(['--check', '--json'], {
         ...readers(), [key]: async () => { throw new Error('fake private detail'); },
       })).toBe(1);
+      // --json answers the typed command envelope on stdout — the fleet read
+      // verbs' failure contract — while stderr keeps only the content-free
+      // prose line and the source error is never echoed.
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({
+        schemaVersion: 1, command: 'stray-slots', readOnly: true,
+        error: { code: 'error', message: 'fleet stray-slots unavailable',
+          fix: expect.stringContaining('fleet host') },
+      });
     }
-    expect(log).not.toHaveBeenCalled();
     expect(error.mock.calls.flat().join('')).not.toContain('fake private detail');
     expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers --json usage failures with the typed envelope and keeps stderr prose', async () => {
+    const { log, error } = output();
+    const readJobs = vi.fn(readers().readJobs);
+    // --json can sit after the refused flag: the envelope still answers.
+    for (const args of [['--bogus', '--json'], ['--json', '--json'], ['--lane', 'bad/lane', '--json']]) {
+      expect(await cmdFleetStraySlots(args, { ...readers(), readJobs })).toBe(2);
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({
+        schemaVersion: 1, command: 'stray-slots', readOnly: true,
+        error: { code: 'usage', message: 'Usage: ashlr fleet stray-slots [--json] [--check] [--lane NAME ...]',
+          fix: 'Run: phm fleet stray-slots --help' },
+      });
+    }
+    expect(readJobs).not.toHaveBeenCalled();
+    expect(error.mock.calls.flat().join('')).toContain('Usage: ashlr fleet stray-slots');
+    // Without --json the refusal stays stderr-only prose.
+    log.mockClear();
+    expect(await cmdFleetStraySlots(['--bogus'], readers())).toBe(2);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it('rejects invalid arguments before collecting evidence', async () => {

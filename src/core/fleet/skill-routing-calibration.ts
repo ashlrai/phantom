@@ -1,3 +1,5 @@
+import { isRecord } from '../util/is-record.js';
+
 const PROTOCOL = 'skill-routing-calibration-v1' as const;
 export const SKILL_ROUTING_CALIBRATION_POLICY_VERSION = 'm450-tfidf-v1';
 const SETTLEMENT_WINDOW_MS = 2 * 60 * 1_000;
@@ -166,10 +168,6 @@ const SNAPSHOT_KEYS = [
 const SKILL_KEYS = ['skillId', 'vector'] as const;
 const CASE_KEYS = ['caseId', 'kind', 'ownerSkillId', 'excludedSkillId', 'observedAt', 'vector'] as const;
 const TERM_KEYS = ['termId', 'count'] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();

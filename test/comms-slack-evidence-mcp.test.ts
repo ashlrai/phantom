@@ -301,7 +301,7 @@ describe('handleCommsSlackEvidenceTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-evidence-mcp]', () => {
   it('validates arguments identically on both surfaces', () => {
     expect(parseFleetSlackEvidenceArgs({ thread: THREAD })).toEqual({ thread: THREAD });
     expect(parseFleetSlackEvidenceArgs({

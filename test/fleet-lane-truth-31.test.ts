@@ -178,7 +178,7 @@ it('validates CLI options before reading and emits JSON', async () => {
   expect(await cmdFleetLaneTruth(['--help'], readers)).toBe(0);
   expect(lanes).not.toHaveBeenCalled();
   expect(await cmdFleetLaneTruth(['--json'], readers)).toBe(0);
-  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'fleet.lane-truth.v1', lanes: [{ lane: 'codex-personal' }] });
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'fleet.lane-truth.v1', readOnly: true, lanes: [{ lane: 'codex-personal' }] });
 });
 
 it('refuses a personal-home symlink into the company home', async () => {

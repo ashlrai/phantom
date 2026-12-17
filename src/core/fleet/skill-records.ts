@@ -37,6 +37,7 @@ import type {
 import { causalMetadata } from '../learning/causal.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { isPostMergeCreditReleaseLabel } from './post-merge-credit.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DEFAULT_READ_LIMIT = 100;
@@ -457,9 +458,6 @@ function appendRecords<T extends { ts: string }>(
   }
 }
 
-function ownedByCurrentUser(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function permissionsArePrivate(mode: number): boolean {
   return process.platform === 'win32' || (mode & 0o077) === 0;
@@ -545,7 +543,9 @@ function readFileTail(filePath: string): { text: string; truncated: boolean } | 
     ) return null;
     const size = before.size;
     if (size <= 0) return { text: '', truncated: false };
-    const bytes = Math.min(size, MAX_FILE_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const bytes = Math.min(size, MAX_FILE_BYTES + 1);
     const start = Math.max(0, size - bytes);
     const buffer = Buffer.alloc(bytes);
     fd = openSync(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);

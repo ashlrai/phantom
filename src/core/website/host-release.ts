@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { canonicalJson } from '../authority/canonical-json.js';
 import { authorityDir, ensureAuthorityDir, readPrivateText, writePrivateAtomically } from '../authority/ledger.js';
 import { currentStandingPolicy, evaluateStandingAuthority } from '../authority/effective-config.js';
-import type { EffectivePolicy, StandingWebsitePublication } from '../authority/types.js';
+import { grantLiveAt, type EffectivePolicy, type StandingWebsitePublication } from '../authority/types.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { killSwitchOn } from '../sandbox/policy.js';
 
@@ -98,7 +98,7 @@ export function websiteScope(value: WebsiteCommission): StandingWebsitePublicati
 export function assertWebsiteAuthority(commission: WebsiteCommission, generation?: number): void {
   const policy = evaluateStandingAuthority({ mode: 'fresh', surface: 'running' }).policy;
   const state = readState();
-  if (killSwitchOn() || !policy || policy.switch !== 'autonomous' || !Number.isFinite(Date.parse(policy.expiresAt)) || Date.parse(policy.expiresAt) <= Date.now() ||
+  if (killSwitchOn() || !policy || policy.switch !== 'autonomous' || !grantLiveAt(policy.expiresAt, Date.now()) ||
       policy.websitePublication?.profile !== WEBSITE_PROFILE.name || policy.websitePublication.profileDigest !== commission.profileDigest ||
       policy.websitePublication.mode !== 'automatic' || !policy.repos.some((r) => r.nameWithOwner === WEBSITE_PROFILE.repo) ||
       state.mode !== 'auto' || (generation !== undefined && generation !== state.generation)) throw new Error('Website publication is held by current authority or operating mode');
@@ -125,7 +125,7 @@ export function websiteStatus(policyOverride?: EffectivePolicy | null): { mode: 
       // Display is cheap. Only provider-contact fences require a fresh, uncached authority evaluation.
       const policy = policyOverride === undefined ? currentStandingPolicy() : policyOverride;
       if (state.mode !== 'auto' || killSwitchOn() || !policy || policy.switch !== 'autonomous' ||
-          !Number.isFinite(Date.parse(policy.expiresAt)) || Date.parse(policy.expiresAt) <= Date.now() ||
+          !grantLiveAt(policy.expiresAt, Date.now()) ||
           policy.websitePublication?.profileDigest !== commission.profileDigest || policy.websitePublication.profile !== WEBSITE_PROFILE.name) reason = 'Website publication is paused, stopped or awaiting a valid grant';
     }
     return { mode: state.mode, phase: reason ? 'held' : last?.phase ?? 'idle', reason: reason ?? last?.reason ?? null, revision: last?.revision ?? null };

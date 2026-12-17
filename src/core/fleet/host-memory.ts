@@ -11,9 +11,10 @@ import { parseSwapUsage, parseVmStat } from '../run/host-headroom.js';
 import { readFleetMemoryFiles } from './memory-files.js';
 import { memoryView } from './memory-view.js';
 import { baseName, parseHostPs, plainName, readHostPs } from './host-load.js';
-import { defaultRunsDir, runRead } from './host-top.js';
+import { runRead } from './host-top.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 
-export const HOST_MEMORY_SCHEMA = 'host.memory.v1';
+const HOST_MEMORY_SCHEMA = 'host.memory.v1';
 /** Free memory under this percent is real pressure; the same line gates swap-growth cuts in contrib/mac/memguard/rules.ts. */
 export const REAL_PRESSURE_FREE_PCT = 35;
 /** Swap growing this fast (MB per minute, 2 GB over the dispatcher's 5-minute window) counts as growing. */

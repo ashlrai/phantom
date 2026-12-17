@@ -223,6 +223,36 @@ describe('launchCloudTask — playbooks (3.15)', () => {
   });
 });
 
+describe('launchCloudTask — skill guidance', () => {
+  it('appends the verified-skill block with the task guidance, before the contract', async () => {
+    const h = harness();
+    const res = await launchCloudTask(REQ, { ...h.deps, skillGuidance: () => '## Verified learned skills for this task\n- Verify TypeScript changes: Run focused checks.' });
+    expect(res.ok).toBe(true);
+    const prompt = h.prompts[0]!;
+    expect(prompt).toContain('## Verified learned skills for this task');
+    expect(prompt.indexOf('## Verified learned skills')).toBeLessThan(prompt.indexOf('DELIVERY CONTRACT'));
+  });
+
+  it('adds no skills block to the prompt when guidance is empty', async () => {
+    const h = harness();
+    const res = await launchCloudTask(REQ, { ...h.deps, skillGuidance: () => '' });
+    expect(res.ok).toBe(true);
+    expect(h.prompts[0]).not.toContain('Verified learned skills');
+    expect(h.prompts[0]!.startsWith(`${REQ.prompt}\n\n${CONSTITUTION_PROMPT_RULES_V1}`)).toBe(true);
+  });
+
+  it('still launches when the guidance reader throws — guidance never costs a launch', async () => {
+    const h = harness();
+    const res = await launchCloudTask(REQ, {
+      ...h.deps,
+      skillGuidance: () => { throw new Error('corpus unreadable'); },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.task!.state).toBe('running');
+    expect(h.prompts[0]).not.toContain('Verified learned skills');
+  });
+});
+
 describe('launchCloudTask — validation (nothing persisted, nothing run)', () => {
   it.each([
     ['a bad repo', { ...REQ, repo: 'https://github.com/ashlrai/ashlr-hub' }, /owner\/name/],

@@ -26,6 +26,8 @@ export type Source = 'healthy' | 'missing' | 'degraded';
 export interface FleetQueueV1 {
   v: 1; generatedAt: string;
   sources: Record<'ready' | 'skips', Source>;
+  /** Modification time of the ready.tsv snapshot that was read. */
+  readyUpdatedAt?: string | null;
   total: number; ready: number; parked: number; malformed: number;
   /**
    * READY rows carrying no lane hint — the shared market's open rows, which
@@ -161,6 +163,27 @@ export function localTimestamp(raw: string): { at: string; ms: number } {
   return { at: raw, ms: Number.NaN };
 }
 
+/** Leading `YYYY-MM-DD HH:MM:SS` stamp every dispatchd ev() line carries. */
+export const JOURNAL_STAMP_PREFIX = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})/;
+
+/**
+ * ISO instant of the first timestamped line in an append-only journal's
+ * retained text — the evidence floor a bounded tail read actually reaches.
+ * Append-only journals are written in time order, so the leading stamped
+ * line is the oldest retained record; null when no stamped line exists.
+ * Callers compare it against their window start to state partial coverage
+ * honestly rather than reporting a window the tail cannot reach.
+ */
+export function journalStartIso(text: string): string | null {
+  for (const line of text.split('\n')) {
+    const match = JOURNAL_STAMP_PREFIX.exec(line);
+    if (match === null) continue;
+    const ms = localTimestamp(match[1]!).ms;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  }
+  return null;
+}
+
 function parseSkips(text: string, nowMs: number, limit?: number): { skips: PrecheckSkip[]; last24h: number; dropped: number; repeatedSkips: QueueHealthReport['repeatedSkips'] } {
   const rows: Array<{ value: PrecheckSkip; ms: number; order: number }> = [];
   let dropped = 0;
@@ -200,7 +223,7 @@ export function parsePrecheckSkips(text: string, nowMs: number, limit?: number):
   return { skips, last24h };
 }
 
-export async function readSource(path: string, max: number, tail: boolean): Promise<{ state: Source; text: string }> {
+export async function readSource(path: string, max: number, tail: boolean): Promise<{ state: Source; text: string; updatedAt: string | null }> {
   let file: Awaited<ReturnType<typeof open>> | undefined;
   try {
     const before = await lstat(path);
@@ -208,8 +231,10 @@ export async function readSource(path: string, max: number, tail: boolean): Prom
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile() || (!tail && info.size > max)) throw new Error('invalid source');
-    const start = tail ? Math.max(0, info.size - max) : 0;
-    const buffer = Buffer.alloc(Math.min(info.size, max));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - max - 1) : 0;
+    const buffer = Buffer.alloc(info.size - start);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await file.read(buffer, length, buffer.length - length, start + length);
@@ -218,9 +243,9 @@ export async function readSource(path: string, max: number, tail: boolean): Prom
     }
     let text = buffer.subarray(0, length).toString('utf8');
     if (start > 0) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : '';
-    return { state: 'healthy', text };
+    return { state: 'healthy', text, updatedAt: info.mtime.toISOString() };
   } catch (error) {
-    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', text: '' };
+    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', text: '', updatedAt: null };
   } finally { await file?.close().catch(() => undefined); }
 }
 
@@ -502,6 +527,7 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
   const { unmetDeps, metDeps } = await readUnmetDeps(root, depPromptByJob, opts.depDetail === true);
   return {
     v: 1, generatedAt: new Date(now).toISOString(), sources: { ready: readySource.state, skips: skipsSource.state },
+    readyUpdatedAt: readySource.updatedAt,
     total: readyTotal + parked, ready: readyTotal, parked, malformed, unhinted,
     byLane: [...lanes.values()].map((counts) => ({ ...counts, otherRepos: [...counts.otherRepos].sort().slice(0, 5) })).sort((a, b) => a.lane.localeCompare(b.lane)),
     nextUp: [...nextUp.entries()].map(([lane, jobs]) => ({ lane, jobs })).sort((a, b) => a.lane.localeCompare(b.lane)),

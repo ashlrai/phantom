@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { hubRepositoryEffectRefusal } from '../authority/github-repository-admission.js';
 import { isHubRepositoryLabel, requireHubRepositoryMetadata, requireHubRepositoryReference } from '../authority/repository-binding.js';
 import { canonicalizeDaemonActivationValue } from '../daemon/activation-permit.js';
-import type { EffectivePolicy } from '../authority/types.js';
+import { grantLiveAt, type EffectivePolicy } from '../authority/types.js';
 import type { VerifyCommand, VerifyCommandResult } from '../run/verify-commands.js';
 import { scrubSecrets } from '../util/scrub.js';
 import type { HostMergeDeps, GithubReply } from './host-merge.js';
@@ -101,7 +101,7 @@ function policyDigest(policy: EffectivePolicy): string {
 function requirePolicy(repo: string, deps: MaintainerVerificationDeps): EffectivePolicy {
   if (deps.killActive()) throw new Error('Stop is active or unavailable');
   const policy = deps.policy();
-  if (!policy || Date.parse(policy.expiresAt) <= deps.nowMs() || !Number.isFinite(Date.parse(policy.expiresAt)) ||
+  if (!policy || !grantLiveAt(policy.expiresAt, deps.nowMs()) ||
       !policy.repos.some((entry) => entry.nameWithOwner.toLowerCase() === repo.toLowerCase())) {
     throw new Error('no current signed authority for this repository');
   }

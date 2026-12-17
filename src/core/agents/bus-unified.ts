@@ -35,10 +35,10 @@ import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
-import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
-  noteBodySchema, parseClaimKey, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
+import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, busReadContains, busReadTextMatch, claimKeysOverlap, contextBodySchema,
+  noteBodySchema, parseClaimKey, repoSlugSchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
-import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busWorkFeedRepoKey, busWorkJobDivergedResult, formatBusWorkFeedJob, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
@@ -1079,8 +1079,7 @@ export function busBodyFallbackSummary(body: unknown): string {
   return busFallbackClip(scrubSecrets(JSON.stringify(body) ?? 'null'));
 }
 
-/** Longest `--contains` needle the bus reads accept; the summaries it matches are already bounded far shorter. */
-export const BUS_READ_CONTAINS_MAX = 512;
+export { BUS_READ_CONTAINS_MAX, busReadContains } from './bus-v2-schema.js';
 
 /**
  * The `--contains` text search every bus read shares: a case-insensitive
@@ -1096,28 +1095,10 @@ export const BUS_READ_CONTAINS_MAX = 512;
  * and `fleet bus-follow` apply this one rule, so a `--contains` read can
  * never disagree about what names a match; protocol-v1 payloads stay opaque
  * to the summary, so payload text is not searchable on any surface.
- * `needle` arrives already normalized by `busReadContainsNeedle`.
+ * `needle` arrives already normalized by `busReadContains`.
  */
 export function busReadContainsMatch(body: unknown, needle: string): boolean {
-  return (busBodySummary(body) ?? busBodyFallbackSummary(body))
-    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
-}
-
-/** The normalized form of a validated `--contains` value: lowercase, whitespace collapsed, trimmed. */
-function busReadContainsNeedle(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-/**
- * `--contains` validation shared by every bus read: bounded non-blank free
- * text, not a label — printable content of any kind is fine. Answers the
- * normalized needle, or undefined when the filter is absent; callers report
- * `invalid` on the `null` sentinel.
- */
-export function busReadContains(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value.trim() === '' || value.length > BUS_READ_CONTAINS_MAX) return null;
-  return busReadContainsNeedle(value);
+  return busReadTextMatch(busBodySummary(body) ?? busBodyFallbackSummary(body), needle);
 }
 
 /**
@@ -1317,7 +1298,18 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
  * `--key` join; the value takes the v2 claim-key grammar `parseClaimKey`
  * owns (wider than the printable-label bound — a `path:` glob may run to
  * 256 chars and carry spaces), and a malformed key is `invalid`, never an
- * error or a silently widened match.
+ * error or a silently widened match. `repo` keeps only mail whose body
+ * provably scopes to that one `owner/name` repo — the same
+ * `busWorkFeedRepoKey` normalization and comparison the work feed's
+ * `--repo` filter and `busClaimRepoMatch` apply, read through
+ * `busBodyRepoMatch`: a `work.post` body's own `repo` slug equal
+ * case-insensitively, or any claim key the body declares repo-scoped to
+ * it (`repo:`/`path:`/`pr:` — `queue:` keys name no repo and never match).
+ * Notes, contexts, statuses, wake requests, handoffs and claimable work
+ * bodies name no repo and never match, so "which of my pending mail
+ * concerns this repo" is one filtered read — the addressed-inbox
+ * counterpart of `work feed --repo` — and a value outside the owner/name
+ * slug grammar is `invalid`, never an error or a silently widened match.
  * `with` narrows the page to the two-way exchange the addressed agent and
  * one peer name — the same pairwise rule `phm messages --with` and
  * `agents conversations --with` apply. Every inbox row is already
@@ -1351,7 +1343,7 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
 export function readAgentInbox(ref: string, page: { after?: number; limit?: number; thread?: string; from?: string;
     excludeFrom?: string; with?: string; matched?: boolean; priority?: BusPriority; kind?: InboxKind; job?: string; since?: number;
     before?: number; channel?: string; topic?: string; contains?: string; inReplyTo?: string; id?: string; bodyKind?: string;
-    result?: WorkResultOutcome; key?: string } = {},
+    result?: WorkResultOutcome; key?: string; repo?: string } = {},
   options: UnifiedBusOptions = {}): InboxPage {
   const after = page.after ?? 0, limit = page.limit ?? 50, thread = page.thread, priority = page.priority;
   const countMatched = page.matched === true;
@@ -1359,6 +1351,8 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   const inReplyTo = page.inReplyTo, idFilter = page.id, bodyKindFilter = page.bodyKind, resultOutcome = page.result;
   const keyFilter = page.key;
   const topicFilter = page.topic;
+  const repoFilter = page.repo === undefined ? undefined :
+    repoSlugSchema.safeParse(page.repo).success ? page.repo.toLowerCase() : null;
   if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) {
     return { status: 'invalid', reason: 'after must be >= 0 and limit 1-100.' };
   }
@@ -1399,6 +1393,9 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   }
   if (keyFilter !== undefined && (typeof keyFilter !== 'string' || parseClaimKey(keyFilter) === undefined)) {
     return { status: 'invalid', reason: 'Invalid key.' };
+  }
+  if (repoFilter === null) {
+    return { status: 'invalid', reason: 'Invalid repo.' };
   }
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) {
     return { status: 'invalid', reason: 'Invalid since.' };
@@ -1507,6 +1504,7 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
       (bodyKindFilter === undefined || busBodyKind(envelope.body) === bodyKindFilter) &&
       (resultOutcome === undefined || busBodyResultOutcome(envelope.body) === resultOutcome) &&
       (keyFilter === undefined || busBodyClaimKeyMatch(envelope.body, keyFilter)) &&
+      (repoFilter === undefined || busBodyRepoMatch(envelope.body, repoFilter)) &&
       (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) ? kind : null;
     if (matchedKind !== null && envelope.origin_bridge === 'agent-chat-owner') {
       try { ownerReceipts ??= readOwnerChatReceipts(ownerChatRoot(options.root)); }
@@ -1635,18 +1633,18 @@ export function agentWakeClaimHolderSuffix(wake: AgentWakeRow): string {
  * read per page, never per hint. `wh-…` ids are claim-holder hints, not
  * envelope ids, and pass through untouched. `match` names the referent-body
  * verdicts the page's filters need — the `job` citation rule plus the
- * `thread` label, `inReplyTo` citation, `bodyKind` discriminator and
- * `result` outcome the
+ * `thread` label, `inReplyTo` citation, `bodyKind` discriminator,
+ * `result` outcome, `key` claim scope and `repo` scope the
  * inbox/channel reads apply —
  * each decided on the live body here, where it is still in hand, and
  * reported as the hint ids that provably match.
  */
 function wakeMessageContexts(rows: readonly BusWakeRow[], scan: BusInboxScan | undefined,
   registry: AgentRegistry, options: UnifiedBusOptions,
-  match?: { job?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string }):
+  match?: { job?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; repo?: string }):
   { contexts: Map<string, AgentWakeMessage>; jobMatches: Set<string>;
     threadMatches: Set<string>; inReplyToMatches: Set<string>; bodyKindMatches: Set<string>;
-    resultMatches: Set<string>; keyMatches: Set<string> } {
+    resultMatches: Set<string>; keyMatches: Set<string>; repoMatches: Set<string> } {
   const contexts = new Map<string, AgentWakeMessage>();
   const jobMatches = new Set<string>();
   const threadMatches = new Set<string>();
@@ -1654,11 +1652,12 @@ function wakeMessageContexts(rows: readonly BusWakeRow[], scan: BusInboxScan | u
   const bodyKindMatches = new Set<string>();
   const resultMatches = new Set<string>();
   const keyMatches = new Set<string>();
+  const repoMatches = new Set<string>();
   const ordinary = rows.filter(row => row.kind === 'bus.send' && !CLAIM_HOLDER_WAKE_ID.test(row.id));
-  if (ordinary.length === 0) return { contexts, jobMatches, threadMatches, inReplyToMatches, bodyKindMatches, resultMatches, keyMatches };
+  if (ordinary.length === 0) return { contexts, jobMatches, threadMatches, inReplyToMatches, bodyKindMatches, resultMatches, keyMatches, repoMatches };
   if (scan === undefined || scan.source === 'unavailable') {
     for (const row of ordinary) contexts.set(row.id, { status: 'unknown' });
-    return { contexts, jobMatches, threadMatches, inReplyToMatches, bodyKindMatches, resultMatches, keyMatches };
+    return { contexts, jobMatches, threadMatches, inReplyToMatches, bodyKindMatches, resultMatches, keyMatches, repoMatches };
   }
   const byId = new Map<string, BusInboxReceipt>();
   for (const receipt of scan.rows) byId.set(receipt.envelope.id, receipt);
@@ -1709,8 +1708,9 @@ function wakeMessageContexts(rows: readonly BusWakeRow[], scan: BusInboxScan | u
     if (match?.bodyKind !== undefined && busBodyKind(body) === match.bodyKind) bodyKindMatches.add(row.id);
     if (match?.result !== undefined && busBodyResultOutcome(body) === match.result) resultMatches.add(row.id);
     if (match?.key !== undefined && busBodyClaimKeyMatch(body, match.key)) keyMatches.add(row.id);
+    if (match?.repo !== undefined && busBodyRepoMatch(body, match.repo)) repoMatches.add(row.id);
   }
-  return { contexts, jobMatches, threadMatches, inReplyToMatches, bodyKindMatches, resultMatches, keyMatches };
+  return { contexts, jobMatches, threadMatches, inReplyToMatches, bodyKindMatches, resultMatches, keyMatches, repoMatches };
 }
 
 /** Human suffix naming the message an ordinary wake hint refers to; '' on claim-holder hints. */
@@ -1731,8 +1731,11 @@ export function agentWakeMessageSuffix(wake: AgentWakeRow): string {
  * kind's job citation resolves to — shared by the inbox
  * human line, the `--frame` adapter block and `work mine`'s inbox lines so
  * every surface renders it identically. An open job's `claimable` tri-state
- * rides along when the claims-joined feed read computed it; a refused feed
- * keeps its reason, an unreadable one its own state — never a guessed job.
+ * rides along when the claims-joined feed read computed it, and a diverged
+ * job — the same `busWorkJobDivergedResult` verdict `work feed --diverged`
+ * and `work mine`'s job lines mark — ends the marker with a trailing
+ * ` diverged`; a refused feed keeps its reason, an unreadable one its own
+ * state — never a guessed job.
  */
 export function busInboxJobMarker(job: BusEnvelopeLookupJob): string {
   if (job.feed === 'ok') {
@@ -1740,10 +1743,104 @@ export function busInboxJobMarker(job: BusEnvelopeLookupJob): string {
     const claimable = job.job.claimable === undefined ? ''
       : ` claimable=${job.job.claimable === null ? 'unknown' : job.job.claimable ? 'yes' : 'no'}`;
     const result = job.job.result === undefined ? '' : ` result=${job.job.result.outcome}`;
-    return `job=${job.jobId}:${job.job.status}${result}${claimable}`;
+    // A diverged job — terminal result newer than the last status move while
+    // the job still reads open — ends the marker with the same trailing
+    // ` diverged` `work mine`'s job lines and `formatBusWorkFeedJob` keep,
+    // so inbox/channel/messages listings name the reconciliation the
+    // announcer still owes without a `work feed --diverged` read.
+    const diverged = busWorkJobDivergedResult(job.job) === undefined ? '' : ' diverged';
+    return `job=${job.jobId}:${job.job.status}${result}${claimable}${diverged}`;
   }
   if (job.feed === 'refused') return `job=${job.jobId}:refused:${job.reason}`;
   return `job=${job.jobId}:${job.feed}`;
+}
+
+/**
+ * The human lines every wake-hint page renders — the truncated-queue notice,
+ * one line per hint and the damaged-row notice — shared by `phm agents bus
+ * wakes` and `phm fleet wakes` so the two spellings can never disagree on a
+ * row's text. Each hint line is `<at> <id> <from> -> <to>` plus the same
+ * claim-holder and resolved-referent suffixes the reads annotate, and an
+ * empty page returns no lines: the caller prints its own "no wakes" state.
+ * Only ok pages carry rows; a refused page never reaches this renderer.
+ */
+export function formatBusWakes(page: { wakes: readonly AgentWakeRow[]; matched: number;
+  truncated: boolean; skipped?: number }): string[] {
+  return [
+    ...(page.truncated ? [`${page.matched} wake hint(s) matched; the bounded queue tail is truncated — showing the newest ${page.wakes.length}`] : []),
+    ...page.wakes.map(w => `${w.at} ${w.id} ${w.from} -> ${w.to}` + agentWakeClaimHolderSuffix(w) + agentWakeMessageSuffix(w)),
+    ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged wake-queue row${page.skipped === 1 ? '' : 's'}.`] : []),
+  ];
+}
+
+/**
+ * The human lines every addressed-inbox page renders — one line per
+ * message (`<cursor> <priority> <kind|#channel> <id> from <sender>` plus
+ * the same held/holder and job feed-state suffixes the reads annotate),
+ * the matched/shown/omitted honest-truncation count, the damaged-row
+ * notice and the `nextCursor` resume line — shared by `phm agents bus
+ * inbox` and `phm fleet agent-inbox` so the two spellings can never
+ * disagree on a row's text. `nextCursor` is the caller's honest resume
+ * point (`busPageResumeCursor`), never the raw store-end cursor a
+ * `matched` scan leaves on the page. Only ok pages carry rows; a refused
+ * page never reaches this renderer.
+ */
+export function formatBusInboxPage(page: { messages: readonly InboxMessage[];
+  matched?: number; omitted?: number; skipped?: number }, nextCursor: number): string[] {
+  return [
+    ...page.messages.map(m => `${m.cursor} ${m.priority} ${m.kind === 'channel' ? `#${m.channel}` : m.kind} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from}` +
+      (m.held === undefined ? '' : ` held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
+        (m.holder ? ` holder=${m.holder}` : '')) +
+      (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
+    ...(page.matched === undefined ? [] : [`matched ${page.matched} shown ${page.messages.length} omitted ${page.omitted ?? 0}`]),
+    ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged bus record${page.skipped === 1 ? '' : 's'}.`] : []),
+    `nextCursor ${nextCursor}`,
+  ];
+}
+
+/** One human line for the live feed state a lookup's job-citing body resolved — the `showJobLine` `agents bus show` and `ashlr fleet bus-show` print for the same `BusEnvelopeLookupJob`. */
+export function formatBusEnvelopeLookupJob(job: BusEnvelopeLookupJob): string {
+  if (job.feed === 'ok') {
+    return job.job === null ? `  job ${job.jobId} feed=ok job=absent` : `  job ${formatBusWorkFeedJob(job.job)}`;
+  }
+  if (job.feed === 'refused') {
+    return `  job ${job.jobId} feed=refused:${job.reason}` +
+      `${job.receipt === undefined ? '' : ` receipt=${job.receipt.id}`}`;
+  }
+  return `  job ${job.jobId} feed=${job.feed}`;
+}
+
+/**
+ * The human lines `agents bus show <id>` and `ashlr fleet bus-show <id>`
+ * both print for one `readBusEnvelopeById` result — shared so the two
+ * spellings can never disagree on a row's text. An `ok` lookup renders the
+ * resolved receipt row, its scrubbed summary and the held/holder,
+ * wake-hint, job and claim-key evidence the read annotated; `not-found`
+ * prints its own verdict with the damaged-row coverage the proving scan
+ * verified, and `invalid`/`unavailable`/`retryable` print
+ * `<status>: <reason>` — the same verdict line every bus read's failure
+ * prints. Only an `ok` lookup ever reaches the `--frame` wrappers, which
+ * the callers apply to these same lines.
+ */
+export function formatBusEnvelopeLookup(lookup: BusEnvelopeLookup): string[] {
+  if (lookup.status === 'not-found') {
+    const skipped = (lookup.skipped ?? 0) > 0
+      ? ` — skipped ${lookup.skipped} damaged bus record${lookup.skipped === 1 ? '' : 's'}` : '';
+    return [`not-found: ${lookup.id}${skipped}`];
+  }
+  if (lookup.status !== 'ok') return [`${lookup.status}: ${lookup.reason}`];
+  const m = lookup.message;
+  return [
+    `${m.cursor} ${m.envelope.priority} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from} -> ${m.envelope.to}`,
+    `  ${busBodySummary(m.envelope.body) ?? busBodyFallbackSummary(m.envelope.body)}`,
+    ...(lookup.held === undefined ? [] : [`  held=${lookup.held === null ? 'unknown' : lookup.held ? 'yes' : 'no'}` +
+      (lookup.holder ? ` holder=${lookup.holder}` : '')]),
+    ...(lookup.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${lookup.id}` +
+      ` to=${lookup.wakeHint.to} job=${lookup.wakeHint.jobId} status=${lookup.wakeHint.status}`]),
+    ...(lookup.job === undefined ? [] : [formatBusEnvelopeLookupJob(lookup.job)]),
+    ...(lookup.claimKeys === undefined ? [] : [`  keys=${lookup.claimKeys.join(',')}`]),
+    ...((lookup.skipped ?? 0) > 0 ? [`  Skipped ${lookup.skipped} damaged bus record${lookup.skipped === 1 ? '' : 's'}.`] : []),
+  ];
 }
 
 /** A ref that resolves to no identity may still name a routing label: wake
@@ -1757,7 +1854,7 @@ export type WakePage = { status: 'ok'; agent: string;
   /** 'identity' matched every spelling that resolves to a registered identity (exact, then lowercase) plus its member channels; 'label' is the literal-`to` fallback for a ref that resolves to no identity — `agent` then reports the queried label verbatim. */
   scope: 'identity' | 'label';
   wakes: AgentWakeRow[];
-  /** Every hint the bounded queue read matched for the agent, before its row cap; `wakes` shows only the newest slice. Under a resolved-referent filter (`job`, `contains`, `priority`, `thread`, `inReplyTo`, `bodyKind`, `result`, `key` or `referent`) this counts the proven matches on the resolved page instead — the same accepted-hints count, never a total beyond `truncated`. */
+  /** Every hint the bounded queue read matched for the agent, before its row cap; `wakes` shows only the newest slice. Under a resolved-referent filter (`job`, `contains`, `priority`, `thread`, `inReplyTo`, `bodyKind`, `result`, `key`, `repo` or `referent`) this counts the proven matches on the resolved page instead — the same accepted-hints count, never a total beyond `truncated`. */
   matched: number;
   /** The queue tail or row cap cut matches beyond `wakes`; false only when the bounded read provably saw them all. */
   truncated: boolean;
@@ -1774,7 +1871,7 @@ export type WakePage = { status: 'ok'; agent: string;
  * read. `matched`/`truncated` carry the same queue-tail semantics
  * `readAgentWakes` documents — `matched` counts every hint the bounded
  * tail accepted before the row cap, or the proven matches on the resolved
- * page under `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`,
+ * page under `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`,
  * and `truncated` marks older bytes or matched rows beyond the returned
  * slice.
  */
@@ -1792,10 +1889,10 @@ export type AllWakesPage =
 export const WAKE_REFERENT_STATES = ['resolved', 'unresolved'] as const;
 export type WakeReferentState = (typeof WAKE_REFERENT_STATES)[number];
 
-/** The filter set every wake read shares: one job id, sender include/exclude, one recipient, one exchange peer, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, one v2 claim key, the exclusive upper time bound, one exact hint id and one referent-resolution state. */
-interface WakeFilter { job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; referent?: WakeReferentState }
+/** The filter set every wake read shares: one job id, sender include/exclude, one recipient, one exchange peer, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, one v2 claim key, one owner/name repo slug, the exclusive upper time bound, one exact hint id and one referent-resolution state. */
+interface WakeFilter { job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; repo?: string; referent?: WakeReferentState }
 
-type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; referent?: WakeReferentState }
+type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; to?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; repo?: string; referent?: WakeReferentState }
   | { ok: false; reason: string };
 
 /** Validate the shared wakes filter set before any store is touched. */
@@ -1827,6 +1924,10 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
   const key = filter.key;
   if (key !== undefined && (typeof key !== 'string' || parseClaimKey(key) === undefined)) {
     return { ok: false, reason: 'Invalid key.' };
+  }
+  const repo = filter.repo === undefined ? undefined : busWorkFeedRepoKey(filter.repo);
+  if (filter.repo !== undefined && repo === undefined) {
+    return { ok: false, reason: 'Invalid repo.' };
   }
   const referent = filter.referent;
   if (referent !== undefined && !(WAKE_REFERENT_STATES as readonly string[]).includes(referent)) {
@@ -1882,6 +1983,7 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
     ...(bodyKind === undefined ? {} : { bodyKind }),
     ...(result === undefined ? {} : { result }),
     ...(key === undefined ? {} : { key }),
+    ...(repo === undefined ? {} : { repo }),
     ...(referent === undefined ? {} : { referent }),
     ...(containsNeedle === undefined ? {} : { containsNeedle }) };
 }
@@ -1897,13 +1999,13 @@ type WakeRowsPage = { status: 'ok'; wakes: AgentWakeRow[]; matched: number; trun
  * `match` decides addressee scope inside `readBusWakes`, so `matched`
  * counts only rows the whole filter set accepts; one bounded store scan
  * then resolves each row's `claimHolder`/`message` evidence and the
- * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`
+ * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`
  * verdicts
  * filter on that resolved text — an unreadable queue is `unavailable`,
- * and a `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`
+ * and a `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`
  * read
  * whose bus store cannot be read fails closed the same way, never an
- * empty page passed off as "no wakes"; a `key` read whose resolved
+ * empty page passed off as "no wakes"; a `key`/`repo` read whose resolved
  * claim-holder hints need the durable statuses join fails closed on an
  * unreadable coordination store the same way.
  */
@@ -1917,11 +2019,11 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
     : scanBusInbox({ root: options.root, now: options.now });
   const job = filter.job, containsNeedle = filter.containsNeedle, priority = filter.priority;
   const thread = filter.thread, inReplyTo = filter.inReplyTo, bodyKind = filter.bodyKind;
-  const result = filter.result, key = filter.key, referent = filter.referent;
+  const result = filter.result, key = filter.key, repo = filter.repo, referent = filter.referent;
   // A job, contains, priority, thread, reply-citation, body-kind,
-  // result-outcome, claim-key or referent-state verdict
+  // result-outcome, claim-key, repo or referent-state verdict
   // needs the resolved referent; when the store cannot be read every hint's
-  // citation, summary, band, body fields, outcome, claim scope and
+  // citation, summary, band, body fields, outcome, claim scope, repo scope and
   // resolution state are
   // unknown, so the
   // filtered
@@ -1929,27 +2031,30 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
   // this job", "no wakes mentioning this", "no urgent wakes", "no wakes in
   // this thread", "no wakes answering that message", "no wakes about
   // this body kind", "no wakes reporting that result", "no wakes touching
-  // this claim scope" or "no resolved or
+  // this claim scope", "no wakes concerning this repo" or "no resolved or
   // unresolved wakes".
   if ((job !== undefined || containsNeedle !== undefined || priority !== undefined ||
        thread !== undefined || inReplyTo !== undefined || bodyKind !== undefined ||
-       result !== undefined || key !== undefined || referent !== undefined) &&
+       result !== undefined || key !== undefined || repo !== undefined || referent !== undefined) &&
       scan !== undefined && scan.source === 'unavailable') {
     return { status: 'unavailable', reason: 'Bus store is not readable.' };
   }
   const contexts = claimHolderWakeContexts(wakes.wakes, options, scan);
   const resolved = wakeMessageContexts(wakes.wakes, scan, registry, options,
-    { job, thread, inReplyTo, bodyKind, result, key });
-  // A claim-key verdict on a resolved claim-holder hint joins the job its
-  // citing status names into the durable statuses registry — the same
-  // `claimKeys` `work statuses --key` reads — once per page, only when the
-  // page actually holds a resolved holder hint. An unreadable coordination
-  // store cannot prove which holders' jobs declare an overlapping key, so
-  // the filtered read fails closed the same way an unreadable bus store
-  // does; a verified-absent or available store leaves the join's answer
-  // exact — no statuses row means no provable declared scope, never a match.
+    { job, thread, inReplyTo, bodyKind, result, key, repo });
+  // A claim-key or repo verdict on a resolved claim-holder hint joins the
+  // job its citing status names into the durable statuses registry — the
+  // same `claimKeys` `work statuses --key` reads and the same `repo`
+  // `work statuses --repo` reads — once per page, only when the page
+  // actually holds a resolved holder hint. An unreadable coordination
+  // store cannot prove which holders' jobs declare an overlapping key or
+  // record the repo, so the filtered read fails closed the same way an
+  // unreadable bus store does; a verified-absent or available store
+  // leaves the join's answer exact — no statuses row means no provable
+  // declared scope or recorded repo, never a match.
   let claimKeyJobs: ReadonlySet<string> | undefined;
-  if (key !== undefined) {
+  let repoJobs: ReadonlySet<string> | undefined;
+  if (key !== undefined || repo !== undefined) {
     const holderJobIds = new Set<string>();
     for (const row of wakes.wakes) {
       const holder = contexts.get(row.id);
@@ -1960,9 +2065,12 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
       if (listed.source === 'unavailable') {
         return { status: 'unavailable', reason: 'Coordination store is not readable.' };
       }
-      claimKeyJobs = new Set(listed.statuses
+      claimKeyJobs = key === undefined ? undefined : new Set(listed.statuses
         .filter(row => holderJobIds.has(row.jobId) &&
           row.claimKeys.some(declared => claimKeysOverlap(key, declared)))
+        .map(row => row.jobId));
+      repoJobs = repo === undefined ? undefined : new Set(listed.statuses
+        .filter(row => holderJobIds.has(row.jobId) && row.repo.toLowerCase() === repo)
         .map(row => row.jobId));
     }
   }
@@ -1998,6 +2106,22 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
       if (typeof holder === 'object') {
         if (claimKeyJobs?.has(holder.jobId) !== true) return false;
       } else if (holder !== undefined || !resolved.keyMatches.has(row.id)) {
+        return false;
+      }
+    }
+    if (repo !== undefined) {
+      // The repo verdict reads the resolved referent's own scope: an
+      // ordinary bus.send hint matches when its live message body provably
+      // scopes to the repo — the same busBodyRepoMatch every bus read's
+      // --repo applies — while a resolved claim-holder wh-… hint matches
+      // when the job its citing status names records that repo in the
+      // durable statuses registry, the same row.repo work statuses --repo
+      // and work mine's wakes section compare. An 'unresolved'/'unknown'
+      // holder or message names no provable scope and never matches.
+      const holder = contexts.get(row.id);
+      if (typeof holder === 'object') {
+        if (repoJobs?.has(holder.jobId) !== true) return false;
+      } else if (holder !== undefined || !resolved.repoMatches.has(row.id)) {
         return false;
       }
     }
@@ -2040,7 +2164,7 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
     }),
     matched: job === undefined && containsNeedle === undefined && priority === undefined &&
       thread === undefined && inReplyTo === undefined && bodyKind === undefined &&
-      result === undefined && key === undefined && referent === undefined ? wakes.matched ?? 0 : shown.length,
+      result === undefined && key === undefined && repo === undefined && referent === undefined ? wakes.matched ?? 0 : shown.length,
     truncated: wakes.truncated ?? false,
     // The queue read already counted the damaged rows its bounded window
     // held; 'unreadable' returned above, so this is always a verified count.
@@ -2205,6 +2329,27 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
  * the same way when a resolved holder hint needs the statuses join —
  * `matched` counts the proven matches on the resolved page, and a value
  * `parseClaimKey` rejects answering `invalid`.
+ * `filter.repo` keeps only hints whose resolved referent provably scopes
+ * to one `owner/name` repo — the same `busBodyRepoMatch` verdict and
+ * `busWorkFeedRepoKey` normalization every bus read's `--repo` applies:
+ * an ordinary `bus.send` hint matches when the live message it points at
+ * provably scopes to the repo — a `work.post` body's own `repo` slug
+ * equal case-insensitively, or any claim key the body declares
+ * repo-scoped to it (`repo:`/`path:`/`pr:`; `queue:`/`board:`/`team:` and
+ * malformed keys name no repo and never match) — and a resolved
+ * claim-holder `wh-…` hint matches when the job its citing `work.status`
+ * names records that repo in the durable statuses registry, the same
+ * `row.repo` `work statuses --repo` reads and `work mine`'s wakes
+ * section compares, joined once per page only when the page holds a
+ * resolved holder hint; bodies and registry rows naming no repo never
+ * match, an `unresolved`/`unknown` holder or message names no provable
+ * scope and never matches, so "which wake hints concern this repo" is
+ * one filtered read. The verdict needs the resolved referent like every
+ * other resolved-referent filter — an unreadable bus store answers
+ * `unavailable`, an unreadable coordination store fails the read closed
+ * the same way when a resolved holder hint needs the statuses join —
+ * `matched` counts the proven matches on the resolved page, and a value
+ * outside the `owner/name` slug grammar answering `invalid`.
  * `filter.referent` keeps only hints whose own resolution verdict equals
  * the value — `resolved` when the hint's referent is live evidence (the
  * triggering envelope a `bus.send` hint points at, or the citing
@@ -2303,7 +2448,7 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * carry the same `claimHolder`/`message` resolution `readAgentWakes`
  * annotates, so fleet triage costs the same zero extra reads; the
  * `since`/`job`/`from`/`excludeFrom`/`to`/`channel`/`topic`/`contains`/`priority`/`before`/
- * `thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`
+ * `thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`
  * filters behave identically — `to` keeps only hints whose own `to`
  * recipient label the ref resolves to under the same
  * `agentRefAddressMatcher` rule `--from`/`--exclude-from` apply (every
@@ -2322,7 +2467,7 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * exclusive upper bound `readAgentWakes`' `filter.before` applies on the
  * hint's queue time — including the fail-closed
  * `unavailable` when a
- * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`
+ * `job`/`contains`/`priority`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`
  * verdict
  * needs a bus store that cannot be read. An unreadable registry or queue is
  * `unavailable`, never an
@@ -2403,17 +2548,28 @@ export interface ChannelListEntry {
   members: string[];
 }
 export type ChannelList =
-  | { status: 'ok'; source: 'missing' | 'available'; agent: string | null; channels: ChannelListEntry[] } |
-  { status: 'unknown-agent' | 'unavailable'; reason: string };
+  | { status: 'ok'; source: 'missing' | 'available'; agent: string | null; channels: ChannelListEntry[]; contains?: string }
+  | { status: 'unknown-agent' | 'unavailable' | 'invalid'; reason: string };
 
 /**
  * Channel discovery for the unified bus: every registry channel, or only the
- * channels one resolved identity belongs to. A missing registry is a
- * verified-empty list (`source: 'missing'`), never an error; an unreadable one
- * is `unavailable`, not empty. Membership says who may post — it is not proof
- * of presence, attention or authority.
+ * channels one resolved identity belongs to, optionally narrowed to names
+ * carrying a `--contains` needle. A missing registry is a verified-empty
+ * list (`source: 'missing'`), never an error; an unreadable one is
+ * `unavailable`, not empty. Membership says who may post — it is not proof
+ * of presence, attention or authority. `contains` is the raw filter text
+ * every bus read shares: `busReadContains` normalizes it and a value it
+ * rejects answers `invalid`, while the normalized needle keeps only
+ * channels whose name carries it as a case-insensitive substring — names
+ * are the roster's only free text, member handles already narrowing
+ * through `agent`. The `ok` result echoes the applied needle so a filtered
+ * roster never passes as the whole directory.
  */
-export function listBusChannels(agent: string | undefined, options: UnifiedBusOptions = {}): ChannelList {
+export function listBusChannels(agent: string | undefined, options: UnifiedBusOptions = {}, contains?: string): ChannelList {
+  const containsNeedle = busReadContains(contains);
+  if (containsNeedle === null) {
+    return { status: 'invalid', reason: 'Invalid contains filter.' };
+  }
   const read = readAgentRegistry(options);
   if (read.status !== 'ok') return { status: 'unavailable', reason: read.reason };
   let handle: string | null = null;
@@ -2424,10 +2580,30 @@ export function listBusChannels(agent: string | undefined, options: UnifiedBusOp
   }
   const channels = read.registry.channels
     .filter(channel => handle === null || channel.members.includes(handle))
+    .filter(channel => containsNeedle === undefined || channel.name.includes(containsNeedle))
     .map(channel => ({ name: channel.name, createdBy: channel.createdBy, createdAt: channel.createdAt,
       members: [...channel.members] }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return { status: 'ok', source: read.source, agent: handle, channels };
+  return { status: 'ok', source: read.source, agent: handle, channels,
+    ...(containsNeedle === undefined ? {} : { contains: containsNeedle }) };
+}
+
+/**
+ * The shared human rendering of an `ok` `listBusChannels` page — one
+ * `#<name>  members=…  createdBy=…  createdAt=…` row per channel in the
+ * read's name order, then the `channels=… source=… agent=… contains=…`
+ * footer that keeps a verified-missing registry (`source: 'missing'`),
+ * the resolved-handle narrow and the applied needle honest inside the
+ * same text — an empty roster still prints its footer, never a blank
+ * page. `agents bus channel list`, `phm fleet channel-list` and both
+ * `--frame <cli>` wrappers print this same list, so the spellings can
+ * never disagree.
+ */
+export function formatBusChannelList(result: Extract<ChannelList, { status: 'ok' }>): string[] {
+  return [
+    ...result.channels.map(c => `#${c.name}  members=${c.members.join(',') || '-'}  createdBy=${c.createdBy}  createdAt=${new Date(c.createdAt).toISOString()}`),
+    `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}${result.contains === undefined ? '' : ` contains=${result.contains}`}`,
+  ];
 }
 
 export interface ChannelReadMessage {
@@ -2607,6 +2783,20 @@ export interface ChannelReadOptions {
    * page.
    */
   key?: string;
+  /**
+   * Repo filter: only posts whose body provably scopes to this one
+   * `owner/name` repo — the same `busBodyRepoMatch` verdict `agents bus
+   * inbox --repo` applies, under the same `busWorkFeedRepoKey`
+   * normalization: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped to
+   * it (`repo:`/`path:`/`pr:` — `queue:` keys name no repo and never
+   * match). Every other body kind names no repo and never matches, so
+   * "which room posts concern this repo" is one filtered transcript
+   * read — the channel counterpart of `inbox --repo` and
+   * `work feed --repo`. A value outside the owner/name grammar is an
+   * `invalid` result, never a silently widened match.
+   */
+  repo?: string;
   after?: number;
   limit?: number;
 }
@@ -2683,6 +2873,15 @@ export type ChannelReadPage =
  * `work.release` body's own `released`/`completed` outcome included) and
  * a `work.result` carrying no outcome never matches: "which room posts
  * are failed result receipts" is one filtered read of the transcript.
+ * `key` keeps only posts whose body declares a claim key overlapping it —
+ * the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict the other
+ * bus reads' `--key` filters apply — and `repo` keeps only posts whose
+ * body provably scopes to that one `owner/name` repo — the same
+ * `busBodyRepoMatch` verdict `inbox --repo` and `work feed --repo`
+ * apply: a `work.post` body's own `repo` slug equal case-insensitively,
+ * or any claim key the body declares repo-scoped to it (`repo:`/`path:`/
+ * `pr:`; `queue:` keys name no repo and never match), so "which room
+ * posts concern this repo" is one filtered transcript read.
  * `nextCursor`
  * covers every scanned row, so callers persist it only after handling the
  * page; `page.matched` asks for the true pending total the way
@@ -2701,6 +2900,7 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   const after = page.after ?? 0, limit = page.limit ?? 50, thread = page.thread, priority = page.priority, job = page.job;
   const countMatched = page.matched === true, since = page.since, before = page.before, inReplyTo = page.inReplyTo;
   const idFilter = page.id, bodyKindFilter = page.bodyKind, resultOutcome = page.result;
+  const repoFilter = page.repo === undefined ? undefined : busWorkFeedRepoKey(page.repo);
   if (typeof name !== 'string' || !agentChannelNameSchema.safeParse(name).success) {
     return { status: 'invalid', reason: 'Invalid channel name.' };
   }
@@ -2730,6 +2930,9 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   }
   if (page.key !== undefined && (typeof page.key !== 'string' || parseClaimKey(page.key) === undefined)) {
     return { status: 'invalid', reason: 'Invalid claim key.' };
+  }
+  if (page.repo !== undefined && repoFilter === undefined) {
+    return { status: 'invalid', reason: 'Invalid repo.' };
   }
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) {
     return { status: 'invalid', reason: 'Invalid since.' };
@@ -2833,6 +3036,7 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
       (bodyKindFilter === undefined || busBodyKind(body) === bodyKindFilter) &&
       (resultOutcome === undefined || busBodyResultOutcome(body) === resultOutcome) &&
       (page.key === undefined || busBodyClaimKeyMatch(body, page.key)) &&
+      (repoFilter === undefined || busBodyRepoMatch(body, repoFilter)) &&
       (containsNeedle === undefined || busReadContainsMatch(body, containsNeedle));
     if (accepted) {
       matched += 1;
@@ -3092,6 +3296,24 @@ export function readAgentChannelPresence(name: string, page: { topic?: string; m
       members: topic.members.map(member => ({ ...member,
         memberAgent: resolveAgent(read.registry, member.member)?.handle ?? null })),
     })) };
+}
+
+/**
+ * The human lines every channel-presence surface prints — one
+ * `#<channel>:<topic>  online=<member>(<handle>),…` row per topic (the `-`
+ * fallback is unreachable today: the fold only reports topics that kept an
+ * online member, but the shape stays so a future empty-member topic still
+ * renders honestly), the `topics=` total and the damaged-row notice when
+ * the tolerant scan skipped any. `agents bus channel presence`, `phm fleet
+ * channel-presence` and the `--frame <cli>` wrappers all render this same
+ * list, so the spellings can never disagree.
+ */
+export function formatBusChannelPresence(result: Extract<ChannelPresencePage, { status: 'ok' }>): string[] {
+  return [
+    ...result.topics.map(topic => `#${result.channel}:${topic.topic}  online=${topic.members.map(member => `${member.member}${member.memberAgent === null ? '' : `(${member.memberAgent})`}`).join(',') || '-'}`),
+    `topics=${result.topics.length}`,
+    ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
+  ];
 }
 
 export interface BusEnvelopeLookupMessage {

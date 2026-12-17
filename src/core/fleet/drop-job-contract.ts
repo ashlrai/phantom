@@ -1,7 +1,6 @@
+import { escapeRegExp } from '../util/escape-regexp.js';
 export const DROP_JOB_LANES = ['claude', 'codex-personal', 'devin', 'codex-local'] as const;
 export const DROP_JOB_TIERS = ['frontier', 'work', 'mid', 'fast'] as const;
-export type DropJobLane = (typeof DROP_JOB_LANES)[number];
-export type DropJobTier = (typeof DROP_JOB_TIERS)[number];
 
 const LANES = new Set<string>(DROP_JOB_LANES);
 const TIERS = new Set<string>(DROP_JOB_TIERS);
@@ -30,7 +29,7 @@ export const INGEST_JOB_HEADER = /^#job repo=(phantom|phantom-secrets|ashlr-plug
 /** The denied-body tokens the ingest rejects on, spelled out once. */
 const DENIED_TOKENS = ['.github/', '/.codex', 'auth.json', 'CODEOWNERS'] as const;
 const DENIED_CONTENT = new RegExp(
-  DENIED_TOKENS.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+  DENIED_TOKENS.map((token) => escapeRegExp(token)).join('|'),
 );
 /** Newline and tab are the only control characters a body may carry. */
 const CONTROL_BESIDES_NL_TAB = /(?![\n\t])\p{Cc}/u;

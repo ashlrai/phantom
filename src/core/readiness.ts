@@ -33,12 +33,14 @@ import {
   readFileSync,
   type Stats,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { get } from 'node:http';
+import { cpus, homedir, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import type { AshlrConfig } from './types.js';
 import { probeEndpoint } from './providers.js';
+import { validateLocalBaseUrl } from './run/local-inference.js';
 import {
   readKillSwitch,
   readEnrollmentRegistry,
@@ -1030,27 +1032,57 @@ export async function probeCliLogin(checkCommand: string, timeoutMs = 4000): Pro
   }
 }
 
-// RQ-ONB-7 AGENTS-BALANCER: connect-evidence probes for the same Connect
-// surface. Presence-only env check (never the value) and a probe restricted to
-// loopback endpoints so an apikey `https://` validateEndpoint is never dialed.
-
 /** Presence-only env check for a credential variable; never returns the value. */
 export function envKeyPresent(envName: string): boolean {
   const value = process.env[envName];
   return typeof value === 'string' && value.length > 0;
 }
 
-const LOOPBACK_ENDPOINT = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i;
-
-/**
- * Bounded GET probe restricted to loopback http endpoints. null when the url
- * is anything else; https/outbound validate endpoints are never probed here.
- */
-export async function probeLoopbackEndpoint(url: string): Promise<boolean | null> {
-  if (!LOOPBACK_ENDPOINT.test(url)) return null;
-  try {
-    return (await probeEndpoint('connect', url)).up;
-  } catch {
-    return null;
+/** null means refused. Connect sends a direct, bounded request without redirects or proxies. */
+export async function probeLoopbackEndpoint(base: string, suffix = ''): Promise<boolean | null> {
+  const checked = validateLocalBaseUrl(base);
+  if (!checked.ok) return null;
+  const url = new URL(checked.baseUrl);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') return null;
+  if (suffix && !url.pathname.endsWith(suffix)) {
+    url.pathname = suffix === '/v1/models' && url.pathname.endsWith('/v1')
+      ? url.pathname + '/models' : url.pathname.replace(/\/$/, '') + suffix;
   }
+  return new Promise<boolean>((resolve) => {
+    const request = get(url, { agent: false, signal: AbortSignal.timeout(2000), headers: { Accept: 'application/json' } }, (res) => {
+      resolve(res.statusCode === 200 && /^application\/json\b/i.test(res.headers['content-type'] ?? ''));
+      res.destroy();
+    });
+    request.once('error', () => resolve(false));
+  });
+}
+
+export interface OnboardHardware {
+  chip: string | null;
+  memoryBytes: number;
+  gpu: string | null;
+  ane: boolean | null;
+}
+
+/** Read hardware labels only. Unavailable accelerator details stay unknown. */
+export async function detectOnboardHardware(): Promise<OnboardHardware> {
+  const hardware: OnboardHardware = { chip: cpus()[0]?.model.trim() || null, memoryBytes: totalmem(), gpu: null, ane: null };
+  if (process.platform !== 'darwin') return hardware;
+  const options = { timeout: 2000, maxBuffer: 128 * 1024, encoding: 'utf8' } as const;
+  const [chip, displays] = await Promise.allSettled([
+    execFileAsync('/usr/sbin/sysctl', ['-n', 'machdep.cpu.brand_string'], options),
+    execFileAsync('/usr/sbin/system_profiler', ['SPDisplaysDataType', '-json'], options),
+  ]);
+  if (chip.status === 'fulfilled') {
+    hardware.chip = chip.value.stdout.trim() || hardware.chip;
+    if (hardware.chip) hardware.ane = /^Apple M\d/.test(hardware.chip);
+  }
+  if (displays.status === 'fulfilled') {
+    try {
+      const report = JSON.parse(displays.value.stdout) as { SPDisplaysDataType?: Array<{ sppci_model?: string }> };
+      hardware.gpu = report.SPDisplaysDataType?.map((gpu) => gpu.sppci_model).filter(Boolean).join(', ') || null;
+    } catch { /* profiler output unavailable */ }
+  }
+  if (hardware.ane && !hardware.gpu) hardware.gpu = hardware.chip;
+  return hardware;
 }

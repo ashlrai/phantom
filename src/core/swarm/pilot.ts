@@ -10,8 +10,8 @@ import { validateResourcePool } from '../resources/pool-policy.js';
 import { validateResourceBindings } from '../resources/worker.js';
 import { resourceCommissioningFences } from '../resources/pool-commissioning-custody.js';
 import {
-  canonical, defaultUniverseRoot, digest, evaluationExecutableDigest, inspectPrivateDirectory, isStrictIsoTimestamp,
-  isUniverseId, pinSeed, privateDirectory, readArtifactSnapshot, UNIVERSE_GIT_OID_RE,
+  canonical, defaultUniverseRoot, digest, evaluationExecutableDigest, inspectPrivateDirectory, isPlainObject,
+  isStrictIsoTimestamp, isUniverseId, pinSeed, privateDirectory, readArtifactSnapshot, UNIVERSE_GIT_OID_RE,
 } from '../universe/artifacts.js';
 import { deliverUniverseElite, validUniverseDeliveryBranch } from '../universe/delivery.js';
 import { deliveryGit } from '../universe/delivery-git.js';
@@ -316,19 +316,110 @@ export async function runSwarmPilot(input: unknown, runtimePath: string, options
   return ledgerReport(ledger);
 }
 
+const nullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === 'string';
+
+const nullableFiniteNumber = (value: unknown): value is number | null =>
+  value === null || (typeof value === 'number' && Number.isFinite(value));
+
+function isAttempt(value: unknown): value is Attempt {
+  return (
+    isPlainObject(value) &&
+    typeof value.variant === 'string' &&
+    nullableString(value.workerId) &&
+    nullableString(value.taskId) &&
+    nullableString(value.dispatch) &&
+    isPlainObject(value.usage) &&
+    nullableFiniteNumber(value.usage.inputTokens) &&
+    nullableFiniteNumber(value.usage.outputTokens) &&
+    nullableString(value.usageScope) &&
+    typeof value.status === 'string' &&
+    typeof value.durationMs === 'number' &&
+    Number.isFinite(value.durationMs) &&
+    (value.oracle === null || (
+      isPlainObject(value.oracle) &&
+      typeof value.oracle.status === 'string' &&
+      nullableFiniteNumber(value.oracle.score)
+    )) &&
+    (value.scope === null || value.scope === 'accepted' || value.scope === 'rejected')
+  );
+}
+
+function isPilotLedgerNode(value: unknown): value is PilotLedger['nodes'][number] {
+  return (
+    isPlainObject(value) &&
+    typeof value.id === 'string' &&
+    Array.isArray(value.dependsOn) &&
+    value.dependsOn.every((dep) => typeof dep === 'string') &&
+    typeof value.oracleId === 'string' &&
+    Array.isArray(value.attempts) &&
+    value.attempts.every(isAttempt) &&
+    nullableString(value.selected)
+  );
+}
+
+function isPilotLedger(value: unknown): value is PilotLedger {
+  return (
+    isPlainObject(value) &&
+    value.schema === 'swarm.pilot.v1' &&
+    typeof value.id === 'string' &&
+    typeof value.specDigest === 'string' &&
+    typeof value.githubRepo === 'string' &&
+    (value.status === 'running' || value.status === 'held' || value.status === 'delivered') &&
+    nullableString(value.reason) &&
+    nullableFiniteNumber(value.baselineUsdEstimate) &&
+    nullableFiniteNumber(value.meteredCostUsd) &&
+    (value.planner === null || isAttempt(value.planner)) &&
+    nullableString(value.graphDigest) &&
+    Array.isArray(value.nodes) &&
+    value.nodes.every(isPilotLedgerNode) &&
+    (value.integration === null || (
+      isPlainObject(value.integration) &&
+      typeof value.integration.status === 'string' &&
+      nullableFiniteNumber(value.integration.score) &&
+      typeof value.integration.oracleId === 'string'
+    )) &&
+    (value.delivery === null || (
+      isPlainObject(value.delivery) &&
+      typeof value.delivery.branch === 'string' &&
+      typeof value.delivery.commit === 'string'
+    ))
+  );
+}
+
+interface GhMergeReceipt {
+  state: string;
+  headRefOid: string;
+  mergedAt: string;
+  mergeCommit: { oid: string };
+}
+
+function isGhMergeReceipt(value: unknown): value is GhMergeReceipt {
+  return (
+    isPlainObject(value) &&
+    typeof value.state === 'string' &&
+    typeof value.headRefOid === 'string' &&
+    typeof value.mergedAt === 'string' &&
+    isPlainObject(value.mergeCommit) &&
+    typeof value.mergeCommit.oid === 'string'
+  );
+}
+
 export function readSwarmPilotReport(id: string, root = defaultUniverseRoot(), pr?: number) {
   if (!isUniverseId(id)) throw new Error('invalid-swarm-pilot-id');
   const directory = inspectPrivateDirectory(join(root, 'swarm-pilots', id));
-  const row = readResourceJson(join(directory, 'ledger.json')) as PilotLedger;
-  if (row.schema !== 'swarm.pilot.v1' || row.id !== id) throw new Error('invalid-swarm-pilot-ledger');
-  if (pr === undefined) return ledgerReport(row);
-  if (!Number.isSafeInteger(pr) || pr < 1 || !row.delivery || row.status !== 'delivered' ||
-      !validUniverseDeliveryBranch(row.delivery.branch) || !UNIVERSE_GIT_OID_RE.test(row.delivery.commit) ||
-      !/^[\w-]+\/[\w.-]+$/.test(row.githubRepo)) throw new Error('merge-receipt-unavailable');
-  const response = JSON.parse(execFileSync('gh', ['pr', 'view', String(pr), '--repo', row.githubRepo,
+  const rawRow: unknown = readResourceJson(join(directory, 'ledger.json'));
+  if (!isPilotLedger(rawRow) || rawRow.id !== id) throw new Error('invalid-swarm-pilot-ledger');
+  if (pr === undefined) return ledgerReport(rawRow);
+  if (!Number.isSafeInteger(pr) || pr < 1 || !rawRow.delivery || rawRow.status !== 'delivered' ||
+      !validUniverseDeliveryBranch(rawRow.delivery.branch) || !UNIVERSE_GIT_OID_RE.test(rawRow.delivery.commit) ||
+      !/^[\w-]+\/[\w.-]+$/.test(rawRow.githubRepo)) throw new Error('merge-receipt-unavailable');
+  const response: unknown = JSON.parse(execFileSync('gh', ['pr', 'view', String(pr), '--repo', rawRow.githubRepo,
     '--json', 'state,headRefOid,mergedAt,mergeCommit'], { cwd: directory, encoding: 'utf8', timeout: 15_000, maxBuffer: 16_384,
-    stdio: ['ignore', 'pipe', 'pipe'] })) as { state: string; headRefOid: string; mergedAt: string; mergeCommit?: { oid: string } };
-  if (response.state !== 'MERGED' || response.headRefOid !== row.delivery.commit || !isStrictIsoTimestamp(response.mergedAt) ||
-      !response.mergeCommit || !UNIVERSE_GIT_OID_RE.test(response.mergeCommit.oid)) throw new Error('merge-receipt-mismatch');
-  return ledgerReport(row, { pr, commit: response.mergeCommit.oid, mergedAt: response.mergedAt });
+    stdio: ['ignore', 'pipe', 'pipe'] }));
+  if (!isGhMergeReceipt(response) || response.state !== 'MERGED' || response.headRefOid !== rawRow.delivery.commit ||
+      !isStrictIsoTimestamp(response.mergedAt) || !UNIVERSE_GIT_OID_RE.test(response.mergeCommit.oid)) {
+    throw new Error('merge-receipt-mismatch');
+  }
+  return ledgerReport(rawRow, { pr, commit: response.mergeCommit.oid, mergedAt: response.mergedAt });
 }

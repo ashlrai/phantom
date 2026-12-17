@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cmdFleetWorkStatus } from '../src/cli/fleet-work-status.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+import { WORK_ITEM_STATUS_FRAME_BEGIN, WORK_ITEM_STATUS_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
@@ -77,6 +78,60 @@ it('scrubs untrusted owner in both formats and never emits fencing tokens', asyn
   expect(claim.token).toBeTruthy();
   expect(json).not.toContain(claim.token);
   expect(line).not.toContain(claim.token);
+});
+
+it('frames the verdict line for session CLIs and carries it as framed under --json', async () => {
+  post();
+  expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'fake-worker', leaseMs: 60_000, root }).status).toBe('acquired');
+  const framed = await read([id, '--frame', 'claude']);
+  const lines = String(framed).split('\n');
+  expect(lines[0]).toBe(WORK_ITEM_STATUS_FRAME_BEGIN);
+  expect(lines.at(-1)).toBe(WORK_ITEM_STATUS_FRAME_END);
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toContain('RUNNING');
+  expect(lines[1]).toContain('fake-worker');
+  const json = await read([id, '--json', '--frame', 'codex']);
+  expect(json.state).toBe('RUNNING');
+  expect(json.framed.split('\n')[0]).toBe(WORK_ITEM_STATUS_FRAME_BEGIN);
+  expect(json.framed).toContain('RUNNING');
+  expect(json.framed.split('\n').at(-1)).toBe(WORK_ITEM_STATUS_FRAME_END);
+});
+
+it('refuses missing, repeated, unknown and flag-looking --frame values', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (const args of [
+    [id, '--frame'],
+    [id, '--frame', 'not-a-cli'],
+    [id, '--frame=claude'],
+    [id, '--frame', 'claude', '--frame', 'codex'],
+    ['--frame', 'claude'],
+  ]) expect(await cmdFleetWorkStatus(args)).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  // --json consumed as the failing --frame value still counts: the refusal
+  // reads --json off raw argv, so stdout carries the typed usage envelope.
+  expect(await cmdFleetWorkStatus([id, '--frame', '--json'])).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-status',
+    readOnly: true, error: { code: 'usage' } });
+});
+
+it('answers --json usage refusals with the typed command envelope', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  // --json can sit after the failing token or be the failing token itself
+  // (a repeated flag); stderr keeps the usage text either way.
+  for (const args of [['--bogus', '--json'], ['--json', '--bogus'], [id, '--json', '--json']]) {
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetWorkStatus(args)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-status',
+      readOnly: true, error: { code: 'usage', fix: 'Run: phm fleet work-status --help' } });
+    expect(err).toHaveBeenCalled();
+  }
+  // Without --json the refusal stays stderr-only.
+  log.mockClear(); err.mockClear();
+  expect(await cmdFleetWorkStatus(['--bogus'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(err).toHaveBeenCalled();
 });
 
 it('does not associate a journal alias with an unrelated claim', async () => {

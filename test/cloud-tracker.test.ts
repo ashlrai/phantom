@@ -82,6 +82,25 @@ describe('refreshCloudTasks', () => {
       '--limit', '100']]);
   });
 
+  it('defers a budget-exhausted lookup without mutating it and resumes it next pass', async () => {
+    seed('aaaaaa', 'running');
+    seed('bbbbbb', 'running');
+    seed('cccccc', 'running');
+    const attempted: string[] = [];
+    let elapsed = 0;
+    const gh: Gh = async args => {
+      attempted.push(args[args.indexOf('--head') + 1]!);
+      elapsed += 31_000;
+      return { ok: true, stdout: '[]', stderr: '' };
+    };
+    const deps = { gh, now: () => new Date(T0 + HOUR), monotonicNow: () => elapsed };
+    for (let i = 0; i < 3; i++) {
+      expect(await refreshCloudTasks(deps)).toEqual({ checked: 1, updated: 0 });
+    }
+    expect(new Set(attempted).size).toBe(3);
+    expect(listCloudTasks().every(task => task.state === 'running' && task.stateReason === null)).toBe(true);
+  });
+
   it('running → pr-open with the PR and parsed report', async () => {
     const t = seed('aaaaaa', 'running');
     const { gh } = fakeGh({ [t.branch]: ghPr(t, 'OPEN') });

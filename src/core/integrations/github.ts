@@ -413,6 +413,55 @@ function runGh(cwd: string, args: string[]): string | null {
   }
 }
 
+/** Why a `gh` run produced no stdout. `kind: 'exit'` means gh itself answered
+ *  with a non-zero status — `stderr` then carries the API verdict (e.g. an
+ *  HTTP 404 for an absent ref). 'timeout', 'spawn' and 'signal' mean gh never
+ *  answered, so the failure says nothing about the resource asked for. */
+export type GhRunFailureKind = 'exit' | 'timeout' | 'spawn' | 'signal';
+export interface GhRunFailure {
+  kind: GhRunFailureKind;
+  /** gh's exit status for kind 'exit'; null otherwise. */
+  status: number | null;
+  /** Bounded tail of gh's stderr; empty when gh never ran. */
+  stderr: string;
+}
+export type GhRunOutcome = { ok: true; stdout: string } | { ok: false; failure: GhRunFailure };
+
+const GH_STDERR_TAIL = 2_048;
+
+function ghOutcome(cwd: string, args: string[], signal: AbortSignal | undefined, timeoutMs: number): Promise<GhRunOutcome> {
+  return new Promise((resolve) => {
+    try {
+      execFile(GH_BIN, args, {
+        cwd, timeout: timeoutMs, encoding: 'utf8', signal,
+        env: { ...process.env, GH_HOST: 'github.com', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
+      }, (error, stdout, stderr) => {
+        if (!error && typeof stdout === 'string') {
+          resolve({ ok: true, stdout: stdout.trim() });
+          return;
+        }
+        const err = error as { code?: number | string; killed?: boolean; name?: string } | null;
+        const code = err?.code;
+        const kind: GhRunFailureKind =
+          signal?.aborted || err?.name === 'AbortError' ? 'signal'
+          : err?.killed ? 'timeout'
+          : typeof code === 'number' || !err ? 'exit'
+          : 'spawn';
+        resolve({
+          ok: false,
+          failure: {
+            kind,
+            status: typeof code === 'number' ? code : null,
+            stderr: typeof stderr === 'string' ? stderr.trim().slice(-GH_STDERR_TAIL) : '',
+          },
+        });
+      });
+    } catch {
+      resolve({ ok: false, failure: { kind: 'spawn', status: null, stderr: '' } });
+    }
+  });
+}
+
 /**
  * Parse a JSON string safely. Returns null on any parse error.
  */
@@ -423,19 +472,24 @@ export async function runGhAsync(cwd: string, args: string[], signal?: AbortSign
   const key = JSON.stringify([cwd, args, timeoutMs]);
   const cached = context?.snapshot?.remote.get(key);
   if (cached) return cached;
-  const pending = new Promise<string | null>((resolve) => {
-    try {
-      execFile(GH_BIN, args, {
-        cwd, timeout: timeoutMs, encoding: 'utf8', signal,
-        env: { ...process.env, GH_HOST: 'github.com', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
-      }, (error, stdout) => resolve(error || typeof stdout !== 'string' ? null : stdout.trim()));
-    } catch { resolve(null); }
-  });
+  const pending = ghOutcome(cwd, args, signal, timeoutMs).then((outcome) => (outcome.ok ? outcome.stdout : null));
   context?.snapshot?.remote.set(key, pending);
   void pending.then((value) => {
     if (value === null && context?.snapshot?.remote.get(key) === pending) context.snapshot.remote.delete(key);
   });
   return pending;
+}
+
+/** `runGhAsync` with the failure kept, so a caller can tell an API verdict
+ *  (kind 'exit' — e.g. HTTP 404 for an absent ref, in `failure.stderr`) from a
+ *  transport failure (timeout/spawn/signal) that must never be reported as
+ *  "the resource does not exist". Not snapshot-cached: failure detail is
+ *  per-call. */
+export async function runGhAsyncOutcome(cwd: string, args: string[], signal?: AbortSignal, timeoutMs: number = TIMEOUT_MS): Promise<GhRunOutcome> {
+  const context = backlogScanContext.getStore();
+  signal ??= context?.signal;
+  if (signal?.aborted) return { ok: false, failure: { kind: 'signal', status: null, stderr: '' } };
+  return ghOutcome(cwd, args, signal, timeoutMs);
 }
 
 function safeJson(raw: string | null): unknown {
@@ -582,6 +636,55 @@ export function githubStatus(cwd: string): GithubStatus {
     openPrs,
     openIssues,
     ci,
+    repo: repoSlug,
+  };
+}
+
+/**
+ * `githubStatus` without the blocking spawns: the three independent `gh`
+ * reads run concurrently and the event loop stays free — `phm status` used
+ * to serialize up to 4 × TIMEOUT_MS of network latency inside its print path.
+ * Same inputs, same NOT_A_REPO degradation, never throws.
+ */
+export async function githubStatusAsync(cwd: string, signal?: AbortSignal): Promise<GithubStatus> {
+  const NOT_A_REPO: GithubStatus = {
+    isRepo: false,
+    openPrs: 0,
+    openIssues: 0,
+    ci: 'none',
+    repo: null,
+  };
+
+  const repoRaw = await runGhAsync(cwd, ['repo', 'view', '--json', 'nameWithOwner'], signal);
+  if (!repoRaw) return NOT_A_REPO;
+
+  const repoObj = objectRecord(safeJson(repoRaw));
+  if (!repoObj) return NOT_A_REPO;
+  const repoSlug =
+    typeof repoObj['nameWithOwner'] === 'string'
+      ? repoObj['nameWithOwner']
+      : null;
+  if (!repoSlug) return NOT_A_REPO;
+
+  const [prsRaw, issuesRaw, runsRaw] = await Promise.all([
+    runGhAsync(cwd, ['pr', 'list', '--state', 'open', '--json', 'number'], signal),
+    runGhAsync(cwd, ['issue', 'list', '--state', 'open', '--json', 'number'], signal),
+    runGhAsync(cwd, ['run', 'list', '--limit', '5', '--json', 'status,conclusion'], signal),
+  ]);
+
+  let openPrs = 0;
+  const prsParsed = safeJson(prsRaw);
+  if (Array.isArray(prsParsed)) openPrs = prsParsed.length;
+
+  let openIssues = 0;
+  const issuesParsed = safeJson(issuesRaw);
+  if (Array.isArray(issuesParsed)) openIssues = issuesParsed.length;
+
+  return {
+    isRepo: true,
+    openPrs,
+    openIssues,
+    ci: parseCiStatus(runsRaw),
     repo: repoSlug,
   };
 }

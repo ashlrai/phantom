@@ -44,6 +44,27 @@ it('posts to the shared inbox with cli attribution and returns receiver duplicat
   expect(output()).toEqual({ sourceState: inbox.sourceState, entries: inbox.entries.map(({ at, source, priority, text }) => ({ at, source, priority, text })) });
 });
 
+it('filters the read to the one entry whose own id strictly equals --id', async () => {
+  const { runsDir, file, command, output } = setup();
+  writeFileSync(file, 'first fake order', { mode: 0o600 });
+  expect(await command(['post', '--file', file])).toBe(0);
+  writeFileSync(file, 'second fake order', { mode: 0o600 });
+  expect(await command(['post', '--file', file])).toBe(0);
+  const inbox = await readInboxEntries({ runsDir });
+  expect(inbox.sourceState).toBe('healthy');
+  expect(inbox.entries).toHaveLength(2);
+  const older = inbox.entries[1]!;
+  expect(older.id).toBeTruthy();
+  expect(await command(['read', '--id', older.id!, '--json'])).toBe(0);
+  expect(output().entries.map((entry: { text: string }) => entry.text)).toEqual(['first fake order']);
+  // A well-formed id no entry owns is an honest empty page; a malformed
+  // value refuses before the store read like every other flag.
+  expect(await command(['read', '--id', 'cli-0000000000000000', '--json'])).toBe(0);
+  expect(output().entries).toEqual([]);
+  expect(await command(['read', '--id', 'has space', '--json'])).toBe(2);
+  expect(output()).toEqual({ status: 'invalid' });
+});
+
 it('refuses empty, secret-shaped and oversized input without appending', async () => {
   const { runsDir, file, command, output } = setup();
   for (const [body, reason] of [
@@ -132,14 +153,34 @@ it('names a missing or degraded store honestly inside the frame', async () => {
   expect(framed).toContain('(no entries in this read)');
 });
 
-it('rejects --frame misuse before any file access: unknown cli, missing or flag-looking value, duplicates, --watch and post', async () => {
+it('decorates every read watch snapshot with the same framed block the single read prints', async () => {
+  const { runsDir, file, command, log } = setup();
+  writeFileSync(file, 'hello stream', { mode: 0o600 });
+  expect(await command(['post', '--file', file])).toBe(0);
+  log.mockClear();
+  const watch = createCommsInboxCommand({ runsDir, signals: { on: () => {}, off: () => {} }, wait: async () => {} });
+  expect(await watch(['read', '--watch', '--max-samples', '2', '--frame', 'claude'])).toBe(0);
+  const samples = log.mock.calls.map(call => JSON.parse(String(call[0])) as { sourceState: string; framed?: string });
+  expect(samples).toHaveLength(2);
+  for (const sample of samples) {
+    expect(sample.sourceState).toBe('healthy');
+    expect(sample.framed).toContain('BEGIN UNTRUSTED MASON INBOX');
+    expect(sample.framed).toContain('END UNTRUSTED MASON INBOX');
+    expect(sample.framed).toContain('comms inbox read sourceState=healthy');
+    expect(sample.framed).toContain('hello stream');
+  }
+  // Byte-identical to the block the single --frame read prints.
+  expect(await command(['read', '--frame', 'claude'])).toBe(0);
+  expect(samples[0]!.framed).toBe(String(log.mock.calls.at(-1)?.[0]));
+});
+
+it('rejects --frame misuse before any file access: unknown cli, missing or flag-looking value, duplicates and post', async () => {
   const { file, command, output } = setup();
   writeFileSync(file, 'body', { mode: 0o600 });
   const read = vi.spyOn(files, 'readStableRegularFile');
   for (const args of [
     ['read', '--frame'], ['read', '--frame', 'bogus'], ['read', '--frame', '--json'],
     ['read', '--frame', 'claude', '--frame', 'codex'],
-    ['read', '--watch', '--frame', 'claude'], ['read', '--frame', 'claude', '--watch'],
     ['post', '--file', file, '--frame', 'claude'], ['post', '--frame', 'claude', '--file', file],
   ]) {
     expect(await command(args)).toBe(2);

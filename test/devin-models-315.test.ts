@@ -18,7 +18,6 @@ import { devinAcpArgs, nextDevinModelStep, runDevinCliTurn } from '../src/core/d
 import type { DevinTurnIo } from '../src/core/devin/chat-runner.js';
 import {
   DEVIN_DEFAULT_MODEL,
-  devinContextNote,
   devinDefaultModelId,
   devinPriceNote,
   fallbackDevinModelCatalog,
@@ -136,13 +135,10 @@ describe('resolveDevinModel / defaults / notes', () => {
     expect(resolveDevinModel('swe-2-1-lightning', fallbackDevinModelCatalog())).toBeNull();
   });
 
-  it('price and context notes', () => {
+  it('price notes', () => {
     expect(devinPriceNote(resolveDevinModel('swe-2-high', catalog)!)).toBe('Free');
     expect(devinPriceNote(resolveDevinModel('claude-opus-5-5-high', catalog)!)).toBe('$4 in · $20 out per 1M');
     expect(devinPriceNote(resolveDevinModel('swe-1-7-lightning', catalog)!)).toBe('$2.5 in · $12.5 out per 1M');
-    expect(devinContextNote({ contextTokens: 262_000 })).toBe('262K ctx');
-    expect(devinContextNote({ contextTokens: 1_048_576 })).toBe('1M ctx');
-    expect(devinContextNote({ contextTokens: null })).toBeNull();
   });
 
   it('summary for the Resources card: SWE-2 free + the paid families, and the default', () => {

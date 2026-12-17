@@ -271,7 +271,7 @@ describe('proposalFunnelBacklogItems bounds', () => {
   });
 });
 
-describe('discoverBacklog wiring', () => {
+describe('discoverBacklog wiring [improve-proposal-funnel-backlog]', () => {
   const greenGh = async (args: string[]) => {
     const path = args[4] ?? '';
     if (path === 'repos/ashlrai/phantom') {

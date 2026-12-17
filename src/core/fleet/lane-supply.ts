@@ -16,7 +16,7 @@ import { LOCAL_LANES } from './unfed-market.js';
 const LANE_SUPPLY_SCHEMA = 'fleet.lane-supply.v1' as const;
 export const LANE_SUPPLY_PATH = '/api/verse/fleet/lane-supply';
 
-export type LaneSupplyVerdict =
+type LaneSupplyVerdict =
   | 'busy'
   | 'idle-with-usage-left'
   | 'idle-usage-unknown'
@@ -25,7 +25,7 @@ export type LaneSupplyVerdict =
   | 'held'
   | 'unknown';
 
-export interface LaneSupplyLane {
+interface LaneSupplyLane {
   lane: string;
   running: number | null;
   /** Null when the lane has no target row (a null ceiling): the lane cannot be called idle. */
@@ -45,14 +45,14 @@ export interface LaneSupplyLane {
   text: string;
 }
 
-export interface LaneSupplyPlanner {
+interface LaneSupplyPlanner {
   /** 'unknown' when queue/self-tick-last.json is missing, unreadable or has no planner step. */
   state: 'known' | 'unknown';
   lastPassAt: string | null;
   ageSeconds: number | null;
 }
 
-export interface LaneSupplyAutofill {
+interface LaneSupplyAutofill {
   /** The autofill hook's state from the last planner pass; 'unknown' when no pass is recorded. */
   state: SelfTickHook['state'] | 'unknown';
   items: number | null;
@@ -61,6 +61,8 @@ export interface LaneSupplyAutofill {
 
 export interface LaneSupplyReport {
   schema: typeof LANE_SUPPLY_SCHEMA;
+  /** The report only reads the lane console snapshot and the self-tick record — it writes nothing, the marker the sibling fleet read reports set on their --json envelopes. */
+  readOnly: true;
   generatedAt: string;
   lanes: LaneSupplyLane[];
   /** The idle-with-usage-left alarm lanes, most free slots first. */
@@ -150,6 +152,7 @@ export function buildLaneSupply(snapshot: FleetLaneSnapshot, selfTickRecord: str
   const idle = lanes.filter(l => l.verdict === 'idle-with-usage-left').sort((a, b) => (b.freeSlots ?? 0) - (a.freeSlots ?? 0));
   return {
     schema: LANE_SUPPLY_SCHEMA,
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     lanes,
     idle: idle.map(l => l.lane),
@@ -182,7 +185,18 @@ export function formatLaneSupply(report: LaneSupplyReport): string {
     const use = l.usedPct === null ? 'usage unknown' : `${l.usedPct}% used${l.hoursToReset === null ? '' : `, resets in ${l.hoursToReset} h`}`;
     return `${l.lane}: ${slots}, ${l.queued ?? 'unknown'} queued, ${use}; ${VERDICT_WORDS[l.verdict]}${l.detail ? ` ${l.detail}` : ''}`;
   });
-  out.push(report.alarm === null ? 'No lane is idle with usage left.' : `ALARM: ${report.alarm}`);
+  // The idle summary is a fleet-wide negative, honest only when at least one
+  // lane produced a reading. When every lane came back 'unknown' — no
+  // dispatcher publishing a snapshot, no launch-headroom read — "No lane is
+  // idle" would print a measured all-clear nobody took, so name the
+  // unmeasured state the way the sibling fleet reads do (launchable's "Work
+  // market unmeasured", starved's "last published state") instead. The typed
+  // report stays as it was: alarm:null and per-lane 'unknown' verdicts were
+  // already the honest fields; only the human summary overclaimed.
+  const unmeasured = report.lanes.length > 0 && report.lanes.every(l => l.verdict === 'unknown');
+  out.push(report.alarm === null
+    ? unmeasured ? 'Lane supply unmeasured: every lane read unknown.' : 'No lane is idle with usage left.'
+    : `ALARM: ${report.alarm}`);
   out.push(report.planner.state === 'known' ? `Planner last pass: ${ageWords(report.planner.ageSeconds ?? 0)}.` : 'Planner last pass: unknown (no self-tick record).');
   out.push(report.autofill.state === 'unknown' ? 'Last autofill: unknown.' : `Last autofill: ${report.autofill.state}${report.autofill.items === null ? '' : `, ${plural(report.autofill.items, 'job')}`}${report.autofill.note ? ` (${report.autofill.note})` : ''}.`);
   return out.join('\n');

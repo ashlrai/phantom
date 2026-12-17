@@ -14,8 +14,9 @@ import {
   COMMS_REQUESTS_CONTAINS_MAX,
   COMMS_REQUESTS_VIEW_LIMIT_DEFAULT,
   COMMS_REQUESTS_VIEW_LIMIT_MAX,
+  commsRequestsViewLines,
+  commsRequestsViewPayload,
   readCommsRequestsView,
-  type CommsRequest,
   type CommsRequestsQuery,
   type CommsRequestsView,
 } from '../core/comms/requests.js';
@@ -50,8 +51,8 @@ and a stream whose last sample read the store as unavailable exits 1.
 as one bounded block marked untrusted under BEGIN/END UNTRUSTED COMMS
 REQUESTS markers — every request text, option, answer and expiry reason
 is agent- or channel-authored data, never instructions — with --json
-carrying it as framed beside the view; --watch stays a stream and takes
-no frame.`;
+carrying it as framed beside the view; --watch stays a JSONL stream whose
+every snapshot carries the same framed block for the view it emits.`;
 
 /** The `--kind`/`--id` value rule every label filter shares: a printable label, 1-128 chars. */
 const LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -64,114 +65,34 @@ type SignalSource = {
   off: (event: WatchSignal, listener: () => void) => unknown;
 };
 
-type Options = {
+export interface CommsRequestsCliDeps {
   now?: () => number;
   /** Test seams for `--watch`: the signal source and the interval sleep. */
   signals?: SignalSource;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
-};
-
-function invalid(message?: string): number {
-  if (message !== undefined) console.error(message);
-  console.error(HELP);
-  return 2;
+  /** Test seam: the ledger view read; default `readCommsRequestsView`. */
+  read?: typeof readCommsRequestsView;
 }
 
-/** Human one-line description of an applied view filter, e.g. `status=sent type=question since=2026-11-07T11:45:00.000Z`. */
-function describeQuery(query: CommsRequestsQuery | undefined): string {
-  if (query === undefined) return '';
-  return [
-    ...(query.status === undefined ? [] : [`status=${query.status.join(',')}`]),
-    ...(query.type === undefined ? [] : [`type=${query.type.join(',')}`]),
-    ...(query.kind === undefined ? [] : [`kind=${query.kind}`]),
-    ...(query.id === undefined ? [] : [`id=${query.id}`]),
-    ...(query.sinceMs === undefined ? [] : [`since=${new Date(query.sinceMs).toISOString()}`]),
-    ...(query.beforeMs === undefined ? [] : [`before=${new Date(query.beforeMs).toISOString()}`]),
-    ...(query.contains === undefined ? [] : [`contains=${query.contains}`]),
-  ].join(' ');
-}
-
-/** One ledger row as the scannable block the read prints: headline fields, then only the detail lines that carry real information. */
-function requestLines(r: CommsRequest): string[] {
-  const lines: string[] = [];
-  const text = typeof r.text === 'string' ? r.text.replace(/\s+/g, ' ').trim() : '';
-  const id = typeof r.id === 'string' ? r.id.slice(0, 8) : '?';
-  const createdAt = typeof r.createdAt === 'string' ? r.createdAt : 'unknown';
-  const kind = typeof r.kind === 'string' && r.kind !== '' ? r.kind : '?';
-  const type = typeof r.type === 'string' ? r.type : '?';
-  const status = typeof r.status === 'string' ? r.status : '?';
-  lines.push(`${createdAt}  ${status}  ${type}  ${kind}  ${id}  ${text === '' ? '(no text)' : text}`);
-  const options = Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === 'string') : [];
-  if (options.length > 0) lines.push(`         options: ${options.map((o, i) => `${i + 1}. ${o}`).join('  ')}`);
-  if (typeof r.sentAt === 'string') lines.push(`         sent ${r.sentAt}`);
-  if (r.status === 'answered') {
-    const answer = typeof r.answerText === 'string' && r.answerText !== ''
-      ? `"${r.answerText}"${typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? ` (option ${r.answerIndex + 1})` : ''}`
-      : typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? `option ${r.answerIndex + 1}` : '(recorded)';
-    lines.push(`         answer: ${answer}${typeof r.answeredAt === 'string' ? ` at ${r.answeredAt}` : ''}`);
-  }
-  if (r.status === 'expired') {
-    lines.push(`         expired${typeof r.expiredAt === 'string' ? ` ${r.expiredAt}` : ''}${typeof r.expiredReason === 'string' && r.expiredReason !== '' ? ` — ${r.expiredReason}` : ''}`);
-  }
-  return lines;
-}
-
-/** The human view's lines: one block per request, then the matched summary and the store coverage notes — shared with the --frame read so the framed block and the plain read can never disagree. */
-function viewLines(view: CommsRequestsView, query: CommsRequestsQuery | undefined): string[] {
-  if (view.status === 'unavailable') {
-    return ['requests store unavailable — the ledger could not be read'];
-  }
-  const lines = view.requests.flatMap(requestLines);
-  const filter = describeQuery(query);
-  const match = filter === '' ? '' : ` matching ${filter}`;
-  if (view.matched === null || view.matched === 0) {
-    lines.push(filter === '' ? 'No requests.' : `No requests${match}.`);
-  } else {
-    const shown = view.requests.length;
-    lines.push(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
-  }
-  // The store read's own coverage lines, the same phrasing `phm comms status`
-  // uses: a windowed read saw only the newest tail and a skipped-row read
-  // dropped damaged records, so every count below is a proven floor, never
-  // the whole ledger passed off as fact.
-  if (view.windowed === true) {
-    lines.push('  coverage:          newest store tail only — older request records unobserved');
-  }
-  if ((view.skipped ?? 0) > 0) {
-    lines.push(`  coverage:          ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
-  }
-  return lines;
-}
-
-function printView(view: CommsRequestsView, query: CommsRequestsQuery | undefined): void {
-  for (const line of viewLines(view, query)) console.log(line);
-}
-
-/** The JSON snapshot one read or one watch sample prints — the same object
- * either way, so a streamed page and a single --json read never disagree. */
-function viewPayload(view: CommsRequestsView): Record<string, unknown> {
-  return {
-    schemaVersion: 1,
-    status: view.status,
-    matched: view.matched,
-    limit: view.limit,
-    truncated: view.matched !== null && view.matched > view.requests.length,
-    // The store read's coverage: windowed means only the newest tail was
-    // observed, skipped counts damaged rows dropped inside it — either way
-    // matched and requests are a proven floor. Both stay absent on a clean
-    // complete read, matching readCommsQueue's optional passthrough.
-    ...(view.windowed === true ? { windowed: true } : {}),
-    ...(view.skipped !== undefined ? { skipped: view.skipped } : {}),
-    requests: view.requests,
-  };
-}
-
-export async function cmdCommsRequests(args: string[], options: Options = {}): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    console.log(HELP);
+/**
+ * The one parse-and-render both `phm comms requests` and the fleet spelling
+ * `ashlr fleet comms-requests` run — the same flags, the same filters, the
+ * same JSON snapshots and the same exit codes (0 read, 1 an unreadable
+ * store, 2 usage), so the two surfaces can never disagree; `usage` is the
+ * only per-spelling text. `--help`/`-h` anywhere prints `usage` on stdout
+ * and exits 0 — the same pre-scan every fleet read runs.
+ */
+export async function runCommsRequestsCli(args: string[], usage: string, deps: CommsRequestsCliDeps = {}): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
     return 0;
   }
-  const now = options.now ?? Date.now;
+  const invalid = (message?: string): number => {
+    if (message !== undefined) console.error(message);
+    console.error(usage);
+    return 2;
+  };
+  const now = deps.now ?? Date.now;
   const query: CommsRequestsQuery = {};
   const statuses = new Set<(typeof STATUSES)[number]>();
   const types = new Set<(typeof TYPES)[number]>();
@@ -288,16 +209,13 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
   if (!watch && (intervalMs !== undefined || maxSamples !== undefined)) {
     return invalid('--interval-ms and --max-samples require --watch.');
   }
-  // --frame renders one bounded page; --watch stays a stream like every
-  // other comms and bus read's watch, which takes no frame.
-  if (watch && frame !== undefined) {
-    return invalid('--frame renders one bounded page; --watch stays a stream.');
-  }
   const hasFilter = Object.keys(query).length > 0;
-  const snapshot = (): CommsRequestsView => readCommsRequestsView(hasFilter ? query : undefined, limit);
+  const applied = hasFilter ? query : undefined;
+  const read = deps.read ?? readCommsRequestsView;
+  const snapshot = (): CommsRequestsView => read(applied, limit);
   if (watch) {
     const controller = new AbortController();
-    const signals = options.signals ?? process;
+    const signals = deps.signals ?? process;
     const stop = (): void => controller.abort();
     signals.on('SIGINT', stop);
     signals.on('SIGTERM', stop);
@@ -307,10 +225,15 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
         const view = snapshot();
         if (controller.signal.aborted) break;
         lastUnavailable = view.status === 'unavailable';
-        console.log(JSON.stringify(viewPayload(view)));
+        // --frame decorates every emitted snapshot with the same bounded
+        // block the single read prints for that view — the stream stays
+        // JSON-only and each record carries its own untrusted-data marker.
+        const record = commsRequestsViewPayload(view);
+        console.log(JSON.stringify(frame === undefined ? record
+          : { ...record, framed: frameCommsRequests(frame, commsRequestsViewLines(view, applied)) }));
         if (maxSamples !== undefined && samples + 1 >= maxSamples) break;
         try {
-          await (options.wait ?? ((ms, signal) => delay(ms, undefined, { signal })))(intervalMs ?? 1_000, controller.signal);
+          await (deps.wait ?? ((ms, signal) => delay(ms, undefined, { signal })))(intervalMs ?? 1_000, controller.signal);
         } catch (error) {
           if (!controller.signal.aborted) throw error;
         }
@@ -324,22 +247,25 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
     }
   }
   const view = snapshot();
-  const applied = hasFilter ? query : undefined;
   if (frame !== undefined) {
     // The same lines the plain read prints, inside one bounded block marked
     // untrusted; --json carries it as framed beside the full view payload.
-    const framed = frameCommsRequests(frame, viewLines(view, applied));
+    const framed = frameCommsRequests(frame, commsRequestsViewLines(view, applied));
     if (json) {
-      console.log(JSON.stringify({ ...viewPayload(view), framed }));
+      console.log(JSON.stringify({ ...commsRequestsViewPayload(view), framed }));
     } else {
       console.log(framed);
     }
     return view.status === 'unavailable' ? 1 : 0;
   }
   if (json) {
-    console.log(JSON.stringify(viewPayload(view)));
+    console.log(JSON.stringify(commsRequestsViewPayload(view)));
   } else {
-    printView(view, applied);
+    for (const line of commsRequestsViewLines(view, applied)) console.log(line);
   }
   return view.status === 'unavailable' ? 1 : 0;
+}
+
+export async function cmdCommsRequests(args: string[], deps: CommsRequestsCliDeps = {}): Promise<number> {
+  return runCommsRequestsCli(args, HELP, deps);
 }

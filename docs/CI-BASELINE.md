@@ -11,7 +11,8 @@ Run `phm ci baseline --json` to inspect open PRs in ashlrai/phantom. Use
 read-only: it does not rerun jobs, change tests, merge PRs, or update branches.
 
 The version 1 JSON report contains failure groups, per-PR freshness, master
-evidence, unknown reasons, and proposed update-branch commands.
+evidence, unknown reasons, degraded evidence-read tallies, and proposed
+update-branch commands.
 
 An additive `repairShadow` object is a deterministic advisory sample for offline
 repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
@@ -40,18 +41,41 @@ command to run a model.
 
 Every completed analysis also appends one bounded row to
 `metrics/improve-ci-baseline.jsonl` under the runs dir (`$ASHLR_RUNS_DIR` else
-`~/.ashlr-runs`): the group/freshness/master tallies, per-group `bg-<slug>`
-and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
+`~/.ashlr-runs`): the group/freshness/master tallies plus the degraded-read
+total, per-group `bg-<slug>`
+and per-class `shadow-<class>` signal keys, the pass-level evidence signals
+(`evidence-degraded` when the analyzer's `degradedReads` tallies are nonzero,
+`master-unproven` when `master.known` is false, `prs-unverified` when every
+freshness verdict reads `unknown`), and the `--queue`/`--apply` counts
 (null when the flag was not passed). The journal is the analysis's durable
 memory — `phm improve discover` folds signals that recur across days into
 backlog items, so a master failure group or repair-shadow prediction that
 keeps appearing becomes work instead of being re-derived from scratch. The
+fold also derives one signal the writer never records: `master-unproven`
+fires on completed rows whose `masterKnown` tally is 0 — analyses that
+finished without being able to prove the master tip's checks — so a chronic
+evidence gap (unreadable or incomplete job logs, runs that never complete at
+the tip, or a failure shape the parsers do not recognize) becomes work
+instead of silently degrading every master verdict. The writer records one
+more signal the tallies cannot show: `pr-evidence-blind` fires when the
+analyzer's open-PR list read fails outright (`open PRs unreadable` or
+`invalid PR list` in the report's `errors`), leaving `prs` empty so every
+PR-side tally reads empty while the pass still completes — recurring blind
+analyses become work instead of a permanently clean-looking report. The
+append is
+best-effort: a journal write failure never changes the command's result.
+backlog items, so a master failure group, repair-shadow prediction or a
+sensor drifting dark becomes work instead of being re-derived from scratch or
+reading `ok` forever. The
 append is best-effort: a journal write failure never changes the command's
 result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
-Master evidence queries GitHub Actions by both branch and current commit SHA,
-so a newer run on another branch at the same commit cannot replace a master run.
+Master evidence queries GitHub Actions by both branch and current commit SHA
+and verifies each returned run's own head_branch, so a newer run on another
+branch at the same commit cannot replace a master run. Runs on other branches
+at that SHA are excluded before selecting one run per workflow; if no master
+runs remain, master evidence is unknown.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
@@ -142,6 +166,15 @@ default reporter's green-module pass lines are expected from checkout jobs
 that never bound a receipt, so they neither verify nor poison a run; any
 other consumable evidence in an unverifiable log keeps the run unknown.
 Unreadable, incomplete, capped, or unverified logs are unknown, never clean.
+Because those degraded reads were previously silent — a `gh` outage, an API
+shape change or parser drift could hold every freshness and master verdict at
+`unknown` while the report still looked clean — the report tallies them in
+`degradedReads`: `runsLists` counts workflow-runs lists that returned null,
+`jobLogs` counts job-log evidence reads that returned null, `masterRef` is 1
+when the `branches/master` read could not name the tip sha, and `failureLogs`
+counts failure-conclusion logs that parsed zero baseline failures. A designed
+absence — an empty runs list, an in-flight or cancelled check, a PR with no
+head-verifiable workflow — is not a degraded read and stays uncounted.
 Workflow-run and job lists must include a total count matching the number of
 returned entries before the analyzer uses them. A partial list can hide a
 failed check even when the reported total is inside the 100-entry cap.
@@ -373,7 +406,7 @@ repo-relative or through the same `/<repo>/<repo>/` checkout marker as
 TAP locations, so the group keys on the real source file whose import
 closure decides touched. Helper groups seed their direct data inputs as
 static inputs (authority-surface's toolchain manifests, copy-assets'
-web public assets and toolgraph manifest, build-preparation-builtin's
+web public assets, build-preparation-builtin's
 evaluator entries and trusted preparation sources, build-identity's
 package.json); the release-dependency-inventory script imports compiled
 dist modules so its closure cannot resolve and it uses a closed input
@@ -1282,8 +1315,9 @@ resolution; any other fetch failure, unresolvable spec, alias, or computed
 import prevents independence claims. Pass evidence comes in two shapes: a
 verbose per-test line (`✓ file > suite > test`) resolves only the named
 test, while the default reporter's green-module line (`✓ file (N tests)`)
-resolves any failure identity in that file because every test the module
-contains passed on that run. Other pass output does not establish a test
+clears a suite-load failure only when at least one case ran, and proves
+a named test passed only when the module has a positive test count and
+no result qualifiers. Other pass output does not establish a test
 pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
 listings up to 500 runs (five 100-run pages), since scheduled ops runs can
 put hundreds on one quiet tip. A run or job listing supplies evidence only

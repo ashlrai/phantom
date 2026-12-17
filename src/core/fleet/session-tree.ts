@@ -9,8 +9,8 @@ import type { SubagentRecord } from '../subagent/spawn.js';
 import type { LiveSessionRow } from './live-sessions.js';
 import type { FleetSessionMap } from './sessions-view.js';
 
-export const SESSION_TREE_SCHEMA = 'fleet.session-tree.v1';
-export const SESSION_TREE_VERSION = 1;
+const SESSION_TREE_SCHEMA = 'fleet.session-tree.v1';
+const SESSION_TREE_VERSION = 1;
 /** Finished sessions stay in the tree, and failures in the top line, this long. */
 export const SESSION_RECENT_MINUTES = 60;
 /** The row that holds sessions whose parent is not in the list. */

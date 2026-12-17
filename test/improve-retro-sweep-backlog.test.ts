@@ -338,14 +338,14 @@ describe('retroSweepBacklogItems constants', () => {
     // The closed vocabulary the journal validates against covers every
     // label runSweep's guards and store-failure pushes emit.
     expect(RETRO_SWEEP_SOURCES).toEqual(expect.arrayContaining([
-      'ledger', 'inbox', 'cloud', 'devin', 'leader',
+      'ledger', 'inbox', 'cloud', 'devin', 'leader', 'outside-pr',
       'execution-feedback', 'execution-feedback-partial', 'execution-proposal-join',
       'retro-store', 'knowledge-store',
     ]));
   });
 });
 
-describe('discoverBacklog wiring', () => {
+describe('discoverBacklog wiring [improve-retro-sweep-backlog]', () => {
   const greenGh = async (args: string[]) => {
     const path = args[4] ?? '';
     if (path === 'repos/ashlrai/phantom') {

@@ -5,14 +5,15 @@
  *
  * GET accepts `limit` (1..200, default 50) plus the same view dimensions
  * `phm comms inbox` and `fleet_comms_inbox` take — `source`, `kind`,
- * `severity`, `priority`, `blocking`, `job`, `since`, `before`, `contains`,
- * `channel` (an exact match against the item’s recorded bus `channels` citations) and `topic`
- * (an exact match against the item’s recorded bus `topics` citations) — validated by
+ * `severity`, `priority`, `blocking`, `id`, `job`, `key`, `repo`, `since`,
+ * `before`, `contains`, `channel` (an exact match against the item’s recorded
+ * bus `channels` citations) and `topic` (an exact match against the item’s
+ * recorded bus `topics` citations) — validated by
  * `parseUnifiedInboxQuery` so the HTTP read, the CLI read and the MCP read
  * can never disagree on what a value means; the applied filter echoes on the
  * response's `filter` field exactly like the MCP tool's. */
 import type { ApiModule } from './api-modules.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { approveDraft, getDraft, listDrafts, rejectDraft, type Draft } from '../cos/drafts.js';
 import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
 import { markLinkedInAnswered } from '../comms/linkedin-drop.js';

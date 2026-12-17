@@ -10,6 +10,23 @@ export const AGENT_BUS_V2_VERSION = 'agent-bus.v2';
 export const CLAIM_MIN_LEASE_MS = 1;
 export const CLAIM_MAX_LEASE_MS = 3_600_000;
 export const BUS_V2_TEXT_MAX = 16_384;
+export const BUS_READ_CONTAINS_MAX = 512;
+
+function foldBusReadText(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Normalize non-blank search text. Undefined means absent and null means invalid. */
+export function busReadContains(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '' || value.length > BUS_READ_CONTAINS_MAX) return null;
+  return foldBusReadText(value).trim();
+}
+
+/** Match a normalized search string against a displayed field. */
+export function busReadTextMatch(value: string, needle: string): boolean {
+  return foldBusReadText(value).includes(needle);
+}
 
 export const PROVIDERS = [
   'grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin',
@@ -230,6 +247,177 @@ function globLanguagesIntersect(a: string, b: string): boolean {
   return false;
 }
 
+// ─── Canonical-subject spellings ────────────────────────────────────
+// canonClaimPath merges `//` empty segments, `.` segments, leading `./`
+// and `/` runs and trailing `/`, so `a//b`, `a/./b`, `/a/b` and `a/b/`
+// all name the same canonical subject. A glob covering ANY spelling of
+// the subject covers it — the same rule the directory-spelling test
+// applies to `<dir>/` — so the wildcard-free branch must ask whether the
+// glob's language contains some spelling of the subject, not only the
+// canonical or `subject/` strings: `a/**/b` matches the `a//b` spelling
+// of `a/b`, and testing just `a/b`/`a/b/` would read the pair disjoint —
+// a miss, never the conflict-leaning verdict the contract requires.
+
+interface SpellingNfa {
+  /** charTo[s] = concrete-char transitions out of NFA state s. */
+  charTo: readonly (readonly { ch: string; to: number }[])[];
+  /** epsTo[s] = epsilon targets of NFA state s. */
+  epsTo: readonly (readonly number[])[];
+  start: number;
+  accept: number;
+}
+
+/**
+ * The NFA of every spelled path canonClaimPath maps to `s`: removable
+ * segments (`''` and `.`) may appear before the first subject segment,
+ * between any two inside the `/`-led separators, and after the last —
+ * the merge canonClaimPath applies, inverted. `s === ''` is the root
+ * entry `.`: only removable segments, strings over `/` and `.` with no
+ * `..` run.
+ */
+function spellingNfa(s: string): SpellingNfa {
+  const charTo: { ch: string; to: number }[][] = [];
+  const epsTo: number[][] = [];
+  const add = () => { charTo.push([]); epsTo.push([]); return charTo.length - 1; };
+  const link = (from: number, ch: string, to: number) => { charTo[from]!.push({ ch, to }); };
+  const skip = (from: number, to: number) => { epsTo[from]!.push(to); };
+  const accept = add();
+
+  if (s === '') {
+    // (opt '.' '/')* opt '.': every segment removable.
+    const r0 = add(), r1 = add();
+    skip(r0, accept); link(r0, '/', r0); link(r0, '.', r1);
+    skip(r1, accept); link(r1, '/', r0);
+    return { charTo, epsTo, start: r0, accept };
+  }
+
+  const segs = s.split('/');
+  // LEAD = ('.'? '/')*: removable segments before the first subject
+  // segment — each rep an optional '.' then a '/'.
+  const lead0 = add(), lead1 = add();
+  // Segment positions: pos[j] sits before consuming seg[j], pos[len] after.
+  const segPos = segs.map(seg => {
+    const pos = [add()];
+    for (let j = 0; j < seg.length; j += 1) { const q = add(); link(pos[j]!, seg[j]!, q); pos.push(q); }
+    return pos;
+  });
+  // SEP between subject segments: a mandatory '/' then ('.'? '/')* reps —
+  // m0 is the rep boundary, m1 a consumed '.' awaiting its '/'.
+  const sepM0: number[] = [], sepM1: number[] = [];
+  for (let i = 0; i + 1 < segs.length; i += 1) { sepM0.push(add()); sepM1.push(add()); }
+  // TRAIL after the last segment: ('/' '.')* — t0 boundary, t1 consumed
+  // '/', t2 consumed '/.'.
+  const t0 = add(), t1 = add(), t2 = add();
+
+  skip(lead0, segPos[0]![0]!);
+  link(lead0, '/', lead0); link(lead0, '.', lead1); link(lead1, '/', lead0);
+  for (let i = 0; i < segs.length; i += 1) {
+    const pos = segPos[i]!;
+    if (i + 1 < segs.length) {
+      link(pos[segs[i]!.length]!, '/', sepM0[i]!);
+      link(sepM0[i]!, '/', sepM0[i]!); link(sepM0[i]!, '.', sepM1[i]!);
+      skip(sepM0[i]!, segPos[i + 1]![0]!);
+      link(sepM1[i]!, '/', sepM0[i]!);
+    } else {
+      skip(pos[segs[i]!.length]!, t0);
+    }
+  }
+  skip(t0, accept); link(t0, '/', t1);
+  skip(t1, accept); link(t1, '.', t2); link(t1, '/', t1);
+  skip(t2, accept); link(t2, '/', t1);
+  return { charTo, epsTo, start: lead0, accept };
+}
+
+interface SpellingCoverage {
+  /** closureIdx per NFA state: index of its epsilon-closure set. */
+  closureOf: readonly number[];
+  /** Distinct epsilon-closure sets (sorted NFA state ids). */
+  closures: readonly (readonly number[])[];
+  /** charFrom[c] = concrete-char transitions inside closure c, each landing
+   * on the closure index of its target state. */
+  charFrom: readonly (readonly { ch: string; to: number }[])[];
+  /** closureHasAccept[c] — the closure reaches the spelled-string end. */
+  closureHasAccept: readonly boolean[];
+  start: number;
+}
+
+/** Epsilon-close the spelling NFA once per subject: closures dedupe to at
+ * most one index per NFA state, and charFrom flattens member transitions. */
+function spellingCoverage(s: string): SpellingCoverage {
+  const nfa = spellingNfa(s);
+  const n = nfa.charTo.length;
+  const memo = new Map<number, number[]>();
+  const closure = (q: number): number[] => {
+    const hit = memo.get(q);
+    if (hit !== undefined) return hit;
+    const seen = new Set<number>([q]);
+    const stack = [q];
+    while (stack.length > 0) {
+      const x = stack.pop()!;
+      for (const y of nfa.epsTo[x]!) if (!seen.has(y)) { seen.add(y); stack.push(y); }
+    }
+    const arr = [...seen].sort((a, b) => a - b);
+    memo.set(q, arr);
+    return arr;
+  };
+  const closures: number[][] = [];
+  const closureIndex = new Map<string, number>();
+  const closureOf = new Array<number>(n);
+  for (let q = 0; q < n; q += 1) {
+    const arr = closure(q);
+    const key = arr.join(',');
+    let idx = closureIndex.get(key);
+    if (idx === undefined) { idx = closures.length; closureIndex.set(key, idx); closures.push(arr); }
+    closureOf[q] = idx;
+  }
+  const charFrom = closures.map(set => {
+    const out: { ch: string; to: number }[] = [];
+    for (const q of set) for (const t of nfa.charTo[q]!) out.push({ ch: t.ch, to: closureOf[t.to]! });
+    return out;
+  });
+  return {
+    closureOf, closures, charFrom,
+    closureHasAccept: closures.map(set => set.includes(nfa.accept)),
+    start: closureOf[nfa.start]!,
+  };
+}
+
+/**
+ * Whether the glob's language contains some spelling of the canonical
+ * subject `s` — product construction over the glob's atom NFA and the
+ * spelling NFA, the same shape globLanguagesIntersect uses: a state is
+ * (next glob atom, subject epsilon-closure); star atoms may consume their
+ * class and stay or be skipped; every other atom consumes one character
+ * and advances. The subject side emits only concrete characters, so the
+ * meet check is classesMeet against a literal class. O(len(glob)·len(s)).
+ */
+function globLanguageIntersectsSpellings(glob: string, subject: string): boolean {
+  const atoms = globAtoms(glob);
+  const cov = spellingCoverage(subject);
+  const width = cov.closures.length;
+  const end = atoms.length;
+  const seen = new Uint8Array((end + 1) * width);
+  const queue: number[] = [cov.start];
+  seen[cov.start] = 1;
+  for (let head = 0; head < queue.length; head += 1) {
+    const state = queue[head]!;
+    const i = Math.floor(state / width), cidx = state % width;
+    if (i === end && cov.closureHasAccept[cidx]) return true;
+    if (i < end && isStarAtom(atoms[i]!) && !seen[(i + 1) * width + cidx]) {
+      seen[(i + 1) * width + cidx] = 1; queue.push((i + 1) * width + cidx);
+    }
+    if (i >= end) continue;
+    const cls = atomClass(atoms[i]!);
+    for (const t of cov.charFrom[cidx]!) {
+      if (!classesMeet(cls, { t: 'lit', ch: t.ch })) continue;
+      const ni = isStarAtom(atoms[i]!) ? i : i + 1;
+      const next = ni * width + t.to;
+      if (!seen[next]) { seen[next] = 1; queue.push(next); }
+    }
+  }
+  return false;
+}
+
 /**
  * Canonical repo-relative path form for claim-scope comparison: leading
  * `./`/`/` runs and trailing `/` stripped, `.` segments and empty segments
@@ -249,20 +437,16 @@ function pathGlobsOverlap(a: string, b: string): boolean {
   // two claim globs differing only by them cover identical file scopes.
   const ca = canonClaimPath(a), cb = canonClaimPath(b);
   if (ca === cb) return true;
-  // A glob canonicalizing to nothing names only the root entry `.` — the
-  // concrete subject a wildcard-free side is tested against is `.`, never
-  // the empty string no spelled path equals, or globs covering `.` (like
-  // `?` or `.*`) would read as disjoint from it.
-  const subject = (canon: string) => canon === '' ? '.' : canon;
-  // A wildcard-free side is one concrete subject: a single globMatches
-  // decides — plus its directory spelling, since a glob like `src/*` or
-  // `src/**` covers the canonical subject `src` through `src/` even though
-  // the bare subject fails the match. Without the second test a concrete
-  // directory claim would read as disjoint from every glob covering its
-  // contents — a miss, never the conflict-leaning verdict the contract
-  // requires.
-  if (!/[*?]/.test(ca)) return globMatches(cb, subject(ca)) || globMatches(cb, `${subject(ca)}/`);
-  if (!/[*?]/.test(cb)) return globMatches(ca, subject(cb)) || globMatches(ca, `${subject(cb)}/`);
+  // A wildcard-free side is one concrete subject: the glob must match
+  // some spelling of it — canonClaimPath merges `//`, `.` segments,
+  // leading `./`/`/` runs and trailing `/`, so `a/**/b` covers the `a/b`
+  // subject through its `a//b` spelling even though neither `a/b` nor
+  // `a/b/` matches. Testing only those two strings would read the pair
+  // disjoint — a miss, never the conflict-leaning verdict the contract
+  // requires. An empty canonical glob names only the root entry `.`,
+  // whose spellings are exactly the all-removable strings.
+  if (!/[*?]/.test(ca)) return globLanguageIntersectsSpellings(cb, ca);
+  if (!/[*?]/.test(cb)) return globLanguageIntersectsSpellings(ca, cb);
   return globLanguagesIntersect(ca, cb);
 }
 
@@ -386,7 +570,6 @@ export const busBodySchema = z.union([
   noteBodySchema, contextBodySchema, workPostBodySchema, workClaimBodySchema,
   workStatusBodySchema, workResultBodySchema, workReleaseBodySchema, wakeBodySchema,
 ]);
-export type BusBody = z.infer<typeof busBodySchema>;
 
 /**
  * The conversation label a `note`/`context` body carries in `thread`, or null
@@ -485,6 +668,54 @@ export function busBodyClaimKeys(body: unknown): string[] {
  */
 export function busBodyClaimKeyMatch(body: unknown, key: string): boolean {
   return busBodyClaimKeys(body).some(declared => claimKeysOverlap(key, declared));
+}
+
+/**
+ * Whether one claim key's own scope sits inside `repo` — the normalized
+ * lowercase `owner/name` key `busWorkFeedRepoKey` returns: a `repo:`,
+ * `path:` or `pr:` key naming it matches (`parseClaimKey` already
+ * lowercases the repo), while `queue:` keys, `board:`/`team:` keys the
+ * v2 grammar cannot parse and malformed values name no provable repo and
+ * never match — the same scope rule `busClaimRepoMatch` applies to a
+ * coordination claim row's own key.
+ */
+export function claimKeyRepoMatch(claimKey: string, repo: string): boolean {
+  const parsed = parseClaimKey(claimKey);
+  return parsed !== undefined && parsed.kind !== 'queue' && parsed.repo === repo;
+}
+
+/**
+ * The repo slug a body provably declares — read verbatim and unvalidated
+ * like `busBodyClaimKeys`: a `work.post` body's own `repo` field, null
+ * for every other body kind and shape. A `work.post` is the only v2 body
+ * carrying a repo field directly; claim-scoped bodies (`work.claim`,
+ * `work.release`, `work.result`) name their repo through `claimKey`,
+ * which `busBodyRepoMatch` reads via `busBodyClaimKeys` instead.
+ */
+export function busBodyRepo(body: unknown): string | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record['kind'] !== 'work.post') return null;
+  const repo = record['repo'];
+  return typeof repo === 'string' && repo.length > 0 ? repo : null;
+}
+
+/**
+ * Whether the body provably scopes to `repo` — the normalized lowercase
+ * `owner/name` key `busWorkFeedRepoKey` returns, the same comparison the
+ * work feed's `--repo` filter and `busClaimRepoMatch` apply: a
+ * `work.post` body's own `repo` slug equal case-insensitively, OR any
+ * claim key the body declares (`busBodyClaimKeys` — a `work.post` body's
+ * `claimKeys` list or a `work.claim`/`work.release`/`work.result`
+ * body's own `claimKey`) repo-scoped to it under `claimKeyRepoMatch`, so
+ * "which retained envelopes concern this repo" is one exact-field read.
+ * Bodies naming no repo — notes, contexts, statuses, wakes, handoffs,
+ * claimable work — never match: unknown stays out, never a match.
+ */
+export function busBodyRepoMatch(body: unknown, repo: string): boolean {
+  const own = busBodyRepo(body);
+  if (own !== null && own.toLowerCase() === repo) return true;
+  return busBodyClaimKeys(body).some(declared => claimKeyRepoMatch(declared, repo));
 }
 
 /**

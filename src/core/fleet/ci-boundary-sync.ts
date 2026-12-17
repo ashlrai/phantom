@@ -61,7 +61,7 @@ export const CI_BOUNDARY_JOBS_LEDGER_RELATIVE = join('metrics', 'jobs.jsonl');
 /** `<runs>/metrics/ci-boundaries.json` — per-job stamp state, the durable dedup. */
 export const CI_BOUNDARY_STATE_RELATIVE = join('metrics', 'ci-boundaries.json');
 /** Tail window for candidate discovery and ledger-side dedup; ~weeks of fleet activity. */
-export const CI_BOUNDARY_LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
+const CI_BOUNDARY_LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
 /** The state file is small; the cap only refuses a corrupt oversized file. */
 export const CI_BOUNDARY_STATE_MAX_BYTES = 1024 * 1024;
 /** gh reads per pass; each is a `gh pr view` (~1s typical, 15s timeout). */
@@ -69,9 +69,9 @@ export const CI_BOUNDARY_MAX_GH_READS = 40;
 /** Consecutive gh misses before a candidate stops being polled. */
 export const CI_BOUNDARY_GH_MISS_LIMIT = 12;
 /** State entries kept; oldest `updated` drops first past the cap. */
-export const CI_BOUNDARY_STATE_MAX_JOBS = 4096;
+const CI_BOUNDARY_STATE_MAX_JOBS = 4096;
 /** State entries older than this are pruned — stamps themselves live in the ledger. */
-export const CI_BOUNDARY_STATE_MAX_AGE_MS = 30 * 24 * 3_600_000;
+const CI_BOUNDARY_STATE_MAX_AGE_MS = 30 * 24 * 3_600_000;
 /** The row's provenance tag; readers ignore it, audits group by it. */
 export const CI_BOUNDARY_SOURCE = 'ci-boundary-sync';
 
@@ -175,10 +175,14 @@ export interface CiWindow {
   checks: number;
   /** Nodes still pending or of an unrecognized shape. */
   pending: number;
+  /** Green requires at least one passing check and a known result for every node. */
+  green: boolean | null;
 }
 
 const CHECKRUN_TERMINAL = 'COMPLETED';
 const STATUS_TERMINAL = new Set(['SUCCESS', 'FAILURE', 'ERROR']);
+const CHECKRUN_GREEN = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+const CHECKRUN_RED = new Set(['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE']);
 
 /**
  * Fold one statusCheckRollup node list into the CI window. CheckRun nodes
@@ -192,6 +196,9 @@ export function ciWindowFromRollup(nodes: unknown): CiWindow | null {
   let startMs: number | null = null;
   let completeMs: number | null = null;
   let pending = 0;
+  let passes = 0;
+  let failures = 0;
+  let unknown = 0;
   for (const node of nodes) {
     if (!isRecord(node)) { pending += 1; continue; }
     const kind = node['__typename'];
@@ -203,21 +210,29 @@ export function ciWindowFromRollup(nodes: unknown): CiWindow | null {
       if (terminal) {
         const completed = stampMs(node['completedAt']);
         if (completed !== null) completeMs = completeMs === null ? completed : Math.max(completeMs, completed);
+        const conclusion = node['conclusion'];
+        if (conclusion === 'SUCCESS') passes += 1;
+        else if (typeof conclusion === 'string' && CHECKRUN_RED.has(conclusion)) failures += 1;
+        else if (typeof conclusion !== 'string' || !CHECKRUN_GREEN.has(conclusion)) unknown += 1;
       }
       continue;
     }
     if (kind === 'StatusContext') {
       const state = node['state'];
       if (typeof state !== 'string' || !STATUS_TERMINAL.has(state.toUpperCase())) pending += 1;
+      else if (state.toUpperCase() === 'SUCCESS') passes += 1;
+      else failures += 1;
       continue;
     }
     pending += 1;
   }
   const checks = nodes.length;
+  const allTerminal = checks > 0 && pending === 0;
   return {
     startMs, completeMs,
-    allTerminal: checks > 0 && pending === 0,
+    allTerminal,
     checks, pending,
+    green: allTerminal && failures > 0 ? false : allTerminal && unknown === 0 && passes > 0 ? true : null,
   };
 }
 
@@ -610,6 +625,9 @@ export async function syncCiBoundaries(opts: CiBoundarySyncOptions = {}): Promis
           event: 'ci_complete', job: item.job, ts: iso(window.completeMs),
           url: item.ref.url, repo: item.ref.repo,
           head: entry.head, checks: window.checks, source: CI_BOUNDARY_SOURCE,
+          ci_green: window.green, observed_at: iso((opts.now ?? Date.now)()),
+          ci_wall_ms: window.startMs !== null && window.startMs <= window.completeMs
+            ? window.completeMs - window.startMs : null,
         };
         try {
           await appendLedgerLine(ledgerPath, JSON.stringify(row), 'ci-boundary row must be a JSON object');

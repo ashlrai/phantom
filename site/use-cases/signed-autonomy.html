@@ -147,8 +147,8 @@ footer a:hover{color:var(--ink)}
         <p class="eyebrow">The grant</p>
         <h2 id="grant-title">A scope you sign, not a toggle you trust.</h2>
         <p>You install a custody helper, create a key in the Mac's Secure Enclave and sign a
-        standing grant: which repositories, which engines, what risk and size, what spend, for
-        at most 30 days. Nothing else, not config, not the Leader, not an agent, can widen it.</p>
+        standing grant: which repositories, which engines, what risk and size, what spend. It
+        lasts until you revoke it. Nothing else, not config, not the Leader, not an agent, can widen it.</p>
       </div>
       <div class="claims">
         <div class="claim">
@@ -158,7 +158,7 @@ footer a:hover{color:var(--ink)}
         </div>
         <div class="claim">
           <h3>The grant has edges</h3>
-          <p>Repositories, engines, risk and size caps, spend and a hard expiry of at most 30 days are inside the signed scope. Change-volume limits for files, lines and merges per repo per day are reviewed and signed the same way.</p>
+          <p>Repositories, engines, risk and size caps and spend are inside the signed scope. The grant lasts until you revoke it, or at most 30 days if you configure an expiry. It carries only to releases the publisher signed: a local, unsigned or older build pauses it until you approve again. Change-volume limits for files, lines and merges per repo per day are reviewed and signed the same way.</p>
           <p class="src">Source: <a href="https://github.com/ashlrai/phantom/blob/master/docs/STANDING-AUTHORITY.md">docs/STANDING-AUTHORITY.md</a></p>
         </div>
         <div class="claim">

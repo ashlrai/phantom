@@ -12,17 +12,18 @@
  * The summary reports counts only — never envelope bodies, raw reply ids or
  * filesystem paths — and unresolved records are never reported as delivered.
  */
+import { abortableSleep } from '../util/await-support.js';
 import { performance } from 'node:perf_hooks';
 import { isAbsolute } from 'node:path';
 import type { BusInboxOptions } from './bus-inbox.js';
 import { drainContextReplySpool, DRAIN_MAX_LIMIT } from './context-spool-drain.js';
 import type { ContextDeliveryStatus } from './context-reply-spool.js';
 
-export const WATCH_MAX_DURATION_MS = 3_600_000;
-export const WATCH_MIN_INTERVAL_MS = 100;
-export const WATCH_MAX_INTERVAL_MS = 60_000;
+const WATCH_MAX_DURATION_MS = 3_600_000;
+const WATCH_MIN_INTERVAL_MS = 100;
+const WATCH_MAX_INTERVAL_MS = 60_000;
 /** Same per-batch bound the drain accepts. */
-export const WATCH_MAX_LIMIT = DRAIN_MAX_LIMIT;
+const WATCH_MAX_LIMIT = DRAIN_MAX_LIMIT;
 
 export interface ContextSpoolWatchOptions {
   spoolDir: string;
@@ -75,16 +76,6 @@ export interface ContextSpoolWatchSummary {
   exitCode: number;
 }
 
-/** Abortable interval wait; resolves early on abort like bus-follow-stream. */
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    if (signal?.aborted || ms <= 0) { resolve(); return; }
-    const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-
 export function validContextSpoolWatchOptions(opts: ContextSpoolWatchOptions): boolean {
   return isAbsolute(opts.spoolDir) && !opts.spoolDir.includes('\0') &&
     Number.isSafeInteger(opts.durationMs) && opts.durationMs >= 1 && opts.durationMs <= WATCH_MAX_DURATION_MS &&
@@ -116,7 +107,7 @@ export async function watchContextReplySpool(
   }
 
   const clock = deps.clock ?? (() => performance.now());
-  const delay = deps.delay ?? wait;
+  const delay = deps.delay ?? abortableSleep;
   const deadline = clock() + opts.durationMs;
   const aborted = (): boolean => deps.signal?.aborted === true;
   // The cursor is session state: it advances within a sweep and resets only

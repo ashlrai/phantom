@@ -14,14 +14,13 @@ import {
   parseAgentBusInboxArgs, readAgentBusInbox,
 } from '../core/agents/bus-inbox-mcp.js';
 import type {
-  AgentBusInboxArgs, AgentBusInboxDeps, AgentBusInboxFilters, AgentBusInboxResult,
+  AgentBusInboxArgs, AgentBusInboxDeps, AgentBusInboxResult,
 } from '../core/agents/bus-inbox-mcp.js';
 
 /** Largest `limit` the tool accepts — the shared inbox page bound the CLI read uses too. */
 export const FLEET_AGENT_INBOX_LIMIT_MAX = AGENT_BUS_INBOX_LIMIT_MAX;
 export const FLEET_AGENT_INBOX_LIMIT_DEFAULT = AGENT_BUS_INBOX_LIMIT_DEFAULT;
 
-export type FleetAgentInboxFilters = AgentBusInboxFilters;
 export type FleetAgentInboxArgs = AgentBusInboxArgs;
 export type FleetAgentInboxDeps = AgentBusInboxDeps;
 export type FleetAgentInboxResult = AgentBusInboxResult;

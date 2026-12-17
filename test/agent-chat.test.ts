@@ -80,7 +80,7 @@ describe('agent chat', () => {
     expect(readAgentChat({ channel: 'engineering', thread: 'run:one' }, options)).toMatchObject({ messages: [] });
   });
   it.each([{ channel: '../bad' }, { channel: 'engineering', thread: 'other' },
-    { channel: 'engineering', limit: 101 }, { channel: 'engineering', after: -1 }])('rejects malformed query', query => {
+    { channel: 'engineering', limit: 101 }, { channel: 'engineering', after: -1 }])('rejects malformed query (row %#)', query => {
     expect(readAgentChat(query, setup()).status).toBe('invalid');
   });
   it('refuses future cursors rather than skipping subsequently arriving messages', () => {
@@ -271,6 +271,26 @@ describe('agent chat', () => {
     expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&priority=P9', read).code).toBe(400);
     expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&from=a&from=b', read).code).toBe(400);
     expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&root=/tmp', read).code).toBe(400);
+  });
+  it('answers a --json usage failure with the agent-chat.v1 envelope on stdout', () => {
+    const read = () => { throw new Error('usage must not read the bus'); };
+    const output: string[] = [], errors: string[] = [];
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    expect(runAgentsChat(['list', '--channel', 'engineering', '--bogus', '--json'], s => output.push(s), s => errors.push(s), read)).toBe(2);
+    expect(JSON.parse(output.join('\n'))).toEqual({ schema: 'agent-chat.v1', readOnly: true, error: expect.stringContaining('phm agents chat') });
+    expect(errors.join('\n')).toContain('phm agents chat');
+    // A bad flag value and a repeated --json get the same envelope.
+    output.length = 0; errors.length = 0;
+    expect(runAgentsChat(['list', '--channel', 'engineering', '--priority', 'P9', '--json'], s => output.push(s), s => errors.push(s), read)).toBe(2);
+    expect(JSON.parse(output.join('\n'))).toMatchObject({ schema: 'agent-chat.v1', readOnly: true });
+    output.length = 0; errors.length = 0;
+    expect(runAgentsChat(['list', '--channel', 'engineering', '--json', '--json'], s => output.push(s), s => errors.push(s), read)).toBe(2);
+    expect(JSON.parse(output.join('\n'))).toMatchObject({ schema: 'agent-chat.v1', readOnly: true });
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    output.length = 0; errors.length = 0;
+    expect(runAgentsChat(['list', '--channel', 'engineering', '--bogus'], s => output.push(s), s => errors.push(s), read)).toBe(2);
+    expect(output).toEqual([]);
+    expect(errors.join('\n')).toContain('phm agents chat');
   });
   it('answers --help and -h anywhere with usage and exit 0, never reading the bus', () => {
     const read = () => { throw new Error('help must not read the bus'); };

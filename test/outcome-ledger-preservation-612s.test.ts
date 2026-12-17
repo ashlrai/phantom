@@ -23,6 +23,7 @@ import {
   foldSpendCosts,
   readLedgerFile,
   readLedgerTail,
+  readLedgerTailSync,
   readRouterOutcomes,
   ROUTER_OUTCOME_LEDGER_LIMIT,
   type CrossReviewDecisionEvidence,
@@ -375,7 +376,7 @@ describe('router outcome ledger (612S preservation)', () => {
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
       tokens_cache_read: null, tokens_cache_write: null,
       usage_source: null, usage_missing: null,
-      ttm_s: null, queue_wait_s: null, ci_wall_s: null, publish_wait_s: null, empty: null, diff_files: null, diff_lines: null,
+      ttm_s: null, queue_wait_s: null, ci_wall_s: null, publish_wait_s: null, queue_reroute_deadline_at: null, queue_reroute_from: null, queue_reroute_reasons: null, queue_reroute_to: null, empty: null, diff_files: null, diff_lines: null,
       exit_code: null, failure_class: null, empty_class: null, empty_tag: null,
       task_outcome: null, lane_hint_blocked_by: null,
       skipped: null, skip_reason: null, skip_code: null,
@@ -982,6 +983,41 @@ describe('router outcome ledger (612S preservation)', () => {
     expect(byId.get('G3')).toMatchObject({ lane: 'beta', arm: null });
     expect(byId.get('G4')).toMatchObject({ lane: 'gamma', arm: 'control' });
     expect(byId.get('G5')).toMatchObject({ lane: 'delta', sublane: null, ab: null, arm: null });
+  });
+
+  it('reads arm= as the experiment label, never the lane, on ab=-tagged rows', () => {
+    const fold = foldRouterOutcomes([
+      // dispatchd's metric() stamps the queue line's ab=/arm= attributes
+      // as a pair on every row it writes — including the lane-less row
+      // kinds (launch_terminal, dispatch_deferred, precheck_parked,
+      // launch_failed give_up) that carry no lane/pool field. There
+      // arm= is the experiment-arm label by definition: it joins the
+      // arm field and stays out of the lane|pool|arm fallback, so a
+      // terminal stamped row can neither erase the job's recorded lane
+      // nor lose its arm attribution.
+      '{"job":"H1","event":"claim","lane":"codex","ab":"EXP-9","arm":"treatment"}',
+      '{"job":"H1","event":"launch_terminal","ab":"EXP-9","arm":"treatment","reason":"spawn-failed"}',
+      // A job whose only rows are lane-less stamps keeps lane unknown —
+      // the arm name is evidence, not a lane.
+      '{"job":"H2","event":"dispatch_deferred","ab":"EXP-9","arm":"candidate","repo":"ashlrai/phantom","reason":"active-attempt","repeatOf":"H2"}',
+      '{"job":"H2","event":"recut_admission","ab":"EXP-9","arm":"candidate","repo":"ashlrai/phantom","action":"defer"}',
+      // The give_up launch_failed row is the same lane-less shape.
+      '{"job":"H3","event":"launch_failed","ab":"EXP-9","arm":"control","reason":"spawn_error","action":"give_up","attempt":1}',
+      // A malformed ab= proves no experiment context: arm= falls back
+      // to the lane alias exactly like an untagged row.
+      '{"job":"H4","event":"launch","ab":"has space","arm":"beta"}',
+      // An ab= tag alone (no arm= on the row) leaves the standing arm
+      // record alone — the pair is stamped together but each field
+      // joins on its own evidence.
+      '{"job":"H5","event":"claim","lane":"delta","ab":"EXP-9","arm":"control"}',
+      '{"job":"H5","event":"outcome","ab":"EXP-9"}',
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('H1')).toMatchObject({ lane: 'codex', ab: 'EXP-9', arm: 'treatment' });
+    expect(byId.get('H2')).toMatchObject({ lane: null, ab: 'EXP-9', arm: 'candidate' });
+    expect(byId.get('H3')).toMatchObject({ lane: null, ab: 'EXP-9', arm: 'control' });
+    expect(byId.get('H4')).toMatchObject({ lane: 'beta', ab: null, arm: null });
+    expect(byId.get('H5')).toMatchObject({ lane: 'delta', ab: 'EXP-9', arm: 'control' });
   });
 
   it('skips RQ-BATCH-* session rows and folds member task_outcome words', () => {
@@ -1594,6 +1630,47 @@ describe('router outcome ledger (612S preservation)', () => {
     symlinkSync(target, ledgerPath(linkRoot));
     expect(await readLedgerTail(ledgerPath(linkRoot))).toEqual({ state: 'unreadable' });
     expect(await readLedgerFile(ledgerPath(linkRoot))).toEqual({ state: 'unreadable' });
+  });
+
+  it('sync tail reader keeps the same whole-line window as the async reader', async () => {
+    const root = runsDir('aaaa\nbbbb\ncccc\n');
+    // 'bbbb' begins a whole line inside the 10-byte window: the byte before
+    // the window proves it, so both readers keep it. The pre-dedup sync
+    // copies opened the window one byte later and dropped the line.
+    expect(readLedgerTailSync(ledgerPath(root), 10)).toBe('bbbb\ncccc\n');
+    expect(await readLedgerTail(ledgerPath(root), 10)).toMatchObject({ text: 'bbbb\ncccc\n' });
+    // A window starting mid-line drops the partial 'bbbb' the same way.
+    expect(readLedgerTailSync(ledgerPath(root), 9)).toBe('cccc\n');
+    expect(await readLedgerTail(ledgerPath(root), 9)).toMatchObject({ text: 'cccc\n' });
+    // File fits the bound: whole text either way.
+    expect(readLedgerTailSync(ledgerPath(root), 15)).toBe('aaaa\nbbbb\ncccc\n');
+    expect(readLedgerTailSync(ledgerPath(root))).toBe('aaaa\nbbbb\ncccc\n');
+  });
+
+  it('sync tail reader uses byte boundaries and drops a parseable suffix of a cut line', () => {
+    const receipt = '{"job":"T1"}\n';
+    const root = runsDir(`é\n${receipt}`);
+    expect(readLedgerTailSync(ledgerPath(root), Buffer.byteLength(receipt))).toBe(receipt);
+    writeFileSync(ledgerPath(root), `é${receipt}`);
+    expect(readLedgerTailSync(ledgerPath(root), Buffer.byteLength(receipt))).toBe('');
+  });
+
+  it('sync tail reader yields empty text when the window holds no newline', () => {
+    const root = runsDir('x'.repeat(20)); // one unterminated line, no '\n'
+    expect(readLedgerTailSync(ledgerPath(root), 10)).toBe('');
+  });
+
+  it('sync tail reader collapses every refusal to null', () => {
+    expect(readLedgerTailSync(join(runsDir(), 'metrics', 'jobs.jsonl'))).toBeNull();
+    const dirRoot = runsDir();
+    mkdirSync(ledgerPath(dirRoot), { recursive: true });
+    expect(readLedgerTailSync(ledgerPath(dirRoot))).toBeNull();
+    const linkRoot = runsDir();
+    const target = join(linkRoot, 'real.jsonl');
+    writeFileSync(target, '{"job":"S1"}\n');
+    mkdirSync(join(linkRoot, 'metrics'));
+    symlinkSync(target, ledgerPath(linkRoot));
+    expect(readLedgerTailSync(ledgerPath(linkRoot))).toBeNull();
   });
 
   it('leaves fixtures byte-identical and unmodified by reads', async () => {

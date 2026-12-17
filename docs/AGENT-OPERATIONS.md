@@ -402,9 +402,11 @@ phm verse             # console at http://127.0.0.1:7777/verse/
 - `phm docs --agent [--json]` prints the command registry for agents. `phm docs
   --json` without `--agent` prints a JSON usage error and exits 2.
 
-**Output for agents.** `--help` and `-h` print usage and exit 0 without acting,
+**Output for agents.** `--help` and `-h` print usage without acting and exit 0,
 including on commands that mutate (`fleet pause`, `worker setup`, `roadmap run`,
-`gh pr create`, `swarm approve`). Set `NO_COLOR` to any non-empty value to drop
+`gh pr create`, `swarm approve`). A few commands with a strict argument grammar
+(`phm skills`, `phm improve`, `phm signals`, `phm owner-live`) print the same
+usage and exit 2 instead; none of them act. Set `NO_COLOR` to any non-empty value to drop
 ANSI codes from human output. Commands that take `--json` print one JSON object
 on stdout; `enroll add --json` and `authority stop --json` send their prose to
 stderr.
@@ -480,7 +482,15 @@ body's `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
 body's own `claimKey` matches, every other body kind and a body declaring
 no key never does, and the value takes the `parseClaimKey` grammar — wider
 than the printable-label bound a `path:` glob needs — so a value it
-rejects is a usage error, never a widened or emptied page. `hasMore`
+rejects is a usage error, never a widened or emptied page. `--repo` keeps
+only mail whose body provably scopes to that owner/name repo — the same
+`busBodyRepoMatch` verdict under `busWorkFeedRepoKey` normalization every
+other bus read's `--repo` applies: a `work.post` body's own `repo` slug
+equal case-insensitively, or any claim key the body declares repo-scoped
+to it (a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo)
+stays, every other body kind and a body naming no repo never matches, and
+a value outside the repo-slug grammar is a usage error, never a widened or
+emptied page. `hasMore`
 reports truncation of
 the filtered set. `--matched` adds `matched`, the true pending total across
 the whole filtered set — the same count `agents bus inbox --matched` and
@@ -865,8 +875,8 @@ Source snapshots have this shape (repositories may be an approved subset):
 `vision`, `issues` and `scans` are required; use empty text/arrays for a known
 empty source. Collectors must surface failed or incomplete discovery themselves,
 never replace unknown evidence with empty arrays. VISION accepts explicit
-unchecked `- [ ]`, `* [ ]` or `+ [ ]` tasks outside fenced code; narrative and
-completed tasks do not generate jobs. Issues require a unique positive number,
+unchecked `- [ ]`, `* [ ]` or `+ [ ]` tasks outside fenced code in LF or CRLF
+snapshots. Issues require a unique positive number,
 `open`/`closed` state, title and body (empty body allowed); closed issues are
 excluded. Scans accept the existing `WorkItem` fields shown above (extra fields
 are ignored), with a unique ID, a backlog source and integer value/effort 1–5.
@@ -904,12 +914,14 @@ queue produces a rejection hash record and no work. Invalid UTF-8, oversized,
 missing or symlinked files are refused. File reads are capped at 8 MiB, queue
 rows at 20,000, slots at 1,000, and issues/scans at 1,000 each per repo. Titles
 are capped at 240 characters, issue bodies/scan details at 16,000, VISION at
-128,000, and queue prompts at 20,000.
+128,000, and queue prompts at 20,000. Proposals stop before an append would
+exceed the queue row or byte limit. When appending to a nonempty queue, add
+a newline first if the queue does not already end in one. The planner reserves
+space for that newline.
 
-Exit 0 means no refill needed or target reached; exit 1 means source exhaustion
-with possibly usable partial rows; exit 2 means bad usage or invalid snapshots
-and no rows. Bridge collectors and the supervisor are separate components;
-this command does not install or activate either.
+Exit 0 means no refill is needed or the target was reached. Exit 1 reports a
+shortfall when the sources or the queue limits prevent a full refill. Any rows
+emitted are usable. Exit 2 means bad usage or invalid snapshots, with no rows.
 
 ### Restock/queuegen admission lint
 
@@ -1290,8 +1302,11 @@ standing enrolled checkouts (the enrollment registry's repos, scanned in
 the budget the active set leaves and rotated across passes so every
 enrolled repo is covered over time), it lists
 recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
-the fleet App, joins each `owner/name#N` against the standing revert ledger
-(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+the fleet App, joins each `owner/name#N` against the standing revert set (the
+`improve/revert-outcomes.jsonl` scan journal plus the authority ledger's
+chain-verified `merge:landed`/`revert:landed` landing evidence — the join a
+community PR carries when it lands and is reverted through the sanctioned
+pipeline), and rolls up per-author and per-agent
 merged counts split by revert verdict — `reverted`, `kept` (a 'no'
 standing verdict) and `unknown` (the ledger could not support a verdict,
 never counted as kept; `reverted + kept + unknown === prs`). `--author`
@@ -1336,7 +1351,9 @@ recorded merge size — `additions`, `deletions` and `changedFiles`,
 frozen at merge; `null` when gh returned no parseable triple, an honest
 unknown distinct from a real empty diff). An
 unreadable revert ledger
-marks every verdict `unknown`, never "not reverted"; a missing `gh` reports
+keeps every verdict without positive authority-ledger evidence `unknown`,
+never "not reverted" (a chain-verified `revert:landed` record still reports
+`yes` — recorded evidence is not a guess); a missing `gh` reports
 `sourceState: 'missing'`. Read-only — `gh pr list`, bounded `gh pr view`
 and the local ledger
 only; see
@@ -1354,11 +1371,27 @@ per pass),
 and `phm improve discover` folds repos whose outside merges keep carrying
 standing revert verdicts into self-targeted backlog items — see
 [core/improve/outside-pr-backlog.ts](../src/core/improve/outside-pr-backlog.ts).
+Every fold over these rows applies the same standing-verdict rule the
+community-seat report documents: a merge journaled `baseIsDefault: false`
+— recorded evidence it merged into a non-default branch — tallies its
+revert verdict `unknown`, never `kept`, because the standing revert
+ledger scans only default-branch history; `baseIsDefault: null` keeps
+the journaled verdict, absent evidence never reclassifying recorded
+evidence.
 The same journal is also folded per recorded agent attribution, so an
 agent product whose outside merges recurently revert across repos — too
 spread out for any single repo cell to reach the bar — becomes a
 fleet-repo backlog item; see
 [core/improve/outside-pr-agent-backlog.ts](../src/core/improve/outside-pr-agent-backlog.ts).
+Each row's `model` field — the parenthesized label the body's declared
+"Agent used:" line records, resolved only when exactly one product and
+one label parse — is folded per declared label as well, so a model
+label whose outside merges keep being reverted across repos and agent
+products — too spread out for any per-repo or per-agent cell to reach
+the bar — becomes a fleet-repo backlog item; undeclared rows form no
+cell and the label is quoted as author-declared evidence, never a
+gh-verified claim. See
+[core/improve/outside-pr-model-backlog.ts](../src/core/improve/outside-pr-model-backlog.ts).
 Each row's `ci` field — the bounded per-PR check-rollup verdict — is
 folded per repository too, so outside merges that keep landing without a
 completed green check verdict (failed checks, checks still incomplete, or
@@ -1528,7 +1561,7 @@ the metrics slice. Projections are observations and grant no spending authority.
 - `phm metrics loop` (where the loop waits)
 - `phm map replay --since 6h` (what happened while you were away)
 - `phm asks sync` (the few things only Mason can answer)
-- `phm pools --text` (one line per pool: used, hours to reset, and whether it will leave usage unused)
+- `phm pools --text` (one line per pool: used, hours to reset, the burn it needs, and whether it will leave usage unused); `phm pools --watch` keeps it on screen with an ALERT line for each pool that would leave over 10% unused
 
 Reading `phm pools`: a `wasteRisk` of `high` means that pool will leave included usage unused, so queue more work for it. `unknown` means there is no current reading. It is never zero and never spare capacity.
 

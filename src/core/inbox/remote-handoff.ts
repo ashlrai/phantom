@@ -427,6 +427,22 @@ function recoverProvenUrlLessIntent(
     }
     if (branchEvidence.kind !== 'absent' && branchEvidence.kind !== 'exact') return 'unknown';
 
+    const pushFailureCategory = current.remoteHandoff.pushFailureCategory ?? 'transient';
+    if (pushFailureCategory === 'invalid-target') {
+      const detail = `remote handoff invalid target: host confirmed no PR and the verified push target is no longer current; ` +
+        `re-verify the protected base before retrying`;
+      return setStatus(proposal.id, 'rejected', detail, undefined, mutationLock, {
+        remoteHandoff: mergeHandoff(current.remoteHandoff, { state: 'closed', detail }),
+      }) ? 'closed' : 'unknown';
+    }
+    if (pushFailureCategory === 'rejected') {
+      const detail = `remote handoff rejected: host confirmed no PR after a rejected staging push; ` +
+        `automatic retry withheld to avoid overwriting a remote ref`;
+      return setStatus(proposal.id, 'rejected', detail, undefined, mutationLock, {
+        remoteHandoff: mergeHandoff(current.remoteHandoff, { state: 'closed', detail }),
+      }) ? 'closed' : 'unknown';
+    }
+
     if (current.remoteHandoff.recovery !== undefined) {
       if (!hasValidRemoteHandoffRecovery(current.remoteHandoff)) return 'unknown';
       const detail = `remote handoff recovery exhausted: host again confirmed no PR and ` +

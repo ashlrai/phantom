@@ -171,8 +171,11 @@ describe('node router', () => {
     f.box.join('old-box', { owners: ['ops'], caps: ['build'] });
     f.box.enqueue('j', { owner: 'o' });
     f.advance(100);
+    // 'ops' is a scope the store knows, so the first-join fix names it — the
+    // same "this store knows" correction plan's empty note and join's
+    // knownScopes print for a possibly mistyped owner.
     expect(f.box.plan()[0]).toMatchObject({ nodeId: null,
-      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+      fix: "No live node belongs to owner 'o'. This store knows: ops. Run: phm node join --owner o" });
   });
 
   it('keeps the bare first join on a pool store — workers rejoin themselves', () => {
@@ -329,6 +332,48 @@ describe('node router', () => {
     expect(only.nodeId).toBeNull();
     expect(only.fix).toContain('names a phm build, not a --caps choice');
     expect(only.fix).toMatch(/Run: phm node join --owner acme$/);
+  });
+
+  it('every fix that bakes requires into --caps names the likely spelling of a near-miss', () => {
+    const f = fixture();
+    // --requires is the same open cap namespace --caps advertises: a near-miss
+    // queues a job that routes only to a node advertising the misspelling, and
+    // the enqueue reply's capSuggestions note is one-shot — plan, status,
+    // result and a later pull print these fixes long after it. Each fix that
+    // would bake the requires into a suggested --caps carries the same
+    // advice-only clause, naming withdraw plus a new id as the remedy; the
+    // job still stands as typed and the command still ends in the join.
+    f.box.enqueue('j1', { owner: 'o', requires: ['gkemini'] });
+    const firstJoin = f.box.plan().find(r => r.jobId === 'j1')!;
+    expect(firstJoin.nodeId).toBeNull();
+    expect(firstJoin.fix).toContain("No live node belongs to owner 'o'.");
+    expect(firstJoin.fix).toContain("'gkemini' looks like 'gemini'");
+    expect(firstJoin.fix).toContain('jobs route on exact cap names');
+    expect(firstJoin.fix).toContain('phm node withdraw --job j1 --owner o');
+    expect(firstJoin.fix).toMatch(/Run: phm node join --owner o --caps gkemini$/);
+    // A live in-scope node that lacks the cap gets the leave-and-rejoin fix —
+    // the same clause rides it, ahead of the command that would teach the
+    // misspelling as an advertised lane.
+    const a = f.box.join('node-a', { owners: ['o'], caps: ['build'] })!;
+    f.box.heartbeat(a);
+    const capsFix = f.box.plan().find(r => r.jobId === 'j1')!;
+    expect(capsFix.nodeId).toBeNull();
+    expect(capsFix.fix).toContain("advertises every required cap (gkemini)");
+    expect(capsFix.fix).toContain("'gkemini' looks like 'gemini'");
+    expect(capsFix.fix).toContain('phm node withdraw --job j1 --owner o');
+    expect(capsFix.fix).toMatch(/then rejoin with: phm node join --node node-a --owner o --caps build,gkemini$/);
+    // Once the record expires the profile-preserving rejoin carries the note
+    // too — same helper, same advice, --caps still merged as typed.
+    f.advance(100);
+    const expiredFix = f.box.plan().find(r => r.jobId === 'j1')!;
+    expect(expiredFix.nodeId).toBeNull();
+    expect(expiredFix.fix).toContain("'gkemini' looks like 'gemini'");
+    expect(expiredFix.fix).toMatch(/rejoin with: phm node join --node node-a --owner o --caps build,gkemini$/);
+    // Exact known spellings and custom names earn no clause — the same
+    // silence the join and enqueue checks keep for non-suspect caps.
+    f.box.enqueue('j2', { owner: 'o', requires: ['gemini', 'build'] });
+    expect(f.box.plan().find(r => r.jobId === 'j2')!.fix).toBe(
+      "No live node belongs to owner 'o'. On node-a, rejoin with: phm node join --node node-a --owner o --caps build,gemini");
   });
 
   it('a local-model cap stays out of the expired-record rejoin — the lane plan re-derives it', () => {
@@ -631,12 +676,36 @@ describe('owner scope isolation', () => {
 
 describe('phm node CLI', () => {
   let dir: string;
-  afterEach(() => { vi.restoreAllMocks(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+      dir = '';
+    }
+  });
+
+  // Pin every host-probe seam so bare joins/status/beats stay hermetic and
+  // never spawn real claude/codex/gh/vm_stat/sysctl subprocesses inside the
+  // unit lane's 5 s timeout.
+  const CLI_DEPS = {
+    beatSample: BEAT_SAMPLE,
+    providerLanes: () => [] as string[],
+    probeAuth: () => 'missing' as const,
+    installedClis: () => [] as string[],
+    diskFree: () => 100 * 1024 ** 3,
+    memoryHeadroom: () => ({ freePercent: 50, swapGb: 0, pressureLevel: 1 as const }),
+    joinCapacity: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+    localLanes: {
+      headroom: () => ({ freePercent: 50, swapGb: 0, pressureLevel: 1 as const }),
+      totalBytes: () => 16 * 1024 ** 3,
+    },
+  };
 
   async function cli(...args: string[]) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNode(args, { beatSample: BEAT_SAMPLE });
+    const code = await cmdNode(args, CLI_DEPS);
     const out = log.mock.calls.map(c => String(c[0])).join('\n');
     const err = error.mock.calls.map(c => String(c[0])).join('\n');
     log.mockRestore(); error.mockRestore();
@@ -652,7 +721,7 @@ describe('phm node CLI', () => {
     expect(joined.caps).toEqual(['build', versionCap(localPhmVersion())!]);
     const s = String(joined.session);
     expect((await cli('enqueue', '--job', 'j1', '--owner', 'acme', '--requires', 'build', '--pack', 'pack-1', '--secrets', 'DEPLOY_KEY', '--json')).code).toBe(0);
-    expect(JSON.parse((await cli('plan', '--json')).out).routes).toEqual([{ jobId: 'j1', owner: 'acme', nodeId: 'box' }]);
+    expect(JSON.parse((await cli('plan', '--json')).out).routes).toEqual([{ jobId: 'j1', owner: 'acme', nodeId: 'box', pull: `phm node pull --node box --session ${s}`, secrets: ['DEPLOY_KEY'] }]);
     const pulled = JSON.parse((await cli('pull', '--node', 'box', '--session', s, '--json')).out);
     expect(pulled.job).toMatchObject({ id: 'j1', pack: 'pack-1', secrets: ['DEPLOY_KEY'] });
     const lease = ['--job', 'j1', '--node', 'box', '--session', s, '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
@@ -674,7 +743,11 @@ describe('phm node CLI', () => {
     let now = 1_000_000;
     const fleet = async (verb: string, args: string[]) => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE });
+      // installedClis pins the machine probe this test does not exercise —
+      // status's installed-clis clause would otherwise widen the rejoin
+      // hints asserted below on any host with community CLIs installed.
+      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE,
+        installedClis: () => [] as string[] });
       const out = log.mock.calls.map(c => String(c[0])).join('\n');
       log.mockRestore();
       return { code, out };
@@ -867,6 +940,39 @@ describe('phm node CLI', () => {
     expect(done.out).toContain('1 completed');
     // --json keeps the routes array alone; the note is text-only.
     expect(JSON.parse((await cli('plan', '--owner', 'acme', '--json')).out).routes).toEqual([]);
+  });
+
+  it('plan counts producer-withdrawn jobs apart from completed work', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    // A withdrawal stores state 'completed' with producerWithdrawn set — the
+    // same signature status ("completed (withdrawn by the producer)"), result
+    // and the withdraw verb already project. The empty-queue tally must name
+    // it withdrawn, not inflate "completed" with jobs that never ran.
+    expect((await cli('enqueue', '--job', 'w1', '--owner', 'acme', '--json')).code).toBe(0);
+    expect((await cli('withdraw', '--job', 'w1', '--owner', 'acme', '--json')).code).toBe(0);
+    expect((await cli('enqueue', '--job', 'w2', '--owner', 'acme', '--json')).code).toBe(0);
+    expect((await cli('withdraw', '--job', 'w2', '--owner', 'acme', '--json')).code).toBe(0);
+    const withdrawn = await cli('plan', '--owner', 'acme');
+    expect(withdrawn.out).toContain('No routable jobs');
+    expect(withdrawn.out).toContain('0 completed');
+    expect(withdrawn.out).toContain('2 withdrawn');
+    expect(withdrawn.out).not.toContain('2 completed');
+    // A real completion still counts as completed beside the withdrawn tally.
+    const joined = JSON.parse((await cli('join', '--node', 'n1', '--owner', 'acme', '--json')).out);
+    const s = String(joined.session);
+    expect((await cli('enqueue', '--job', 'j1', '--owner', 'acme', '--json')).code).toBe(0);
+    const pulled = JSON.parse((await cli('pull', '--node', 'n1', '--session', s, '--json')).out);
+    const lease = ['--job', 'j1', '--node', 'n1', '--session', s, '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+    expect((await cli('complete', ...lease, '--result', 'done', '--json')).code).toBe(0);
+    const mixed = await cli('plan', '--owner', 'acme');
+    expect(mixed.out).toContain('1 completed');
+    expect(mixed.out).toContain('2 withdrawn');
+    // Scope-exact: another owner's withdrawn job stays out of this tally.
+    expect((await cli('enqueue', '--job', 'wb', '--owner', 'beta', '--json')).code).toBe(0);
+    expect((await cli('withdraw', '--job', 'wb', '--owner', 'beta', '--json')).code).toBe(0);
+    expect((await cli('plan', '--owner', 'acme')).out).toContain('2 withdrawn');
+    expect((await cli('plan', '--owner', 'acme')).out).not.toContain('3 withdrawn');
   });
 
   it('runs the documented flow through a symlinked ASHLR_HOME (scratch homes under macOS $TMPDIR)', async () => {

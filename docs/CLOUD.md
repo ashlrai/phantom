@@ -93,7 +93,10 @@ or `failed` with a plain reason.
 
 ## The delivery contract
 
-Every prompt Phantom sends is your task text followed by a fixed contract. The
+Every prompt Phantom sends is your task text, any task guidance that applies
+(a resolved playbook, approved lessons for the repo, and verified learned
+skills the factory selected for the task — metadata-only workflow hints, empty
+when no eligible card matches), followed by a fixed contract. The
 stored task keeps only your text. The contract tells the session to:
 
 1. create and work on the branch `ashlr-cloud/<taskId>`, starting from the
@@ -229,7 +232,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
   outcome learning — recurring breakage, revert, dirty, fixup,
   empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-  empty-cause, review-reject and low-merge
+  empty-cause, review-reject, ci-failure, low-merge and slow-merge
   patterns the
   jobs ledger and dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new
@@ -674,10 +677,14 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   current-state stall tally; in-window `measured` events that keep
   returning no value become an item at three recorded events across
   two distinct proposals, quoting the recorded reasons; measured
-  regressions (declared metric worse at head than merge base) and
-  merged-then-reverted observations become items at three distinct
+  regressions (declared metric worse at head than merge base),
+  merged-then-reverted observations and recorded red-master
+  breakages (`broke-master` observations — the carrier PR named a
+  merge-bisect culprit) become items at three distinct
   proposals whose establishing event lands inside the 7-day window,
-  the re-land rule clearing a revert a later merge supersedes. A
+  the re-land rule clearing a revert a later merge supersedes and a
+  recorded breakage never double-counting under the regression cell.
+  A
   missing ledger reads as empty while a broken chain emits nothing,
   proposals whose last observation is a revert never count as
   measurement stalls, and rows emit only for the fleet's own
@@ -1854,7 +1861,8 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
   handoff save` — rate-limit, quota-exhausted and budget signals
   beside plain checkpoints and completions (otherwise only visible
-  through `phm checkpoint handoff list|show`, the
+  through `phm checkpoint handoff list|show`,
+  `ashlr fleet session-handoffs list|show`, the
   fleet_session_handoffs MCP tool, unified-inbox, bus-status and
   bus-work-mine — point-in-time surfaces answering what one
   checkpoint says now, never what keeps happening). A (lane, signal)
@@ -2564,8 +2572,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   ledger). Most discovered items declare no metric, so their areas never
   leave "unmeasured"; for those, merge/revert evidence folded from the
   tasks' own post-merge records (merged task outcomes, fleet merge state,
-  the revert journal — the same checkout-free evidence `improve observe`
-  syncs) orders the unmeasured tier: areas whose carrier PRs still stand
+  the revert journal and the standing revert set `phm improve outcomes`
+  joins — the same checkout-free evidence `improve observe` syncs)
+  orders the unmeasured tier: areas whose carrier PRs still stand
   ahead of areas with none, and an area whose items keep ending in
   standing reverts drops behind the clean ones. Then built-in order.
 
@@ -2656,7 +2665,7 @@ There are two ways to launch backlog items:
 **From the CLI.**
 
 ```sh
-ashlr cloud launch "Fix the flaky retry test" --repo ashlrai/ashlr-hub --base master
+ashlr cloud launch "Fix the flaky retry test" --repo ashlrai/phantom --base master
 ashlr cloud list [--all] [--json]
 ashlr cloud refresh                        # ask GitHub for PRs now
 ashlr cloud improve [--count N]            # launch backlog items now

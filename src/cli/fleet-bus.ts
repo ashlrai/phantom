@@ -5,21 +5,24 @@ import { loadConfigReadOnlyStrict } from '../core/config.js';
 import { BusBoard, BUS_BOARD_READ_LIMIT_MAX, busBoardPageRows, busBoardPendingSender, type BusBoardDeliveryFilter, type BusBoardReceiptFilter } from '../core/fleet/bus-board.js';
 import { SharedStore } from '../core/fleet/shared-store.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
+import { frameBusBoardRead, getBusCliAdapter, type BusBoardFrameResult } from '../core/agents/bus-cli-adapters.js';
 import type { AshlrConfig } from '../core/types.js';
 
 export const usage = `Usage: phm bus thread create <title> [--peer <id>] [--json]
        phm bus thread join <thread-id> [--peer <id>] [--json]
-       phm bus thread read|pending|hops <thread-id> [--peer <id>] [--from <peer>] [--exclude-from <peer>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
-       phm bus thread receipts <thread-id> [--peer <id>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
+       phm bus thread read|pending|hops <thread-id> [--peer <id>] [--from <peer>] [--exclude-from <peer>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
+       phm bus thread receipts <thread-id> [--peer <id>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
        phm bus thread ack <thread-id> <delivery-id> [--peer <id>] [--json]
        phm bus thread post <thread-id> <body> [--peer <id>] [--json]
-       phm bus thread list [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
-       phm bus board pending [--peer <id>] [--all] [--job <id>] [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--json]
+       phm bus thread list [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
+       phm bus board pending [--peer <id>] [--all] [--job <id>] [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--frame <cli>] [--json]
+       phm bus board capacity [--json]
        phm bus task create <thread-id> <fleet-item-id> <title> [--peer <id>] [--json]
-       phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
+       phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
        phm bus task claim|renew|release <task-id> [--peer <id>] [--json]
        phm bus task handoff <task-id> <peer-id> [--peer <id>] [--json]
 
+phm bus post|tail|ack <id> --by is the append-only agent log (phm bus post --help).
 phm fleet bus ... is the same board. phm bus send|inbox|ack is the separate
 durable mailbox (phm bus send --help). --root <abs> and --queue-root <abs>
 override the default private coordination paths. Quote titles and bodies as one
@@ -30,7 +33,13 @@ authority.
 board pending digests one peer's unacknowledged deliveries and per-task hold
 state; --all instead returns the fleet-wide digest every thread member shares
 (the same read fleet_bus_board and comms inbox's board source project, reported
-under peers rather than peer). --job keeps only threads carrying a task whose
+under peers rather than peer). board capacity is the store's own write-wall
+probe — the committed state.json byte size and the threads/tasks/deliveries/
+receipts row counts BusBoard.inspect() reports, the same figures
+readBusBoardCapacity feeds comms inbox's store-capacity source — so an agent
+can ask whether its next board write will answer 'Bus storage is full' before
+triggering one; it takes no filter and reports source missing on a
+never-written board, never an invented zero. --job keeps only threads carrying a task whose
 fleet item id cites it — on board pending that scopes the whole digest, on
 thread list it keeps only the joined threads carrying such a task, and on
 task list it keeps only the tasks whose itemId cites it. Thread delivery
@@ -65,12 +74,16 @@ honest-truncation pair agents bus claim list --limit applies, so a capped
 read never passes a truncated slice off as the whole board; without it every
 matching row returns and no counts are invented, and --limit stays a usage
 error on the writes and on board pending, whose digest already caps its item
-lists at 50 with matched and truncated.`;
+lists at 50 with matched and truncated. --frame <cli> prints a completed read
+as one bounded block marked untrusted — the same discipline every other bus
+--frame read applies, with peer labels, titles and post text staying data,
+never instructions; the write verbs take no frame, and --json carries it as
+framed beside the full result.`;
 
 const ARITIES: Record<string, number> = {
   'thread:create': 1, 'thread:join': 1, 'thread:post': 2,
   'thread:read': 1, 'thread:pending': 1, 'thread:list': 0, 'thread:hops': 1, 'thread:ack': 2, 'thread:receipts': 1,
-  'board:pending': 0,
+  'board:pending': 0, 'board:capacity': 0,
   'task:create': 3, 'task:list': 1, 'task:claim': 1,
   'task:handoff': 2, 'task:renew': 1, 'task:release': 1,
 };
@@ -108,6 +121,8 @@ interface Parsed {
   from?: string;
   excludeFrom?: string;
   limit?: string;
+  frame?: string;
+  json?: boolean;
   help: boolean;
 }
 
@@ -122,9 +137,9 @@ function parse(args: readonly string[]): Parsed | null {
     if (!literal && arg.startsWith('-')) {
       const flag = arg === '-h' ? '--help' : arg;
       if (flags.has(flag) ||
-        !['--peer', '--root', '--queue-root', '--json', '--help', '--all', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit'].includes(flag)) return null;
+        !['--peer', '--root', '--queue-root', '--json', '--help', '--all', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit', '--frame'].includes(flag)) return null;
       flags.add(flag);
-      if (['--peer', '--root', '--queue-root', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit'].includes(flag)) {
+      if (['--peer', '--root', '--queue-root', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit', '--frame'].includes(flag)) {
         const value = args[++i];
         if (value === undefined) return null;
         if (flag === '--peer' || flag === '--from' || flag === '--exclude-from') {
@@ -146,10 +161,12 @@ function parse(args: readonly string[]): Parsed | null {
         else if (flag === '--contains') parsed.contains = value;
         else if (flag === '--before') parsed.before = value;
         else if (flag === '--limit') parsed.limit = value;
+        else if (flag === '--frame') parsed.frame = value;
         else parsed.since = value;
       }
       if (flag === '--help') parsed.help = true;
       if (flag === '--all') parsed.all = true;
+      if (flag === '--json') parsed.json = true;
     } else positional.push(arg);
   }
   parsed.command = `${positional[0]}:${positional[1]}`;
@@ -197,8 +214,13 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
   // --limit pages the board's list/read rows; the writes have no row list to
   // cut and board pending's digest already caps its own item lists.
   const LIMITED = new Set(['thread:read', 'thread:pending', 'thread:hops', 'thread:receipts', 'thread:list', 'task:list']);
+  // --frame marks a completed read's untrusted content for a session CLI —
+  // the same contract every other bus read applies; the writes take none.
+  const FRAME_READS = new Set(['board:pending', 'thread:read', 'thread:pending', 'thread:hops',
+    'thread:receipts', 'thread:list', 'task:list']);
   const limit = parsed.limit === undefined ? undefined
     : /^\d+$/.test(parsed.limit) ? Number(parsed.limit) : NaN;
+  const frameAdapter = parsed.frame === undefined ? undefined : getBusCliAdapter(parsed.frame);
   if ((parsed.all === true && parsed.command !== 'board:pending') ||
     (parsed.job !== undefined && !JOB_FILTERED.has(parsed.command)) ||
     (parsed.id !== undefined && !ID_FILTERED.has(parsed.command)) ||
@@ -207,6 +229,7 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
     ((parsed.from !== undefined || parsed.excludeFrom !== undefined) && !SENDER_FILTERED.has(parsed.command)) ||
     (parsed.limit !== undefined && (!LIMITED.has(parsed.command) ||
       !Number.isSafeInteger(limit) || limit! < 1 || limit! > BUS_BOARD_READ_LIMIT_MAX)) ||
+    (parsed.frame !== undefined && (!FRAME_READS.has(parsed.command) || frameAdapter === undefined)) ||
     (parsed.command === 'board:pending' && parsed.all === true && parsed.peer !== undefined)) {
     out(JSON.stringify({ ok: false, error: 'Invalid bus arguments', usage }));
     return 2;
@@ -282,6 +305,27 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
           ? board.pendingAll(Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender, parsed.id)
           : board.pending(actor, Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender, parsed.id);
         break;
+      case 'board:capacity': {
+        // The store's own write-wall probe — inspect()'s committed
+        // state.json byte size and collection row counts, the same
+        // lock-free read readBusBoardCapacity wraps for the
+        // store-capacity inbox source. A null summary is a verified-absent
+        // board (no state.json was ever written); a throw — unsafe,
+        // unreadable or invalid store, disabled event bus — is the same
+        // safe-error exit every other board command reports.
+        const summary = board.inspect();
+        result = summary === null
+          ? { source: 'missing' }
+          : {
+            source: 'available',
+            bytes: summary.bytes,
+            threads: summary.threads,
+            tasks: summary.tasks,
+            deliveries: summary.deliveries,
+            receipts: summary.receipts,
+          };
+        break;
+      }
       case 'task:create': result = board.createTask(actor, first!, second!, third!); break;
       case 'task:list': result = board.listTasks(actor, first!, parsed.contains, parsed.job); break;
       case 'task:claim': result = board.claimTask(actor, first!); break;
@@ -302,6 +346,16 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
       result = paged.rows;
       matched = paged.matched;
       omitted = paged.omitted;
+    }
+    if (frameAdapter !== undefined) {
+      const framed = frameBusBoardRead(frameAdapter.cli, parsed.command, result as BusBoardFrameResult,
+        limit === undefined ? undefined : { matched, omitted });
+      if (parsed.json === true) {
+        out(JSON.stringify({ ok: true, result, ...(matched === undefined ? {} : { matched, omitted }), framed }));
+      } else {
+        out(framed);
+      }
+      return 0;
     }
     out(JSON.stringify({ ok: true, result, ...(matched === undefined ? {} : { matched, omitted }) }));
     return 0;

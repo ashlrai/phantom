@@ -3,6 +3,7 @@
  * Every source is injected; no real tailscale, home directory, registry or queue is read.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_COMMANDS } from '../src/cli/help.js';
 import { cmdNodes } from '../src/cli/nodes.js';
 import type { HostStats, NodeRecord, NodesState } from '../src/core/drive/nodes/state.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
@@ -44,6 +45,7 @@ describe('readNodesPlan', () => {
   it('two healthy nodes and one offline node: slots, memory, load and the offline zero', async () => {
     const plan = await readNodesPlan({ view: healthy(), readQueue: async () => queueOf([]) });
     expect(plan.schema).toBe(NODES_PLAN_SCHEMA);
+    expect(plan.readOnly).toBe(true);
     expect(plan.as_of).toBe('2026-11-17T12:00:00.000Z');
     expect(plan.nodes.map(n => [n.name, n.online, n.suggested_slots])).toEqual([['node-a', true, 1], ['node-b', true, 2], ['node-c', false, 0]]);
     expect(plan.nodes[1]).toMatchObject({ free_mem_pct: 75, load: 4, lanes: ['claude', 'codex'] });
@@ -349,7 +351,7 @@ describe('phm nodes plan', () => {
     const code = await cmdNodes(['plan', '--json'], deps(exec, registry([node('node-a'), node('node-b')])), async () => queueOf([job('j1', 'codex', 1)]));
     expect(code).toBe(0);
     const out = JSON.parse(String(log.mock.calls[0]![0]));
-    expect(Object.keys(out)).toEqual(['schema', 'as_of', 'nodes', 'assignable', 'unassigned', 'unassigned_reasons', 'reasons']);
+    expect(Object.keys(out)).toEqual(['schema', 'readOnly', 'as_of', 'nodes', 'assignable', 'unassigned', 'unassigned_reasons', 'reasons']);
     expect(out.schema).toBe('phantom.nodes-plan.v1');
     expect(out.assignable).toHaveLength(1);
   });
@@ -372,5 +374,11 @@ describe('phm nodes plan', () => {
     expect(await cmdNodes(['plan'], view, async () => queueOf([job('g1', 'gemini', 1)]))).toBe(0);
     const text = String(log.mock.calls[0]![0]);
     expect(text).toContain('waiting: 1 gemini job (the gemini lane cannot run on another computer)');
+  });
+
+  it('the agent-docs shape names the lane each assignable entry carries', () => {
+    const doc = AGENT_COMMANDS.find(c => c.usage === 'phm nodes plan [--json]');
+    const assignable = /assignable:\[\{([^}]*)\}\]/.exec(doc?.jsonShape ?? '')?.[1] ?? '';
+    expect(assignable.split(',')).toContain('lane?');
   });
 });

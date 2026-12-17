@@ -11,7 +11,7 @@ afterEach(() => dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, for
 function setup(classification = 'probable-flake') {
   const dir = mkdtempSync(join(tmpdir(), 'ci-rerun-')); dirs.push(dir);
   const run: { pr: number; head: string; runId: number; runAttempt?: number } = { pr: 1, head: 'a'.repeat(40), runId: 123 };
-  const report = { v: 1, repo: 'org/repo', groups: [{ file: 'test/a.test.ts', names: 'a', testId: 'test/a.test.ts > a', excerpt: '', classification, action: classification === 'shared-baseline' ? 'queue-master-fix' : 'rerun-failed', runs: [run], prs: [1], unaffectedPrs: [1], master: 'pass', jobId: 'RQ-CIBASE-TEST', brief: 'fix baseline' }], freshness: [], master: { head: 'b'.repeat(40), known: true }, updates: [], errors: [] };
+  const report = { v: 1, repo: 'org/repo', groups: [{ file: 'test/a.test.ts', names: 'a', testId: 'test/a.test.ts > a', excerpt: '', classification, action: classification === 'shared-baseline' ? 'queue-master-fix' : 'rerun-failed', runs: [run], prs: [1], unaffectedPrs: [1], master: 'pass', jobId: 'RQ-CIBASE-TEST', brief: 'fix baseline' }], freshness: [], master: { head: 'b'.repeat(40), known: true }, updates: [], errors: [], degradedReads: { runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 } };
   const gh = vi.fn(async (_args: string[]) => ({ ok: true, stdout: '', stderr: '' }));
   const opts: CiRerunOptions = { repos: ['org/repo'], signal: new AbortController().signal, gh, analyzer: async () => report, now: () => Date.parse('2026-01-01T12:00:00Z'), journalPath: join(dir, 'journal.jsonl'), statusPath: join(dir, 'status.json'), queueFile: join(dir, 'queue.md'), autonomyEffective: () => true, killOff: () => true };
   return { opts, gh, report };
@@ -484,6 +484,19 @@ describe('resident CI reruns', () => {
     expect(status.repos['org/repo']?.passError).toBe('analysis unavailable [REDACTED]');
     expect(status.repos['org/other']?.passError).toBeUndefined();
     expect(readCiRerunStatus(opts.statusPath)?.repos['org/repo']?.passError).toBe('analysis unavailable [REDACTED]');
+  });
+  it('carries the analyzer verdict evidence into per-repo status and status.json', async () => {
+    const { opts, report } = setup();
+    report.master.known = false;
+    report.degradedReads.jobLogs = 4;
+    (report.freshness as unknown[]).push(
+      { pr: 1, head: 'a'.repeat(40), state: 'unknown' },
+      { pr: 2, head: 'b'.repeat(40), state: 'fresh' },
+    );
+    const status = await runCiRerunMaintenance(opts);
+    expect(status.repos['org/repo']).toMatchObject({ prsFreshness: 2, prsUnknown: 1, masterKnown: 0 });
+    expect(status.repos['org/repo']?.degradedReads).toEqual({ runsLists: 0, jobLogs: 4, masterRef: 0, failureLogs: 0 });
+    expect(readCiRerunStatus(opts.statusPath)?.repos['org/repo']).toMatchObject({ prsFreshness: 2, prsUnknown: 1, masterKnown: 0 });
   });
   it('stamps the failing test on attempt rows and queues a recurring flake after three heads', async () => {
     const { opts, report } = setup();

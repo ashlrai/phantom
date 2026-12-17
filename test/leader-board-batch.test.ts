@@ -153,4 +153,57 @@ describe('leader board rebase members recovered from #7167', () => {
     ].join('\n'));
     expect([...ids]).toEqual(['PHANTOM-9', 'PHANTOM-12', 'PHANTOM-13', 'PHANTOM-14']);
   });
+
+  it('anchors batch members to the row repo cell in every ready.tsv dialect', () => {
+    const ids = conflictingPrIds([
+      // job-first dispatcher row: job repo lane tier prompt — repo at index 1
+      'RQ-REBASE-BATCH-PHANTOM-1-2-3-abcdef\tphantom\tcodex\twork\tprompt.md',
+      // status-first positional: status id pool tier repo title — repo at index 4
+      'READY\tRQ-REBASE-BATCH-PHANTOM-SECRETS-7-8-9-abcdef\tdevin\twork\tphantom-secrets\tFixture',
+      // the dispatcher's status-first parked shape keeps the same repo slot
+      'PARKED-DEP.codex\tRQ-REBASE-BATCH-PHANTOM-40-41-42-c3d4e5\tdevin\twork\tphantom\tFixture',
+      // a repo short name ending in digit segments stays whole
+      'RQ-REBASE-BATCH-SVC-2-10-11-12-abcdef\tsvc-2\tcodex\twork\tprompt.md',
+      // an owner/name repo cell resolves to its short name
+      'RQ-REBASE-BATCH-ASHLR-PLUGIN-3-4-5-fedcba\texample/ashlr-plugin\tcodex\twork\tprompt.md',
+      // generic job-first export id pool tier repo title — repo at index 3
+      'RQ-REBASE-BATCH-GENERIC-6-7-8-d4e5f6\tpoolx\tcodex\tgeneric\ttitle.md',
+      // keyed repo= cell
+      'job_id=RQ-REBASE-BATCH-KEYED-9-10-11-a1b2c3\trepo=keyed\tstate=READY',
+    ].join('\n'));
+    expect([...ids].sort()).toEqual([
+      'ASHLR-PLUGIN-3', 'ASHLR-PLUGIN-4', 'ASHLR-PLUGIN-5',
+      'GENERIC-6', 'GENERIC-7', 'GENERIC-8',
+      'KEYED-10', 'KEYED-11', 'KEYED-9',
+      'PHANTOM-1', 'PHANTOM-2', 'PHANTOM-3',
+      'PHANTOM-40', 'PHANTOM-41', 'PHANTOM-42',
+      'PHANTOM-SECRETS-7', 'PHANTOM-SECRETS-8', 'PHANTOM-SECRETS-9',
+      'SVC-2-10', 'SVC-2-11', 'SVC-2-12',
+    ]);
+  });
+
+  it('anchors batch members through the header repo column', () => {
+    const ids = conflictingPrIds([
+      'job_id\trepo\tstatus',
+      'RQ-REBASE-BATCH-ASHLRAI-CORE-9-10-11-b2c3d4\tashlrai-core\tREADY',
+      'RQ-REBASE-BATCH-ASHLRAI-CORE-12-13-14-e5f6a7\tashlrai-core\tPARKED-DEP.codex',
+    ].join('\n'));
+    expect([...ids].sort()).toEqual([
+      'ASHLRAI-CORE-10', 'ASHLRAI-CORE-11', 'ASHLRAI-CORE-12',
+      'ASHLRAI-CORE-13', 'ASHLRAI-CORE-14', 'ASHLRAI-CORE-9',
+    ]);
+  });
+
+  it('keeps the conservative unanchored read when no repo cell agrees with the id', () => {
+    const ids = conflictingPrIds([
+      // a repo cell that disagrees with the id's embedded repo under-counts
+      // the greedy parse rather than inventing PRs under the wrong repo
+      'RQ-REBASE-BATCH-PHANTOM-20-21-22-abcdef\tother-repo\tcodex\twork\tprompt.md',
+      // a short status-first row carries no repo cell at all
+      'READY\tRQ-REBASE-BATCH-PHANTOM-30-31-32-abcdef\tdevin\twork',
+    ].join('\n'));
+    expect([...ids].sort()).toEqual([
+      'PHANTOM-20-21', 'PHANTOM-20-22', 'PHANTOM-30-31', 'PHANTOM-30-32',
+    ]);
+  });
 });

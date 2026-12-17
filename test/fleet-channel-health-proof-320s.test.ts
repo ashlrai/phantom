@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readChannelHealth, type ChannelSource } from '../src/core/fleet/channel-health.js';
+import { fakeRequestId, replyKey, storeRow } from './helpers/slack-causal.js';
 
 const NOW = new Date('2026-11-13T18:00:00.000Z');
 const ago = (min: number): string => new Date(NOW.getTime() - min * 60_000).toISOString();
@@ -105,7 +106,7 @@ describe('channel health default readers', () => {
       writeFileSync(join(runs, 'slack-bridge', 'journal.jsonl'), journal, { mode: 0o600 });
       const replySec = String(Math.floor((NOW.getTime() - 5 * 60_000) / 1000));
       writeFileSync(join(ash, 'fleet', 'slack-transport', 'messages.json'),
-        JSON.stringify({ messages: { m1: { state: 'sent', ts: `${replySec}.000001`, expiresAt: NOW.getTime() + 86_400_000 } } }), { mode: 0o600 });
+        JSON.stringify({ version: 1, messages: { [replyKey(fakeRequestId('320s:unrelated'))]: storeRow({ channel: 'D0FAKELEADER', state: 'sent', ts: `${replySec}.000001` }) } }), { mode: 0o600 });
       // iMessage: two accepted inbound rows, one later last-send receipt.
       const acks = [ago(8), ago(6)].map((at, i) => JSON.stringify({ at, rowid: i + 1, status: 'accepted' })).join('\n') + '\n';
       writeFileSync(join(runs, 'imessage', 'acks.jsonl'), acks, { mode: 0o600 });
@@ -119,13 +120,17 @@ describe('channel health default readers', () => {
       for (const c of [slack, imessage]) {
         expect(c.configured).toBe(true);
         expect(c.processAlive).toBe(true);
-        expect(c.state).toBe('UNKNOWN');
+        // The Slack send store is readable now, so the default binding answers per request:
+        // id-less rows stay unanswered, and inside the reply grace the channel stays LIVE but unproven.
+        // iMessage has no per-request binding, so timestamp order leaves it UNKNOWN.
+        expect(c.state).toBe(c.channel === 'slack' ? 'LIVE' : 'UNKNOWN');
         expect(c.unansweredCount).toBe(2);
-        expect(c.missing).toContain(`${c.channel} reply correlation unavailable`);
+        if (c.channel === 'imessage') expect(c.missing).toContain(`${c.channel} reply correlation unavailable`);
+        else expect(c.missing).toEqual([]);
         // Slack rows carry no bus outcome, so durable admission stays unverified;
         // iMessage has no per-row evidence and reports no durableIngress at all.
         expect(c.proof).toEqual(c.channel === 'slack'
-          ? { requestCoverage: 'unproven', futureDatedCount: 0, durableIngress: { posted: 0, duplicate: 0, failed: 0, unverified: 2 } }
+          ? { requestCoverage: 'unproven', futureDatedCount: 0, answeredCount: 0, durableIngress: { posted: 0, duplicate: 0, failed: 0, unverified: 2 } }
           : { requestCoverage: 'unproven', futureDatedCount: 0 });
         expect(c.lastInboundAt).toBe(ago(6));
       }

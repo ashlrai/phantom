@@ -33,6 +33,8 @@ export interface AshlrConfig {
   models: {
     lmstudio: string;
     ollama: string;
+    /** Optional oMLX base URL for Connect. */
+    omlx?: string;
     providerChain: string[];
     /**
      * Optional per-task routing rules (M15). Each rule maps a goal/task match
@@ -233,6 +235,10 @@ export interface AshlrConfig {
     };
     /** Per-backend preferred model id (keyed by EngineId). */
     models?: Partial<Record<EngineId, string>>;
+    /** Enable self-improvement maintenance and learning passes. Default false when absent. */
+    selfImprove?: boolean;
+    /** M140: when false, TITRR skips repo test execution and proceeds as if no test command was found. */
+    realTestLoop?: boolean;
     /**
      * M320: Claude 5 generation rollout (Sonnet 5 workhorse + Fable 5
      * judge/strategist). Absent ⇒ enabled.
@@ -1062,6 +1068,16 @@ export interface AshlrConfig {
      * foundry key" warning - flagged separately for that file's owner.
      */
     proposalRepair?: boolean;
+    /**
+     * Test-supply apply arming for the daemon's `test-supply-probe` job.
+     * DEFAULT off (only the exact value true arms it): while armed, the same
+     * scheduled pass that dry-runs the regression-test supply plan persists
+     * its minted RQ-TESTSUPPLY- lines through restockTestQueue under the
+     * shared queue lock. Queue writes spend dispatch capacity, so unattended
+     * apply stays an explicit owner arming — never a silent spend. See
+     * docs/TEST-SUPPLY.md.
+     */
+    testSupplyApply?: boolean;
   };
   /**
    * M24: optional autonomous-operator (daemon) tuning. When unset, the daemon
@@ -1124,6 +1140,7 @@ export interface AshlrConfig {
   /** RQ-ONB-2: Connect plan picks (resource id -> tier), written by POST /api/onboard/plan-tier. */
   onboard?: {
     planTiers?: Record<string, string>;
+    localModels?: { enabled: boolean };
   };
   /**
    * M111: Multi-machine fleet work-queue coordination. DEFAULT ABSENT (off) -

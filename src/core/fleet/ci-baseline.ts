@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files?: { path: string }[]; changedFiles?: number };
-type Run = { id: number; head_sha: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
+type Run = { id: number; head_sha: string; head_branch?: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion?: string | null; head_sha: string };
 type JobLog = { conclusion: Job['conclusion']; text: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number; runAttempt?: number };
@@ -765,7 +765,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // authority-surface walks the compiled authority closure, so the dist
   // graph has no enumerable source closure and the toolchain manifests
   // seed the provable inputs; copy-assets copies the web public assets
-  // and the toolgraph manifest verbatim; build-preparation-builtin reads
+  // verbatim; build-preparation-builtin reads
   // the evaluator entries, the trusted preparation workflow source and
   // the verify wrappers it bundles (the esbuild transitive graph stays
   // unattributed); build-identity reads package.json. The
@@ -773,7 +773,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // so its closure cannot resolve at all -- its closed input list lives
   // in BUILD_STEP_INPUTS instead.
   'scripts/authority-surface.mjs': ['package.json', 'package-lock.json', 'tsconfig.json'],
-  'scripts/copy-assets.mjs': ['src/core/toolgraph/graph.json', 'src/core/web/public/app.js', 'src/core/web/public/index.html', 'src/core/web/public/styles.css'],
+  'scripts/copy-assets.mjs': ['src/core/web/public/app.js', 'src/core/web/public/index.html', 'src/core/web/public/styles.css'],
   'scripts/build-preparation-builtin.mjs': [
     'scripts/evaluators/preparation-verification-workflow.ts',
     'scripts/evaluators/preparation-verification.mjs',
@@ -4256,9 +4256,36 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
   return result;
 }
 
+/**
+ * Evidence reads one analysis could not complete, tallied so the report
+ * never lets a dark sensor read clean. Every counter names a place the
+ * freshness or master verdict rests on proof the analyzer failed to
+ * obtain — distinct from `errors[]`'s collection markers and from the
+ * designed 'unknown' verdicts a genuinely absent or in-flight check
+ * produces:
+ *  - runsLists: workflow-runs list reads that returned null — a gh
+ *    failure, a malformed page, duplicate ids or an unprovable list.
+ *  - jobLogs: job-log evidence reads that returned null — an unfetchable
+ *    jobs page or log, a completed job whose head does not match, an
+ *    unverifiable checkout carrying consumable output, or a failed run
+ *    with no failed job to explain it.
+ *  - masterRef: 1 when the branches/master read could not name the tip
+ *    sha (the master evidence chain then never ran), else 0.
+ *  - failureLogs: failure-conclusion job logs that parsed zero baseline
+ *    failures — the failure shape drifted past every parser, so the
+ *    red evidence could not be classified.
+ */
+export interface CiBaselineDegradedReads {
+  runsLists: number;
+  jobLogs: number;
+  masterRef: number;
+  failureLogs: number;
+}
+
 export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh) {
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repo)) throw new Error('Invalid repository');
   const errors: string[] = [];
+  const degradedReads: CiBaselineDegradedReads = { runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 };
   async function json<T>(endpoint: string): Promise<T | null> {
     try {
       const r = await gh(['api', endpoint]);
@@ -4288,9 +4315,14 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   }
   async function masterRunsAt(ref: string): Promise<Run[] | null> {
     const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
-    if (runs === null) return null;
+    if (runs === null) { degradedReads.runsLists += 1; return null; }
     const seen = new Set<number>();
+    // The branch filter scopes the request but the returned payload is
+    // verified too: a run whose own head_branch names another branch cannot
+    // stand as master evidence, and is dropped before the workflow dedupe so
+    // it cannot shadow a master run of the same workflow at this commit.
     return runs
+      .filter(r => r.head_branch === 'master')
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
       .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }
@@ -4411,6 +4443,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     return { entries: result, incomplete };
   }
   const branch = await json<{ commit: { sha: string } }>(`repos/${repo}/branches/master`);
+  if (!branch?.commit?.sha) degradedReads.masterRef = 1;
   const masterRuns = branch?.commit?.sha ? await masterRunsAt(branch.commit.sha) : null;
   const masterLogs: JobLog[] = [];
   let masterKnown = !!branch?.commit?.sha && !!masterRuns?.length;
@@ -4421,7 +4454,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     // job evidence — a sibling failure is still real master evidence —
     // but the run cannot prove master green, so known drops to false.
     if (evidence) { masterLogs.push(...evidence.entries); if (evidence.incomplete) masterKnown = false; }
-    else masterKnown = false;
+    else { degradedReads.jobLogs += 1; masterKnown = false; }
   }
   const dependencyCache = new Map<string, Promise<Set<string> | null>>();
   const contentsCache = new Map<string, Promise<{ ok: boolean; absent: boolean; source: string | null }>>();
@@ -4449,7 +4482,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     .flatMap(log => {
       const failures = parseBaselineFailures(log.text, repo, auditExceptions);
       if (log.conclusion === 'failure') {
-        if (failures.length === 0) masterKnown = false;
+        if (failures.length === 0) { masterKnown = false; degradedReads.failureLogs += 1; }
         for (const failure of failures) confirmedMasterFailureIds.add(failure.testId);
       }
       return failures;
@@ -4657,8 +4690,9 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   // check then fails closed (unknown), never "unaffected".
   //
   // Runner configs are discovered by name, not probed: `vitest.config.web.ts`,
-  // `vitest.config.coverage.mjs` and friends all govern suites, so the root
-  // listing (one API call) is filtered for the vitest config/workspace shape.
+  // `vitest.config.engineering-performance.ts` and friends all govern suites,
+  // so the root listing (one API call) is filtered for the vitest
+  // config/workspace shape.
   const VITEST_CONFIG_NAME = /^vitest\.(?:config|workspace)(?:\.[\w-]+)*\.[cm]?[jt]sx?$/;
   const HARNESS_AMBIENT_BASE = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'tsconfig.json', 'jsconfig.json'];
   const HARNESS_QUOTED = /'([^']*)'|"([^"]*)"|`([^`]*)`/g;
@@ -4898,6 +4932,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const observations: Observation[] = [];
   for (const pr of prs) {
     const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
+    if (runs === null) degradedReads.runsLists += 1;
     if (runs === null || runs.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
@@ -4923,12 +4958,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       const evidence = await logs(run, pr.headRefOid);
       // An incomplete run cannot prove the head's checks, so the PR
       // reads unknown.
-      if (!evidence) { known = false; continue; }
+      if (!evidence) { degradedReads.jobLogs += 1; known = false; continue; }
       if (evidence.incomplete) { known = false; incomplete = true; continue; }
       const runAttempt = recordableRunAttempt(run.run_attempt);
       for (const log of evidence.entries.filter(l => l.conclusion === 'failure')) {
         const failures = parseBaselineFailures(log.text, repo, auditExceptions);
-        if (!failures.length) known = false;
+        if (!failures.length) { known = false; degradedReads.failureLogs += 1; }
         found.push(...failures.map(failure => ({ ...failure, runId: run.id, ...(runAttempt !== undefined ? { runAttempt } : {}) })));
       }
     }
@@ -5041,7 +5076,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   }
   groups.sort((a, b) => (a.testId < b.testId ? -1 : a.testId > b.testId ? 1 : 0));
   const updates = groups.filter(g => g.classification === 'shared-baseline').flatMap(g => g.unaffectedPrs.map(pr => ({ pr, testId: g.testId, ready: g.master === 'pass', reason: g.master === 'pass' ? 'master-test-passes; merge provenance requires verification' : 'master-fix-not-verified', args: ['api', '-X', 'PUT', `repos/${repo}/pulls/${pr}/update-branch`, '-f', `expected_head_sha=${prs.find(p => p.number === pr)!.headRefOid}`] })));
-  return { v: 1, repo, groups, freshness, master: { head: branch?.commit?.sha ?? null, known: masterKnown }, updates, errors };
+  return { v: 1, repo, groups, freshness, master: { head: branch?.commit?.sha ?? null, known: masterKnown }, updates, errors, degradedReads };
 }
 
 export function enqueueBaselineFixes(report: Awaited<ReturnType<typeof analyzeCiBaseline>>, queuePath: string) {

@@ -61,6 +61,26 @@ export function validId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,199}$/.test(value);
 }
 
+/** Job id the node runner can execute. A plain id is stored as
+ * `node-work/<id>/` and `node-results/<id>.json`, so it matches the runner's
+ * one-segment charset (JOB_DIR in contrib/mac/node-runner.mjs and
+ * codex-pack.ts): letters, digits, `.`, `_`, `-`, 120 characters, no `/` and
+ * no `:`. The bridge form `ready:<key>:<attempt>` is the exception the
+ * runner accepts and rewrites into that charset; the attempt must be a
+ * safe integer, the same bound deriveJobDirectoryId enforces. The whole id
+ * still has to pass validId, because parseState keeps the wider charset for
+ * stored jobs: a legacy id this rule refuses must stay readable so it can
+ * be withdrawn. */
+const RUNNER_JOB_DIR = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}$/;
+const READY_BRIDGE_JOB_ID = /^ready:(?:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}):([0-9]{1,16})$/;
+
+export function validJobId(value: unknown): value is string {
+  if (!validId(value)) return false;
+  if (RUNNER_JOB_DIR.test(value)) return true;
+  const attempt = READY_BRIDGE_JOB_ID.exec(value)?.[1];
+  return attempt !== undefined && Number.isSafeInteger(Number(attempt));
+}
+
 export function validCap(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,63}$/.test(value);
 }

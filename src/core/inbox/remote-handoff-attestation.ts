@@ -16,6 +16,7 @@ import {
 } from './remote-handoff-time.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const SHA_RE = /^[a-f0-9]{40}$/;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
@@ -27,17 +28,14 @@ export function getRemoteHandoffKeyDiagnostic(): string | null {
   return reconciliationKeyDiagnostic;
 }
 
-function privateOwner(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function privateDir(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && privateOwner(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && privateOwner(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
@@ -63,7 +61,7 @@ function ensurePrivateDir(path: string, assureWindows = false): Stats {
   const existed = existsSync(path);
   if (!existed) mkdirSync(path, { mode: 0o700 });
   const before = lstatSync(path);
-  if (!before.isDirectory() || before.isSymbolicLink() || !privateOwner(before)) {
+  if (!before.isDirectory() || before.isSymbolicLink() || !ownedByCurrentUser(before.uid)) {
     throw new Error('unsafe reconciliation key directory');
   }
   chmodSync(path, 0o700);

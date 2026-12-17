@@ -13,10 +13,10 @@ import { join } from 'node:path';
 
 import { createDraft } from '../src/core/cos/drafts.js';
 import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type CommsDraft } from '../src/core/comms-agent/store.js';
-import { acquireCoordination, COORDINATION_MAX_ROWS, setWorkStatus, type CoordinationView } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, setWorkStatus, type CoordinationView, type WorkStatusView } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead, type TeammateTaskLedgerRead} from '../src/core/comms/unified-inbox.js';
 import '../src/core/comms/unified-inbox-apps-recovery.js';
 import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
@@ -33,10 +33,12 @@ import type { FleetMainHealthRepo } from '../src/core/fleet/main-health.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
 import type { OrderTraceJob, OrderTraceV1 } from '../src/core/fleet/order-trace.js';
 import type { HoldItem, ProposalApprovalItem, Section, StagedPinItem, TeamApprovalItem } from '../src/core/approvals/surface.js';
-import type { SeatHandoff, SeatHandoffNoticeOwed, SeatHandoffNoticesRead, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
+import { SEAT_FILE_MAX_BYTES, type SeatHandoff, type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffPlanEntry, type SeatHandoffsPlan, type SeatStoreFileSize, type SeatStoreSizes } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
+import { TEAMMATE_JOB_QUEUED_TTL_MS, TEAMMATE_RESPONDER_MAX_JOBS, TEAMMATE_RESPONDER_MAX_REPLIES, type TeammateReplyReceipt, type TeammateReplyState, type TeammateResponderRead, type TeammateWorkReceipt, type TeammateWorkState } from '../src/core/comms/imessage-teammate-receipts.js';
+import { TEAMMATE_TASK_LEDGER_MAX_TASKS } from '../src/core/comms/imessage-teammate-tasks.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from '../src/core/comms/teammate-reply-gap.js';
 import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/imessage-patch-transfer.js';
 import { readFindingsBridgePending, type FindingsBridgePendingRead } from '../src/core/comms/imessage-findings-bridge.js';
@@ -49,7 +51,7 @@ import { CHANNEL_RECEIPT_LIMIT, type ChannelReceipt, type ChannelReceiptsRead } 
 import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
 import { SPOOL_MAX_RECORDS, type ContextReplySpoolListing } from '../src/core/fleet/context-reply-spool-read.js';
 import type { PeerLedgerReport } from '../src/core/agentnet/peer-ledger.js';
-import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { AGENT_REGISTRY_MAX_BYTES, AGENT_REGISTRY_MAX_CHANNELS, AGENT_REGISTRY_MAX_IDENTITIES, AGENT_REGISTRY_VERSION, createAgentChannel, registerAgentIdentity, type AgentChannel, type AgentIdentity, type RegistryRead } from '../src/core/agents/bus-identity.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../src/core/fleet/bus-mailbox.js';
 import { BusBoard, BUS_BOARD_MAX_BYTES, BUS_BOARD_MAX_RECORDS, type BusBoardCapacityRead, type BusBoardPendingPeers, type BusBoardPendingTask, type BusBoardTaskHold } from '../src/core/fleet/bus-board.js';
 import type { BusBoardDelivery } from '../src/core/fleet/bus-delivery.js';
@@ -59,10 +61,14 @@ import type { AgentConversations } from '../src/core/fleet/agent-conversations.j
 import type { SlackJournalRead, SlackObservation } from '../src/core/agents/slack-journal.js';
 import type { SlackSendReceiptRead } from '../src/core/agents/slack-send-receipts.js';
 import type { SentReceipt } from '../src/core/agents/slack-reply-binding.js';
+import type { DevinTaskInventory } from '../src/core/devin/store.js';
+import type { DevinTaskV1 } from '../src/core/devin/types.js';
 import type { SlackRequestTraceRead, SlackTraceRow } from '../src/core/agents/slack-request-trace.js';
+import type { SlackOutboundRead, SlackOutboundRow } from '../src/core/agents/slack-outbound.js';
 import type { LeaderThreadUndeliveredItem, LeaderThreadUndeliveredRead } from '../src/core/vision/leader-thread.js';
 import type { LeaderNetworkDigestFact, LeaderNetworkRequestFact, LeaderNetworkStateRead } from '../src/core/agents/leader-network-read.js';
 import type { LeaderReplyPending, LeaderRepliesLedgerRead } from '../src/core/comms/leader-replies-ledger.js';
+import { OWNER_REPLY_LEDGER_MAX_KEYS, type OwnerReplyLedgerRead } from '../src/core/comms/owner-reply-ledger.js';
 import { planReplyId, replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import type { FleetAssignment, FleetCoordinationPending, FleetMessage, FleetPendingReturn } from '../src/core/fleet/coordination.js';
 import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
@@ -103,6 +109,10 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockImplementation(() => now);
 });
 afterEach(() => { vi.restoreAllMocks(); roots.splice(0).forEach(r => rmSync(r, { recursive: true, force: true })); });
+
+const seatSizesAbsent: SeatStoreSizes = { source: 'missing',
+  seats: { source: 'missing' }, states: { source: 'missing' },
+  handoffs: { source: 'missing' }, notices: { source: 'missing' } };
 
 // A well-formed empty claim-notice view; overrides deep-merge the sections
 // the source reads. `now` resolves inside each call so generatedAt tracks
@@ -189,6 +199,20 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // temp dirs; pin a verified-settled read so the suite stays hermetic.
   // The source has its own describe block below with injected verdicts.
   readDevinConsumptionUnconfirmed: () => false,
+  // The channels overview reads home config, chat.db and relay stores; pin a
+  // verified-all-connected read so the suite stays hermetic. The source has
+  // its own describe block below with injected overviews.
+  readChannelsOverview: async () => ({
+    schema: 'phantom.channels.v1' as const, version: 1 as const,
+    at: new Date(now).toISOString(),
+    counts: { connected: 8, 'not-set-up': 0, failing: 0, unknown: 0 },
+    channels: [],
+  }),
+  // The Devin task store resolves under the same worker-shared
+  // `<ashlrHome>/devin/tasks/`; pin a verified-absent inventory so the
+  // suite stays hermetic. The devin-tasks describe block below exercises
+  // the source through injected inventories.
+  readDevinTasks: () => ({ tasks: [], sourceState: 'missing' as const }),
   // The peer admission ledger resolves under the real-home fleet root and
   // the forum store probe under ASHLR_HOME — both outside this file's temp
   // dirs; pin verified-absent reads so the suite stays hermetic. The
@@ -224,6 +248,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
     owed: [], owedPatches: [], inboxState: 'missing', receiptsState: 'missing',
     receiptsFull: false, windowed: false, coverageGap: false,
   }),
+  // The bot-seat store resolves under the real home (`~/.phantom/bots`),
+  // outside this file's temp dirs; pin a verified-absent size read so the
+  // suite stays hermetic. The store-capacity describe block exercises the
+  // leg through injected reads.
+  readSeatStoreSizes: () => seatSizesAbsent,
   ...extra,
 });
 
@@ -274,6 +303,97 @@ function holdKey(key: string, owner = 'worker') {
     leaseMs: 600_000, leaseUntil: now + 600_000, sourceId: `test:${key}`, now });
   expect(result.status).toBe('acquired');
 }
+
+describe('readUnifiedInbox iMessage ack sends', () => {
+  const journal = () => join(runsDir, 'imessage', 'ack-sends.jsonl');
+  const receipt = (seed: string) => createHash('sha256').update(seed).digest('hex');
+  const row = (send: 'sent' | 'failed', atMs: number, seed: string) => JSON.stringify({
+    at: new Date(atMs).toISOString(), rowid: 41, receipt: receipt(seed), send,
+  });
+  function writeJournal(...lines: string[]): void {
+    mkdirSync(join(runsDir, 'imessage'), { recursive: true, mode: 0o700 });
+    writeFileSync(journal(), `${lines.join('\n')}\n`, { mode: 0o600 });
+  }
+  const ackItems = (inbox: UnifiedInbox) => inbox.items.filter(item => item.source === 'imessage-ack-sends');
+
+  it('lists failed attempts as non-blocking warnings with opaque IDs and diagnostic commands', async () => {
+    const older = now - 2 * 3_600_000;
+    const latest = now - 30 * 60_000;
+    writeJournal(row('sent', older, 'sent-one'), row('failed', older, 'failed-one'),
+      row('sent', latest, 'sent-two'), row('failed', latest, 'failed-two'));
+    const inbox = await read();
+    const items = ackItems(inbox);
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    expect(items).toHaveLength(2);
+    const item = items.find(entry => entry.since === new Date(latest).toISOString())!;
+    expect(item).toMatchObject({
+      kind: 'imessage-ack-send-failed',
+      severity: 'warn',
+      blocking: false,
+      title: 'iMessage owner ack send failed',
+      expiresAt: new Date(latest + 7 * 24 * 3_600_000).toISOString(),
+      act: ['phm imessage doctor --json', 'phm fleet imessage-acks --json', 'phm comms status'],
+    });
+    expect(item.id).toMatch(/^imessage-ack-sends:[a-f0-9]{24}$/);
+    expect(item.detail).toContain("Transport reported 'sent' for 2 attempts");
+    expect(item).not.toHaveProperty('rowid');
+    expect(item).not.toHaveProperty('jobIds');
+    expect(JSON.stringify(item)).not.toContain(receipt('failed-two'));
+    expect(ackItems(await read()).map(entry => entry.id)).toEqual(items.map(entry => entry.id));
+  });
+
+  it('keeps only failures in the seven-day window and allows one minute of clock skew', async () => {
+    const start = now - 7 * 24 * 3_600_000;
+    writeJournal(row('failed', start - 1, 'old'), row('failed', start, 'start'),
+      row('failed', now + 60_000, 'skew'), row('failed', now + 60_001, 'future'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    expect(ackItems(inbox).map(item => item.since).sort()).toEqual(
+      [new Date(start).toISOString(), new Date(now + 60_000).toISOString()],
+    );
+  });
+
+  it('reports a missing journal as verified empty', async () => {
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'missing', pending: 0 });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports a failed read or non-file journal as unavailable with an unknown count', async () => {
+    const thrown = await read({ readImessageAckSendTail: () => { throw new Error('boom'); } });
+    expect(thrown.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(thrown)).toHaveLength(0);
+    mkdirSync(journal(), { recursive: true });
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports degraded coverage and keeps valid rows when other rows are malformed', async () => {
+    writeJournal(row('failed', now, 'valid'), '{not json',
+      row('failed', now, 'bad-date').replace(new Date(now).toISOString(), 'not-a-date'),
+      row('failed', now, 'bad-receipt').replace(receipt('bad-receipt'), 'not-hex'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('reports degraded coverage when a truncated tail cuts through an older row', async () => {
+    writeJournal(row('failed', now, 'outside-tail'), 'x'.repeat(2 * 1024 * 1024), row('failed', now, 'retained'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('filters by source and kind', async () => {
+    writeJournal(row('failed', now, 'failed'));
+    const bySource = await read({ filter: { source: 'imessage-ack-sends' } });
+    const byKind = await read({ filter: { kind: 'imessage-ack-send-failed' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(byKind.items).toEqual(bySource.items);
+    expect(ackItems(await read({ filter: { kind: 'patch-transfer-failed' } }))).toHaveLength(0);
+  });
+});
 
 describe('readUnifiedInbox sources', () => {
   it('reports empty stores with per-source state', async () => {
@@ -1037,6 +1157,34 @@ describe('v2 work-feed jobs in the bus source', () => {
     expect(both.items).toEqual([]);
     const either = await read({ filter: { key: 'repo:ashlrai/phantom', job: 'RQ-KEY-A' } });
     expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+  });
+
+  it('filters pending items by the repo their cited jobs were announced for', async () => {
+    postJob('RQ-REPO-A');
+    // A job announced for another repo — post the body directly so the
+    // feed projects it under that repo's job.repo scope.
+    postV2Body({ kind: 'work.post', jobId: 'RQ-REPO-B', title: 'fake other-repo job',
+      provider: 'codex-cmp', repo: 'other/repo', claimKeys: ['queue:RQ-REPO-B'] });
+    // --repo keeps only items citing a feed job announced for that repo.
+    const byRepo = await read({ filter: { repo: 'ashlrai/phantom' } });
+    expect(byRepo.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    expect(byRepo.filter).toEqual({ repo: 'ashlrai/phantom' });
+    const byOtherRepo = await read({ filter: { repo: 'other/repo' } });
+    expect(byOtherRepo.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-B']);
+    // An unknown repo is a verified-empty page — never an error, never a
+    // widened view.
+    const unknownRepo = await read({ filter: { repo: 'nobody/nothing' } });
+    expect(unknownRepo.items).toEqual([]);
+    expect(unknownRepo.filter).toEqual({ repo: 'nobody/nothing' });
+    // --repo composes with --job conjunctively: the cited job must satisfy both.
+    const both = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-B' } });
+    expect(both.items).toEqual([]);
+    const either = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-A' } });
+    expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    // And with --key: the job must sit in the repo AND declare an
+    // overlapping claim key.
+    const repoAndKey = await read({ filter: { repo: 'ashlrai/phantom', key: 'repo:other/repo' } });
+    expect(repoAndKey.items).toEqual([]);
   });
 
   it('carries the newest status detail into the feed item detail', async () => {
@@ -2814,7 +2962,7 @@ describe('owner-reply plan-send ledger in the unified inbox', () => {
   });
 
   it('reports an honest unresolved note when the plan-log read no longer holds the reply', async () => {
-    const inbox = await readReply(() => ({ status: 'ok' as const, pending: ['plan-0123456789abcdef', 'plan-ffffffffffffffff'] }));
+    const inbox = await readReply(() => ({ status: 'ok' as const, pending: ['plan-0123456789abcdef', 'plan-ffffffffffffffff'], keys: 3 }));
     expect(inbox.sources['owner-reply']).toEqual({ state: 'healthy', pending: 2 });
     const items = inbox.items.filter(i => i.source === 'owner-reply');
     expect(items).toHaveLength(2);
@@ -3213,6 +3361,21 @@ describe('readUnifiedInbox comms requests', () => {
       act: ['phm comms status'],
     });
     expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('notes the live send-failure count on a pending request and never on a sent one', async () => {
+    const failing = req({ id: 'req-fail', kind: 'leader-question', type: 'question', status: 'pending',
+      sentAt: undefined, sendFailures: 2, createdAt: new Date(now - 30 * 60_000).toISOString() });
+    // A sent row's sendFailures is resolved history — it delivered, so the
+    // count must not read as a live rejection.
+    const sentFailing = req({ id: 'req-sentfail', status: 'sent', sendFailures: 3 });
+    const inbox = await readReq(() => available([failing, sentFailing]));
+    const pendingItem = inbox.items.find(i => i.id === 'requests:req-fail')!;
+    expect(pendingItem.detail).toContain('queued');
+    expect(pendingItem.detail).toContain('send failed 2 times');
+    const sentItem = inbox.items.find(i => i.id === 'requests:req-sentfail')!;
+    expect(sentItem.detail).toContain('awaiting reply');
+    expect(sentItem.detail).not.toContain('send failed');
   });
 
   it('reports missing, unavailable and throwing reads honestly', async () => {
@@ -4152,6 +4315,164 @@ describe('readUnifiedInbox slack replies', () => {
       readSlackReplies: seam, filter: { kind: 'slack-reply-uncertain' },
     });
     expect(byKind.items.map(i => i.id)).toEqual([`slack-replies:${CH}:1762000002.000300`]);
+  });
+});
+
+describe('readUnifiedInbox slack outbound', () => {
+  const at = (msAgo: number): string => new Date(now - msAgo).toISOString();
+  const delivery = (over: Partial<Extract<SlackOutboundRow, { kind: 'delivery' }>> = {}): SlackOutboundRow => ({
+    at: at(60_000), kind: 'delivery', status: 'refused',
+    reason: 'unsupported-body-kind', topic: 'fleet-ops', envelopeId: 'env-1', ...over,
+  });
+  const pass = (over: Partial<Extract<SlackOutboundRow, { kind: 'notice-pass' }>> = {}): SlackOutboundRow => ({
+    at: at(60_000), kind: 'notice-pass', status: 'board-unavailable', reason: 'board-read-failed',
+    planned: 4, sent: 0, failed: 0, skipped: 4, ...over,
+  });
+  const journal = (entries: SlackOutboundRow[], over: Partial<SlackOutboundRead> = {}): SlackOutboundRead =>
+    ({ state: 'ok', entries, ...over });
+  const pinned = {
+    readRequests: () => ({ status: 'missing' as const, requests: [] }),
+  };
+  const readWith = (readSlackOutbound: () => SlackOutboundRead) =>
+    readUnifiedInbox({ runsDir, busRoot, now: () => now, ...pinned, readSlackOutbound });
+
+  it('lists adverse delivery and pass outcomes as warn cell items and keeps proved rows out', async () => {
+    const inbox = await readWith(() => journal([
+      // Two refused sends on one topic+reason fold to a single cell item.
+      delivery(),
+      delivery({ at: at(30_000), envelopeId: 'env-2' }),
+      // A retried send of the same envelope is one event, not two.
+      delivery({ at: at(10_000), envelopeId: 'env-1' }),
+      // An unproven send on another topic is its own cell.
+      delivery({ status: 'uncertain', reason: 'transport-or-storage-unavailable', topic: 'fleet-alerts', envelopeId: 'env-3' }),
+      // A halted pass cell.
+      pass(),
+      pass({ at: at(20_000), reason: 'board-read-failed' }),
+      // A degraded pass: completed but recorded failed notices.
+      pass({ status: 'completed', reason: undefined, failed: 2, sent: 2, skipped: 0 }),
+      // Context rows never list: proved deliveries, dry-run and clean passes.
+      delivery({ status: 'sent', reason: undefined, envelopeId: 'env-4' }),
+      delivery({ status: 'duplicate', reason: undefined, envelopeId: 'env-5' }),
+      pass({ status: 'dry-run', reason: undefined }),
+      pass({ status: 'completed', reason: undefined, failed: 0, sent: 4, skipped: 0 }),
+    ]));
+    expect(inbox.sources['slack-outbound']).toEqual({ state: 'healthy', pending: 4 });
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(4);
+    const refused = items.find(i => i.kind === 'slack-send-refused')!;
+    expect(refused).toMatchObject({
+      severity: 'warn', blocking: false,
+      title: 'Slack sends refused',
+      since: at(10_000), expiresAt: null,
+      act: ['phm channels slack status --json', 'phm channels slack run --seconds 60 --json', 'phm fleet slack-trace --json'],
+    });
+    // 3 rows but env-1's retry collapses: 2 distinct sends.
+    expect(refused.detail).toContain('3 refused outcomes across 2 distinct sends');
+    expect(refused.detail).toContain('topic fleet-ops');
+    expect(refused.detail).toContain('reason unsupported-body-kind');
+    const uncertain = items.find(i => i.kind === 'slack-send-uncertain')!;
+    expect(uncertain.detail).toContain('topic fleet-alerts');
+    expect(uncertain.detail).toContain('reason transport-or-storage-unavailable');
+    const halted = items.find(i => i.kind === 'slack-notice-halted')!;
+    expect(halted).toMatchObject({
+      title: 'Slack claim-notice pass halted',
+      act: ['phm fleet claim-notices --dry-run --json', 'phm channels slack status --json'],
+    });
+    expect(halted.detail).toContain('2 claim-notice passes');
+    expect(halted.detail).toContain('board-unavailable');
+    const degraded = items.find(i => i.kind === 'slack-notice-degraded')!;
+    expect(degraded.title).toBe('Slack claim-notice pass degraded');
+    expect(degraded.detail).toContain('failed 2');
+    expect(degraded.detail).toContain('sent 2');
+    // Journal rows carry ids, statuses, reasons, topics and pass tallies
+    // only — never message text.
+    expect(JSON.stringify(items)).not.toContain('env-1');
+  });
+
+  it('keeps cells apart by status, reason and topic and orders newest first', async () => {
+    const inbox = await readWith(() => journal([
+      delivery({ reason: 'policy-a', topic: 'fleet-ops', envelopeId: 'e1' }),
+      delivery({ reason: 'policy-b', topic: 'fleet-ops', envelopeId: 'e2', at: at(50_000) }),
+      delivery({ reason: 'policy-a', topic: 'fleet-alerts', envelopeId: 'e3', at: at(40_000) }),
+      delivery({ reason: 'policy-a', topic: 'fleet-ops', status: 'uncertain', envelopeId: 'e4', at: at(30_000) }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(4);
+    // The most recently seen cell sorts first in the pending list.
+    expect(items.map(i => i.since)).toEqual([at(30_000), at(40_000), at(50_000), at(60_000)]);
+    // Item ids are stable cell identities — counts and timestamps never enter the hash.
+    const again = await readWith(() => journal([
+      delivery({ reason: 'policy-a', topic: 'fleet-ops', envelopeId: 'e9', at: at(5_000) }),
+    ]));
+    const stillThere = again.items.filter(i => i.source === 'slack-outbound' && i.kind === 'slack-send-refused');
+    expect(stillThere).toHaveLength(1);
+    expect(stillThere[0]!.id).toBe(items.find(i => i.kind === 'slack-send-refused' && i.detail?.includes('topic fleet-ops') && i.detail.includes('policy-a'))!.id);
+  });
+
+  it('drops rows outside the trailing day and beyond the future-skew allowance', async () => {
+    const inbox = await readWith(() => journal([
+      delivery({ at: at(24 * 3_600_000 + 60_000), envelopeId: 'old' }),
+      delivery({ at: new Date(now + 120_000).toISOString(), envelopeId: 'future' }),
+      delivery({ at: at(60_000), envelopeId: 'fresh' }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.detail).toContain('1 refused outcome across 1 distinct send');
+    expect(items[0]!.since).toBe(at(60_000));
+  });
+
+  it('scrubs and bounds the recorded reason and topic before quoting them', async () => {
+    const secret = `sk-ant-api03-${'x'.repeat(24)}`;
+    const inbox = await readWith(() => journal([
+      delivery({ reason: `policy refused ${secret}`, topic: `fleet-ops ${secret}`, envelopeId: 'e1' }),
+      pass({ reason: `halted ${secret}` }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(2);
+    const text = JSON.stringify(items);
+    expect(text).not.toContain(secret);
+    expect(text).toContain('[REDACTED]');
+  });
+
+  it('reports the journal state as the source state, never a fabricated healthy', async () => {
+    const missing = await readWith(() => journal([], { state: 'missing' }));
+    expect(missing.sources['slack-outbound']).toEqual({ state: 'missing', pending: 0 });
+    const degraded = await readWith(() => journal([delivery()], { state: 'degraded' }));
+    expect(degraded.sources['slack-outbound']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'slack-outbound')).toHaveLength(1);
+    // An ok read whose bounded projection omitted rows, or that skipped
+    // damaged lines, is a floor — degraded, never healthy.
+    const omitted = await readWith(() => journal([delivery()], { projectionOmitted: true }));
+    expect(omitted.sources['slack-outbound']).toEqual({ state: 'degraded', pending: 1 });
+    const skipped = await readWith(() => journal([delivery()], { skipped: 2 }));
+    expect(skipped.sources['slack-outbound']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('reports unavailable on a throwing seam while other sources still list', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    const inbox = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackOutbound: () => { throw new Error('boom'); },
+    });
+    expect(inbox.sources['slack-outbound']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'slack-outbound')).toHaveLength(0);
+    expect(inbox.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+  });
+
+  it('filters by its own source and kinds like every other source', async () => {
+    const seam = () => journal([delivery(), pass()]);
+    const bySource = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackOutbound: seam, filter: { source: 'slack-outbound' },
+    });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.filter).toEqual({ source: 'slack-outbound' });
+    const byKind = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackOutbound: seam, filter: { kind: 'slack-notice-halted' },
+    });
+    expect(byKind.items.map(i => i.kind)).toEqual(['slack-notice-halted']);
+    expect(byKind.items[0]!.title).toBe('Slack claim-notice pass halted');
   });
 });
 
@@ -6259,7 +6580,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
@@ -6601,6 +6922,54 @@ describe('phm comms inbox cli', () => {
     expect(lines().at(-1)).toBe('Nothing pending matching channel=missing.');
   });
 
+  it('filters the unified JSON view by --repo', async () => {
+    const { command, json, lines } = setupCli();
+    postJob('RQ-CLI-REPO-A');
+    postV2Body({ kind: 'work.post', jobId: 'RQ-CLI-REPO-B', title: 'fake other-repo job',
+      provider: 'codex-cmp', repo: 'other/repo', claimKeys: ['queue:RQ-CLI-REPO-B'] });
+    postWork('cli-repo-plain');
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    // --repo keeps only items citing a feed job announced for that repo —
+    // the same job.repo scope work feed --repo applies.
+    expect(await command(['--repo', 'ashlrai/phantom', '--json'])).toBe(0);
+    let report = json();
+    expect(report.filter).toEqual({ repo: 'ashlrai/phantom' });
+    expect(report.items.map(i => i.id)).toEqual(['bus-feed:RQ-CLI-REPO-A']);
+    // The per-source counts stay the unfiltered store truth.
+    expect(report.sources.bus.pending).toBe(3);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    expect(await command(['--repo', 'other/repo', '--json'])).toBe(0);
+    report = json();
+    expect(report.items.map(i => i.id)).toEqual(['bus-feed:RQ-CLI-REPO-B']);
+
+    // An unknown repo is an honest empty, never an error or a widened view.
+    expect(await command(['--repo', 'nobody/nothing', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+
+    // --repo ANDs with the other view filters.
+    expect(await command(['--repo', 'ashlrai/phantom', '--job', 'RQ-CLI-REPO-B', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ repo: 'ashlrai/phantom', job: 'RQ-CLI-REPO-B' });
+    expect(report.total).toBe(0);
+
+    // The owner/name slug grammar is the same one every bus read's --repo
+    // validates under — a malformed or flag-looking value is a usage error.
+    expect(await command(['--repo', 'phantom', '--json'])).toBe(2);
+    expect(await command(['--repo', 'ashlrai/phantom/extra', '--json'])).toBe(2);
+    expect(await command(['--repo', '--json'])).toBe(2);
+    expect(await command(['--repo', 'ashlrai/phantom', '--repo', 'other/repo', '--json'])).toBe(2);
+
+    // The human view labels the applied repo in the same footer slot.
+    expect(await command(['--repo', 'ashlrai/phantom'])).toBe(0);
+    expect(lines().join('\n')).toContain('1 pending matching repo=ashlrai/phantom');
+    expect(await command(['--repo', 'nobody/nothing'])).toBe(0);
+    expect(lines().at(-1)).toBe('Nothing pending matching repo=nobody/nothing.');
+  });
+
   it('pages the unified view with --limit', async () => {
     const { command, json, lines } = setupCli();
     postWork('cli-limit-1', { priority: 'P0' });
@@ -6798,6 +7167,58 @@ describe('phm comms inbox cli', () => {
     expect(log.mock.calls.every(c => String(c[0]).startsWith('{'))).toBe(true);
   });
 
+  it('decorates every watch snapshot with the same bounded framed block the single read prints', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- Rotate the deploy secret for the example app\n');
+    postWork('cli-watch-frame', { priority: 'P0' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {},
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--max-samples', '2', '--frame', 'claude'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.total).toBe(2);
+      expect(typeof sample.framed).toBe('string');
+      expect(sample.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('END UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('[now] needs-you  Rotate the deploy secret');
+      expect(sample.framed).toContain('2 pending');
+    }
+    // The framed block is byte-identical to the one the single --frame read
+    // prints for the same view.
+    log.mockClear();
+    expect(await command(['--frame', 'claude'])).toBe(0);
+    expect(samples[0]!.framed).toBe(String(log.mock.calls.at(-1)?.[0]));
+  });
+
+  it('frames the freshly-emitted selection under --watch --new-only --frame', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) postWork('cli-new-frame');
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '2', '--frame', 'codex'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    // Sample 1: the verified-empty pending set frames its own 'Nothing pending.' line.
+    expect(samples[0]!.items).toEqual([]);
+    expect(samples[0]!.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+    expect(samples[0]!.framed).toContain('Nothing pending.');
+    // Sample 2: only the newly-appeared item is listed, so the frame marks
+    // the emitted selection — never the carryover the record does not show.
+    expect(samples[1]!.items.map(i => i.id)).toEqual(['bus:cli-new-frame']);
+    expect(samples[1]!.framed).toContain('cli-new-frame');
+    expect(samples[1]!.framed).not.toContain('Nothing pending.');
+  });
+
   it('emits only newly-appeared items under --watch --new-only', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     let waits = 0;
@@ -6900,13 +7321,11 @@ describe('phm comms inbox cli', () => {
     }
   });
 
-  it('refuses watch misuse: flags without --watch, --frame with --watch, bad bounds and duplicates', async () => {
+  it('refuses watch misuse: flags without --watch, bad bounds and duplicates', async () => {
     const { command, lines } = setupCli();
     for (const args of [
       ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
       ['--new-only', '--interval-ms', '1000'],
-      ['--watch', '--frame', 'claude'], ['--watch', '--frame', 'devin'],
-      ['--frame', 'claude', '--watch'],
       ['--watch', '--interval-ms'], ['--watch', '--interval-ms', '--json'],
       ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
       ['--watch', '--interval-ms', '1.5'], ['--watch', '--interval-ms', 'abc'],
@@ -7740,6 +8159,123 @@ describe('readUnifiedInbox devin consumption', () => {
   });
 });
 
+describe('readUnifiedInbox devin tasks', () => {
+  // The inventory arrives through the option seam so this suite stays out of
+  // the devin store's owner lane; the default read is pinned missing above.
+  let seq = 0;
+  const devinTask = (patch: Partial<DevinTaskV1> = {}): DevinTaskV1 => {
+    seq += 1;
+    const id = `dv_20261107T1200_${seq.toString(36).padStart(6, '0')}`;
+    const at = new Date(now).toISOString();
+    return {
+      v: 1, id, repo: 'ashlrai/phantom', baseBranch: 'main', branch: `ashlr-devin/${id}`,
+      title: 'Add a helper', prompt: 'p', origin: 'operator', requestedBy: 'mason',
+      sessionId: 'devin-s1', sessionUrl: 'https://app.devin.ai/sessions/devin-s1',
+      state: 'running', stateReason: null, failure: null,
+      createdAt: at, launchedAt: at, updatedAt: at,
+      session: { status: 'running', statusDetail: 'working', acusConsumed: 2, prUrls: [], readAt: at },
+      maxAcu: 10, devinMode: 'normal', pr: null, headSha: null, report: null, backlogItemId: null,
+      ...patch,
+    };
+  };
+  const inventory = (tasks: DevinTaskV1[], sourceState: DevinTaskInventory['sourceState'] = 'ready'): DevinTaskInventory =>
+    ({ tasks, sourceState });
+  const readTasks = (inv: DevinTaskInventory | (() => DevinTaskInventory), extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readDevinTasks: typeof inv === 'function' ? inv : () => inv, ...extra });
+
+  it('reports a verified-absent task store missing with a real zero', async () => {
+    const inbox = await readTasks(inventory([], 'missing'));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'missing', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+
+  it('reports an unavailable or throwing read unavailable with a null pending — unknown stays unknown', async () => {
+    const partial = await readTasks(inventory([devinTask({ state: 'blocked', sessionUrl: 'https://app.devin.ai/sessions/x' })], 'unavailable'));
+    expect(partial.sources['devin-tasks']).toEqual({ state: 'unavailable', pending: null });
+    expect(partial.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+    const throwing = await readTasks(() => { throw new Error('store boom'); });
+    expect(throwing.sources['devin-tasks']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+
+  it('lists a verified PR as info owner-lane-pr review backlog with its drawer id verbatim', async () => {
+    const prOpen = devinTask({
+      state: 'pr-open',
+      pr: { number: 9, url: 'https://github.com/ashlrai/phantom/pull/9', state: 'open', draft: false, title: 't' },
+      report: { status: 'done', summary: 'shipped the helper', testsRun: [], risks: [] },
+    });
+    const inbox = await readTasks(inventory([prOpen]));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'devin-tasks')!;
+    expect(item).toMatchObject({
+      id: `devin-tasks:fleet:owner-lane-pr:devin-${prOpen.id}`,
+      source: 'devin-tasks', kind: 'owner-lane-pr', severity: 'info', blocking: false,
+      title: 'Devin task ready for review: Add a helper',
+      since: new Date(now).toISOString(), expiresAt: null,
+    });
+    expect(item.detail).toContain('Devin reports (unverified): shipped the helper');
+    expect(item.act).toEqual(['phm devin review https://github.com/ashlrai/phantom/pull/9', 'phm devin list --json']);
+    expect(item.jobIds).toBeUndefined();
+  });
+
+  it('lists a blocked session as warn devin-task-waiting and a fresh failure as warn devin-task-failed', async () => {
+    const waiting = devinTask({ state: 'blocked', stateReason: 'Devin is waiting for your reply.' });
+    const failed = devinTask({ state: 'failed', sessionId: null, sessionUrl: null, stateReason: 'The Devin session could not be started.', failure: 'auth' });
+    const inbox = await readTasks(inventory([waiting, failed]));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 2 });
+    const waitItem = inbox.items.find(i => i.id === `devin-tasks:chats:chat-failed:devin-${waiting.id}`)!;
+    expect(waitItem).toMatchObject({
+      kind: 'devin-task-waiting', severity: 'warn', blocking: false,
+      title: 'Devin is waiting: Add a helper', since: new Date(now).toISOString(), expiresAt: null,
+    });
+    expect(waitItem.detail).toContain('Reply from the Devin card or in Devin.');
+    expect(waitItem.act).toEqual([`phm devin message ${waiting.id} "<reply>"`, 'phm devin list --json']);
+    const failItem = inbox.items.find(i => i.id === `devin-tasks:chats:chat-failed:devin-${failed.id}`)!;
+    expect(failItem).toMatchObject({ kind: 'devin-task-failed', severity: 'warn', expiresAt: new Date(now + 24 * 3_600_000).toISOString() });
+    expect(failItem.act).toEqual(['phm devin list --json', 'phm devin status --json']);
+  });
+
+  it('never lists in-flight, expired or terminal states, chat-owned waiting, stale failures or PR-less pr-open', async () => {
+    const quiet = [
+      devinTask({ state: 'queued' }),
+      devinTask({ state: 'launching' }),
+      devinTask({ state: 'running' }),
+      devinTask({ state: 'expired' }),
+      devinTask({ state: 'merged' }),
+      devinTask({ state: 'closed' }),
+      devinTask({ state: 'blocked', sessionUrl: null }),
+      devinTask({ state: 'blocked', verseSessionId: 'chat-1' }),
+      devinTask({ state: 'failed', verseSessionId: 'chat-2' }),
+      devinTask({ state: 'pr-open', pr: null }),
+      devinTask({ state: 'failed', updatedAt: new Date(now - 25 * 3_600_000).toISOString() }),
+    ];
+    const inbox = await readTasks(inventory(quiet));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+
+  it('scrubs secret-shaped text out of the listed detail', async () => {
+    const waiting = devinTask({ state: 'blocked', stateReason: 'waiting on token cog_abc123def456ghi789' });
+    const inbox = await readTasks(inventory([waiting]));
+    const item = inbox.items.find(i => i.source === 'devin-tasks')!;
+    expect(item.detail).not.toContain('cog_abc123def456ghi789');
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const prOpen = devinTask({ state: 'pr-open', pr: { number: 4, url: 'https://github.com/ashlrai/phantom/pull/4', state: 'open', draft: false, title: 't' } });
+    const waiting = devinTask({ state: 'blocked' });
+    const bySource = await readTasks(inventory([prOpen, waiting]), { filter: { source: 'devin-tasks' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'devin-tasks')).toBe(true);
+    const byKind = await readTasks(inventory([prOpen, waiting]), { filter: { kind: 'devin-task-waiting' } });
+    expect(byKind.items.map(i => i.id)).toEqual([`devin-tasks:chats:chat-failed:devin-${waiting.id}`]);
+    expect(byKind.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 2 });
+    // Attention items name no bus job — --job never matches them.
+    const byJob = await readTasks(inventory([prOpen, waiting]), { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+});
+
 describe('readUnifiedInbox router queue', () => {
   const queueRead = (over: Partial<RouterQueueStuckRead> = {}): RouterQueueStuckRead => ({
     state: 'healthy', jobs: [], ...over,
@@ -7818,9 +8354,11 @@ describe('readUnifiedInbox router queue', () => {
       `${localStamp(now - 300_000)} LAUNCH RQ-GAMMA\n${localStamp(now - 7_300_000)} NOTE RQ-BETA picked up\n`,
       { mode: 0o600 });
     const inbox = await read();
-    expect(inbox.sources['router-queue']).toEqual({ state: 'healthy', pending: 2 });
+    // RQ-GAMMA launched after its enq= stamp but is still READY: a row re-queued
+    // after a launch stays listed with an unknown age (src/core/queue/stuck.ts).
+    expect(inbox.sources['router-queue']).toEqual({ state: 'healthy', pending: 3 });
     const items = inbox.items.filter(i => i.source === 'router-queue');
-    expect(items.map(i => i.id).sort()).toEqual(['router-queue:RQ-ALPHA', 'router-queue:RQ-BETA']);
+    expect(items.map(i => i.id).sort()).toEqual(['router-queue:RQ-ALPHA', 'router-queue:RQ-BETA', 'router-queue:RQ-GAMMA']);
     expect(items.find(i => i.id === 'router-queue:RQ-ALPHA')!.since).toBe(new Date(now - 7_200_000).toISOString());
     // No enq= on the row: the first dispatch-event mention is the wait's start.
     expect(items.find(i => i.id === 'router-queue:RQ-BETA')!.since).toBe(new Date(now - 7_300_000).toISOString());
@@ -9582,7 +10120,7 @@ describe('readUnifiedInbox channel health', () => {
     expect(item).toMatchObject({
       kind: 'channel-degraded', severity: 'warn', title: 'Telegram channel degraded',
       since: null, expiresAt: null,
-      act: ['phm comms health --json', 'phm comms cycle', 'phm channels'],
+      act: ['phm fleet comms-health --json', 'phm comms cycle', 'phm channels'],
     });
     expect(item.detail).toContain('last recorded poll failed');
     expect(item.detail).toContain('no poll within the last 7 minutes');
@@ -9676,6 +10214,127 @@ describe('readUnifiedInbox channel health', () => {
       filter: { job: 'job-1' },
     });
     expect(byJob.items.filter(i => i.source === 'channel-health')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox channels overview', () => {
+  type OverviewRead = NonNullable<UnifiedInboxOptions['readChannelsOverview']>;
+  const row = (channel: string, state: 'connected' | 'not-set-up' | 'failing' | 'unknown', over: Record<string, unknown> = {}) => ({
+    channel, label: channel === 'imessage' ? 'iMessage' : channel === 'telegram' ? 'Telegram' : channel === 'email' ? 'Email' : channel === 'slack' ? 'Slack' : 'Mobile',
+    state, reason: state === 'connected' || state === 'not-set-up' ? null : `${channel} problem`,
+    lastInboundAt: null, lastOutboundAt: 'unknown', messages24h: 'unknown',
+    verifiedSenders: null, address: null, next: null, ...over,
+  });
+  const overview = (channels: ReturnType<typeof row>[]): Awaited<ReturnType<OverviewRead>> => ({
+    schema: 'phantom.channels.v1', version: 1, at: new Date(now).toISOString(),
+    counts: { connected: 0, 'not-set-up': 0, failing: 0, unknown: 0 }, channels: channels as never,
+  });
+  const liveHealth = async () => ({ schemaVersion: 1 as const, asOf: new Date(now).toISOString(), channels: [] });
+  const readChannels = (readChannelsOverview: OverviewRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readChannelsOverview, readChannelHealth: liveHealth, readChannelConfig: () => ({}) as AshlrConfig, ...extra });
+
+  it('reports healthy with a real zero when every channel is connected or not set up', async () => {
+    const inbox = await readChannels(async () => overview([
+      row('email', 'connected'), row('telegram', 'not-set-up'), row('mobile', 'connected'),
+    ]));
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'channels')).toHaveLength(0);
+  });
+
+  it('lists an uncovered failing channel as a high channel-blocked item with its reason and next step', async () => {
+    const inbox = await readChannels(async () => overview([
+      row('telegram', 'failing', { reason: 'Telegram credential is missing', next: 'finish telegram setup in the main config' }),
+      row('email', 'failing', { reason: 'email-drop polling is paused (enabled:false)', next: 'set enabled true to resume' }),
+    ]));
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 2 });
+    const tg = inbox.items.find(i => i.id === 'channels:telegram')!;
+    expect(tg).toMatchObject({
+      source: 'channels', kind: 'channel-blocked', severity: 'high', blocking: false,
+      title: 'Telegram channel failing', since: null, expiresAt: null,
+      act: ['phm comms cycle', 'phm channels status --json', 'phm channels'],
+    });
+    expect(tg.detail).toContain('Telegram credential is missing');
+    expect(tg.detail).toContain('finish telegram setup in the main config');
+    expect(tg.jobIds).toBeUndefined();
+    const em = inbox.items.find(i => i.id === 'channels:email')!;
+    expect(em).toMatchObject({ kind: 'channel-blocked', severity: 'high', title: 'Email channel failing' });
+    expect(em.act).toEqual(['phm channels status --json', 'phm channels']);
+  });
+
+  it('lists an uncovered unknown channel as warn channel-unknown', async () => {
+    const inbox = await readChannels(async () => overview([row('mobile', 'unknown', { reason: 'no status reader for this channel' })]));
+    const item = inbox.items.find(i => i.id === 'channels:mobile')!;
+    expect(item).toMatchObject({ kind: 'channel-unknown', severity: 'warn', title: 'Mobile channel state unknown' });
+    expect(item.act).toEqual(['phm channels status --json', 'phm channels']);
+  });
+
+  it('never lists a verdict channel-health already itemized — one pending thing, one item', async () => {
+    const health = {
+      schemaVersion: 1 as const, asOf: new Date(now).toISOString(),
+      channels: [{
+        channel: 'slack' as const, configured: true, processAlive: false, runtimeHost: null,
+        lastInboundAt: null, lastReplyAt: null, unansweredCount: 0,
+        proof: { requestCoverage: 'idle' as const, futureDatedCount: 0 },
+        state: 'BLOCKED' as const, missing: ['slack bridge process not running'], asOf: new Date(now).toISOString(),
+      }],
+    };
+    const inbox = await read({
+      readChannelHealth: async () => health,
+      readChannelConfig: () => ({}) as AshlrConfig,
+      readChannelsOverview: async () => overview([
+        row('slack', 'failing', { reason: 'Slack blocked', next: 'start the bridge' }),
+        row('imessage', 'unknown', { reason: 'iMessage health could not be read' }),
+        row('email', 'failing', { reason: 'email-drop config is invalid' }),
+      ]),
+    });
+    expect(inbox.items.filter(i => i.id === 'channel-health:slack')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.id === 'channels:slack')).toHaveLength(0);
+    expect(inbox.items.filter(i => i.id === 'channels:imessage')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.id === 'channels:email')).toHaveLength(1);
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('lists a slack/imessage unknown row when the whole bridge-health read failed', async () => {
+    const inbox = await read({
+      readChannelHealth: async () => { throw new Error('health boom'); },
+      readChannelConfig: () => ({}) as AshlrConfig,
+      readChannelsOverview: async () => overview([
+        row('slack', 'unknown', { reason: 'Slack health could not be read' }),
+        row('imessage', 'unknown', { reason: 'iMessage health could not be read' }),
+      ]),
+    });
+    expect(inbox.items.filter(i => i.source === 'channels').map(i => i.id).sort())
+      .toEqual(['channels:imessage', 'channels:slack']);
+    expect(inbox.items.find(i => i.id === 'channels:slack')).toMatchObject({ kind: 'channel-unknown', severity: 'warn' });
+  });
+
+  it('does not double-list the telegram config-unreadable verdict channel-health owns', async () => {
+    const inbox = await read({
+      readChannelHealth: async () => liveHealth(),
+      readChannelConfig: () => { throw new Error('config boom'); },
+      readChannelsOverview: async () => overview([row('telegram', 'unknown', { reason: 'the main config could not be read' })]),
+    });
+    expect(inbox.items.filter(i => i.id === 'channel-health:telegram')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.id === 'channels:telegram')).toHaveLength(0);
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('reports unavailable — never an empty channel list — when the overview read throws', async () => {
+    const inbox = await readChannels(async () => { throw new Error('overview boom'); });
+    expect(inbox.sources['channels']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'channels')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const failing = async () => overview([row('email', 'failing', { reason: 'email-drop config is invalid' })]);
+    const bySource = await readChannels(failing, { filter: { source: 'channels' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]!.source).toBe('channels');
+    const byKind = await read({
+      readChannelHealth: liveHealth, readChannelConfig: () => ({}) as AshlrConfig,
+      readChannelsOverview: failing, filter: { kind: 'channel-blocked' },
+    });
+    expect(byKind.items.filter(i => i.source === 'channels').map(i => i.id)).toEqual(['channels:email']);
   });
 });
 
@@ -10891,6 +11550,54 @@ describe('orders in the unified inbox', () => {
     const byId = await read({ ...base, filter: { id: first.id } });
     expect(byId.items.filter(i => i.source === 'orders').map(i => i.id)).toEqual([first.id]);
   });
+
+  it('lists each order merge notice still owed a channel as warn order-notice-pending; a terminally recorded key never lists', async () => {
+    // orderSourceRoute parses 'slack (entry-1)' into channel slack / entryId entry-1;
+    // a merged job the ledger has not recorded is a completion notice still owed.
+    const merged = order({
+      at: '2026-11-06 08:00', source: 'slack (entry-1)', key: '11-06 08:00',
+      jobs: [job({ id: 'RQ-MERGED', state: 'merged' })],
+    });
+    const inbox = await read(seam(trace([merged])));
+    expect(inbox.sources.orders).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'orders')!;
+    expect(item).toMatchObject({
+      kind: 'order-notice-pending', severity: 'warn', blocking: false,
+      title: 'Order notice pending delivery — slack',
+      detail: 'Merged: RQ-MERGED for your 11-06 08:00 order.',
+      since: null, expiresAt: null,
+      jobIds: ['RQ-MERGED'],
+      act: ['phm fleet order-notices --json', 'phm fleet order-state'],
+    });
+    expect(item.id).toMatch(/^orders:notice-[0-9a-f]{16}$/);
+    // A non-merged job and an unparseable order source raise no merge notice.
+    const quiet = await read(seam(trace([
+      order({ source: 'slack (entry-2)', key: 'k2', jobs: [job({ id: 'RQ-OPEN', state: 'launched' })] }),
+      order({ source: 'Slack', key: 'k3', jobs: [job({ id: 'RQ-NOROUTE', state: 'merged' })] }),
+    ])));
+    expect(quiet.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(quiet.items.filter(i => i.source === 'orders')).toHaveLength(0);
+    // Once the ledger records the key sent or skipped, the notice is terminal — never pending.
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'order-notices.jsonl'),
+      `${JSON.stringify({ key: 'entry-1:RQ-MERGED', status: 'sent', channel: 'slack', at: '2026-11-07T11:00:00.000Z' })}\n`, { mode: 0o600 });
+    const settled = await read(seam(trace([merged])));
+    expect(settled.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(settled.items.filter(i => i.source === 'orders')).toHaveLength(0);
+  });
+
+  it('degrades the orders source when the order-notices ledger cannot be read — pending stays a floor', async () => {
+    const merged = order({
+      at: '2026-11-06 08:00', source: 'slack (entry-1)', key: '11-06 08:00',
+      jobs: [job({ id: 'RQ-MERGED', state: 'merged' })],
+    });
+    // order-notices.jsonl as a directory makes the ledger read throw (EISDIR,
+    // not ENOENT) — the pending set is then a floor, never an empty list.
+    mkdirSync(join(runsDir, 'queue', 'order-notices.jsonl'), { recursive: true });
+    const inbox = await read(seam(trace([merged])));
+    expect(inbox.sources.orders).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'orders')).toHaveLength(1);
+  });
 });
 
 describe('orchestration journal in the unified inbox', () => {
@@ -11946,7 +12653,16 @@ describe('readUnifiedInbox store capacity', () => {
     origin: 'message', key: `coord-${i}`, owner: 'agent:x', leaseUntil: now + 60_000,
     sourceId: `src-${i}`, live, repo: null, branch: null, path: null, started: null,
   });
-  const coordRead = (claims: CoordinationView[]) => () => ({ source: 'available' as const, claims, statuses: [] });
+  const coordRead = (claims: CoordinationView[], statuses: WorkStatusView[] = []) =>
+    () => ({ source: 'available' as const, claims, statuses });
+  // Terminal-status rows: the registry retains every job's latest status —
+  // done jobs still occupy bound rows and evict oldest-first — while an
+  // open status would list each row as pending bus work and drown the
+  // 200-item page this source's own items must survive.
+  const statusRow = (i: number): WorkStatusView => ({
+    jobId: `job-${i}`, owner: 'agent:x', provider: 'devin', repo: 'o/r',
+    claimKeys: [], status: 'done', updatedAt: now - i,
+  });
   /** One claim row plus the live inbox receipt it joins on — the work-claim
    * journal's stored `ttl` equals the envelope's, so a row survives the
    * mutation sweep exactly while this receipt is live. */
@@ -11973,6 +12689,19 @@ describe('readUnifiedInbox store capacity', () => {
     Array.from({ length: count }, (_, i) => ({ hash: `h-${i}`, receipt: { at: now, key: `k-${i}` } }));
   const forumInsp = (posts: number | null, threads: number | null): ForumStoreInspection =>
     ({ source: 'available', posts, threads, channels: 0, wakes: 0 });
+  /** One seat-store size read: `files` maps each file slot to a byte count,
+   * 'missing' or 'unavailable'; absent slots default 'missing'. The directory
+   * verdict defaults 'available' — pass `source` for the store-level reads. */
+  const seatSizes = (
+    files: Partial<Record<'seats' | 'states' | 'handoffs' | 'notices', number | 'missing' | 'unavailable'>> = {},
+    source: SeatStoreSizes['source'] = 'available'): SeatStoreSizes => {
+    const verdict = (slot: 'seats' | 'states' | 'handoffs' | 'notices'): SeatStoreFileSize => {
+      const value = files[slot] ?? 'missing';
+      return typeof value === 'number' ? { source: 'available', bytes: value } : { source: value };
+    };
+    return { source, seats: verdict('seats'), states: verdict('states'),
+      handoffs: verdict('handoffs'), notices: verdict('notices') };
+  };
 
   it('warns as the bus inbox live set crosses 80% of the ordinary post bound and goes high at it', async () => {
     // ~810KB of live receipts: past the 80% warn floor, under the ordinary bound.
@@ -12020,6 +12749,35 @@ describe('readUnifiedInbox store capacity', () => {
     const high = await read({ readCoordination: coordRead(
       Array.from({ length: COORDINATION_MAX_ROWS }, (_, i) => coordRow(i, true))) });
     expect(high.items.find(i => i.id === 'store-capacity:coordination')).toMatchObject({ severity: 'high' });
+  });
+
+  it('warns as the coordination status registry nears its bound and goes high at it — eviction is silent, never a refusal', async () => {
+    // 80% of the 512-row registry bound: boundStatuses() has not run yet,
+    // but the next new-jobId work.status post is one step closer to
+    // silently dropping the oldest updatedAt row.
+    const warn = await read({ readCoordination: coordRead([],
+      Array.from({ length: Math.floor(COORDINATION_STATUS_MAX_ROWS * 0.8) }, (_, i) => statusRow(i))) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:coordination-statuses');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${COORDINATION_STATUS_MAX_ROWS}`);
+    expect(warnItem!.act).toContain('phm agents bus work statuses --json');
+
+    // At the bound every retained row counts — statuses carry no liveness
+    // filter, so the stored count IS the count the next persist keeps.
+    const high = await read({ readCoordination: coordRead([],
+      Array.from({ length: COORDINATION_STATUS_MAX_ROWS }, (_, i) => statusRow(i))) });
+    expect(high.items.find(i => i.id === 'store-capacity:coordination-statuses')).toMatchObject({ severity: 'high' });
+
+    // Under the warn floor the registry is honestly silent — and the claims
+    // leg stays silent too, so no capacity item lists at all.
+    const silent = await read({ readCoordination: coordRead([],
+      Array.from({ length: Math.floor(COORDINATION_STATUS_MAX_ROWS * 0.8) - 1 }, (_, i) => statusRow(i))) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:coordination-statuses')).toHaveLength(0);
+    expect(silent.items.filter(i => i.source === 'store-capacity')).toHaveLength(0);
+    expect(silent.sources['store-capacity']).toEqual({ state: 'healthy', pending: 0 });
   });
 
   it('measures work-claim retention through the inbox scan — dead rows never warn', async () => {
@@ -12072,6 +12830,65 @@ describe('readUnifiedInbox store capacity', () => {
 
     const down = await read({ readPeerLedger: () => peerReport(0, 'unavailable') });
     expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+  });
+
+  it('itemizes the peer work-dispatch journal — receipt count and read-byte walls prove separately', async () => {
+    // 409 receipts: warn band under the 512 bound — the next new work.post
+    // conversion is still admitted.
+    const warn = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 409, bytes: 300_000 }) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:peer-dispatch');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain('512');
+    expect(warnItem!.act).toContain('phm agentnet peers dispatch --json');
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // At the bound consumePeerWork throws 'dispatch-full' on the first
+    // work.post proposal mapping to a new queueId — proven refuse.
+    const high = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 512, bytes: 300_000 }) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:peer-dispatch');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('dispatch-full');
+    expect(highItem!.detail).toContain('dispatch-unavailable-or-gated');
+
+    // The byte wall is independent: 512 KiB + 1 byte makes the gated read
+    // refuse before the schema parses, so every dispatch call — dry run
+    // included — answers 'dispatch-unavailable-or-gated' and the receipt
+    // count is unmeasurable (null), never a guessed 0.
+    const byteHigh = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: null, bytes: 524_289 }) });
+    const byteItem = byteHigh.items.find(i => i.id === 'store-capacity:peer-dispatch-file');
+    expect(byteItem).toMatchObject({ severity: 'high' });
+    expect(byteItem!.detail).toContain('524288');
+    expect(byteItem!.detail).toContain('dry runs included');
+    expect(byteHigh.items.filter(i => i.id === 'store-capacity:peer-dispatch')).toHaveLength(0);
+
+    // Exactly at the byte bound the read still fits — warn band, like the
+    // leader-reply ledger's strictly-larger rule.
+    const atBound = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 100, bytes: 524_288 }) });
+    expect(atBound.items.find(i => i.id === 'store-capacity:peer-dispatch-file')).toMatchObject({ severity: 'warn' });
+
+    // Both walls can warn together — a large-receipt journal nears the byte
+    // bound while its count nears the receipt bound.
+    const both = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 450, bytes: 419_430 }) });
+    const bothIds = capacityItems(both).map(i => i.id).sort();
+    expect(bothIds).toEqual(['store-capacity:peer-dispatch', 'store-capacity:peer-dispatch-file']);
+    expect(both.sources['store-capacity']).toEqual({ state: 'healthy', pending: 2 });
+
+    // Under every warn floor the journal is honestly silent.
+    const silent = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 100, bytes: 300_000 }) });
+    expect(silent.items.filter(i => i.id.startsWith('store-capacity:peer-dispatch'))).toHaveLength(0);
+
+    // A verified-absent journal — dispatch never ran — stays silent.
+    const missing = await read({ readPeerDispatchCapacity: () => ({ source: 'missing' }) });
+    expect(missing.items.filter(i => i.id.startsWith('store-capacity:peer-dispatch'))).toHaveLength(0);
+
+    // An unreadable or custody-refused journal degrades the source like
+    // every sibling store leg.
+    const down = await read({ readPeerDispatchCapacity: () => ({ source: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
   });
 
   it('warns on channel dedupe receipts — they never prune', async () => {
@@ -12127,6 +12944,7 @@ describe('readUnifiedInbox store capacity', () => {
     const warnItem = warnBytes.items.find(i => i.id === 'store-capacity:bus-board');
     expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
     expect(warnItem!.detail).toContain(`${BUS_BOARD_MAX_BYTES}`);
+    expect(warnItem!.act).toContain('phm bus board capacity --json');
     expect(warnItem!.act).toContain('phm bus board pending --all');
 
     // A collection nearing its row bound warns on the same leg.
@@ -12152,6 +12970,358 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns on the owner-reply ledger keys — it never prunes and new plan replies refuse', async () => {
+    const ledgerOk = (keys: number): OwnerReplyLedgerRead => ({ status: 'ok', pending: [], keys });
+    // Approaching the bound warns without proving a refusal.
+    const warn = await read({ readOwnerReply: () => ledgerOk(Math.floor(OWNER_REPLY_LEDGER_MAX_KEYS * 0.8)) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:owner-reply');
+    expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${OWNER_REPLY_LEDGER_MAX_KEYS}`);
+    expect(warnItem!.act).toContain('phm owner reply --dry-run --json');
+
+    // At the bound sendOwnerPlanReply answers 'Reply state is full' — proven refuse.
+    const high = await read({ readOwnerReply: () => ledgerOk(OWNER_REPLY_LEDGER_MAX_KEYS) });
+    expect(high.items.find(i => i.id === 'store-capacity:owner-reply')).toMatchObject({ severity: 'high' });
+
+    // Under the warn floor the ledger is honestly silent — 'sent' dedupe
+    // keys still accumulate, but the bound is not yet near.
+    const silent = await read({ readOwnerReply: () => ledgerOk(Math.floor(OWNER_REPLY_LEDGER_MAX_KEYS * 0.8) - 1) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:owner-reply')).toHaveLength(0);
+
+    // An unreadable ledger degrades the source like every sibling store leg.
+    const down = await read({ readOwnerReply: () => ({ status: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
+  it('warns on the agent identity registry — identity count, channel count and serialized bytes each prove their write wall', async () => {
+    const agentIdent = (i: number, over: Partial<AgentIdentity> = {}): AgentIdentity => ({
+      id: `agt_${i.toString(16).padStart(20, '0')}`, handle: `agent-${i}`, displayName: `Agent ${i}`,
+      aliases: [], runtimes: [], createdAt: now, ...over,
+    });
+    const agentChan = (i: number): AgentChannel => ({ name: `chan-${i}`, members: [], createdBy: 'agent-0', createdAt: now });
+    const registryOk = (identities: AgentIdentity[], channels: AgentChannel[] = []): Extract<RegistryRead, { status: 'ok' }> =>
+      ({ status: 'ok', source: 'available', registry: { version: AGENT_REGISTRY_VERSION, identities, channels } });
+    // Schema-max fields keep the byte fixture honest: every value stays
+    // inside the registry's own zod bounds, so a real registry could
+    // serialize this large before the count bounds ever warn.
+    const fatIdent = (i: number): AgentIdentity => agentIdent(i, {
+      displayName: 'x'.repeat(128),
+      aliases: Array.from({ length: 16 }, (_, j) => `alias-${i}-${j}`.padEnd(120, 'z')),
+      runtimes: Array.from({ length: 16 }, (_, j) => ({ cli: 'devin' as const, provider: 'devin' as const, model: `model-${j}`.padEnd(64, 'm'), lastSeenAt: now })),
+    });
+    const sizedRegistry = (count: number): { read: RegistryRead; bytes: number } => {
+      const read = registryOk(Array.from({ length: count }, (_, i) => fatIdent(i)));
+      return { read, bytes: Buffer.byteLength(JSON.stringify(read.registry)) };
+    };
+
+    // Approaching the identity bound warns without proving a refusal.
+    const warnIds = await read({ readAgentRegistry: () => registryOk(
+      Array.from({ length: Math.floor(AGENT_REGISTRY_MAX_IDENTITIES * 0.8) }, (_, i) => agentIdent(i))) });
+    const warnItem = warnIds.items.find(i => i.id === 'store-capacity:agent-identities');
+    expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${AGENT_REGISTRY_MAX_IDENTITIES}`);
+    expect(warnItem!.act).toContain('phm agents bus id list --json');
+
+    // At the bound registerAgentIdentity answers 'full' for new handles — proven refuse.
+    const highIds = await read({ readAgentRegistry: () => registryOk(
+      Array.from({ length: AGENT_REGISTRY_MAX_IDENTITIES }, (_, i) => agentIdent(i))) });
+    expect(highIds.items.find(i => i.id === 'store-capacity:agent-identities')).toMatchObject({ severity: 'high' });
+
+    // Approaching the channel bound warns; at it createAgentChannel answers 'full'.
+    const warnChans = await read({ readAgentRegistry: () => registryOk([], 
+      Array.from({ length: Math.floor(AGENT_REGISTRY_MAX_CHANNELS * 0.8) }, (_, i) => agentChan(i))) });
+    const warnChanItem = warnChans.items.find(i => i.id === 'store-capacity:agent-channels');
+    expect(warnChanItem).toMatchObject({ severity: 'warn' });
+    expect(warnChanItem!.detail).toContain(`${AGENT_REGISTRY_MAX_CHANNELS}`);
+    expect(warnChanItem!.act).toContain('phm agents bus channel list --json');
+
+    const highChans = await read({ readAgentRegistry: () => registryOk([],
+      Array.from({ length: AGENT_REGISTRY_MAX_CHANNELS }, (_, i) => agentChan(i))) });
+    expect(highChans.items.find(i => i.id === 'store-capacity:agent-channels')).toMatchObject({ severity: 'high' });
+
+    // The serialized bound is the same Buffer.byteLength(JSON.stringify)
+    // measure the write path's check applies — under it the count legs
+    // stay silent, so only the byte item lists.
+    const warnBytes = sizedRegistry(55);
+    expect(warnBytes.bytes).toBeGreaterThanOrEqual(Math.floor(AGENT_REGISTRY_MAX_BYTES * 0.8));
+    expect(warnBytes.bytes).toBeLessThan(AGENT_REGISTRY_MAX_BYTES);
+    const warnByte = await read({ readAgentRegistry: () => warnBytes.read });
+    const warnByteItem = warnByte.items.find(i => i.id === 'store-capacity:agent-registry');
+    expect(warnByteItem).toMatchObject({ severity: 'warn' });
+    expect(warnByteItem!.detail).toContain(`${AGENT_REGISTRY_MAX_BYTES}`);
+    expect(warnByte.items.filter(i => i.id.startsWith('store-capacity:agent-') && i.id !== 'store-capacity:agent-registry')).toHaveLength(0);
+
+    const highBytes = sizedRegistry(70);
+    expect(highBytes.bytes).toBeGreaterThanOrEqual(AGENT_REGISTRY_MAX_BYTES);
+    const highByte = await read({ readAgentRegistry: () => highBytes.read });
+    expect(highByte.items.find(i => i.id === 'store-capacity:agent-registry')).toMatchObject({ severity: 'high' });
+
+    // Under every warn floor the registry is honestly silent — and every
+    // sibling leg reads verified-absent here, so no capacity item lists.
+    const silent = await read({ readAgentRegistry: () => registryOk([agentIdent(0)], [agentChan(0)]) });
+    expect(silent.items.filter(i => i.id.startsWith('store-capacity:agent-'))).toHaveLength(0);
+    expect(silent.sources['store-capacity']).toEqual({ state: 'healthy', pending: 0 });
+
+    // An unreadable registry degrades the source like every sibling store leg.
+    const down = await read({ readAgentRegistry: () => ({ status: 'unavailable', reason: 'registry boom' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
+  it('warns as the leader-reply ledger nears its byte bound and goes high only past it — readClaimed fails closed on a strictly-larger file', async () => {
+    // 900KB of the 1MiB bound: inside the warn band, the dedupe read still folds.
+    const warn = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 900_000 }) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:leader-replies');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain('1048576');
+    expect(warnItem!.act).toContain('phm imessage replies --json');
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // Past the bound the wall is proven: stat.size > maxBytes truncates the
+    // writer's own read, so every live replies pass already answers 'error'.
+    const high = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 1_100_000 }) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:leader-replies');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('ledger unreadable');
+    expect(high.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // Exactly at the bound the read still fits — truncated is strictly-greater
+    // so sends keep working — but the file sits inside the warn band like every
+    // sibling store at its own bound: warn, never high.
+    const atBound = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 1_048_576 }) });
+    const atBoundItem = atBound.items.find(i => i.id === 'store-capacity:leader-replies');
+    expect(atBoundItem).toMatchObject({ severity: 'warn' });
+
+    // Below the warn floor the ledger stays silent — a small journal is healthy.
+    const small = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 800_000 }) });
+    expect(small.items.filter(i => i.id === 'store-capacity:leader-replies')).toHaveLength(0);
+
+    // A verified-absent ledger — no reply was ever recorded — stays silent;
+    // with every sibling store absent too the source reports 'missing'.
+    const silent = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'missing' }) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:leader-replies')).toHaveLength(0);
+    expect(silent.sources['store-capacity']).toEqual({ state: 'missing', pending: 0 });
+
+    // An unstat-able path degrades the source like every sibling store leg.
+    const down = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
+  it('warns on the teammate work receipts bound — stale queued rows never count toward it', async () => {
+    const jobRow = (i: number, state: TeammateWorkState, at: number): TeammateWorkReceipt => ({
+      hash: i.toString(16).padStart(64, '0'), id: `RQ-DOT-cap-${i}`, repo: 'phantom',
+      lane: 'codex-personal', at, state,
+    });
+    const responderOk = (jobs: TeammateWorkReceipt[], replies: TeammateReplyReceipt[] = []): TeammateResponderRead =>
+      ({ state: 'ok', replies, jobs });
+    // 409 eligible receipts: inside the warn band under the 512 bound.
+    const warn = await read({ readTeammateResponder: () => responderOk(
+      Array.from({ length: Math.floor(TEAMMATE_RESPONDER_MAX_JOBS * 0.8) }, (_, i) => jobRow(i, 'prepared', now))) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:teammate-jobs');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${TEAMMATE_RESPONDER_MAX_JOBS}`);
+    expect(warnItem!.act).toContain('phm queue list');
+
+    // 'queued' receipts older than the TTL are filtered before the bound
+    // check — 600 stored rows of which 200 are stale-queued leave 400
+    // eligible, under the warn floor: honestly silent.
+    const silent = await read({ readTeammateResponder: () => responderOk([
+      ...Array.from({ length: 400 }, (_, i) => jobRow(i, 'prepared', now)),
+      ...Array.from({ length: 200 }, (_, i) => jobRow(1_000 + i, 'queued', now - TEAMMATE_JOB_QUEUED_TTL_MS - 1)),
+    ]) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:teammate-jobs')).toHaveLength(0);
+
+    // Fresh 'queued' rows DO count — 512 eligible proves the next new
+    // teammate work request throws 'Teammate work receipts full'.
+    const high = await read({ readTeammateResponder: () => responderOk(
+      Array.from({ length: TEAMMATE_RESPONDER_MAX_JOBS }, (_, i) => jobRow(i, 'queued', now - 60_000))) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:teammate-jobs');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('Teammate work receipts full');
+
+    // An unreadable store degrades the source like every sibling store leg.
+    const down = await read({ readTeammateResponder: () => ({ state: 'unavailable', replies: [], jobs: [] }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
+  it('proves the teammate reply starvation wall only when no settled receipt is evictable', async () => {
+    const replyRow = (i: number, state: TeammateReplyState): TeammateReplyReceipt => ({
+      rowid: i + 1, senderId: `imessage:${'a'.repeat(16)}`, state, at: now - i * 1_000, claimUntil: now + 60_000,
+    });
+    const responderOk = (replies: TeammateReplyReceipt[]): TeammateResponderRead =>
+      ({ state: 'ok', replies, jobs: [] });
+    const textsOf = (rowids: number[]) => ({
+      sourceState: 'healthy' as const,
+      texts: rowids.map(rowid => ({
+        at: new Date(now).toISOString(), rowid, senderId: `imessage:${'a'.repeat(16)}`, text: 'fake', ageMinutes: 1,
+      })),
+    });
+    // 204 retained receipts: warn band, the eviction question never arises.
+    const warn = await read({ readTeammateResponder: () => responderOk(
+      Array.from({ length: Math.floor(TEAMMATE_RESPONDER_MAX_REPLIES * 0.8) }, (_, i) => replyRow(i, 'drafted'))) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:teammate-replies');
+    expect(warnItem).toMatchObject({ severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${TEAMMATE_RESPONDER_MAX_REPLIES}`);
+    expect(warnItem!.act).toContain('phm fleet teammate-texts');
+
+    // 256 unsettled receipts with a clean texts read: nothing is evictable,
+    // so reclaimSettled() can never make room — every new teammate text
+    // waits pending forever. Proven wedge: high.
+    const wedged = await read({
+      readTeammateResponder: () => responderOk(
+        Array.from({ length: TEAMMATE_RESPONDER_MAX_REPLIES }, (_, i) => replyRow(i, 'drafted'))),
+      readTexts: () => textsOf([]),
+    });
+    const wedgedItem = wedged.items.find(i => i.id === 'store-capacity:teammate-replies');
+    expect(wedgedItem).toMatchObject({ severity: 'high' });
+    expect(wedgedItem!.detail).toContain('waits pending forever');
+
+    // Settled receipts whose messages already closed ARE evictable — the
+    // store stays saturated but reclaimSettled() keeps up: warn, never high.
+    const healing = await read({
+      readTeammateResponder: () => responderOk([
+        ...Array.from({ length: 200 }, (_, i) => replyRow(i, 'drafted')),
+        ...Array.from({ length: 56 }, (_, i) => replyRow(200 + i, 'sent')),
+      ]),
+      readTexts: () => textsOf([]),
+    });
+    expect(healing.items.find(i => i.id === 'store-capacity:teammate-replies')).toMatchObject({ severity: 'warn' });
+    expect(healing.items.find(i => i.id === 'store-capacity:teammate-replies')!.detail).toContain('evictable');
+
+    // A settled receipt whose message is STILL unanswered stays live —
+    // 56 open settled rows plus 200 drafts is the same proven wedge.
+    const openSettled = await read({
+      readTeammateResponder: () => responderOk([
+        ...Array.from({ length: 200 }, (_, i) => replyRow(i, 'drafted')),
+        ...Array.from({ length: 56 }, (_, i) => replyRow(200 + i, 'sent')),
+      ]),
+      readTexts: () => textsOf(Array.from({ length: 56 }, (_, i) => 201 + i)),
+    });
+    expect(openSettled.items.find(i => i.id === 'store-capacity:teammate-replies')).toMatchObject({ severity: 'high' });
+
+    // A degraded texts read cannot prove evictability — warn 'unproven',
+    // never a fabricated high (and the responder itself returns early on
+    // the same degraded read).
+    const unproven = await read({
+      readTeammateResponder: () => responderOk(
+        Array.from({ length: TEAMMATE_RESPONDER_MAX_REPLIES }, (_, i) => replyRow(i, 'drafted'))),
+      readTexts: () => ({ sourceState: 'degraded' as const, texts: [] }),
+    });
+    const unprovenItem = unproven.items.find(i => i.id === 'store-capacity:teammate-replies');
+    expect(unprovenItem).toMatchObject({ severity: 'warn' });
+    expect(unprovenItem!.detail).toContain('unproven');
+  });
+
+  it('warns on the teammate task ledger bound — settled rows still occupy it', async () => {
+    type TaskView = TeammateTaskLedgerRead['tasks'][number];
+    const taskView = (i: number): TaskView => ({
+      jobId: `RQ-TT-CAP-${i}`, peer: 'dot', kind: 'research', repo: 'ashlrai/phantom',
+      prRefs: [], deadline: new Date(now + 3_600_000).toISOString(),
+      token: i.toString(16).padStart(32, '0'), createdAt: now - 600_000,
+      state: 'pending', attemptedAt: now - 300_000,
+      receipt: { rowid: i + 1, sent: true, delivered: true, error: 0 },
+      metrics: ['launch'], settled: false, resource: 'imsg:dot',
+      claimKey: `queue:imsg.dot.RQ-TT-CAP-${i}`, result: null,
+    });
+    const ledgerOk = (count: number): TeammateTaskLedgerRead =>
+      ({ state: 'healthy', tasks: Array.from({ length: count }, (_, i) => taskView(i)) });
+    // 819 tasks: warn band under the 1,024 bound.
+    const warn = await read({ readTeammateTasks: () => ledgerOk(Math.floor(TEAMMATE_TASK_LEDGER_MAX_TASKS * 0.8)) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:teammate-tasks');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${TEAMMATE_TASK_LEDGER_MAX_TASKS}`);
+    expect(warnItem!.act).toContain('phm fleet imessage-tasks list --json');
+
+    // At the bound the next enqueue's save() fails the store schema —
+    // proven refuse, and settled/cancelled rows count the same as live
+    // ones since the ledger never prunes.
+    const high = await read({ readTeammateTasks: () => ledgerOk(TEAMMATE_TASK_LEDGER_MAX_TASKS) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:teammate-tasks');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('still occupy the bound');
+
+    // Under the warn floor the ledger is honestly silent.
+    const silent = await read({ readTeammateTasks: () => ledgerOk(Math.floor(TEAMMATE_TASK_LEDGER_MAX_TASKS * 0.8) - 1) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:teammate-tasks')).toHaveLength(0);
+
+    // An unreadable ledger degrades the source like every sibling store leg.
+    const down = await read({ readTeammateTasks: () => ({ state: 'unavailable', tasks: [] }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
+  it('warns on a bot-seat file nearing the shared 4 MiB bound and goes high past it', async () => {
+    const warnFloor = Math.floor(SEAT_FILE_MAX_BYTES * 0.8);
+    // handoffs.jsonl at the warn floor — every other file verified absent.
+    const warn = await read({ readSeatStoreSizes: () => seatSizes({ handoffs: warnFloor }) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:seat-handoffs');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.title).toContain('handoffs.jsonl');
+    expect(warnItem!.detail).toContain('Unsafe seat file');
+    expect(warnItem!.act).toEqual(['phm bots seats', 'phm bots handoffs', 'phm agents bus status --json']);
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // Under the floor the file is honestly silent.
+    const silent = await read({ readSeatStoreSizes: () => seatSizes({ handoffs: warnFloor - 1 }) });
+    expect(silent.items.filter(i => i.id.startsWith('store-capacity:seat-'))).toHaveLength(0);
+
+    // Past the bound safe() throws 'Unsafe seat file.' — the proven wall.
+    const high = await read({ readSeatStoreSizes: () => seatSizes({ notices: SEAT_FILE_MAX_BYTES + 1 }) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:seat-notices');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.title).toContain('handoff-notices.json');
+    expect(highItem!.detail).toContain('truncated by hand');
+
+    // Exactly at the bound is still safe — warn, never high.
+    const atBound = await read({ readSeatStoreSizes: () => seatSizes({ seats: SEAT_FILE_MAX_BYTES }) });
+    expect(atBound.items.find(i => i.id === 'store-capacity:seat-roster')).toMatchObject({ severity: 'warn' });
+  });
+
+  it('itemizes each bot-seat file independently and skips unmeasurable ones', async () => {
+    const warnFloor = Math.floor(SEAT_FILE_MAX_BYTES * 0.8);
+    const inbox = await read({ readSeatStoreSizes: () => seatSizes({
+      seats: SEAT_FILE_MAX_BYTES + 10, states: warnFloor, handoffs: 'unavailable', notices: 100 }) });
+    const ids = inbox.items.filter(i => i.source === 'store-capacity').map(i => i.id).sort();
+    expect(ids).toEqual(['store-capacity:seat-roster', 'store-capacity:seat-state']);
+    expect(inbox.items.find(i => i.id === 'store-capacity:seat-roster')).toMatchObject({ severity: 'high' });
+    expect(inbox.items.find(i => i.id === 'store-capacity:seat-state')).toMatchObject({ severity: 'warn' });
+    expect(inbox.sources['store-capacity']).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('counts a verified-absent seat store absent and degrades on an unreadable or unmeasurable one', async () => {
+    // The pinned default: every leg verified-absent, so the source reports
+    // missing like the empty-store test expects.
+    const missing = await read();
+    expect(missing.items.filter(i => i.id.startsWith('store-capacity:seat-'))).toHaveLength(0);
+    expect(missing.sources['store-capacity']).toEqual({ state: 'missing', pending: 0 });
+
+    // A directory-level failure degrades the source like every sibling leg.
+    const down = await read({ readSeatStoreSizes: () => seatSizes({}, 'unavailable') });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+
+    // Files exist but none is measurable — the leg proves nothing about
+    // capacity and degrades like a failed read.
+    const unmeasurable = await read({ readSeatStoreSizes: () => seatSizes({
+      seats: 'unavailable', states: 'unavailable', handoffs: 'unavailable', notices: 'unavailable' }) });
+    expect(unmeasurable.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(unmeasurable.items.filter(i => i.id.startsWith('store-capacity:seat-'))).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -12159,10 +13329,17 @@ describe('readUnifiedInbox store capacity', () => {
       readClaims: () => ({ source: 'unavailable', claims: [] }),
       readContextReplies: () => ({ status: 'unavailable', scanned: null, pending: null, expired: null, corrupt: null, truncated: null, entries: [] }),
       readPeerLedger: () => peerReport(0, 'unavailable'),
+      readPeerDispatchCapacity: () => ({ source: 'unavailable' }),
       readChannelReceipts: () => ({ status: 'unavailable' }),
       readForumStore: () => ({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }),
       readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }),
       readBusBoardCapacity: () => ({ source: 'unavailable' }),
+      readOwnerReply: () => ({ status: 'unavailable' }),
+      readAgentRegistry: () => ({ status: 'unavailable', reason: 'registry boom' }),
+      readLeaderRepliesLedgerSize: () => ({ source: 'unavailable' }),
+      readTeammateResponder: () => ({ state: 'unavailable', replies: [], jobs: [] }),
+      readTeammateTasks: () => ({ state: 'unavailable', tasks: [] }),
+      readSeatStoreSizes: () => seatSizes({}, 'unavailable'),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);

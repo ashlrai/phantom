@@ -55,7 +55,7 @@ const lane = (id: string, cells: { tier: string; model: string | null; via?: str
   tiers: cells.map(c => ({ tier: c.tier, model: c.model, via: c.via === undefined ? (c.model === null ? null : id) : c.via })),
 });
 const snapshot = (lanes: LaneModelLane[], sources?: LaneModelSnapshot['sources']): LaneModelSnapshot => ({
-  schema: 'fleet.lane-models.v1', generatedAt: '2026-11-04T20:00:00Z',
+  schema: 'fleet.lane-models.v1', readOnly: true, generatedAt: '2026-11-04T20:00:00Z',
   tiers: ['frontier', 'work', 'mid', 'fast', 'low'], lanes,
   sources: sources ?? {
     models: { state: 'healthy', file: 'models.json', entries: 3 },
@@ -75,6 +75,7 @@ it('emits one row per distinct model per lane and counts by status', () => {
     lane('idle-lane', [{ tier: 'work', model: null }, { tier: 'fast', model: null }]), // unresolved cells skipped
   ]), CATALOG);
   expect(report.schema).toBe('fleet.lane-model-drift.v1');
+  expect(report.readOnly).toBe(true);
   expect(report.generatedAt).toBe('2026-11-04T20:00:00Z');
   expect(report.rows).toEqual([
     { lane: 'claude-main', tier: 'frontier', model: 'fake-opus-9', via: 'claude-main.frontier', status: 'known' },

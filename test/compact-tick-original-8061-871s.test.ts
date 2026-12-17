@@ -22,7 +22,7 @@ it.each([
   tick(undefined, '{"fake-alpha":1e400}'), tick(undefined, '{"fake-alpha":"1"}'),
   tick(undefined, undefined, '-1'), tick(undefined, undefined, '1'.repeat(400)),
   tick().replace('q=3', 'q=999999999999999999999'),
-])('rejects invalid, stale, future, or nonfinite tick evidence', line => {
+])('rejects invalid, stale, future, or nonfinite tick evidence (row %#)', line => {
   expect(dispatchTick(line, now).running).toEqual({});
 });
 

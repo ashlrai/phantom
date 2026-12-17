@@ -568,6 +568,20 @@ describe('v2 work threads', () => {
     expect(list.map(x => [x.id, x.messageCount]).sort()).toEqual([['job:RQ-X1', 2], ['job:RQ-X2', 1]]);
   });
 
+  it('a reply joins the thread of the message it answers, even when an earlier hop carries no label', () => {
+    // a starts unlabeled; b answers a but declares job:RQ-X3; c answers b.
+    // c belongs with b — the nearest declared bucket on its reply chain —
+    // never split back to a's unlabeled root.
+    const list = buildConversations([
+      say('a', 'peer-a', 'peer-b', 0, { kind: 'ask' }),
+      say('b', 'peer-b', 'peer-a', 1, { kind: 'handoff', replyTo: 'a', thread: 'job:RQ-X3' }),
+      say('c', 'peer-a', 'peer-b', 2, { kind: 'reply', replyTo: 'b' }),
+    ], NOW);
+    const threads = Object.fromEntries(list.map(x => [x.id, x.messages.map(m => m.id)]));
+    expect(threads).toEqual({ a: ['a'], 'job:RQ-X3': ['b', 'c'] });
+    expect(list.find(x => x.id === 'job:RQ-X3')).toMatchObject({ state: 'answered', waiting: null });
+  });
+
   it('kind keeps the whole threads holding a member of that classified kind', () => {
     const root = bus(WORK);
     const read = (query: Parameters<typeof readAgentConversations>[0]) =>
@@ -653,6 +667,56 @@ describe('v2 work threads', () => {
     expect(errors.pop()).toContain('--key must be a v2 claim key');
   });
 
+  it('repo keeps the whole threads holding a member whose body provably scopes to it', () => {
+    const root = bus([
+      ...WORK,
+      // A second repo's lifecycle: its own work.post repo slug and
+      // repo:-scoped claim keys can never match an a/b query.
+      [T0 + 6 * MIN, 'p7', 'peer-e', 'peer-f', { kind: 'work.post', jobId: 'RQ-OTHER1', title: 'Elsewhere', repo: 'other/project', claimKeys: ['repo:other/project'] }],
+      [T0 + 7 * MIN, 'p8', 'peer-f', 'peer-e', { kind: 'note', text: 'on it', replyTo: 'p7' }],
+      // Plain mail naming no repo at all.
+      [T0 + 8 * MIN, 'n1', 'peer-g', 'peer-h', { kind: 'note', text: 'no scope here' }],
+    ]);
+    const read = (query: Parameters<typeof readAgentConversations>[0]) =>
+      readAgentConversations(query, { root, now: () => NOW }).conversations!.map(c => c.id);
+    // Both a/b threads match through the work.post body's own repo slug
+    // and the repo:-scoped claim keys their result/release siblings cite;
+    // the c/d… other/project thread and the repo-less note never do.
+    expect(read({ repo: 'ashlrai/phantom' }).sort()).toEqual(['job:RQ-PEER10', 'job:RQ-PEER9']);
+    // The slug normalizes like every sibling --repo read: case never splits it.
+    expect(read({ repo: 'AshlrAI/Phantom' }).sort()).toEqual(['job:RQ-PEER10', 'job:RQ-PEER9']);
+    expect(read({ repo: 'other/project' })).toEqual(['job:RQ-OTHER1']);
+    // A well-formed repo nothing scopes to is an honest empty list; a
+    // value outside the owner/name grammar overlaps nothing either —
+    // never a widened read.
+    expect(read({ repo: 'z/z' })).toEqual([]);
+    expect(read({ repo: 'not a repo' })).toEqual([]);
+    // It composes like every other member-level filter.
+    expect(read({ repo: 'ashlrai/phantom', job: 'RQ-PEER9' })).toEqual(['job:RQ-PEER9']);
+    expect(read({ repo: 'ashlrai/phantom', job: 'RQ-OTHER1' })).toEqual([]);
+    // The member items carry the repo slug the filter reads verbatim; a
+    // body that is no work.post — or a work.post naming none — stays
+    // absent, and the repo-less thread matches nothing.
+    const nine = readAgentConversations({ job: 'RQ-PEER9' }, { root, now: () => NOW }).conversations![0]!;
+    expect(nine.messages.map(m => m.repo ?? null)).toEqual(['ashlrai/phantom', null, null]);
+    const ten = readAgentConversations({ job: 'RQ-PEER10' }, { root, now: () => NOW }).conversations![0]!;
+    expect(ten.messages.map(m => m.repo ?? null)).toEqual(['ashlrai/phantom', null, null]);
+    const other = readAgentConversations({ job: 'RQ-OTHER1' }, { root, now: () => NOW }).conversations![0]!;
+    expect(other.messages.map(m => m.repo ?? null)).toEqual(['other/project', null]);
+  });
+
+  it('the CLI --repo filters threads and refuses a malformed slug', async () => {
+    const root = bus(WORK), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    expect(await run(['--repo', 'ashlrai/phantom', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id).sort())
+      .toEqual(['job:RQ-PEER10', 'job:RQ-PEER9']);
+    expect(await run(['--repo', 'other/project', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations).toEqual([]);
+    expect(await run(['--repo', 'bogus repo'])).toBe(2);
+    expect(errors.pop()).toContain('--repo takes an owner/name repo slug');
+  });
+
   it('the CLI --job prints only that job\'s threads and refuses a bad id', async () => {
     const root = bus(WORK), lines: string[] = [], errors: string[] = [];
     const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
@@ -712,6 +776,25 @@ describe('v2 work threads', () => {
     expect(await run(['--frame', 'gemini'])).toBe(2);
     expect(await run(['--frame', 'claude', '--frame', 'grok'])).toBe(2);
     expect(await run(['--frame'])).toBe(2);
+  });
+
+  it('the CLI answers a --json usage failure with the agents.conversations.v1 envelope on stdout', async () => {
+    const lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text));
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    expect(await run(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(lines.join('\n'))).toEqual({ schema: 'agents.conversations.v1', readOnly: true, error: expect.stringContaining('Usage: phm agents conversations') });
+    expect(errors.join('\n')).toContain('Usage: phm agents conversations');
+    // A bad flag value gets the same envelope, naming the refused value rule.
+    lines.length = 0; errors.length = 0;
+    expect(await run(['--result', 'bogus', '--json'])).toBe(2);
+    expect(JSON.parse(lines.join('\n'))).toEqual({ schema: 'agents.conversations.v1', readOnly: true, error: expect.stringContaining('--result takes one of') });
+    expect(errors.join('\n')).toContain('--result takes one of');
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    lines.length = 0; errors.length = 0;
+    expect(await run(['--bogus'])).toBe(2);
+    expect(lines).toEqual([]);
+    expect(errors.join('\n')).toContain('Usage: phm agents conversations');
   });
 });
 
@@ -1453,6 +1536,18 @@ describe('phm agents conversations --json', () => {
     expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=bogus`)).status).toBe(400);
     expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=`)).status).toBe(400);
     expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=a&result=b`)).status).toBe(400);
+    // repo keeps the threads a member body provably scopes to — the same
+    // --repo rule every bus read shares — and bad slugs are refused.
+    const repoScoped = await resultCall(`${AGENT_CONVERSATIONS_PATH}?repo=ashlrai/phantom`);
+    expect(repoScoped.status).toBe(200);
+    expect(repoScoped.body.conversations.map((c: { id: string }) => c.id).sort())
+      .toEqual(['job:RQ-R1', 'job:RQ-R2']);
+    const otherRepo = await resultCall(`${AGENT_CONVERSATIONS_PATH}?repo=other/project`);
+    expect(otherRepo.status).toBe(200);
+    expect(otherRepo.body.conversations).toEqual([]);
+    expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?repo=`)).status).toBe(400);
+    expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?repo=a&repo=b`)).status).toBe(400);
+    expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?repo=has%20space`)).status).toBe(400);
     // topic keeps threads under that group topic — the same raw-label parse
     // --topic applies — composing with channel into one room AND one topic;
     // bad values are refused.

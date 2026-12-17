@@ -93,10 +93,19 @@ describe('fleet imessage-acks', () => {
   });
   it('rejects invalid flags before filesystem reads', async () => {
     const { dir } = fixture();
-    for (const args of [['--limit', '0'], ['--limit', '101'], ['--limit', '1.5'], ['--limit'], ['--json', '--json'], ['--wat'], ['--limit', '1', '--limit', '2']]) {
+    for (const args of [['--limit', '0'], ['--limit', '101'], ['--limit', '1.5'], ['--limit'], ['--wat'], ['--limit', '1', '--limit', '2']]) {
       const result = await run(dir, args);
       expect(result.code).toBe(2);
       expect(result.out).toBe('');
+      expect(result.errors).toBe('Usage: phm fleet imessage-acks [--limit N] [--rowid N] [--json]');
+    }
+    // A --json refusal answers the typed command envelope on stdout instead —
+    // --json is read off raw argv, so it counts even after the token that fails.
+    for (const args of [['--json', '--json'], ['--limit', '0', '--json'], ['--wat', '--json']]) {
+      const result = await run(dir, args);
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.out)).toMatchObject({ schemaVersion: 1, command: 'imessage-acks', readOnly: true,
+        error: { code: 'usage', fix: 'Run: phm fleet imessage-acks --help' } });
       expect(result.errors).toBe('Usage: phm fleet imessage-acks [--limit N] [--rowid N] [--json]');
     }
   });

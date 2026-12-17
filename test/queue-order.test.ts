@@ -244,7 +244,12 @@ describe('steerQueue', () => {
   });
   it('waits for the real ready.lock and edits the text the other holder left', async () => {
     // A producer holds the flock, appends after a pause and lets go: the same steps restock.py takes.
-    const holder = spawn('python3', ['-c', `import fcntl,sys,time
+    // POSIX holds the flock from python3; Windows has no fcntl, so the holder takes the lockfileReady
+    // file (ready.lock.node) the same way: held, pause, append, let go.
+    const winHolder = "const fs=require('fs');const [lock,ready,row]=process.argv.slice(1);fs.closeSync(fs.openSync(lock,'wx'));console.log('held');setTimeout(()=>{fs.appendFileSync(ready,row+'\\n');fs.unlinkSync(lock)},400)";
+    const holder = process.platform === 'win32'
+      ? spawn(process.execPath, ['-e', winHolder, join(queue, 'ready.lock.node'), ready, row('RQ-NEW')], { stdio: ['ignore', 'pipe', 'inherit'] })
+      : spawn('python3', ['-c', `import fcntl,sys,time
 lock=open(sys.argv[1],'a'); fcntl.flock(lock,fcntl.LOCK_EX); print('held',flush=True); time.sleep(0.4)
 open(sys.argv[2],'a').write(sys.argv[3]+'\\n')`, join(queue, 'ready.lock'), ready, row('RQ-NEW')], { stdio: ['ignore', 'pipe', 'inherit'] });
     await new Promise(done => holder.stdout.once('data', done));
@@ -298,7 +303,8 @@ describe('phm queue', () => {
     expect(await run(['drop', 'RQ-ONE'])).toMatchObject({ code: 0, out: 'Dropped RQ-ONE (was 2 of 4). Its row is kept in queue/dropped.tsv.' });
     expect(await ids()).not.toContain('RQ-ONE');
     expect(await run(['top', 'RQ-NOPE'])).toMatchObject({ code: 1, err: 'That job is not in the queue.' });
-    expect(JSON.parse((await run(['top', 'RQ-NOPE', '--json'])).out)).toEqual({ error: 'That job is not in the queue.', code: 'job-not-found' });
+    expect(JSON.parse((await run(['top', 'RQ-NOPE', '--json'])).out)).toEqual({ schemaVersion: 1, command: 'top',
+      error: { code: 'job-not-found', message: 'That job is not in the queue.', fix: 'Run: phm queue top --help' } });
     for (const bad of [['top'], ['lane', 'RQ-ONE'], ['drop', 'RQ-ONE', 'extra'], ['top', 'RQ-ONE', '--force']]) expect((await run(bad)).code).toBe(2);
     expect((await run(['top', '--help'])).out).toContain('phm queue drop <id>');
   });

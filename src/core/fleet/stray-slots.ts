@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import { scrubSecrets } from '../util/scrub.js';
 import { parseEtime, parsePsTable } from './runs-live-workers.js';
 import { ledgerEventName, ledgerJobId, ledgerLane } from './empty-cause.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH = '/api/verse/fleet/control/stray-slots';
 
@@ -54,7 +55,7 @@ function inside(path: string, root: string): boolean {
 
 function commandInside(command: string, root: string): boolean {
   // Quoted paths, executable paths and --flag=/path all have explicit boundaries.
-  const escaped = normalize(root).replace(/\/$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(normalize(root).replace(/\/$/, ''));
   const matches = command.matchAll(new RegExp(`(?:^|[\\s="'])(${escaped}(?:/[^\\s"']*)?)(?=$|[\\s"'])`, 'g'));
   return [...matches].some(match => inside(match[1], root));
 }
@@ -105,11 +106,14 @@ async function text(path: string, limit: number): Promise<string> {
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new StraySourceError(path, 'not a regular file');
-    const length = Math.min(stat.size, limit);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, stat.size - limit - 1);
+    const length = stat.size - start;
     const bytes = Buffer.alloc(length);
-    const { bytesRead } = await file.read(bytes, 0, length, stat.size - length);
+    const { bytesRead } = await file.read(bytes, 0, length, start);
     const body = bytes.subarray(0, bytesRead).toString('utf8');
-    return length < stat.size ? body.slice(body.indexOf('\n') + 1) : body;
+    return start > 0 ? body.slice(body.indexOf('\n') + 1) : body;
   } finally { await file.close(); }
 }
 

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { plainQueueText as plain } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_BET_WAIT_SCHEMA = 'fleet.bet-wait.v1';
@@ -36,14 +37,6 @@ Reads ~/.ashlr-runs/queue/ready.tsv and queue/router-queue.md. Exits 1 when any 
 Related: ashlr fleet bet-trace, ashlr fleet lane-share.`;
 
 const UNREADABLE = 'Ready list or router queue is unreadable.';
-
-/** Drop control characters so a field stays one plain token. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
 
 export function isFillerId(id: string): boolean {
   return /A$/.test(id) || /\d{6,}/.test(id) || /Q8$/.test(id);
@@ -106,7 +99,11 @@ export async function cmdFleetBetWait(
     console.log(USAGE);
     return 0;
   }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_BET_WAIT_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }

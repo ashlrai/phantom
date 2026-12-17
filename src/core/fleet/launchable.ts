@@ -53,11 +53,13 @@
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { FILLER_ID } from './lane-starve.js';
 import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
+import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface LaunchableLane {
   lane: string;
@@ -114,6 +116,18 @@ export interface LaunchablePlan {
    * guessed.
    */
   statusFresh: boolean | null;
+  /**
+   * Whether the work-market replay ran: true when queue/slots.json parsed
+   * into a market context, so each lane's `launchable`/`openSupply` and its
+   * `blocked`/`scored` tallies are market-verified; false when the market
+   * inputs were absent or unreadable and those fields fall back to the
+   * prompt-filtered hint counts — the status-quo approximation, with
+   * `blocked`/`scored`/`openSupply` staying null on every lane. The
+   * fleet-wide counterpart of `statusFresh`: both say how much of the
+   * report is live evidence versus last-published approximation, and both
+   * stay honest rather than guessing a zero.
+   */
+  marketMeasured: boolean;
 }
 
 export interface LaunchableInputs {
@@ -161,12 +175,6 @@ export interface LaunchableOptions {
   now?: number;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/** Same freshness window `phm fleet unfed` applies to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
-
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -208,12 +216,8 @@ export async function planLaunchable(
 ): Promise<LaunchablePlan> {
   const data: unknown = JSON.parse(inputs.statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
   const nowMs = options.now;
-  const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
-    : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
-      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(data, nowMs);
   const paused = data.paused === true || (typeof data.paused === 'string' && data.paused.trim().length > 0);
   const sharedFree = paused ? 0 : dispatcherAdmissionHeadroom(data.admission, data.last_tick);
   const market = inputs.market ?? null;
@@ -314,12 +318,12 @@ export async function planLaunchable(
         for (const code of codes) {
           const effective = guarded && DISK_DEFER_CODES.has(code) ? 'disk_guarded' : code;
           if (effective !== code) masked = true;
-          blocked[effective] = (blocked[effective] ?? 0) + 1;
+          bumpMarketCode(blocked, effective, 1, null);
         }
         // The mark is observed evidence independent of the market replay: a
         // guarded row this lane would reject anyway still records it —
         // unless a masked verdict already counted the mark once.
-        if (guarded && !masked) blocked['disk_guarded'] = (blocked['disk_guarded'] ?? 0) + 1;
+        if (guarded && !masked) bumpMarketCode(blocked, 'disk_guarded', 1, null);
       }
       let openSupply = 0;
       for (const row of open) {
@@ -338,6 +342,7 @@ export async function planLaunchable(
     openRows,
     statusAsOf,
     statusFresh,
+    marketMeasured: ctx !== null,
   };
 }
 

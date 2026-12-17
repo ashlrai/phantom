@@ -2,12 +2,13 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { queueStatusFailureMessage, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
+import { queueStatusFailureMessage, queueStatusFreshness, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
 
 const USAGE = `Usage: ashlr fleet lane-stall [--min-minutes N] [--json]
 List unfinished jobs older than N minutes (default 45) on lanes with running 0, grouped by lane. 
 Age uses the .line file modification time. N must be a finite nonnegative number. 
-Reads <ASHLR_RUNS_DIR or ~/.ashlr-runs>/queue. Exits 0 none, 1 stalled or the run markers cannot be read, 2 bad usage or queue/status.json cannot be read.
+Reads <ASHLR_RUNS_DIR or ~/.ashlr-runs>/queue. Exits 0 none, 1 stalled or the run markers cannot be read, 2 bad usage or a missing, unreadable, invalid or stale queue/status.json.
+The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. --json carries statusAsOf and statusFresh; a stale or untimestamped snapshot still lists the last published state, flagged never live, and exits 2.
 The status read is classified like the sibling lane reports: a missing status names the probed path and the no-fleet fix, unreadable and invalid say which, and --json prints the failure as {"v":1,"readOnly":true,"error"} on stdout.`;
 
 export interface LaneStallReader {
@@ -24,6 +25,15 @@ export interface FleetLaneStallView {
   v: 1;
   minMinutes: number;
   lanes: Array<{ lane: string; jobs: Array<{ job: string; ageMinutes: number }> }>;
+  /** status.json's `last_tick` as ISO-8601, or null when absent or unparseable. */
+  statusAsOf: string | null;
+  /**
+   * Whether the snapshot is fresh enough to be a live verdict: a
+   * dispatchd.status.v1 document whose `last_tick` parses, is not in the
+   * future, and is within two minutes of the evaluation clock — the identical
+   * rule the sibling lane reports apply.
+   */
+  statusFresh: boolean;
 }
 
 export function fsLaneStallReader(runsDir: string): LaneStallReader {
@@ -71,8 +81,13 @@ export function fleetLaneStallView(
     jobs.push({ job, ageMinutes: Math.round(age * 10) / 10 });
     groups.set(lane, jobs);
   }
-  return { v: 1, minMinutes, lanes: [...groups].sort(([a], [b]) => a.localeCompare(b))
-    .map(([lane, jobs]) => ({ lane, jobs: jobs.sort((a, b) => b.ageMinutes - a.ageMinutes || a.job.localeCompare(b.job)) })) };
+  return {
+    v: 1,
+    minMinutes,
+    lanes: [...groups].sort(([a], [b]) => a.localeCompare(b))
+      .map(([lane, jobs]) => ({ lane, jobs: jobs.sort((a, b) => b.ageMinutes - a.ageMinutes || a.job.localeCompare(b.job)) })),
+    ...queueStatusFreshness(status, now),
+  };
 }
 
 /** Missing or invalid running counts are unknown, never inferred to be zero. */
@@ -91,11 +106,18 @@ export async function cmdFleetLaneStall(args: string[], deps: FleetLaneStallDeps
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]!;
-    if (!['--json', '--min-minutes'].includes(flag) || seen.has(flag)) { console.error(USAGE); return 2; }
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal can fire before a later --json token is consumed — so a
+    // --json consumer never parses the stderr usage text for the verdict.
+    if (!['--json', '--min-minutes'].includes(flag) || seen.has(flag)) {
+      if (args.includes('--json')) console.log(JSON.stringify({ v: 1, readOnly: true, error: USAGE.split('\n')[0] }));
+      console.error(USAGE); return 2;
+    }
     seen.add(flag);
     if (flag === '--json') { json = true; continue; }
     const raw = args[++i];
     if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) {
+      if (args.includes('--json')) console.log(JSON.stringify({ v: 1, readOnly: true, error: '--min-minutes needs a finite nonnegative number' }));
       console.error(`error: --min-minutes needs a finite nonnegative number\n${USAGE}`); return 2;
     }
     minMinutes = Number(raw);
@@ -130,10 +152,22 @@ export async function cmdFleetLaneStall(args: string[], deps: FleetLaneStallDeps
     return 1;
   }
   if (json) console.log(JSON.stringify(view));
-  else if (!view.lanes.length) console.log('No stalled lane jobs.');
-  else for (const group of view.lanes) {
-    console.log(`${group.lane} (running 0):`);
-    for (const job of group.jobs) console.log(`  ${job.job}: ${job.ageMinutes} min old`);
+  else {
+    if (!view.lanes.length) console.log('No stalled lane jobs.');
+    else for (const group of view.lanes) {
+      console.log(`${group.lane} (running 0):`);
+      for (const job of group.jobs) console.log(`  ${job.job}: ${job.ageMinutes} min old`);
+    }
+    if (view.statusFresh === false) {
+      console.log(view.statusAsOf === null
+        ? 'Status snapshot age unknown: status.json has no readable last_tick; the lane list above is the last published state.'
+        : `Status snapshot is stale: last dispatcher tick ${view.statusAsOf}; the lane list above is the last published state, not live.`);
+    }
   }
+  // A stale or untimestamped snapshot cannot support a live verdict: the
+  // running-0 lane set above is the dispatcher's last published state, so
+  // exit 2 the same way fleet starved, unfed, launchable, lane-share,
+  // idle-lanes, lane-idle, lane-starve, trim and admission --details do.
+  if (view.statusFresh !== true) return 2;
   return view.lanes.length ? 1 : 0;
 }

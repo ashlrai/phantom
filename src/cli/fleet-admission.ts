@@ -7,7 +7,11 @@ import { readFleetStartStatus } from '../core/fleet/admission-status.js';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import { parseAdmissionCtl, type LoadAdmission } from '../core/fleet/load-owners.js';
-import { queueStatusFailureMessage, readQueueStatusDocument, type QueueStatusFailure } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshness, readQueueStatusDocument,
+  statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+  type QueueStatusFailure,
+} from '../core/fleet/queue-status-read.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { settleAdvice } from '../core/fleet/settle-advice.js';
 import { summarizeAdmission } from '../core/fleet/admission-summary.js';
@@ -50,6 +54,10 @@ export interface FleetAdmissionReport {
   schema: typeof FLEET_ADMISSION_SCHEMA;
   readOnly: true;
   status: FleetAdmissionStatus;
+  /** status.json's `last_tick` as ISO-8601, or null when absent or unparseable. */
+  statusAsOf: string | null;
+  /** Whether the snapshot is fresh enough to describe now; see queueStatusFreshness. */
+  statusFresh: boolean;
   global: FleetAdmissionGlobal;
   lanes: FleetAdmissionLane[];
   launchGuard: LoadAdmission;
@@ -67,42 +75,14 @@ Load-only settle advice uses the last 24 hours of metrics/fleet-controller.jsonl
 A lane is admission closed when it has queued work, is under its launch target (the configured target tightened by the controller's effective_target shed), and the dispatcher is not admitting (load gate or pause).
 A lane is blocked by the global cap when it has queued work, is under its launch target, and global running is at the cap while admission is otherwise open.
 --details exits 1 when any such lane has ${FLEET_ADMISSION_RED_QUEUED} or more queued.
+--details reads queue/status.json, so its verdict needs a fresh snapshot: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet lane-idle applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.
 Other waits: ashlr fleet lane-idle.`;
 
 const COMMAND = 'phm fleet admission';
 
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
 function load(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Invalid load');
   return value;
-}
-
-/** Drop control characters so a lane name or reason stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
-
-function admitReason(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') throw new Error('Invalid admit reason');
-  return plain(value) || null;
 }
 
 /** The dispatcher's gate reasons, when present; anything else stays null. */
@@ -167,6 +147,7 @@ export function explainFleetAdmission(value: unknown, guard: string | null = nul
     schema: FLEET_ADMISSION_SCHEMA,
     readOnly: true,
     status: lanes.some(lane => lane.status === 'red') ? 'red' : 'ok',
+    ...queueStatusFreshness(status, now),
     global: {
       cap, running, load1: load(admission.load1), admit_reason: admitReason(admission.reason), at_cap: atCap,
       closed, non_cap_closed: nonCapClosed,
@@ -197,6 +178,11 @@ function formatFleetAdmission(report: FleetAdmissionReport): string {
   for (const lane of report.lanes) {
     lines.push(`${lane.status} ${lane.lane}: ${lane.reason}. Running ${lane.running} of ${lane.target}. Queued ${lane.queued}. Held ${lane.held ? 'yes' : 'no'}.`);
   }
+  if (report.statusFresh === false) {
+    lines.push(report.statusAsOf === null
+      ? 'Status snapshot age unknown: status.json has no readable last_tick; the admission verdict above is the last published state.'
+      : `Status snapshot is stale: last dispatcher tick ${report.statusAsOf}; the admission verdict above is the last published state, not live.`);
+  }
   return lines.join('\n');
 }
 
@@ -210,9 +196,15 @@ export async function cmdFleetAdmission(
     console.log(USAGE);
     return 0;
   }
-  if (new Set(args).size !== args.length || args.some(arg => !['--json', '--details'].includes(arg))) {
+  // A refused invocation answers --json with the same typed envelope the
+  // status-read failure below emits, so a parser never sees bare usage text.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_ADMISSION_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
+  };
+  if (new Set(args).size !== args.length || args.some(arg => !['--json', '--details'].includes(arg))) {
+    return usageFail();
   }
   if (!args.includes('--details')) {
     const report = await readFleetStartStatus({ read: reader, now });
@@ -249,6 +241,11 @@ export async function cmdFleetAdmission(
     }
     const report = sanitizePublicJson(details) as FleetAdmissionReport;
     console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetAdmission(report));
+    // A stale or untimestamped snapshot cannot support a live verdict: the
+    // admission state above is the dispatcher's last published state, so exit
+    // 2 the same way the sibling lane reports (lane-idle, lane-share, ...)
+    // do — before the red check, since a stale red is not evidence either.
+    if (report.statusFresh !== true) return 2;
     return report.status === 'red' ? 1 : 0;
   } catch {
     return fail('invalid');

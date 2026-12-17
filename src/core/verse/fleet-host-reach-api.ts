@@ -4,7 +4,7 @@
  * readers sanitize). A throwing reader yields 200 with every field "unknown"
  * and a fixed reason, never the thrown message. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { UNKNOWN } from '../fleet/runtime-identity.js';
 import {
   defaultTailnetPeersDeps,
@@ -53,7 +53,7 @@ export function createFleetHostReachApi(deps: FleetHostReachApiDeps = {}): ApiMo
       try {
         plan = await readNodesPlan({ view: deps.nodesDeps ?? defaultNodesViewDeps(), readQueue: () => (deps.readQueue ?? readQueueOrder)() });
       } catch {
-        plan = { schema: 'phantom.nodes-plan.v1', as_of: generatedAt, nodes: [], assignable: [], unassigned: UNKNOWN, unassigned_reasons: [], reasons: ['plan: reader failed; all fields unknown'] };
+        plan = { schema: 'phantom.nodes-plan.v1', readOnly: true, as_of: generatedAt, nodes: [], assignable: [], unassigned: UNKNOWN, unassigned_reasons: [], reasons: ['plan: reader failed; all fields unknown'] };
       }
       sendJson(res, 200, plan);
       return true;
@@ -63,7 +63,7 @@ export function createFleetHostReachApi(deps: FleetHostReachApiDeps = {}): ApiMo
       try {
         view = readNodesView(deps.nodesDeps ?? defaultNodesViewDeps());
       } catch {
-        view = { schema: NODES_SCHEMA, schemaVersion: 1, asOf: generatedAt, self: UNKNOWN, registry: UNKNOWN, nodes: [], reasons: ['computers: reader failed; all fields unknown'] };
+        view = { schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf: generatedAt, self: UNKNOWN, registry: UNKNOWN, nodes: [], reasons: ['computers: reader failed; all fields unknown'] };
       }
       sendJson(res, 200, { v: 1, generatedAt, ...view });
       return true;
@@ -81,15 +81,7 @@ export function createFleetHostReachApi(deps: FleetHostReachApiDeps = {}): ApiMo
     }
     let reach: PoolReach;
     try {
-      const pool = deps.poolDeps ?? defaultPoolReachDeps();
-      // readPoolReach copies a thrown config message into reasons[]; replace it
-      // with a fixed string so no thrown text (paths, errno) reaches the body.
-      reach = readPoolReach({
-        ...pool,
-        readConfig: () => {
-          try { return pool.readConfig(); } catch { throw new Error('pool config unreadable'); }
-        },
-      });
+      reach = readPoolReach(deps.poolDeps ?? defaultPoolReachDeps());
     } catch {
       reach = { asOf: generatedAt, self: UNKNOWN, role: UNKNOWN, hosts: [], reasons: ['pool reach: reader failed; all fields unknown'] };
     }

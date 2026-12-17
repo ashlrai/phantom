@@ -50,7 +50,7 @@ import { githubToken } from '../authority/custody-client.js';
 import { hubRepositoryEffectRefusal, isHubRepositoryApiPath } from '../authority/github-repository-admission.js';
 import { isHubRepositoryLabel, requireHubRepositoryMetadata, requireHubRepositoryReference } from '../authority/repository-binding.js';
 import { isPlanUnavailable } from '../authority/server-enforcement.js';
-import type { EffectivePolicy, LedgerAppendInput, LedgerAppendResult, LedgerEventKind, LedgerHead } from '../authority/types.js';
+import { grantLiveAt, type EffectivePolicy, type LedgerAppendInput, type LedgerAppendResult, type LedgerEventKind, type LedgerHead } from '../authority/types.js';
 import { canonicalizeDaemonActivationValue } from '../daemon/activation-permit.js';
 import { verifyProposal } from '../inbox/merge.js';
 import { loadConfigReadOnly } from '../config.js';
@@ -132,14 +132,14 @@ const NAME_WITH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1
 const BRANCH_RE = /^(?!\/)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 const NODE_ID_RE = /^[A-Za-z0-9_+/=-]{1,240}$/;
 /** How long landFleetRevert waits on the revert PR's checks in one call (U4 retries on `retryable`). */
-export const REVERT_CHECKS_MAX_WAIT_MS = 15 * 60 * 1000;
+const REVERT_CHECKS_MAX_WAIT_MS = 15 * 60 * 1000;
 /**
  * How long a publish waits for the mirror's repo lease (U6). Short on
  * purpose: the lease is held for seconds by agents and for a fetch by a
  * mirror sync; a pass that cannot get it retries on the next tick instead of
  * blocking the daemon's tick.
  */
-export const PUBLISH_LEASE_WAIT_MS = 30_000;
+const PUBLISH_LEASE_WAIT_MS = 30_000;
 const REVERT_CHECKS_POLL_MS = 20_000;
 
 // ---------------------------------------------------------------------------
@@ -162,7 +162,7 @@ export interface GithubReply {
 }
 
 export type GithubTransport = (call: GithubCall) => Promise<GithubReply>;
-export type GithubTokenSource = (repo: string) => Promise<{ token: string; expiresAt: string | null }>;
+type GithubTokenSource = (repo: string) => Promise<{ token: string; expiresAt: string | null }>;
 
 export interface HostMergeDeps {
   transport: GithubTransport;
@@ -218,7 +218,7 @@ export function fetchGithubTransport(fetchImpl: typeof fetch = globalThis.fetch)
 const tokenCache = new Map<string, { token: string; refreshAtMs: number }>();
 
 /** Custody-minted installation tokens, cached in memory until 5 minutes before expiry. */
-export function custodyGithubTokenSource(nowMs: () => number = Date.now): GithubTokenSource {
+function custodyGithubTokenSource(nowMs: () => number = Date.now): GithubTokenSource {
   return async (repo) => {
     const cached = tokenCache.get(repo);
     if (cached && cached.refreshAtMs > nowMs()) return { token: cached.token, expiresAt: null };
@@ -428,11 +428,11 @@ function gitText(scratch: FleetGitScratch, args: readonly string[]): string | nu
 }
 
 /** True when the mirror's object store has `oid`. */
-export function scratchHasCommit(scratch: FleetGitScratch, oid: string): boolean {
+function scratchHasCommit(scratch: FleetGitScratch, oid: string): boolean {
   return SHA_RE.test(oid) && git(scratch, ['cat-file', '-e', `${oid}^{commit}`]).ok;
 }
 
-export type TreeResult = { ok: true; treeSha: string } | { ok: false; reason: string; conflict: boolean };
+type TreeResult = { ok: true; treeSha: string } | { ok: false; reason: string; conflict: boolean };
 
 /**
  * The tree `diff` produces on `baseSha` — exactly what `git apply --index`
@@ -458,7 +458,7 @@ export function treeForDiff(scratch: FleetGitScratch, baseSha: string, diff: str
 }
 
 /** Parent and tree of a commit in the mirror's object store. */
-export function scratchCommit(scratch: FleetGitScratch, oid: string): { tree: string; parents: string[] } | null {
+function scratchCommit(scratch: FleetGitScratch, oid: string): { tree: string; parents: string[] } | null {
   const raw = gitText(scratch, ['cat-file', 'commit', oid]);
   if (!raw) return null;
   const header = raw.split('\n\n')[0] ?? '';
@@ -472,7 +472,7 @@ export function scratchCommit(scratch: FleetGitScratch, oid: string): { tree: st
  * merge of base and the merge's parent over the merge itself. A conflict
  * means later commits touched the same lines; the watch escalates it.
  */
-export function revertTreeFor(scratch: FleetGitScratch, baseSha: string, mergeSha: string): TreeResult & { parentSha?: string } {
+function revertTreeFor(scratch: FleetGitScratch, baseSha: string, mergeSha: string): TreeResult & { parentSha?: string } {
   const merge = scratchCommit(scratch, mergeSha);
   if (!merge) return { ok: false, reason: `merge commit ${mergeSha.slice(0, 12)} is not in the mirror yet`, conflict: false };
   if (merge.parents.length !== 1) return { ok: false, reason: 'the landing is not a single-parent squash commit', conflict: true };
@@ -489,7 +489,7 @@ export function revertTreeFor(scratch: FleetGitScratch, baseSha: string, mergeSh
 }
 
 /** Unified diff between two trees (for verifying a computed revert with verifyProposal). */
-export function scratchDiff(scratch: FleetGitScratch, fromTree: string, toTree: string): string | null {
+function scratchDiff(scratch: FleetGitScratch, fromTree: string, toTree: string): string | null {
   const run = git(scratch, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', fromTree, toTree]);
   return run.ok ? run.stdout.toString('utf8') : null;
 }
@@ -555,7 +555,7 @@ export function scratchTreeChanges(
 // GitHub reads
 // ---------------------------------------------------------------------------
 
-export interface RepoInfo {
+interface RepoInfo {
   nodeId: string;
   defaultBranch: string;
 }
@@ -585,7 +585,7 @@ export async function readBranchHead(repo: string, branch: string, deps: HostMer
   return head && object?.['type'] === 'commit' ? { sha: head } : 'GitHub returned a ref that is not a commit';
 }
 
-export interface RemoteCommit {
+interface RemoteCommit {
   sha: string;
   tree: string;
   parents: string[];
@@ -819,7 +819,7 @@ export async function readHeadChecks(
 // Publishing a verified tree
 // ---------------------------------------------------------------------------
 
-export interface PublishInput {
+interface PublishInput {
   repo: string;
   branch: string;
   baseSha: string;
@@ -828,7 +828,7 @@ export interface PublishInput {
   commitMessage: string;
 }
 
-export type PublishFailureCode = 'base-missing' | 'tree-mismatch' | 'branch-foreign' | 'github' | 'local-git' | 'busy';
+type PublishFailureCode = 'base-missing' | 'tree-mismatch' | 'branch-foreign' | 'github' | 'local-git' | 'busy';
 
 export type PublishResult =
   | { ok: true; headSha: string }
@@ -946,7 +946,7 @@ async function publishVerifiedTreeLeased(input: PublishInput, deps: HostMergeDep
 // Opening a fleet PR
 // ---------------------------------------------------------------------------
 
-export interface OpenFleetPrInput {
+interface OpenFleetPrInput {
   repo: string;
   branch: string;
   baseBranch: string;
@@ -959,7 +959,7 @@ export interface OpenFleetPrInput {
   ownerLaneReason: string | null;
 }
 
-export type OpenFleetPrResult =
+type OpenFleetPrResult =
   | { ok: true; pr: FleetPrMemo }
   | { ok: false; reason: string; retryable: boolean };
 
@@ -1072,7 +1072,7 @@ export async function commentOnPr(repo: string, number: number, body: string, de
 // Trailers
 // ---------------------------------------------------------------------------
 
-export interface FleetTrailers {
+interface FleetTrailers {
   grantId: string;
   gatesDigest: string;
   ledgerHead: string;
@@ -1128,7 +1128,7 @@ export interface PinnedMergeInput {
   currentPolicyEpoch: () => string | null;
 }
 
-export type PinnedMergeOutcome =
+type PinnedMergeOutcome =
   | { ok: true; mergeSha: string; landedAt: string }
   | {
       ok: false;
@@ -1590,7 +1590,7 @@ export function ledgerPrOpened(
  */
 export type { FleetRevertFailureCode, FleetRevertOutcome, FleetRevertRequest };
 
-export interface LandFleetRevertOptions {
+interface LandFleetRevertOptions {
   /**
    * How long to wait IN THIS CALL for the revert PR's checks (default 15 min).
    * The post-merge watch passes a short value so a slow CI never blocks the
@@ -1616,12 +1616,12 @@ export interface LandFleetRevertOptions {
  * mirrors and their layout; one rule, no drift). Throws on a name GitHub
  * itself would refuse; callers validate with `parseNameWithOwner` first.
  */
-export function fleetMirrorPath(repo: string): string {
+function fleetMirrorPath(repo: string): string {
   return mirrorPathFor(repo);
 }
 
 /** Gate rows for a revert: G0, G3, G7 (SPEC-310B §2 "take the revert through G0, G3 and G7"). */
-export function revertGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'digest'>[]): string {
+function revertGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'digest'>[]): string {
   const order: GateId[] = ['G0', 'G3', 'G7'];
   return sha256Hex(`ashlr:revert-gates:v1\0${order.map((gate) => `${gate}:${rows.find((r) => r.gate === gate)?.digest ?? 'none'}`).join('\n')}`);
 }
@@ -2036,7 +2036,7 @@ export function githubEffectDispatchGuard(repo: string, deps: HostMergeDeps, exp
   return () => {
     const current = deps.policy();
     if (!epoch || !enrolled(current) || deps.killActive() || deps.killEpoch() !== stopEpoch || policyEpochDigest(current, repo) !== epoch
-      || !current || !Number.isFinite(Date.parse(current.expiresAt)) || Date.parse(current.expiresAt) <= deps.nowMs()) {
+      || !current || !grantLiveAt(current.expiresAt, deps.nowMs())) {
       throw new Error('GitHub effect authority changed before contact.');
     }
   };

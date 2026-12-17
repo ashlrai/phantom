@@ -409,7 +409,10 @@ export function readDispatchProductionFileTail(
     if (!safeDispatchProductionBigIntFile(before) || !sameBigIntFileSnapshot(pathBefore, before)) return null;
     const fileSize = Number(before.size);
     if (!Number.isSafeInteger(fileSize) || fileSize < 0) return null;
-    const bytes = Math.min(fileSize, maxBytes);
+    // Read one byte before the window: buffer[0] is then the proof byte —
+    // '\n' means the window opens on a line boundary and the first retained
+    // line is complete, any other byte still drops the partial prefix.
+    const bytes = Math.min(fileSize, maxBytes + 1);
     const start = Math.max(0, fileSize - bytes);
     const readPass = (): Buffer | null => {
       const buffer = Buffer.alloc(bytes);
@@ -438,17 +441,19 @@ export function readDispatchProductionFileTail(
       !sameBigIntFileSnapshot(before, after) ||
       !sameBigIntFileSnapshot(after, pathAfter)
     ) return null;
-    const bytesRead = buffer.length;
+    // The proof byte is not window data: report only the bytes inside the
+    // requested window so the caller's maxBytes budget is never exceeded.
+    const bytesRead = start > 0 ? buffer.length - 1 : buffer.length;
     let text: string;
     if (start > 0) {
       const boundaryWasNewline = buffer[0] === 0x0a;
-      text = buffer.subarray(1, bytesRead).toString('utf8');
+      text = buffer.subarray(1).toString('utf8');
       if (!boundaryWasNewline) {
         const firstNewline = text.indexOf('\n');
         text = firstNewline >= 0 ? text.slice(firstNewline + 1) : '';
       }
     } else {
-      text = buffer.subarray(0, bytesRead).toString('utf8');
+      text = buffer.toString('utf8');
     }
     return { text, bytesRead, truncated: start > 0 };
   } catch {

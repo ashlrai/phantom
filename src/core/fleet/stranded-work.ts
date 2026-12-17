@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ledgerRows, readText } from './empty-cause.js';
 import { parseStatusEvidence } from './wt-audit.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const STRANDED_WORK_SCHEMA = 'fleet.stranded.work.v1';
 export const STRANDED_DEFAULT_DAYS = 3;
@@ -80,12 +81,11 @@ const GATES: ReadonlyArray<readonly [RegExp, string]> = [
   [/fork-target-invalid/, 'fork-target'], [/dependency-directory-link/, 'dependency-link'],
 ];
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Pure: the branch a publish result shows as pushed, from git's pull-request hint or a ref update line. */
 export function pushedBranch(job: string, publish: string): string | null {
   const branch = `codex-bridge/${job}`;
-  const hint = new RegExp(`(?:pull request for '|/pull/new/|-> )${escapeRe(branch)}(?=['\\s]|$)`, 'm');
+  const hint = new RegExp(`(?:pull request for '|/pull/new/|-> )${escapeRegExp(branch)}(?=['\\s]|$)`, 'm');
   return hint.test(publish) ? branch : null;
 }
 
@@ -101,7 +101,7 @@ function classify(job: string, publish: string | null): { cause: StrandedCause; 
 }
 
 /** Pure: the one-sentence next step for an item. */
-export function strandedNextStep(item: Pick<StrandedItem, 'cause' | 'pushed_branch' | 'recovered_by' | 'verify'>, gate: string | null = null): string {
+function strandedNextStep(item: Pick<StrandedItem, 'cause' | 'pushed_branch' | 'recovered_by' | 'verify'>, gate: string | null = null): string {
   if (item.recovered_by) return `Nothing to do: ${item.recovered_by} recovered this work.`;
   if (item.verify === 'already_on_main') return 'Nothing to do: this work is already on the main branch.';
   if (item.cause === 'abort_after_push') return `Recover the pushed branch ${item.pushed_branch}: run phm fleet republish for the ready-made recovery job.`;
@@ -141,8 +141,8 @@ export function findStrandedWork(candidates: readonly StrandedCandidate[], since
 
 /** Pure: the first later job that names `job` as recovered, by id or by its queue text. */
 export function recoveredBy(job: string, finishedAt: number | null, others: ReadonlyArray<{ id: string; text: string; firstSeen: number | null }>): string | null {
-  const named = new RegExp(`(?<![A-Za-z0-9._-])${escapeRe(job)}(?![A-Za-z0-9_-])`);
-  const inId = new RegExp(`(?:^|[-_.])${escapeRe(job)}(?:$|[-_.])`);
+  const named = new RegExp(`(?<![A-Za-z0-9._-])${escapeRegExp(job)}(?![A-Za-z0-9_-])`);
+  const inId = new RegExp(`(?:^|[-_.])${escapeRegExp(job)}(?:$|[-_.])`);
   const recovery = /recover|republish|recut|restor|rescue|cherry-pick|preserve/i;
   return others.find(other => other.id !== job
     && (finishedAt === null || other.firstSeen === null || other.firstSeen >= finishedAt)
@@ -240,7 +240,7 @@ export async function readStrandedWork(opts: ReadStrandedWorkOptions = {}): Prom
       const publishedAt = publish === null ? null : await stat(path).then(info => info.mtimeMs, () => null);
       const finish = finishes.get(job) ?? null;
       const fromLine = lines.get(job)?.split('\t')[1]?.trim() ?? '';
-      const fromHint = publish?.match(new RegExp(`https://github\\.com/[A-Za-z0-9-]+/([A-Za-z0-9._-]+)/pull/new/codex-bridge/${escapeRe(job)}(?=\\s|$)`, 'm'))?.[1] ?? '';
+      const fromHint = publish?.match(new RegExp(`https://github\\.com/[A-Za-z0-9-]+/([A-Za-z0-9._-]+)/pull/new/codex-bridge/${escapeRegExp(job)}(?=\\s|$)`, 'm'))?.[1] ?? '';
       const repo = [fromLine, fromHint].find(name => SAFE_ID.test(name)) ?? null;
       return { job, repo, publish, finish, publishedAt, recoveredBy: recoveredBy(job, finish?.at ?? publishedAt, others) };
     })));

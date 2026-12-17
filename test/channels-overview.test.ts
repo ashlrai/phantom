@@ -18,15 +18,20 @@ import {
 } from '../src/core/fleet/channels-overview.js';
 import type { ChannelHealth, ChannelSource } from '../src/core/fleet/channel-health.js';
 import type { ChannelStatusRow, ChannelsStatus } from '../src/core/fleet/channels.js';
+import { ashlrHome } from '../src/core/cloud/store.js';
 import { cmdChannels, cmdChannelsOverview } from '../src/cli/channels.js';
 
 const NOW = new Date('2026-11-17T18:00:00.000Z');
 const hoursAgo = (h: number): string => new Date(NOW.getTime() - h * 3_600_000).toISOString();
-/** Inbox `at` is the local wall clock "YYYY-MM-DD HH:MM". */
+const ET_STAMP = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+});
+/** Inbox `at` is the America/New_York wall clock "YYYY-MM-DD HH:MM" mason-inbox's localTimestamp writes — stamp fixtures in Eastern time so the suite exercises the real convention on any host zone. */
 const inboxAt = (h: number): string => {
   const d = new Date(NOW.getTime() - h * 3_600_000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const p = (type: Intl.DateTimeFormatPartTypes) => ET_STAMP.formatToParts(d).find((x) => x.type === type)?.value ?? '';
+  return `${p('year')}-${p('month')}-${p('day')} ${p('hour')}:${p('minute')}`;
 };
 
 function statusRow(kind: ChannelStatusRow['kind'], patch: Partial<ChannelStatusRow> = {}): ChannelStatusRow {
@@ -49,8 +54,9 @@ function connectedFacts(): ChannelFacts {
   const status: ChannelsStatus = {
     v: 1, at: NOW.toISOString(), inbox: 'healthy',
     channels: [
-      statusRow('email', { credential: 'file', paired: true, lastSeenAt: inboxAt(2) }),
-      statusRow('telegram', { credential: 'environment', paired: true, lastSeenAt: inboxAt(1) }),
+      statusRow('email', { credential: 'file', paired: true, lastSeenAt: inboxAt(2), pendingOutbound: 1 }),
+      statusRow('telegram', { credential: 'environment', paired: true, lastSeenAt: inboxAt(1), pendingOutbound: 3 }),
+      statusRow('imessage', { pendingOutbound: 2 }),
       statusRow('mobile'), statusRow('desktop', { lastSeenAt: inboxAt(30) }), statusRow('page'), statusRow('cli'),
     ],
   };
@@ -91,13 +97,41 @@ describe('buildChannelsOverview', () => {
     // Registry order (RECEIVER_CHANNELS) when every state ties.
     expect(view.channels.map((r) => r.channel)).toEqual(['email', 'telegram', 'imessage', 'mobile', 'desktop', 'page', 'cli', 'slack']);
     const by = byChannel(view.channels);
-    expect(by['telegram']).toMatchObject({ state: 'connected', reason: null, next: null, messages24h: 2, verifiedSenders: 1, lastOutboundAt: 'unknown' });
+    expect(by['telegram']).toMatchObject({ state: 'connected', reason: null, next: null, messages24h: 2, verifiedSenders: 1, lastOutboundAt: 'unknown', pendingOutbound: 3 });
     expect(by['telegram']!.lastInboundAt).toBe(new Date(parseInboxAt(inboxAt(1))).toISOString());
-    expect(by['email']).toMatchObject({ messages24h: 1, verifiedSenders: 2 });
-    expect(by['desktop']).toMatchObject({ messages24h: 0, verifiedSenders: null });
-    expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5) });
-    expect(by['imessage']).toMatchObject({ messages24h: 1, verifiedSenders: 1, lastOutboundAt: hoursAgo(3) });
-    expect(by['mobile']).toMatchObject({ verifiedSenders: 1, address: null });
+    expect(by['email']).toMatchObject({ messages24h: 1, verifiedSenders: 2, pendingOutbound: 1 });
+    expect(by['desktop']).toMatchObject({ messages24h: 0, verifiedSenders: null, pendingOutbound: 0 });
+    expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5), pendingOutbound: 'unknown' });
+    expect(by['imessage']).toMatchObject({ messages24h: 1, verifiedSenders: 1, lastOutboundAt: hoursAgo(3), pendingOutbound: 2 });
+    expect(by['mobile']).toMatchObject({ verifiedSenders: 1, address: null, pendingOutbound: 0 });
+  });
+
+  it('folds queued outbound from the channels-status ledger; unmeasured channels stay unknown', () => {
+    const facts = connectedFacts();
+    // The ledger's own unreadable pending read propagates — never a guessed 0.
+    facts.status.channels[1] = statusRow('telegram', { credential: 'environment', paired: true, pendingOutbound: 'unknown' });
+    // A channel the ledger does not cover at all (here: no imessage row) is
+    // unknown too — and Slack reads its own send-store fact, absent here.
+    facts.status.channels = facts.status.channels.filter((r) => r.kind !== 'imessage');
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']!.pendingOutbound).toBe('unknown');
+    expect(by['imessage']!.pendingOutbound).toBe('unknown');
+    expect(by['slack']!.pendingOutbound).toBe('unknown');
+    expect(by['email']!.pendingOutbound).toBe(1);
+  });
+
+  it('counts Slack send-store attempted receipts as pendingOutbound; an unproven read stays unknown', () => {
+    const facts = connectedFacts();
+    facts.slackPendingOutbound = 2;
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe(2);
+    // A degraded or unreadable store read proves no count — never a floor.
+    facts.slackPendingOutbound = 'unknown';
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe('unknown');
+    // A measured empty store is a proven 0, distinct from never measured.
+    facts.slackPendingOutbound = 0;
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe(0);
+    delete facts.slackPendingOutbound;
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe('unknown');
   });
 
   it('keeps a stable wire shape: the same keys on every row', () => {
@@ -105,7 +139,7 @@ describe('buildChannelsOverview', () => {
     expect(Object.keys(view).sort()).toEqual(['at', 'channels', 'counts', 'schema', 'version']);
     for (const row of view.channels) {
       expect(Object.keys(row).sort()).toEqual([
-        'address', 'channel', 'label', 'lastInboundAt', 'lastOutboundAt', 'messages24h', 'next', 'reason', 'state', 'verifiedSenders',
+        'address', 'channel', 'label', 'lastInboundAt', 'lastOutboundAt', 'messages24h', 'next', 'pendingOutbound', 'reason', 'state', 'verifiedSenders',
       ]);
     }
   });
@@ -299,6 +333,17 @@ describe('buildChannelsOverview', () => {
     expect(by['imessage']!.messages24hFloor).toBeUndefined();
   });
 
+  it('reads inbox stamps as Eastern wall time on any host zone', () => {
+    // "2026-11-17 12:00" ET is 17:00Z under EST — the host's own zone never enters.
+    expect(parseInboxAt('2026-11-17 12:00')).toBe(Date.parse('2026-11-17T17:00:00Z'));
+    // Summer stamps read EDT (UTC-4), not a fixed offset.
+    expect(parseInboxAt('2026-07-04 09:30')).toBe(Date.parse('2026-07-04T13:30:00.000Z'));
+    // Non-wall shapes keep the Date.parse fallback; unreadable stays NaN.
+    expect(parseInboxAt('2026-11-17T12:00:00Z')).toBe(Date.parse('2026-11-17T12:00:00Z'));
+    expect(Number.isFinite(parseInboxAt('not a stamp'))).toBe(false);
+    expect(Number.isFinite(parseInboxAt('2026-13-40 99:99'))).toBe(false);
+  });
+
   it('merges owner-thread delivery receipts into last outbound: newest proven wins, receipt-less channels stay unknown', () => {
     const facts = connectedFacts();
     facts.outboundAt = {
@@ -378,8 +423,8 @@ describe('phm channels (overview CLI)', () => {
     const out: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { out.push(String(line)); });
     expect(await cmdChannelsOverview([], async () => facts)).toBe(0);
-    expect(out[0]).toMatch(/^channel\s+state\s+last in\s+last out\s+24h\s+verified\s+address$/);
-    expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+1\s+1\s+\*+4567$/);
+    expect(out[0]).toMatch(/^channel\s+state\s+last in\s+last out\s+24h\s+pending\s+verified\s+address$/);
+    expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+1\s+2\s+1\s+\*+4567$/);
     expect(out.join('\n')).toContain('iMessage next: a text is waiting for a reply');
     expect(out.join('\n')).not.toContain('15551234567');
   });
@@ -479,6 +524,49 @@ describe('default reader', () => {
     expect(by['imessage']!.lastOutboundAt).toBe(hoursAgo(3));
     for (const channel of ['mobile', 'page', 'cli'] as const) {
       expect(by[channel]!.lastOutboundAt).toBe('unknown');
+    }
+  });
+
+  it('folds the Slack send store\'s attempted receipts into pendingOutbound', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    // The same store root `phm channels slack status` and the unified inbox
+    // read — under the isolated worker ASHLR_HOME, restored afterwards.
+    const storeDir = join(ashlrHome(), 'fleet', 'slack-transport');
+    const storePath = join(storeDir, 'messages.json');
+    const prior = existsSync(storePath) ? readFileSync(storePath) : null;
+    mkdirSync(storeDir, { recursive: true });
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {} as never, homeDir: root, runsDir: join(root, '.ashlr-runs'), env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    try {
+      writeFileSync(storePath, JSON.stringify({ version: 1, messages: {
+        ['a'.repeat(64)]: { channel: 'C0AGENTNET', state: 'attempted', thread: '1731000000.000100' },
+        ['b'.repeat(64)]: { channel: 'C0AGENTNET', state: 'sent', ts: '1731000050.000100' },
+        ['c'.repeat(64)]: { channel: 'C0AGENTNET', state: 'attempted' },
+      } }), { mode: 0o600 });
+      // Two attempted receipts — the same count `slack status` reports as
+      // uncertainSends; the proved 'sent' receipt never counts.
+      expect(byChannel(buildChannelsOverview(await reader()).channels)['slack']!.pendingOutbound).toBe(2);
+
+      // A structurally damaged store proves no count — unknown, never a floor.
+      writeFileSync(storePath, '{broken', { mode: 0o600 });
+      expect(byChannel(buildChannelsOverview(await reader()).channels)['slack']!.pendingOutbound).toBe('unknown');
+
+      // No store at all is a verified empty one — a proven 0.
+      rmSync(storePath);
+      expect(byChannel(buildChannelsOverview(await reader()).channels)['slack']!.pendingOutbound).toBe(0);
+    } finally {
+      if (prior === null) rmSync(storePath, { force: true });
+      else writeFileSync(storePath, prior);
     }
   });
 

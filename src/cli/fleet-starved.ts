@@ -3,14 +3,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { StarvedLane, StarvedRead } from '../core/fleet/lane-starved.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshnessAt, readQueueStatusReport,
+  statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+} from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_STARVED_SCHEMA = 'fleet.starved.v1';
 /** A lane with none running turns the view red once it has this many jobs queued. */
 export const FLEET_STARVED_RED_QUEUED = 10;
-/** Same freshness window `phm fleet unfed` and `phm fleet launchable` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
 
 export type FleetStarvedStatus = 'ok' | 'red';
 
@@ -52,7 +53,7 @@ export interface FleetStarvedView {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * clock; null when the caller supplies no clock (freshness unknown).
    */
   statusFresh: boolean | null;
@@ -69,35 +70,6 @@ Related: ashlr fleet lane-share, ashlr fleet admission.`;
 
 const COMMAND = 'phm fleet starved';
 
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-/** Drop control characters so a lane name or reason stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
-
-function admitReason(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') throw new Error('Invalid admit reason');
-  return plain(value) || null;
-}
-
 /** Starved lanes (free slots, no ready rows) from the lanes read, biggest gap first. */
 export function idleStarved(read: StarvedRead | null): Pick<FleetStarvedView, 'starved_lanes' | 'waiting_elsewhere' | 'open_rows'> {
   if (read === null) return { starved_lanes: null, waiting_elsewhere: null, open_rows: null };
@@ -110,10 +82,7 @@ export function idleStarved(read: StarvedRead | null): Pick<FleetStarvedView, 's
 /** Project only the lanes with queued work plus the admission verdict. Never copies the rest of the status file. */
 export function explainFleetStarved(value: unknown, idle: StarvedRead | null = null, now?: number): FleetStarvedView {
   const status = record(value);
-  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const statusFresh = now === undefined || !Number.isFinite(now) ? null
-    : status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && now >= tickMs && now - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(status, now);
   const admission = record(status.admission);
   const cap = count(admission.cap);
   const running = count(admission.running);
@@ -174,11 +143,15 @@ export async function cmdFleetStarved(
   lanes: FleetStarvedLanesReader = defaultLanesReader,
   now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal can fire before a later --json token is consumed — so a
+    // --json consumer never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_STARVED_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }

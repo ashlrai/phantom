@@ -112,6 +112,7 @@ describe('ashlr_comms_work_board registration', () => {
         bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: expect.any(String) },
         key: { type: 'string', description: expect.any(String) },
+        repo: { type: 'string', description: expect.any(String) },
         contains: { type: 'string', minLength: 1, maxLength: 512, description: expect.any(String) },
       },
       additionalProperties: false,
@@ -125,7 +126,7 @@ describe('adapter argument parsing', () => {
       limit: 5, thread: REF, state: 'BLOCKED', since: '15m', before: String(now + 60_000),
       channel: 'ops', topic: 'deploy', id: 'req-1', to: 'fake-lane', with: 'fake-peer',
       from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1', job: 'fake-job-7',
-      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: '  Fake   Needle  ',
+      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', repo: 'Fake-Org/Fake-Repo', contains: '  Fake   Needle  ',
     };
     const comms = parseCommsWorkBoardArgs(args);
     const fleet = parseFleetWorkBoardArgs(args);
@@ -135,7 +136,7 @@ describe('adapter argument parsing', () => {
       limit: 5, thread: REF, state: 'BLOCKED', channel: 'ops', topic: 'deploy',
       id: 'req-1', to: 'fake-lane', with: 'fake-peer', from: 'fake-sender',
       excludeFrom: 'fake-other', priority: 'P1', job: 'fake-job-7',
-      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'fake needle',
+      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', repo: 'fake-org/fake-repo', contains: 'fake needle',
     });
     expect(comms!.since).toBe(now - 900_000);
     expect(comms!.before).toBe(now + 60_000);
@@ -166,6 +167,7 @@ describe('adapter argument parsing', () => {
       { job: 'has space' }, { job: null }, { bodyKind: 'has space' }, { bodyKind: null },
       { result: 'bogus' }, { result: 'FAILED' }, { result: 5 }, { result: null },
       { key: 'bogus' }, { key: 'has space' }, { key: 5 }, { key: null },
+      { repo: 'bogus' }, { repo: 'a/b/c' }, { repo: 5 }, { repo: null }, { repo: '' },
       { contains: 5 }, { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: null },
       { extra: 1 }, { root: '/tmp/fake-root' }, { path: '/tmp/x' }, { cwd: '/tmp' },
       { runsDir: '/tmp' }, { fleetRoot: '/tmp' }, { home: '/tmp' }, { now: 0 },
@@ -342,6 +344,17 @@ describe('ashlr_comms_work_board read', () => {
     const queue = payload(await callNativeTool(TOOL_NAME, { key: 'queue:fake-q-7' }));
     expect((queue['items'] as Array<Record<string, unknown>>).map(item => item['id'])).toEqual(['req-result']);
     const none = payload(await callNativeTool(TOOL_NAME, { key: 'pr:fake-org/fake-repo#1' }));
+    expect(none['items']).toEqual([]);
+    expect(none['matched']).toBe(0);
+  });
+
+  it('keeps requests whose body provably scopes to the repo, case-insensitively', async () => {
+    post(request('req-repo', { body: { kind: 'work.post', repo: 'Fake-Org/Fake-Repo', claimKeys: [] } }));
+    post(request('req-plain'));
+    const page = payload(await callNativeTool(TOOL_NAME, { repo: 'FAKE-ORG/fake-repo' }));
+    expect((page['items'] as Array<Record<string, unknown>>).map(item => item['id'])).toEqual(['req-repo']);
+    expect(page['matched']).toBe(1);
+    const none = payload(await callNativeTool(TOOL_NAME, { repo: 'fake-org/absent' }));
     expect(none['items']).toEqual([]);
     expect(none['matched']).toBe(0);
   });

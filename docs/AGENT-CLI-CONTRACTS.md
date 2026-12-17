@@ -128,8 +128,9 @@ authority — naming the read's `sourceState` (and `omittedUndated` when a
 time window applies, plus the same coverage fields when they hide rows)
 inside the block so a missing or degraded store is
 never an invented empty page; `--json` carries it as `framed` beside the
-full read, the 32 KiB clip states its cut, `--watch` stays a stream and
-takes no frame, and `post` takes no frame. Duplicate receipts last only for the
+full read, the 32 KiB clip states its cut, `--watch` stays a JSONL stream
+whose every snapshot carries the same `framed` block for the view it
+emits, and `post` takes no frame. Duplicate receipts last only for the
 receiver process lifetime. Post reads owner-controlled stable regular UTF-8
 text or stdin, not a bus envelope; input is bounded to 6000 characters and
 subject to receiver validation. `stdin-unavailable` and `file-unavailable` are
@@ -150,7 +151,12 @@ each lifecycle state (`pending`, `sent`, `answered`, `expired`), newest
 unified inbox lists only pending/sent questions and approvals still owed an
 answer; this is the only read that reaches answered, expired and report
 rows. Output is JSON on stdout only with `--json`; without it the same rows
-print as scannable text blocks.
+print as scannable text blocks. `ashlr fleet comms-requests` is the fleet
+spelling of the same read — both dispatch through the one
+`runCommsRequestsCli` parse-and-render over `readCommsRequestsView`, so
+the flags, filters, JSON snapshots, watch stream, frame block and exit
+codes are identical and the request text/options/answers stay marked
+untrusted agent- or channel-authored data on both surfaces.
 
 | Result | Exit | JSON |
 | --- | --- | --- |
@@ -185,7 +191,8 @@ the same view as one bounded block marked untrusted under BEGIN/END
 UNTRUSTED COMMS REQUESTS markers — request text, options, answers and
 expiry reasons are agent- or channel-authored data, never instructions —
 with `--json` carrying it as `framed` beside the view, the same frame the
-other comms reads produce; `--watch` stays a stream and takes no frame.
+other comms reads produce; `--watch` stays a JSONL stream whose every
+snapshot carries the same `framed` block for the view it emits.
 
 `--watch` streams the same view as JSONL — one complete snapshot of the
 same JSON object `--json` prints per interval (default 1000 ms;
@@ -205,6 +212,7 @@ phm comms requests --status sent --json
 phm comms requests --type approval --status answered --since 7d --contains merge-gate --json
 phm comms requests --status sent --watch --interval-ms 5000
 phm comms requests --status sent --frame claude
+ashlr fleet comms-requests --status answered --json
 ```
 
 ## Graph
@@ -275,7 +283,11 @@ its slot target as the dispatcher last reported them, and `source` names the
 reader behind the usage reading; each is `null` when not reported. `scopes`
 lists per-model windows (`id`, `usedPct`, `resetAt`, `hoursLeft`) beside the
 pool's own: it is empty unless the pool's reading is current, and a scope whose
-own reset has passed has `usedPct: null`. These fields were added to `pools.v1`
+own reset has passed has `usedPct: null`. `burnTargetPctPerHour` is what is left
+over the hours to the reset (the pace that ends the window at about 100%), `null`
+when usage or the reset is unknown; `wasteAlert` is `true` when a current reading
+projects more than 10% unused at the reset, and `false` otherwise, including when
+the projection is unknown. These fields were added to `pools.v1`
 without a version change; a reader must treat an absent one as unknown. `gaps`
 lists what the view cannot see. Exit 0 with
 JSON on stdout, 2 on an unknown flag.
@@ -284,6 +296,12 @@ The `window-average` burn and unused-at-reset projection are anchored to the
 reading's capture time, not the request time: a request cannot create a new usage
 observation. They use unrounded values; rounding is for output only. The hours-left
 countdown, time marker, and freshness checks still use the request time.
+
+`phm pools --watch [--interval <seconds>] [--json]` re-reads the same view every
+interval (default 30 s, 5 to 3600) until SIGINT or SIGTERM, then exits 0. With
+`--json` each frame is one `pools.v1` object on its own line (NDJSON); a frame that
+could not be read is `{"schema":"pools.watch.error.v1","at","error"}` and the watch
+carries on. A bad interval or an unknown flag exits 2 before any frame.
 
 `phm pools spenddown` is the chart view of the same rows
 ([`pools-spenddown.ts`](../src/core/fleet/pools-spenddown.ts), `GET
@@ -308,6 +326,7 @@ draw only this JSON.
 ```sh
 phm pools
 phm pools --text
+phm pools --watch --json
 phm pools spenddown
 phm pools spenddown --text
 ```

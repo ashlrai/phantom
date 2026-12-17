@@ -12,6 +12,7 @@
  * non-loopback endpoints through the local-inference URL gate.
  */
 
+import { assertPermitted, endpointPermitted } from '../policy/local-only.js';
 import { validateLocalBaseUrl } from '../run/local-inference.js';
 import { buildOpenAICompatibleClient } from '../run/provider-client.js';
 
@@ -191,6 +192,7 @@ export function createLoopbackCompleter(options: LoopbackCompleterOptions = {}):
   const timeoutMs = options.timeoutMs ?? 30_000;
   const fetchImpl = options.fetchImpl ?? fetch;
   return async (prompt: string): Promise<string> => {
+    assertPermitted(endpointPermitted(checked.baseUrl));
     const client = buildOpenAICompatibleClient(checked.baseUrl, '', model, false, 0.2, undefined, {
       timeoutMs, maxOutputTokens: 48, fetchImpl, redirect: 'error',
     });

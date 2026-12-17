@@ -85,11 +85,16 @@ describe('fleet empty-why', () => {
 
   it('rejects bad arguments and reports an unreadable ledger', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     expect(await cmdFleetEmptyWhy(['--hours', '0'])).toBe(2);
     expect(await cmdFleetEmptyWhy(['--bogus'])).toBe(2);
     expect(err).toHaveBeenCalledTimes(2);
+    // A --json refusal answers with the typed envelope on stdout, usage on stderr.
+    expect(await cmdFleetEmptyWhy(['--bogus', '--json'])).toBe(2);
+    const envelope = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(envelope).toMatchObject({ schema: 'fleet.empty-why.v1', readOnly: true });
+    expect(envelope.error).toContain('Usage: ashlr fleet empty-why');
     process.env.ASHLR_RUNS_DIR = '/runs';
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
     expect(await cmdFleetEmptyWhy(['--json'], async () => null)).toBe(2);
   });
 });

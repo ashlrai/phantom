@@ -236,7 +236,7 @@ describe('metrics scoring evidence', () => {
     expect(significance({ ...bare, additions: 100 })).toBe(significance({ ...bare, diffLines: 100 }));
   });
 
-  it('scores open→merge minutes per shipped PR and per arm when both stamps are recorded', () => {
+  it('scores open→merge minutes per shipped PR and per arm when both stamps are recorded (2)', () => {
     const opened = (id: string, ts: string): TelemetryEvent => ({ ...base, id, kind: 'pr.opened', ts, pr });
     const mergedAt = (id: string, ts: string): TelemetryEvent => ({ ...base, id, kind: 'pr.merged', ts, pr: { ...pr, deployedToProduction: true } });
     const r = rollup([opened('o1', '2026-10-25T23:00:00.000Z'), usage, mergedAt('m1', '2026-10-26T00:00:00.000Z')]);
@@ -246,7 +246,7 @@ describe('metrics scoring evidence', () => {
     expect(r.totals.openToMergeP50Minutes).toBe(60);
   });
 
-  it('keeps open→merge unknown without an opened stamp, an ordered pair, or a shipped merge', () => {
+  it('keeps open→merge unknown without an opened stamp, an ordered pair, or a shipped merge (2)', () => {
     const opened = (id: string, ts: string): TelemetryEvent => ({ ...base, id, kind: 'pr.opened', ts, pr });
     const mergedAt = (id: string, ts: string, number = pr.number): TelemetryEvent => ({ ...base, id, kind: 'pr.merged', ts, pr: { ...pr, number, deployedToProduction: true } });
     // pr.opened alone is a PR observation, never a session attempt.
@@ -267,7 +267,7 @@ describe('metrics scoring evidence', () => {
     expect(unopened.openToMerge).toBeNull();
   });
 
-  it('aggregates open→merge across shipped PRs with p50/p90', () => {
+  it('aggregates open→merge across shipped PRs with p50/p90 (2)', () => {
     const event = (kind: 'pr.opened' | 'pr.merged', id: string, ts: string, number: number): TelemetryEvent =>
       ({ ...base, id, kind, ts, pr: kind === 'pr.merged' ? { ...pr, number, deployedToProduction: true } : { ...pr, number } });
     const r = rollup([

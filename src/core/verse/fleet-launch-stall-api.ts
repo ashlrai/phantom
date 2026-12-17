@@ -20,7 +20,7 @@ import { explainLaunchBlock, readLaunchWhyInput, type LaunchWhy } from '../fleet
 import { parseLaunchStall, type LaunchStallReport } from '../fleet/launch-stall-read.js';
 import { fsLaneStallReader, readFleetLaneStall, type FleetLaneStallView } from '../../cli/fleet-lane-stall.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_CONTROL_LAUNCH_STALL_PATH = '/api/verse/fleet/control/launch-stall';
@@ -57,11 +57,13 @@ export async function readLogTail(path: string, maxBytes = LAUNCH_STALL_TAIL_BYT
   const handle = await open(path, 'r');
   try {
     const { size } = await handle.stat();
-    const start = Math.max(0, size - maxBytes);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, size - maxBytes - 1);
     const buffer = Buffer.alloc(size - start);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
     const text = buffer.subarray(0, bytesRead).toString('utf8');
-    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+    return start > 0 ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text;
   } finally {
     await handle.close();
   }

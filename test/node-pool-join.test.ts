@@ -84,6 +84,31 @@ describe('repeatable Mac enrollment', () => {
     expect(out.error.message).toContain('--node');
     expect(deps.call).not.toHaveBeenCalled();
   });
+  it('names a valued join flag spelled with no value before dialing the pool', async () => {
+    // `--caps` last on the line or followed by another flag reads through the
+    // pre-check's take() exactly like an absent flag, so it used to cross SSH
+    // and come back masked as a pool failure — the pool parser's
+    // missing-value refusal is a usage error this side names at exit 2.
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;
+    for (const [flag, args] of [
+      ['--caps', ['--node', 'air', '--caps', '--json']],
+      ['--caps', ['--node', 'air', '--caps']],
+      // --owner only reaches this pre-check beside --caps/--slots: without
+      // them join takes the enrollment path, whose own flag parser already
+      // refuses a valueless --owner.
+      ['--owner', ['--node', 'air', '--caps', 'codex', '--owner', '--json']],
+      ['--slots', ['--node', 'air', '--slots', '--json']],
+    ] as const) {
+      expect(await cmdNodePool('join', [...args])).toBe(2);
+      expect(lastError().code).toBe('usage');
+      expect(lastError().message).toContain(flag);
+    }
+    expect(deps.call).not.toHaveBeenCalled();
+    // `--flag=` and an empty-string value still carry a value: an empty caps
+    // list is a legitimate lane-less join pool-side, not a missing value.
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps=', '--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', '', '--json'])).toBe(0);
+  });
   it('refuses join that mixes enrollment and explicit flags before dialing', async () => {
     // --primary/--backup enroll (probed lanes/capacity); --caps/--slots are the
     // explicit router-client form. Mixing them used to flip to the explicit
@@ -303,6 +328,28 @@ describe('repeatable Mac enrollment', () => {
     const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(out).toMatchObject({ registered: false, error: { code: 'held' } });
     expect(out.approvalSteps).toBeUndefined();
+    expect(deps.configure).not.toHaveBeenCalled();
+  });
+  it('names the active witness and its remedy when a standby holds the join at the custody layer', async () => {
+    // A demoted reply is not the "live session / witness moved" case: the
+    // standby witness answered because the pool's active witness did not
+    // field the request — usually unreachable over SSH while the standby
+    // still counts it live. The held error must name which witness holds
+    // authority and point at restoring it (or waiting out the custody
+    // timeout), not send the operator to check live sessions.
+    deps.read.mockReturnValue(null);
+    deps.call.mockImplementation((_config, verb) => verb === 'status'
+      ? { demoted: false, result: { nodes: [] } }
+      : { schemaVersion: 1, active: 'primary', epoch: 4, demoted: true, result: { held: 'inactive-runner' } });
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(1);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as
+      { registered: boolean; error: { code: string; message: string; fix: string } };
+    expect(out).toMatchObject({ registered: false, error: { code: 'held' } });
+    expect(out.error.message).toContain("'primary'");
+    expect(out.error.message).toContain('custody');
+    expect(out.error.fix).toContain('primary witness is reachable');
+    expect(out.error.fix).toContain('phm node watch --json');
+    expect(out.error.fix).not.toContain('phm node status --json');
     expect(deps.configure).not.toHaveBeenCalled();
   });
   it('still enrolls when releasing the probe session fails, and says so', async () => {

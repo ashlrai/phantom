@@ -70,11 +70,14 @@ public struct ValidatedGrant: Equatable, Sendable {
   public let grantSeq: Int64
   public let keyId: String
   public let issuedAt: String
-  public let expiresAt: String
+  /// nil = valid until revoked (the payload carries `"expiresAt":null`).
+  public let expiresAt: String?
   public let issuedAtDate: Date
-  public let expiresAtDate: Date
+  public let expiresAtDate: Date?
   public let hostBinding: String
   public let authoritySurfaceDigest: String
+  /// nil = surface-bound; "signed-release" = publisher-signed releases keep the grant.
+  public let surfacePolicy: String?
   public let repos: [GrantRepo]
   public let maxFiles: Int64
   public let maxLines: Int64
@@ -135,21 +138,32 @@ public enum StandingGrantValidator {
     let grantSeq = try integer(top["grantSeq"], path: "grantSeq", range: 1...GrantContract.maxSafeInteger)
     let keyId = try string(top["keyId"], path: "keyId", pattern: GrantContract.patternKeyId)
     let issuedAt = try string(top["issuedAt"], path: "issuedAt", pattern: GrantContract.patternIsoInstant)
-    let expiresAt = try string(top["expiresAt"], path: "expiresAt", pattern: GrantContract.patternIsoInstant)
     let issuedAtDate = try instant(issuedAt, path: "issuedAt")
-    let expiresAtDate = try instant(expiresAt, path: "expiresAt")
-    let ttlMs = (expiresAtDate.timeIntervalSince(issuedAtDate) * 1000).rounded()
-    if ttlMs <= 0 {
-      throw GrantRefusal(path: "expiresAt", reason: "must be after issuedAt")
-    }
-    if ttlMs > Double(GrantContract.maxTtlMs) {
-      throw GrantRefusal(path: "expiresAt", reason: "a grant lasts at most 30 days")
+    // null = valid until revoked; a dated grant keeps the 30-day ceiling.
+    var expiresAt: String? = nil
+    var expiresAtDate: Date? = nil
+    if top["expiresAt"] != JSONValue.null {
+      let dated = try string(top["expiresAt"], path: "expiresAt", pattern: GrantContract.patternIsoInstant)
+      let datedDate = try instant(dated, path: "expiresAt")
+      let ttlMs = (datedDate.timeIntervalSince(issuedAtDate) * 1000).rounded()
+      if ttlMs <= 0 {
+        throw GrantRefusal(path: "expiresAt", reason: "must be after issuedAt")
+      }
+      if ttlMs > Double(GrantContract.maxTtlMs) {
+        throw GrantRefusal(path: "expiresAt", reason: "a dated grant lasts at most 30 days")
+      }
+      if datedDate <= context.now {
+        throw GrantRefusal(path: "expiresAt", reason: "has already passed")
+      }
+      expiresAt = dated
+      expiresAtDate = datedDate
     }
     if issuedAtDate.timeIntervalSince(context.now) > context.maxClockSkew {
       throw GrantRefusal(path: "issuedAt", reason: "is in the future on this Mac's clock")
     }
-    if expiresAtDate <= context.now {
-      throw GrantRefusal(path: "expiresAt", reason: "has already passed")
+    var surfacePolicy: String? = nil
+    if top["surfacePolicy"] != nil {
+      surfacePolicy = try oneOf(top["surfacePolicy"], path: "surfacePolicy", allowed: GrantContract.grantSurfacePolicies)
     }
     let hostBinding = try string(top["hostBinding"], path: "hostBinding", pattern: GrantContract.patternSha256Hex)
     let surface = try string(top["authoritySurfaceDigest"], path: "authoritySurfaceDigest", pattern: GrantContract.patternSha256Hex)
@@ -317,7 +331,7 @@ public enum StandingGrantValidator {
     return ValidatedGrant(
       grantId: grantId, grantSeq: grantSeq, keyId: keyId, issuedAt: issuedAt, expiresAt: expiresAt,
       issuedAtDate: issuedAtDate, expiresAtDate: expiresAtDate, hostBinding: hostBinding,
-      authoritySurfaceDigest: surface, repos: repos, maxFiles: maxFiles, maxLines: maxLines, selfRepo: selfRepo, volumePolicy: volumePolicy,
+      authoritySurfaceDigest: surface, surfacePolicy: surfacePolicy, repos: repos, maxFiles: maxFiles, maxLines: maxLines, selfRepo: selfRepo, volumePolicy: volumePolicy,
       maxMode: maxMode, meteredUsdPerDay: metered, seats: seats, engines: engines, leaderClasses: leaderClasses,
       vetoMinutes: vetoMinutes, websitePublication: websitePublication, conductorGoals: conductorGoals, stages: stages, canonical: canonical, digestHex: digest
     )

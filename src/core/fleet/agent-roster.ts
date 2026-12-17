@@ -15,7 +15,6 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DevinSession, DevinSessionPage } from '../devin/client.js';
-import { connectedClient } from '../devin/service.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { listCoordination } from '../agents/claim-store.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from './bus-work-claims.js';
@@ -24,8 +23,8 @@ import { readAgentMesh } from '../agents/mesh.js';
 import { qualifiedAgentSchema } from '../agents/bus-identity.js';
 import { localPrincipalSchema, ownerPrincipalSchema, type LocalPrincipal } from './grants.js';
 
-export const AGENT_ROSTER_SCHEMA = 'agent-roster.v1' as const;
-export const ROSTER_PROBE_TIMEOUT_MS = 5_000;
+const AGENT_ROSTER_SCHEMA = 'agent-roster.v1' as const;
+const ROSTER_PROBE_TIMEOUT_MS = 5_000;
 export const ROSTER_SOURCES = [
   'phantom',
   'devin-cloud',
@@ -295,6 +294,9 @@ async function defaultFetchLoopback(url: string, timeoutMs: number): Promise<{ s
 
 async function defaultListDevinCloud(): Promise<DevinSessionPage | { unavailable: string }> {
   try {
+    // Loaded per probe: the Devin service graph (cloud tracker, host merge) is
+    // ~90 modules the MCP gateway would otherwise import at startup.
+    const { connectedClient } = await import('../devin/service.js');
     const connected = await connectedClient();
     if ('error' in connected) return { unavailable: connected.error };
     return await connected.client.listSessions(connected.orgId, { first: 50 });
@@ -317,7 +319,7 @@ function fromDevin(row: DevinSession): RosterSession | null {
 }
 
 /** Claude Code `claude agents --json`: pid, cwd, kind, startedAt, plus sessionId, name, and status when set. */
-export function parseClaudeAgentsJson(raw: string): RosterSession[] | null {
+function parseClaudeAgentsJson(raw: string): RosterSession[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -355,7 +357,7 @@ export function parseClaudeAgentsJson(raw: string): RosterSession[] | null {
 }
 
 /** Ollama GET /api/ps on loopback. `models` are the models loaded right now. */
-export function parseOllamaPs(raw: unknown): RosterSession[] | null {
+function parseOllamaPs(raw: unknown): RosterSession[] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const models = (raw as Record<string, unknown>)['models'];
   if (!Array.isArray(models)) return null;
@@ -408,7 +410,7 @@ function parseOmlxModels(raw: unknown): RosterSession[] | null {
 }
 
 
-export const DEVIN_CLI_ROSTER_SCHEMA = 'ashlr.devin-session-roster.v1' as const;
+const DEVIN_CLI_ROSTER_SCHEMA = 'ashlr.devin-session-roster.v1' as const;
 
 /** Parse the Phantom-owned Devin CLI roster. Never calls the Devin API or `devin list`. */
 export function parseDevinCliRoster(raw: string): RosterSession[] | null {
@@ -659,7 +661,7 @@ export async function collectAgentRoster(deps: AgentRosterDeps = {}): Promise<Ag
   };
 }
 
-export interface RosterMember {
+interface RosterMember {
   handle: string;
   principal: LocalPrincipal | null;
   principalReason?: 'unverified';
@@ -667,8 +669,8 @@ export interface RosterMember {
   state: string;
   lastActivity: string | null;
 }
-export interface RosterViewOptions { principal?: LocalPrincipal; allOwners?: boolean }
-export interface RosterViewEntry {
+export interface RosterViewOptions { principal?: LocalPrincipal; allOwners?: boolean; provider?: RosterSourceId }
+interface RosterViewEntry {
   qualifiedHandle: { handle: string; owner: string } | null;
   kind: 'local' | 'external';
   status: 'active' | 'idle' | 'offline' | 'unknown';
@@ -677,11 +679,27 @@ export interface RosterViewEntry {
 
 /** A selector is data, never identity or authority. No caller root or probe configuration is accepted. */
 export function parseRosterViewOptions(value: Record<string, unknown>): RosterViewOptions | null {
-  if (Object.keys(value).some(key => key !== 'principal' && key !== 'allOwners') ||
+  if (Object.keys(value).some(key => key !== 'principal' && key !== 'allOwners' && key !== 'provider') ||
       (value['allOwners'] !== undefined && typeof value['allOwners'] !== 'boolean') ||
       (value['principal'] !== undefined && !localPrincipalSchema.safeParse(value['principal']).success) ||
+      (value['provider'] !== undefined &&
+        (typeof value['provider'] !== 'string' || !ROSTER_SOURCES.includes(value['provider'] as RosterSourceId))) ||
       (value['allOwners'] === true && value['principal'] !== undefined)) return null;
   return value as RosterViewOptions;
+}
+
+/** Narrow the probed session lists to one provider. Bus mesh members and the
+ * claims rollup are provider-agnostic observations, never provider sessions,
+ * so they stay whole — and every source's own ok/availability/error health
+ * report stays whole either way. An unknown name never reaches here. */
+export function scopeAgentRosterProvider(roster: AgentRoster, provider: RosterSourceId | undefined): AgentRoster {
+  if (provider === undefined) return roster;
+  const keep = (row: RosterSession) => row.provider === provider;
+  return {
+    ...roster,
+    sessions: roster.sessions.filter(keep),
+    sources: roster.sources.map(source => ({ ...source, sessions: source.sessions.filter(keep) })),
+  };
 }
 
 /** Four explicit fields only. In M2 an unenrolled owner has no qualified handle; never substitute a session id. */
@@ -702,15 +720,16 @@ export function projectRosterView(rows: readonly (RosterSession | RosterMember)[
 }
 
 export function selectAgentRoster(roster: AgentRoster, options: RosterViewOptions = {}): AgentRoster | RosterViewEntry[] {
+  const scoped = scopeAgentRosterProvider(roster, options.provider);
   if (options.allOwners || ownerPrincipalSchema.safeParse(options.principal).success) {
-    const rows = [...roster.sessions, ...(roster.members ?? [])];
+    const rows = [...scoped.sessions, ...(scoped.members ?? [])];
     return projectRosterView(options.allOwners ? rows : rows.filter(row => row.principal === options.principal));
   }
   // Legacy rows are local. Unknown and foreign principals never enter the detailed local view.
   const local = (row: { principal?: LocalPrincipal | null }) => row.principal === undefined || row.principal === (roster.principal ?? 'local');
-  return { ...roster, sessions: roster.sessions.filter(local),
-    sources: roster.sources.map(source => ({ ...source, sessions: source.sessions.filter(local) })),
-    ...(roster.members ? { members: roster.members.filter(local) } : {}) };
+  return { ...scoped, sessions: scoped.sessions.filter(local),
+    sources: scoped.sources.map(source => ({ ...source, sessions: source.sessions.filter(local) })),
+    ...(scoped.members ? { members: scoped.members.filter(local) } : {}) };
 }
 
 /** `color` adds the provider brand glyph before each provider name; default off so piped output is unchanged. */

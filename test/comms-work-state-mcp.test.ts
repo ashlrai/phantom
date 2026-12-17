@@ -128,7 +128,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-work-state-mcp]', () => {
   it('runs the shared reply-state read with the parsed id and reports the envelope metadata', async () => {
     const seen: string[] = [];
     const read = (id: string): ReplyState => {
@@ -258,7 +258,7 @@ describe('ashlr_comms_work_state read', () => {
   });
 });
 
-describe('handler', () => {
+describe('handler [comms-work-state-mcp]', () => {
   it('returns the invalid refusal for malformed arguments', async () => {
     await expect(handleCommsWorkStateTool({})).resolves.toEqual({ error: 'invalid' });
     await expect(handleCommsWorkStateTool({ id: 'has space' })).resolves.toEqual({ error: 'invalid' });

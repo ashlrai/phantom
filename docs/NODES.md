@@ -71,7 +71,10 @@ adds private result artifacts and metadata-only outcome rows.
 
 `phm node run-once [--json]` implements `phm-node-worker/v1`: it reads one JSON
 object from stdin and writes only `{"resultRef":"node-results:<jobId>"}` on
-success. Failure returns a nonzero exit with a fixed stderr message and no stdout.
+success. A refused or failed request returns a nonzero exit with a fixed stderr
+message and no stdout; an argv usage refusal instead answers `--json` with the
+standard `{schemaVersion, command, error}` envelope every node verb prints, so a
+machine caller always gets one parseable object or none.
 Input is limited to 16 KiB and five seconds; execution has a 60-second deadline
 inside the worker's existing 30-minute ceiling. No executable is installed here.
 
@@ -195,7 +198,16 @@ used pagefile as swap, and `% Committed Bytes In Use` bands (under 80 normal,
 `memory-unmeasured` and stays held.
 A worker launches one bounded batch
 of up to its RAM slot ceiling concurrently under one session, waits for every
-started slot, then leaves. No permanent supervisor is installed. Disk telemetry
+started slot, then leaves. When the first slot learns something that holds for
+the whole batch (an empty pull, a host hold, no free host slot, or an
+unreachable pool), the remaining slots reuse that answer instead of repeating
+the SSH round trips, and the cycle's line collapses identical outcomes into one
+entry with a `count` (plus `skipped`). A cycle that claims no job records an
+idle streak under `node-pool/worker-backoff.json`; the next cycle waits 15 s,
+30 s, 60 s and so on, up to 5 minutes, before it joins, and the cycle's line
+reports `backoffMs` and `idleCycles`. One productive cycle resets the streak. A
+worker whose stdout is a terminal records the streak but never waits. No
+permanent supervisor is installed. Disk telemetry
 covers the home filesystem; the runner's existing DISKGUARD must also cover
 checkout and artifact volumes. Pressure checks target three seconds, subject to
 bounded synchronous telemetry and SSH delays. These checks add to DISKGUARD.

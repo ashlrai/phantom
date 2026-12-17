@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { announceWork } from '../src/core/agents/bus-unified.js';
 import { busWorkMineForumFromPosts, readBusWorkMineForum } from '../src/core/agents/bus-work-mine-forum.js';
 import { readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { readBusWorkMine, type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
@@ -105,8 +106,12 @@ describe('busWorkMineForumFromPosts', () => {
     expect(result.matched).toBe(3);
     expect(result.items.map(item => item.postId)).toEqual(['p-open', 'p-late', 'p-prop']);
     expect(result.items[0]).toMatchObject({ kind: 'commitment', owner: 'devin', status: 'open',
-      deadline: '2026-11-05', channelId: 'goals', jobIds: [] });
+      deadline: '2026-11-05', channelId: 'goals', jobIds: [], act: 'forum-commitment-done' });
+    expect(result.items[1]).toMatchObject({ kind: 'commitment', act: 'forum-commitment-done' });
+    // An open proposal awaits the board's decision — no agent-run verb
+    // settles it, so it names no act rather than a reply that cannot land.
     expect(result.items[2]).toMatchObject({ kind: 'proposal', decision: 'open', authorId: 'devin' });
+    expect(result.items[2]!.act).toBeUndefined();
     expect(result.skipped).toBe(0);
   });
 
@@ -147,6 +152,26 @@ describe('busWorkMineForumFromPosts', () => {
     expect(window.status === 'ok' && window.items.map(i => i.postId)).toEqual(['p-mid']);
   });
 
+  it('matches a claim key through a resolved job citation', () => {
+    const posts = [
+      commitment({ jobId: 'RQ-KEY' }, { id: 'p-key' }),
+      commitment({ reassignedJobId: 'RQ-KEY' }, { id: 'p-reassigned' }),
+      commitment({ jobId: 'RQ-OTHER' }, { id: 'p-other' }),
+      commitment({}, { id: 'p-plain' }),
+      proposal({}, { id: 'p-prop', authorId: 'devin' }),
+    ];
+    const key = 'repo:a/b';
+    const keyJobIds = new Set(['RQ-KEY']);
+    const resolved = busWorkMineForumFromPosts(posts, denotesDevin, { key, keyJobIds });
+    expect(resolved).toMatchObject({ status: 'ok', matched: 2,
+      items: [{ postId: 'p-key' }, { postId: 'p-reassigned' }] });
+    expect(busWorkMineForumFromPosts(posts, denotesDevin, { key }))
+      .toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(busWorkMineForumFromPosts(posts, denotesDevin, { key, keyJobIds, repo: 'a/b' }))
+      .toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(busWorkMineForumFromPosts(posts, denotesDevin)).toMatchObject({ status: 'ok', matched: 5 });
+  });
+
   it('counts malformed pending posts as skipped and caps the listing', () => {
     const posts: ForumPost[] = [commitment({}, { id: 'p-ok' })];
     const broken = { ...commitment(), id: '', createdAt: 'not-a-date' } as ForumPost;
@@ -165,6 +190,39 @@ describe('busWorkMineForumFromPosts', () => {
 });
 
 describe('readBusWorkMineForum', () => {
+  it('filters commitments by the claim keys of live feed jobs', async () => {
+    const options = setup(Date.parse(T0));
+    register(options, 'atlas', 'lead');
+    expect(await announceWork({ from: 'lead', provider: 'claude', jobId: 'RQ-KEY', title: 'Keyed job',
+      repo: 'a/b', claimKeys: ['path:a/b:src/**'], id: 'post-key', ttl: 10_000 }, options))
+      .toMatchObject({ status: 'posted' });
+    expect(await announceWork({ from: 'lead', provider: 'claude', jobId: 'RQ-OTHER', title: 'Other job',
+      repo: 'a/b', claimKeys: ['queue:RQ-OTHER'], id: 'post-other' }, options))
+      .toMatchObject({ status: 'posted' });
+    const root = writeForum(scratch('bus-work-mine-forum-key-'), [
+      commitment({ owner: 'atlas', jobId: 'RQ-KEY' }, { id: 'p-key' }),
+      commitment({ owner: 'atlas', reassignedJobId: 'RQ-KEY' }, { id: 'p-reassigned' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-OTHER' }, { id: 'p-other' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-UNANNOUNCED' }, { id: 'p-unannounced' }),
+      commitment({ owner: 'atlas' }, { id: 'p-plain' }),
+      proposal({}, { id: 'p-prop', authorId: 'atlas' }),
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-rr', threadId: 'th-rr' }),
+      post({ id: 'p-men', threadId: 'th-men', body: '@atlas ping', payload: { kind: 'note' } }),
+    ]);
+    const filtered = { ...options, forum: { root }, key: 'repo:a/b' };
+    const digest = await readBusWorkMineWithSeats('atlas', { ...filtered, includeSeats: false });
+    expect(digest).toMatchObject({ status: 'ok', forum: { status: 'ok', matched: 2,
+      items: [{ postId: 'p-key' }, { postId: 'p-reassigned' }] } });
+    expect(await readBusWorkMineForum('atlas', { ...filtered, key: 'repo:z/z' }))
+      .toMatchObject({ status: 'ok', matched: 0, items: [] });
+
+    options.clock.now += 10_001;
+    expect(await readBusWorkMineForum('atlas', filtered)).toMatchObject({ status: 'ok', matched: 0, items: [] });
+    options.clock.now = Date.parse(T0);
+    writeFileSync(join(options.root, 'bus-inbox', 'messages.json'), '{');
+    expect(await readBusWorkMineForum('atlas', filtered)).toMatchObject({ status: 'ok', matched: 0, items: [] });
+  });
+
   it('reads the agent-owned pending posts from the forum store', async () => {
     const options = setup();
     register(options, 'atlas');
@@ -212,7 +270,7 @@ describe('readBusWorkMineForum', () => {
     // th-rr2 reply is nova's, which cannot settle a request for devin.
     expect(result.items.map(item => item.postId)).toEqual(['p-rr']);
     expect(result.items[0]).toMatchObject({ kind: 'review-request', text: 'review the claim overlap fix',
-      authorId: 'devin', jobIds: [] });
+      authorId: 'devin', jobIds: [], act: 'forum-reply' });
     expect(result.items[0]?.owner).toBeUndefined();
     expect(result.items[0]?.decision).toBeUndefined();
     expect(result.matched).toBe(1);
@@ -276,7 +334,7 @@ describe('readBusWorkMineForum', () => {
     // (self-mentions never list); p-nobody mentions nobody.
     expect(result.items.map(item => item.postId)).toEqual(['p-men']);
     expect(result.items[0]).toMatchObject({ kind: 'mention', text: '@atlas can you check the overlap fix?',
-      authorId: 'devin', jobIds: [] });
+      authorId: 'devin', jobIds: [], act: 'forum-reply' });
     expect(result.items[0]?.owner).toBeUndefined();
     expect(result.items[0]?.decision).toBeUndefined();
     expect(result.matched).toBe(1);

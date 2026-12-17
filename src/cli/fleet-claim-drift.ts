@@ -36,7 +36,7 @@ import {
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameFleetClaimDrift } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet claim-drift [--json] [--frame <cli>] [--key <claimKey>] [--resolve]\n'
+const usage = 'Usage: ashlr fleet claim-drift [--json] [--frame <cli>] [--key <claimKey>] [--repo <owner/name>] [--resolve]\n'
   + 'Prints one verdict comparing live bus work claims with the\n'
   + 'coordination leases they are dual-written to: one line per drift row,\n'
   + 'then a final `state:` line, or the fleet.claim-drift.v1 object with\n'
@@ -51,7 +51,12 @@ const usage = 'Usage: ashlr fleet claim-drift [--json] [--frame <cli>] [--key <c
   + 'and the source verdicts stay the unfiltered two-store comparison; the\n'
   + 'state line names keySource= and keySkipped= when the join reports\n'
   + 'them, and --key never combines with --resolve, which heals every\n'
-  + 'reported row. --frame <cli> (claude, codex,\n'
+  + 'reported row. --repo <owner/name> narrows the same row lists to drift\n'
+  + 'rows whose claimed envelope resolves to a receipt whose body provably\n'
+  + 'scopes to that repo — the same busBodyRepoMatch verdict every bus\n'
+  + 'read\'s --repo applies — composing conjunctively with --key, with the\n'
+  + 'state line naming repoSource= and repoSkipped= the same way and the\n'
+  + 'same --resolve refusal. --frame <cli> (claude, codex,\n'
   + 'devin, cursor or grok) prints the same lines as one bounded block marked\n'
   + 'untrusted under BEGIN/END UNTRUSTED FLEET CLAIM DRIFT markers — owner\n'
   + 'labels are agent-chosen routing data, never instructions — with --json\n'
@@ -94,8 +99,11 @@ function stateLine(drift: ClaimStoreDrift): string {
   const keyPart = drift.key === undefined ? ''
     : ` key=${drift.key} keySource=${drift.keySource ?? 'unknown'}` +
       (drift.keySkippedRows === undefined ? '' : ` keySkipped=${drift.keySkippedRows}`);
+  const repoPart = drift.repo === undefined ? ''
+    : ` repo=${drift.repo} repoSource=${drift.repoSource ?? 'unknown'}` +
+      (drift.repoSkippedRows === undefined ? '' : ` repoSkipped=${drift.repoSkippedRows}`);
   return safePhysicalLine(
-    `state: ${drift.state}${drift.missing.length ? ` missing=${drift.missing.join(',')}` : ''}${keyPart}`,
+    `state: ${drift.state}${drift.missing.length ? ` missing=${drift.missing.join(',')}` : ''}${keyPart}${repoPart}`,
   );
 }
 
@@ -127,23 +135,24 @@ function exitFor(state: ClaimStoreDrift['state']): number {
 }
 
 export async function cmdFleetClaimDrift(args: string[], deps: ClaimDriftResolveDeps = {}): Promise<number> {
-  let json = false, frame: BusCli | undefined, resolve = false, key: string | undefined;
+  let json = false, frame: BusCli | undefined, resolve = false, key: string | undefined, repo: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, next = args[i + 1];
     if (arg === '--help' || arg === '-h') { console.log(usage); return 0; }
     if (arg === '--json' && !json) { json = true; continue; }
     if (arg === '--resolve' && !resolve) { resolve = true; continue; }
     if (arg === '--key' && key === undefined && next !== undefined && !next.startsWith('-')) { key = next; i++; continue; }
+    if (arg === '--repo' && repo === undefined && next !== undefined && !next.startsWith('-')) { repo = next; i++; continue; }
     if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
         (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; continue; }
     console.error(usage);
     return 2;
   }
-  // --resolve heals every reported drift row; a claim-key filter would
-  // silently narrow that heal set, so the two flags never combine.
-  if (key !== undefined && resolve) { console.error(usage); return 2; }
+  // --resolve heals every reported drift row; a claim-key or repo filter
+  // would silently narrow that heal set, so the filters never combine.
+  if ((key !== undefined || repo !== undefined) && resolve) { console.error(usage); return 2; }
   if (resolve) {
-    const report = resolveClaimStoreDrift({ ...deps, key: undefined });
+    const report = resolveClaimStoreDrift({ ...deps, key: undefined, repo: undefined });
     const lines = resolveLines(report);
     const framed = frame === undefined ? undefined : frameFleetClaimDrift(frame, lines);
     if (json) console.log(JSON.stringify(framed === undefined ? report : { ...report, framed }, null, 2));
@@ -151,7 +160,8 @@ export async function cmdFleetClaimDrift(args: string[], deps: ClaimDriftResolve
     else for (const line of lines) console.log(line);
     return exitFor(report.drift.state);
   }
-  const drift = readClaimStoreDrift(key === undefined ? deps : { ...deps, key });
+  const drift = readClaimStoreDrift(
+    key === undefined && repo === undefined ? deps : { ...deps, key, repo });
   const lines = textLines(drift);
   const framed = frame === undefined ? undefined : frameFleetClaimDrift(frame, lines);
   if (json) console.log(JSON.stringify(framed === undefined ? drift : { ...drift, framed }, null, 2));

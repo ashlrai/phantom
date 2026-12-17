@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -8,6 +7,31 @@ import { createFleetRunsApi } from '../src/core/verse/fleet-runs-api.js';
 import { VERSE_FLEET_RUNS_INBOX_PATH } from '../src/core/verse/fleet-runs-types.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 import * as bus from '../src/core/fleet/bus-inbox.js';
+
+// The bus append takes exact-private storage checks; on native Windows each is a cold powershell.exe and a
+// tmpdir root is not trusted. As in comms-bus-contains-filter, the root moves under HOME and Windows answers
+// the check with the semantic harness (the production adapter still validates against on-disk facts).
+vi.mock('../src/core/util/private-storage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/util/private-storage.js')>();
+  const { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } =
+    await import('./helpers/semantic-private-storage.js');
+  let semantic: ReturnType<typeof createSemanticPrivateStorageHarness> | undefined;
+  const harness = () => semantic ??= createSemanticPrivateStorageHarness({
+    systemRoot: trustedWindowsSystemRootForTest(),
+  });
+  const modeled = (runner: unknown) => process.platform === 'win32' && runner === undefined;
+  return {
+    ...actual,
+    assurePrivateStoragePath: (...args: Parameters<typeof actual.assurePrivateStoragePath>) =>
+      modeled(args[3]?.runner)
+        ? actual.assurePrivateStoragePath(args[0], args[1], args[2], { ...args[3], runner: harness().runner })
+        : actual.assurePrivateStoragePath(...args),
+    assurePrivateStoragePaths: (...args: Parameters<typeof actual.assurePrivateStoragePaths>) =>
+      modeled(args[1]?.runner)
+        ? actual.assurePrivateStoragePaths(args[0], { ...args[1], runner: harness().runner })
+        : actual.assurePrivateStoragePaths(...args),
+  };
+});
 
 const NOW = Date.parse('2026-11-02T12:00:00Z');
 let root: string;
@@ -17,7 +41,7 @@ let inboxFile: string;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
-  root = mkdtempSync(join(tmpdir(), 'desktop-interject-'));
+  root = mkdtempSync(join(process.env['HOME']!, 'desktop-interject-'));
   runsDir = join(root, 'runs');
   vi.stubEnv('ASHLR_HOME', join(root, 'ashlr'));
   busRoot = join(root, 'ashlr', 'fleet');

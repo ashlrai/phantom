@@ -36,8 +36,8 @@
  * per-pass heartbeat (improve-model-race.jsonl needs
  * foundry.modelRacing.enabled, improve-judge-playbook-sync.jsonl needs
  * foundry.acePlaybook, improve-post-merge-stability.jsonl only records
- * when a monitored repo has a candidate, scorecard-snapshot writes no
- * pass journal, and invent runs on its own maintenance phase).
+ * when a monitored repo has a candidate, and invent runs on its own
+ * maintenance phase).
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. Each journal is read once through readLedgerTail's
@@ -163,9 +163,12 @@ export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
   'improve-runs-history-sample.jsonl',
   'improve-ci-boundary-sync.jsonl',
   'improve-learn-propose.jsonl',
+  'improve-scorecard-snapshot.jsonl',
   'improve-weight-replay-sync.jsonl',
+  'improve-tune-weights-sync.jsonl',
   'improve-prompt-eval-sync.jsonl',
   'improve-experiment-stamp.jsonl',
+  'improve-experiment-policy-apply.jsonl',
   'improve-telemetry-sync.jsonl',
   'improve-route-shadow-eval-sync.jsonl',
   'improve-retro-sweep-sync.jsonl',
@@ -188,6 +191,7 @@ export const PASS_JOURNAL_CADENCE_EXCLUDED: Readonly<Record<string, string>> = {
   'improve-ci-baseline.jsonl': 'on-demand `phm ci baseline` CLI pass — no scheduled cadence to go stale against',
   'improve-ci-rerun.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
   'improve-cloud-refresh.jsonl': 'cloud scheduler\'s 10-minute delivery-tracker refresh — cloud-refresh-backlog owns its stall fold',
+  'improve-counterfactual-replay.jsonl': 'extra foundry.counterfactual feature gate plus the producer-maintenance ancillary cadence — designed silence while the flag is off, outside the selfImprove+20 block; counterfactual-replay-pass-backlog owns its signal fold',
   'improve-discovery.jsonl': 'owned by the dedicated discovery-cadence feed (discovery-cadence-backlog.ts)',
   'improve-eval-prs-export.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
   'improve-invent.jsonl': 'invent runs on its own maintenance phase — outside the shared off-tick block',
@@ -352,14 +356,15 @@ async function readDaemonLiveness(ashlrRoot: string, nowMs: number, aliveMs: num
 }
 
 /**
- * Daemon-liveness gate for the all-dark case: true only when daemon.json
- * shows a daemon that ticked inside the alive window AND recorded enough
- * recent ticks to have launched at least one pass cycle — so a daemon
- * that restarted moments ago (still inside its first twenty ticks) reads
- * as not-yet-due rather than a stall. Injectable for tests; the default
- * performs the bounded state read above.
+ * Daemon-liveness gate shared by the cadence feeds that fold a pass
+ * journal's silence: true only when daemon.json shows a daemon that
+ * ticked inside the alive window AND recorded enough recent ticks to
+ * have launched at least one pass cycle — so a daemon that restarted
+ * moments ago (still inside its first few ticks) reads as not-yet-due
+ * rather than a stall. Injectable for tests; the default performs the
+ * bounded state read above.
  */
-async function daemonAliveGate(opts: {
+export async function daemonAliveGate(opts: {
   ashlrRoot: string;
   nowMs: number;
   aliveMs: number;

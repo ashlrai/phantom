@@ -163,6 +163,33 @@ describe('phm bus recent', () => {
       .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
   });
 
+  it('the repo filter keeps only bodies provably scoped to that repo', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    post('r1', T0, { kind: 'work.post', jobId: 'RQ-REP1', title: 'ship it', repo: 'a/b',
+      claimKeys: ['repo:a/b', 'queue:peer-work-abc'] });
+    post('r2', T0 + 1_000, { kind: 'work.claim', claimKey: 'path:a/b:src/**', token: 'tok-1' });
+    post('r3', T0 + 2_000, { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' });
+    post('r4', T0 + 3_000, { kind: 'work.post', jobId: 'RQ-REP2', title: 'other', repo: 'c/d', claimKeys: ['repo:c/d'] });
+    post('r5', T0 + 4_000, { text: 'chat about a/b' });
+    // a/b keeps the post's own repo slug and the path:-scoped claim key; the
+    // queue:-only release, another repo's post and repo-less mail never match.
+    expect(readBusRecent({ repo: 'a/b' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ repo: 'A/B' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ repo: 'c/d' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 1 } });
+    expect(readBusRecent({ repo: 'never/posted' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 0, messages: [] } });
+    // A malformed repo slug is a usage error, never a silent empty page —
+    // the same refusal every other bus read's repo filter gives.
+    expect(readBusRecent({ repo: 'not-a-repo' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--repo takes an owner/name repo slug.' });
+  });
+
   it('reports the true filtered total as matched and counts damaged rows as skipped', () => {
     const root = store([[T0, 'leader', 'claude', 'first'], [T0 + 1_000, 'claude', 'leader', 'second'], [T0 + 2_000, 'codex', 'claude', 'third']]);
     // matched counts every filter-kept row, not only the listed page.
@@ -185,6 +212,37 @@ describe('phm bus recent', () => {
     expect(text).toContain('Skipped 1 damaged bus record.');
   });
 
+  it('--limit bounds the shown page while matched and omitted keep the true filtered totals', async () => {
+    const root = store([[T0, 'leader', 'claude', 'first'], [T0 + 1_000, 'claude', 'leader', 'second'], [T0 + 2_000, 'codex', 'claude', 'third']]);
+    // No --limit keeps the whole bounded window, the digest's standing contract.
+    expect(read(root).messages).toHaveLength(3);
+    const page = readBusRecent({ limit: '2' }, { root, now: () => NOW });
+    expect(page.ok && page.result.messages!.map(m => m.summary)).toEqual(['third', 'second']);
+    expect(page.ok && page.result.matched).toBe(3);
+    expect(page.ok && page.result.omitted).toBe(1);
+    // The page bound composes with the filters: two kept rows, one shown.
+    const filtered = readBusRecent({ to: 'claude', limit: '1' }, { root, now: () => NOW });
+    expect(filtered.ok && filtered.result.messages!.map(m => m.summary)).toEqual(['third']);
+    expect(filtered.ok && filtered.result.matched).toBe(2);
+    expect(filtered.ok && filtered.result.omitted).toBe(1);
+    // A limit outside 1..1024 is a usage error, never a widened page.
+    expect(readBusRecent({ limit: '0' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--limit takes 1..1024.' });
+    expect(readBusRecent({ limit: '1025' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--limit takes 1..1024.' });
+    expect(readBusRecent({ limit: 'ten' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--limit takes 1..1024.' });
+    // The CLI accepts --limit too — the same page bound on argv — and a
+    // repeated flag is a usage error like every other flag on this read.
+    const out: string[] = [];
+    expect(await cmdBusRecent(['--limit', '1', '--json'], t => out.push(t), () => {}, { root, now: () => NOW })).toBe(0);
+    const parsed = JSON.parse(out.join('\n')) as BusRecent;
+    expect(parsed.messages!.map(m => m.summary)).toEqual(['third']);
+    expect(parsed.matched).toBe(3);
+    expect(parsed.omitted).toBe(2);
+    expect(await cmdBusRecent(['--limit', '1', '--limit', '2'], () => {}, () => {}, { root, now: () => NOW })).toBe(2);
+  });
+
   it('an unreadable bus reports matched null beside messages null — unknown, never an invented count', () => {
     const unavailable: AgentsMessages = { schema: 'agents.messages.v1', version: 1,
       generatedAt: new Date(NOW).toISOString(), since: new Date(T0).toISOString(),
@@ -205,6 +263,23 @@ describe('phm bus recent', () => {
     expect(await cmdBusRecent(['--since', '5m', '--since', '1h'], () => {}, () => {})).toBe(2);
     expect(await cmdBusRecent(['--kind', 'ask', '--kind', 'reply'], () => {}, () => {})).toBe(2);
     expect(await cmdBusRecent(['--from'], () => {}, () => {})).toBe(2);
+  });
+
+  it('the CLI answers a --json usage failure with the bus.recent.v1 envelope on stdout', async () => {
+    const out: string[] = [], err: string[] = [];
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    expect(await cmdBusRecent(['--bogus', '--json'], t => out.push(t), t => err.push(t))).toBe(2);
+    expect(JSON.parse(out.join('\n'))).toEqual({ schema: 'bus.recent.v1', readOnly: true, error: expect.stringContaining('Usage: phm bus recent') });
+    expect(err.join('\n')).toContain('Usage: phm bus recent');
+    // A bad flag value the core read refuses gets the same envelope.
+    out.length = 0; err.length = 0;
+    expect(await cmdBusRecent(['--since', 'soon', '--json'], t => out.push(t), t => err.push(t))).toBe(2);
+    expect(JSON.parse(out.join('\n'))).toEqual({ schema: 'bus.recent.v1', readOnly: true, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' });
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    out.length = 0; err.length = 0;
+    expect(await cmdBusRecent(['--bogus'], t => out.push(t), t => err.push(t))).toBe(2);
+    expect(out).toEqual([]);
+    expect(err.join('\n')).toContain('Usage: phm bus recent');
   });
 
   it('the CLI --frame prints the digest as a bounded untrusted block and carries it as framed in JSON', async () => {

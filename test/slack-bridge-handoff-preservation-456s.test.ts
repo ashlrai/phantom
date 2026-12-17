@@ -19,7 +19,7 @@ function must<T>(result: FleetCoordinationResult<T>): T {
   return result.value;
 }
 
-it('carries durable handoff, return, expiry and repair through the Slack bridge answer', async () => {
+it('carries durable handoff, return, expiry and repair through the Slack bridge answer [slack-bridge-handoff-preservation-456s]', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'slack-bridge-456s-'));
   const ledger = join(dir, 'coordination.jsonl');
   const [task, expiryTask, corrupt, artifact] = PRIVATE;

@@ -21,7 +21,10 @@
  * unanswered June briefing held back 594 rows — including both Leader memos.
  *
  * Expiry: requests older than cfg.comms.requestTtlHours (default 48h) are
- * expired, so an unanswered question cannot block the question slot.
+ * expired, so an unanswered question cannot block the question slot. A
+ * pending request the transport keeps rejecting is expired sooner — after
+ * MAX_SEND_FAILURES consecutive failed sends — so one undeliverable message
+ * cannot hold the report batch or the single question slot shut either.
  *
  * Resolution handler registry: other modules call registerResolutionHandler(kind, fn)
  * to receive callbacks when a request of their kind is answered. Best-effort.
@@ -86,8 +89,8 @@ const QUESTION_COOLDOWN_MS = 30_000;
 export const DEFAULT_SEND_GAP_MS = 3_000;
 /** Default cap on informational sends per cycle; the rest go next cycle. */
 export const DEFAULT_BATCH_CAP = 8;
-/** A report that fails this many sends in a row is expired, so it cannot wedge the queue. */
-const MAX_REPORT_SEND_FAILURES = 3;
+/** A pending request that fails this many sends in a row is expired, so it cannot wedge the requests queued behind it. */
+const MAX_SEND_FAILURES = 3;
 
 // commsRequestTtlMs lives in requests.ts next to the TTL it describes; the
 // re-export keeps this module's existing import surface unchanged.
@@ -429,7 +432,7 @@ async function sendReports(cfg: AshlrConfig, isTelegram: boolean, pacer: SendPac
     if (!ok) {
       // Transport is likely down — retry next cycle; a report that keeps
       // failing is expired so it cannot wedge the ones behind it.
-      noteSendFailure(next.id, Date.now(), MAX_REPORT_SEND_FAILURES);
+      noteSendFailure(next.id, Date.now(), MAX_SEND_FAILURES);
       return;
     }
     markReportDelivered(next.id);
@@ -459,6 +462,12 @@ async function sendNextQuestion(cfg: AshlrConfig, isTelegram: boolean, state: Co
     markSent(next.id);
     state.lastSentMs = nowMs;
     result.sent++;
+  } else {
+    // Same accounting reports get: a question/approval the transport keeps
+    // rejecting is expired so it cannot hold the single question slot — and
+    // every ask queued behind it — for the whole TTL. The expired row still
+    // surfaces as undelivered work in the unified inbox.
+    noteSendFailure(next.id, nowMs, MAX_SEND_FAILURES);
   }
 }
 

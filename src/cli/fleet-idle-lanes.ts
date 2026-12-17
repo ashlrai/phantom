@@ -11,7 +11,7 @@ import {
   type IdleLaneAge,
 } from '../core/fleet/idle-lane-age.js';
 import { IDLE_LANES_SCHEMA, parseIdleLanesDoc, type IdleLane } from '../core/fleet/idle-lanes.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import { queueStatusFailureMessage, queueStatusFreshness, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { readLedgerTail } from '../core/router/outcomes.js';
 export type { IdleLane } from '../core/fleet/idle-lanes.js';
 
@@ -24,26 +24,6 @@ Read lanes with queued work. Red: room to run. Warn: held. Exit 1 if any lane is
 Each lane shows the age of its last jobs.jsonl event; a red lane quiet for 30 minutes or more is marked STUCK.
 --stuck-after <min>  Mark a red lane STUCK after this many quiet minutes (default 30; the desktop uses 15).
 The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.`;
-
-/** Same freshness window `phm fleet unfed`, `starved` and `launchable` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
-
-/**
- * status.json's `last_tick` freshness for the lane verdict: fresh only when the
- * document is a dispatchd.status.v1 status whose tick parses, is not in the
- * future, and is within STATUS_FRESH_MS of the evaluation clock — the identical
- * rule the sibling lane reports apply, so a dead dispatcher's last snapshot
- * never reads as a live verdict.
- */
-function statusSnapshotFreshness(status: unknown, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
-  const data = (typeof status === 'object' && status !== null && !Array.isArray(status) ? status : {}) as Record<string, unknown>;
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  return {
-    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
-    statusFresh: data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
-      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS,
-  };
-}
 
 async function readBounded(path: string): Promise<string> {
   if (basename(path) === 'jobs.jsonl') {
@@ -61,7 +41,7 @@ export async function cmdFleetIdleLanes(
   reader: IdleLaneReader = readBounded,
   now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(usage);
     return 0;
   }
@@ -69,6 +49,10 @@ export async function cmdFleetIdleLanes(
   if (stuckAfterArg === 'EXIT2') {
     // Every sibling lane report names the refused shape on stderr; a silent
     // exit 2 leaves a first-run operator or agent guessing which flag broke.
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal fires before the flag scan below — so a --json consumer
+    // never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, readOnly: true, error: usage.split('\n')[0] }));
     console.error(usage);
     return 2;
   }
@@ -86,16 +70,16 @@ export async function cmdFleetIdleLanes(
     const events = await readIdleLaneEvents(runsDir, reader);
     const rows: Array<IdleLane & Partial<IdleLaneAge>> = hasPooledDatedEvent(events)
       ? idleLaneAges(lanes, events, now, stuckAfterMin) : lanes;
-    return { lanes, rows, ...statusSnapshotFreshness(status, now) };
+    return { lanes, rows, ...queueStatusFreshness(status, now) };
   });
   if (!result.ok) {
     const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
-    console.log(json ? JSON.stringify({ schema: IDLE_LANES_SCHEMA, error }) : error);
+    console.log(json ? JSON.stringify({ schema: IDLE_LANES_SCHEMA, readOnly: true, error }) : error);
     return 2;
   }
   const { lanes, rows, statusAsOf, statusFresh } = result.report;
   if (json) {
-    console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, lanes: rows, stuckAfterMin, statusAsOf, statusFresh }));
+    console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, readOnly: true, lanes: rows, stuckAfterMin, statusAsOf, statusFresh }));
   } else {
     const lines = rows.map(lane => {
       const base = `${lane.status}: ${lane.lane}: ${lane.running}/${lane.target} running, ${lane.queued} queued`;

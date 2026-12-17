@@ -7,6 +7,11 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { prepareDependencies } from '../scripts/bridge-worktree.mjs';
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, rm: vi.fn(fs.rm) };
+});
+
 const run = promisify(execFile);
 const helper = fileURLToPath(new URL('../scripts/bridge-worktree.mjs', import.meta.url));
 const FLOOR = 20 * 1024 ** 3;
@@ -353,6 +358,22 @@ describe('Mac bridge dependency preparation', () => {
     const result = await prepareDependencies({ source, target }, { freeBytes, platform: 'linux' });
     expect(result.method).toBe('symlink');
     expect(readings).toBe(3);
+    expect((await lstat(join(target, 'node_modules'))).isSymbolicLink()).toBe(true);
+    await absent(join(target, '.bridge-dependencies.lock'));
+  });
+
+  it('keeps the prepared result and releases the lock when staging cleanup fails', async () => {
+    const { source, target } = await fixture();
+    let readings = 0;
+    const freeBytes = async () => {
+      if (++readings === 3) {
+        vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('Cannot remove staging'), { code: 'EACCES' }));
+      }
+      return plenty();
+    };
+
+    await expect(prepareDependencies({ source, target }, { freeBytes, platform: 'linux' }))
+      .resolves.toMatchObject({ method: 'symlink' });
     expect((await lstat(join(target, 'node_modules'))).isSymbolicLink()).toBe(true);
     await absent(join(target, '.bridge-dependencies.lock'));
   });

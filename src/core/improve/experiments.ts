@@ -81,6 +81,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Schemas and closed vocabularies
@@ -100,6 +101,52 @@ const ZERO_DIGEST = '0'.repeat(64);
 
 export type ExperimentKind = 'routing' | 'prompt' | 'skill' | 'loop';
 export const EXPERIMENT_KINDS: readonly ExperimentKind[] = ['routing', 'prompt', 'skill', 'loop'];
+
+/**
+ * The kinds whose candidate/base policy can be applied to an individual
+ * dispatched job, so the `ab=`/`arm=` job-outcome fold
+ * (src/core/router/experiment-arms.ts) measures a real per-job behavioral
+ * delta. 'routing' varies a job's lane/tier/model dispatch decision and
+ * 'prompt' varies its prompt fragment — both are per-job surfaces a
+ * dispatch consumer can key on the arm label. 'skill' and 'loop' have no
+ * such surface: learned-skill injection is a fleet-wide, credit-release-
+ * gated selection no per-job label reaches, and loop policy (self-
+ * improvement cadence, budgets, thresholds) is daemon-wide, not a property
+ * of one job. Stamping arm labels for those kinds would mark both arms
+ * with identical behavior and fold pure task-mix noise into
+ * completedPerArm/observedDelta — evidence expand could act on. A kind
+ * joins this set only when a per-job consumer for it lands; until then its
+ * live exposure is journaled but never allocated to queued work.
+ */
+export const EXPERIMENT_PER_JOB_KINDS: readonly ExperimentKind[] = ['routing', 'prompt'];
+const PER_JOB_KIND_SET: ReadonlySet<ExperimentKind> = new Set(EXPERIMENT_PER_JOB_KINDS);
+
+/** True when the kind's policy can vary per dispatched job (see EXPERIMENT_PER_JOB_KINDS). */
+export function experimentKindIsPerJob(kind: ExperimentKind): boolean {
+  return PER_JOB_KIND_SET.has(kind);
+}
+
+/**
+ * The per-job kinds whose stamped arm labels reach a landed policy
+ * consumer — a path that resolves the arm's pinned policyDigest through
+ * the improve.policy-document.v1 store and applies the document to the
+ * job's behavior before dispatch. 'prompt' and 'routing' both land in
+ * src/core/improve/experiment-policy-apply.ts: a 'prompt' arm's
+ * fragment is appended to the job's dispatch prompt file, and a
+ * 'routing' arm's lane hint is written onto the job's preferred_lane
+ * surfaces (the router-queue.md envelope attrs and the ready.tsv spec
+ * cell) so the work market's choose() sees a hint that differs per
+ * arm. A kind joins this set only when its consumer lands; the
+ * live-exposure backlog cell reads it to scope the "no consumer" gap
+ * honestly.
+ */
+export const EXPERIMENT_POLICY_CONSUMER_KINDS: readonly ExperimentKind[] = ['prompt', 'routing'];
+const POLICY_CONSUMER_KIND_SET: ReadonlySet<ExperimentKind> = new Set(EXPERIMENT_POLICY_CONSUMER_KINDS);
+
+/** True when a stamped arm of this kind reaches a landed policy consumer (see EXPERIMENT_POLICY_CONSUMER_KINDS). */
+export function experimentKindHasPolicyConsumer(kind: ExperimentKind): boolean {
+  return POLICY_CONSUMER_KIND_SET.has(kind);
+}
 
 export type ExperimentState =
   | 'proposed' | 'evaluating' | 'shadow' | 'canary' | 'expanded'
@@ -167,8 +214,6 @@ export interface ExperimentRecord {
 export const CANARY_MAX_PERMILLE = 250;
 export const PERMILLE_MAX = 1000;
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 const isInt = (v: unknown, lo: number, hi: number): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -183,7 +228,7 @@ const boundedText = (v: unknown): v is string =>
 const digestOrNull = (v: unknown): v is string | null => v === null || (typeof v === 'string' && DIGEST_RE.test(v));
 
 function digestsOk(v: unknown): v is ExperimentDigests {
-  return isObj(v) && typeof v.headSha === 'string' && GIT_SHA_RE.test(v.headSha) &&
+  return isRecord(v) && typeof v.headSha === 'string' && GIT_SHA_RE.test(v.headSha) &&
     typeof v.policyDigest === 'string' && DIGEST_RE.test(v.policyDigest);
 }
 
@@ -195,22 +240,22 @@ function digestsOk(v: unknown): v is ExperimentDigests {
  * validates the state/allocation pairing).
  */
 export function parseExperimentRecord(raw: unknown): ExperimentRecord | null {
-  if (!isObj(raw)) return null;
+  if (!isRecord(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r['schema'] !== EXPERIMENT_SCHEMA) return null;
   if (!boundedId(r['id']) || !boundedText(r['ownerScope']) || !boundedText(r['dataClass'])) return null;
   if (typeof r['kind'] !== 'string' || !(EXPERIMENT_KINDS as readonly string[]).includes(r['kind'])) return null;
   if (typeof r['state'] !== 'string' || !(EXPERIMENT_STATES as readonly string[]).includes(r['state'])) return null;
   if (!digestsOk(r['base'])) return null;
-  if (!isObj(r['candidate']) || !digestsOk({ headSha: (r['candidate'] as Record<string, unknown>)['headSha'], policyDigest: (r['candidate'] as Record<string, unknown>)['policyDigest'] })) return null;
+  if (!isRecord(r['candidate']) || !digestsOk({ headSha: (r['candidate'] as Record<string, unknown>)['headSha'], policyDigest: (r['candidate'] as Record<string, unknown>)['policyDigest'] })) return null;
   const cand = r['candidate'] as Record<string, unknown>;
   if (!boundedId(cand['author'])) return null;
-  if (r['base'] && isObj(r['base']) && (r['base'] as Record<string, unknown>)['policyDigest'] === cand['policyDigest']) return null;
-  if (!isObj(r['eval'])) return null;
+  if (r['base'] && isRecord(r['base']) && (r['base'] as Record<string, unknown>)['policyDigest'] === cand['policyDigest']) return null;
+  if (!isRecord(r['eval'])) return null;
   const ev = r['eval'] as Record<string, unknown>;
   if (!digestOrNull(ev['datasetDigest']) || !digestOrNull(ev['verifierDigest'])) return null;
   if (!(ev['reportId'] === null || boundedText(ev['reportId']))) return null;
-  if (!isObj(r['metric'])) return null;
+  if (!isRecord(r['metric'])) return null;
   const m = r['metric'] as Record<string, unknown>;
   if (!boundedText(m['name'])) return null;
   if (m['direction'] !== 'increase' && m['direction'] !== 'decrease') return null;
@@ -218,7 +263,7 @@ export function parseExperimentRecord(raw: unknown): ExperimentRecord | null {
   if ((m['direction'] === 'increase' && (m['predictedDelta'] as number) <= 0) ||
       (m['direction'] === 'decrease' && (m['predictedDelta'] as number) >= 0)) return null;
   const alloc = r['allocation'];
-  if (!isObj(alloc)) return null;
+  if (!isRecord(alloc)) return null;
   const a = alloc as Record<string, unknown>;
   if (!isInt(a['candidatePermille'], 0, PERMILLE_MAX) ||
       !isInt(a['holdoutPermille'], 0, PERMILLE_MAX) ||
@@ -230,7 +275,7 @@ export function parseExperimentRecord(raw: unknown): ExperimentRecord | null {
   const holdoutPermille = a['holdoutPermille'] as number;
   if (!(expandedPermille > canaryPermille)) return null;
   if (expandedPermille + holdoutPermille > PERMILLE_MAX) return null;
-  if (!isObj(r['outcome'])) return null;
+  if (!isRecord(r['outcome'])) return null;
   const o = r['outcome'] as Record<string, unknown>;
   if (!(o['observedDelta'] === null || isFiniteNum(o['observedDelta']))) return null;
   if (!(o['reason'] === null || boundedText(o['reason']))) return null;
@@ -373,7 +418,7 @@ const next = (record: ExperimentRecord, patch: Partial<ExperimentRecord>): Exper
 });
 
 /** Does the observed delta meet the declared bound in the metric's direction? */
-function meetsBound(record: ExperimentRecord, observed: number): boolean {
+export function meetsBound(record: ExperimentRecord, observed: number): boolean {
   return record.metric.direction === 'increase'
     ? observed >= record.metric.predictedDelta
     : observed <= record.metric.predictedDelta;
@@ -412,7 +457,7 @@ export function planExperimentTransition(
     case 'record-eval': {
       if (record.state !== 'evaluating') return refuse('not-evaluating');
       const r = event.receipt;
-      if (!isObj(r)) return refuse('invalid-receipt');
+      if (!isRecord(r)) return refuse('invalid-receipt');
       if (r.reportId !== record.eval.reportId) return refuse('stale-report');
       if (r.datasetDigest !== record.eval.datasetDigest) return refuse('stale-dataset');
       if (r.verifierDigest !== record.eval.verifierDigest) return refuse('stale-verifier');
@@ -432,7 +477,7 @@ export function planExperimentTransition(
       if (record.state !== 'shadow') return refuse('not-shadow');
       if (stopped) return refuse('stop-frozen');
       const o = event.observation;
-      if (!isObj(o) || o.windowComplete !== true) return refuse('shadow-window-open');
+      if (!isRecord(o) || o.windowComplete !== true) return refuse('shadow-window-open');
       if (o.guardrailBreaches !== 0) return refuse('guardrail-breach');
       if (record.allocation.canaryPermille <= 0) return refuse('no-canary-allocation');
       return {
@@ -447,9 +492,9 @@ export function planExperimentTransition(
       if (record.state !== 'canary') return refuse('not-canary');
       if (stopped) return refuse('stop-frozen');
       const o = event.outcome;
-      if (!isObj(o) || o.windowComplete !== true) return refuse('canary-window-open');
+      if (!isRecord(o) || o.windowComplete !== true) return refuse('canary-window-open');
       if (o.guardrailBreaches !== 0) return refuse('guardrail-breach');
-      if (!isObj(o.completedPerArm)) return refuse('invalid-outcome');
+      if (!isRecord(o.completedPerArm)) return refuse('invalid-outcome');
       const c = o.completedPerArm.candidate, ctl = o.completedPerArm.control;
       if (!isInt(c, 0, 1_000_000_000) || !isInt(ctl, 0, 1_000_000_000)) return refuse('invalid-outcome');
       // Underpowered canary never advances exposure.
@@ -565,7 +610,7 @@ function readFileBounded(path: string, limit: number): { state: 'read'; text: st
 function parseJournalRow(line: string): ExperimentJournalRow | null {
   let raw: unknown;
   try { raw = JSON.parse(line); } catch { return null; }
-  if (!isObj(raw)) return null;
+  if (!isRecord(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r['schema'] !== EXPERIMENT_JOURNAL_SCHEMA || r['v'] !== 1) return null;
   if (!isInt(r['seq'], 1, Number.MAX_SAFE_INTEGER)) return null;
@@ -773,7 +818,7 @@ export type ActivePolicyRead =
   | { state: 'read'; path: string; pointer: ActivePolicyPointer };
 
 function parsePointer(raw: unknown): ActivePolicyPointer | null {
-  if (!isObj(raw)) return null;
+  if (!isRecord(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r['schema'] !== ACTIVE_POLICY_SCHEMA) return null;
   if (!boundedId(r['experimentId']) || !boundedId(r['activatedBy'])) return null;
@@ -950,7 +995,7 @@ export type ExperimentEventParse =
  * semantic check, so this parser never has to know the current state.
  */
 export function parseExperimentEvent(raw: unknown): ExperimentEventParse {
-  if (!isObj(raw) || typeof raw['type'] !== 'string' ||
+  if (!isRecord(raw) || typeof raw['type'] !== 'string' ||
       !(EXPERIMENT_EVENT_TYPES as readonly string[]).includes(raw['type'])) {
     return { ok: false, reason: 'unknown-event-type' };
   }
@@ -973,7 +1018,7 @@ export function parseExperimentEvent(raw: unknown): ExperimentEventParse {
     }
     case 'record-eval': {
       const receipt = raw['receipt'];
-      if (!exactKeys(raw, ['type', 'receipt']) || !isObj(receipt) ||
+      if (!exactKeys(raw, ['type', 'receipt']) || !isRecord(receipt) ||
           !exactKeys(receipt, EVENT_RECEIPT_KEYS) || !allStrings(receipt, EVENT_RECEIPT_KEYS) ||
           !(EVENT_VERDICTS as readonly string[]).includes(receipt['verdict'] as string)) {
         return { ok: false, reason: 'invalid-record-eval' };
@@ -1004,7 +1049,7 @@ export function parseExperimentEvent(raw: unknown): ExperimentEventParse {
     }
     case 'open-canary': {
       const observation = raw['observation'];
-      if (!exactKeys(raw, ['type', 'observation']) || !isObj(observation) ||
+      if (!exactKeys(raw, ['type', 'observation']) || !isRecord(observation) ||
           !exactKeys(observation, EVENT_OBSERVATION_KEYS) || !observationFieldsOk(observation)) {
         return { ok: false, reason: 'invalid-open-canary' };
       }
@@ -1022,10 +1067,10 @@ export function parseExperimentEvent(raw: unknown): ExperimentEventParse {
     }
     case 'expand': {
       const outcome = raw['outcome'];
-      const arms = isObj(outcome) ? outcome['completedPerArm'] : undefined;
-      if (!exactKeys(raw, ['type', 'outcome']) || !isObj(outcome) ||
+      const arms = isRecord(outcome) ? outcome['completedPerArm'] : undefined;
+      if (!exactKeys(raw, ['type', 'outcome']) || !isRecord(outcome) ||
           !exactKeys(outcome, EVENT_OUTCOME_KEYS) || !observationFieldsOk(outcome) ||
-          !isObj(arms) || !exactKeys(arms, EVENT_ARM_KEYS) ||
+          !isRecord(arms) || !exactKeys(arms, EVENT_ARM_KEYS) ||
           !nonnegInt(arms['candidate']) || !nonnegInt(arms['control'])) {
         return { ok: false, reason: 'invalid-expand' };
       }
@@ -1160,6 +1205,8 @@ export interface ExperimentStatusEntry {
   outcome: ExperimentRecord['outcome'];
   journalRows: number;
   lastTransitionAt: string | null;
+  /** The policyDigests the record's base and candidate arms pin — the referents store resolution answers for. */
+  policyDigests: { base: string; candidate: string };
 }
 
 export interface ExperimentStatusReport {
@@ -1228,6 +1275,7 @@ export function readExperimentStatus(opts: ExperimentStatusOptions = {}): Experi
         outcome: { ...record.outcome },
         journalRows: seen.rows,
         lastTransitionAt: seen.lastAt,
+        policyDigests: { base: record.base.policyDigest, candidate: record.candidate.policyDigest },
       };
     })
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

@@ -7,18 +7,18 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readLaneTargets, LANE_ID_RE, type LaneTargetRow } from './runs-lane-targets.js';
 import { readHostMemory, REAL_PRESSURE_FREE_PCT, SWAP_GROWING_MB_PER_MIN, type HostMemoryDeps } from './host-memory.js';
-import { defaultRunsDir } from './host-top.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import { readPauseState, pauseLine, type PauseState, type PausePaths } from './pause-state.js';
 import { LOCAL_LANES } from './unfed-market.js';
 
-export const LANE_PRESSURE_SCHEMA = 'lanes.pressure.v1';
+const LANE_PRESSURE_SCHEMA = 'lanes.pressure.v1';
 /** Free memory under this percent is critical. Warning starts at REAL_PRESSURE_FREE_PCT (35). */
-export const CRITICAL_FREE_PCT = 15;
+const CRITICAL_FREE_PCT = 15;
 /** Local lanes sit at half for this long at warning, then drop to their floor. */
-export const LOCAL_FLOOR_AFTER_MINUTES = 10;
+const LOCAL_FLOOR_AFTER_MINUTES = 10;
 
-export type MemoryClass = 'local' | 'cloud';
-export type PressureLevel = 'normal' | 'warning' | 'critical' | 'unknown';
+type MemoryClass = 'local' | 'cloud';
+type PressureLevel = 'normal' | 'warning' | 'critical' | 'unknown';
 
 /** The configured class wins. Otherwise the work market defines the local executors. */
 export function laneMemoryClass(lane: string, configured?: unknown): MemoryClass {
@@ -42,18 +42,18 @@ export function pressureLevel(m: MemoryReading): PressureLevel {
   return short || (outs !== null && outs > 0) ? 'warning' : 'normal';
 }
 
-export interface LaneMemoryInput {
+interface LaneMemoryInput {
   lane: string;
   target: number;
   floor: number;
   /** Configured class; anything but 'local' or 'cloud' is ignored and the default applies. */
   memoryClass?: unknown;
 }
-export interface LaneMemoryOptions {
+interface LaneMemoryOptions {
   /** How long the level has been warning; local lanes drop from half to their floor after 10 minutes. Default 0. */
   warningMinutes?: number;
 }
-export interface LaneMemoryDecision {
+interface LaneMemoryDecision {
   lane: string;
   class: MemoryClass;
   level: PressureLevel;
@@ -94,9 +94,10 @@ export function laneMemoryLine(d: LaneMemoryDecision, freePercent: number | null
   return `${d.lane}: not throttled, ${mem}`;
 }
 
-export interface LanePressureRow extends LaneMemoryDecision { reason: string }
-export interface LanePressureReport {
+interface LanePressureRow extends LaneMemoryDecision { reason: string }
+interface LanePressureReport {
   schema: typeof LANE_PRESSURE_SCHEMA;
+  readOnly: true;
   asOf: string;
   level: PressureLevel;
   freePercent: number | null;
@@ -119,7 +120,7 @@ export function buildLanePressure(input: {
     .sort((a, b) => a.lane.localeCompare(b.lane))
     .map(d => ({ ...d, reason: laneMemoryLine(d, input.memory.freePercent) }));
   return {
-    schema: LANE_PRESSURE_SCHEMA, asOf: new Date(input.now).toISOString(), level,
+    schema: LANE_PRESSURE_SCHEMA, readOnly: true, asOf: new Date(input.now).toISOString(), level,
     freePercent: input.memory.freePercent, swapGrowthMbPerMin: input.memory.swapGrowthMbPerMin, lanes, gaps,
   };
 }

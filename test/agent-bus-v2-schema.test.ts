@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   AGENT_BUS_V2_VERSION, BODY_KINDS, PROVIDERS, busBodyClaimKeys, busBodyClaimKeyMatch, busBodySchema,
-  busV2ContractSummary, claimKeysOverlap,
+  busV2ContractSummary, canonClaimPath, claimKeysOverlap,
   claimSchema, findClaimConflict, globMatches, literalPrefix, mayMutateClaim, parseClaimKey,
   participantSchema, workJobSchema, type Claim,
 } from '../src/core/agents/bus-v2-schema.js';
@@ -120,6 +120,30 @@ describe('claim keys and overlap', () => {
     ['path:a/b:src', 'path:a/b:src2/*', false],
     ['path:a/b:src', 'path:a/b:other/**', false],
     ['path:a/b:src/x.ts', 'path:a/b:src/*.ts', true],
+    // A glob covering any canonical spelling of a concrete subject
+    // conflicts: `//`, `.` segments, leading `./`/`/` runs and trailing
+    // `/` all canonize to the same files, so `a/**/b` covers `a/b`
+    // through its `a//b` spelling even though neither `a/b` nor `a/b/`
+    // matches — testing only those two strings would read the pair
+    // disjoint, a miss the contract forbids.
+    ['path:a/b:src/**/x', 'path:a/b:src//x', true],
+    ['path:a/b:src/*/x', 'path:a/b:src//x', true],
+    ['path:a/b:src/**/x', 'path:a/b:src/./x', true],
+    ['path:a/b:a/**/b', 'path:a/b:a//b', true],
+    ['path:a/b:a/*/b', 'path:a/b:a//b', true],
+    ['path:a/b:a/?/b', 'path:a/b:a/./b', true],
+    ['path:a/b:a/**/b', 'path:a/b:a/./b', true],
+    ['path:a/b:**/x', 'path:a/b:./x', true],
+    ['path:a/b:**', 'path:a/b:.//', true],
+    ['path:a/b:a/**', 'path:a/b:a/.', true],
+    ['path:a/b:a/*/b', 'path:a/b:a/b', true],
+    // Spellings that canonize to a different subject stay disjoint.
+    ['path:a/b:a/**/b', 'path:a/b:a/b/c', false],
+    ['path:a/b:**/y', 'path:a/b:a//b', false],
+    ['path:a/b:a/**/c', 'path:a/b:a//b', false],
+    ['path:a/b:src/*', 'path:a/b:src2//x', false],
+    ['path:a/b:src/**/x', 'path:a/b:src/x.ts', false],
+    ['path:a/b:a/*/b', 'path:a/b:a/b/c', false],
     ['queue:q1', 'queue:q1', true],
     ['queue:q1', 'queue:q2', false],
     ['pr:a/b#1', 'pr:a/b#1', true],
@@ -129,6 +153,127 @@ describe('claim keys and overlap', () => {
   ])('%s vs %s -> %s (symmetric)', (a, b, want) => {
     expect(claimKeysOverlap(a, b)).toBe(want);
     expect(claimKeysOverlap(b, a)).toBe(want);
+  });
+  it('never reads two path globs sharing a concrete path as disjoint', () => {
+    // Exhaustive check over a bounded alphabet: every glob up to length 4
+    // over {a,/,*,?} plus canonicalization edge spellings, deduped to
+    // distinct canonical forms, crossed with concrete subjects — '.', every
+    // wildcard-free canonical form (the literal-file case), and paths over
+    // {a,b,x} to depth 3. A glob covers a subject when it matches the
+    // subject or its directory spelling `subject/`, the same coverage
+    // globLanguagesIntersect's dir-accept positions implement for
+    // wildcard-vs-wildcard pairs; a canonical-empty glob is the root
+    // subject `.` itself. For pairs with a wildcard-free side the oracle
+    // widens to every bounded spelling of the subject — `//`, `.`
+    // segments, leading `./`/`/` runs and trailing `/` — the coverage
+    // globLanguageIntersectsSpellings implements exactly. For every pair
+    // whose covered sets intersect under the applicable oracle,
+    // claimKeysOverlap must answer true in both directions — the
+    // coordination table treats false as proof of disjoint scopes, so a
+    // miss lets two live claims cover the same files. False positives
+    // stay allowed and unasserted.
+    const alpha = ['a', '/', '*', '?'];
+    const raws: string[] = [];
+    for (const a of alpha) raws.push(a);
+    for (const a of alpha) for (const b of alpha) raws.push(a + b);
+    for (const a of alpha) for (const b of alpha) for (const c of alpha) raws.push(a + b + c);
+    for (const a of alpha) for (const b of alpha) for (const c of alpha) for (const d of alpha) raws.push(a + b + c + d);
+    raws.push('.', './', 'a/.', 'a//b', './a', 'a/', '*/', '**/', 'a/**', '**/a', 'a/*/', '**',
+      'a/**/b', '**//**', 'a/**/**/b', '?/?/?', 'a/?/b', '*/**/*');
+
+    const byCanon = new Map<string, string>();
+    for (const raw of raws) {
+      if (parseClaimKey(`path:o/r:${raw}`) === undefined) continue;
+      const canon = canonClaimPath(raw);
+      if (!byCanon.has(canon)) byCanon.set(canon, raw);
+    }
+    expect(byCanon.size).toBeGreaterThan(150);
+
+    const subjects = new Set<string>(['.']);
+    for (const canon of byCanon.keys()) {
+      if (!/[*?]/.test(canon) && canon !== '') subjects.add(canon);
+    }
+    const segs = ['a', 'b', 'x'];
+    for (const s of segs) subjects.add(s);
+    for (const s of segs) for (const t of segs) subjects.add(`${s}/${t}`);
+    for (const s of segs) for (const t of segs) for (const u of segs) subjects.add(`${s}/${t}/${u}`);
+    const subjectList = [...subjects];
+    expect(subjectList.length).toBeGreaterThan(40);
+
+    // Bounded spellings of a canonical subject: the subject itself, its
+    // directory spelling, removable segments (`//`, `.`) inserted at one
+    // or two interior gaps, and leading/trailing removable runs — enough
+    // to witness every canonicalization the overlap rule merges.
+    const spellingsOf = (s: string): string[] => {
+      if (s === '.') return ['', '.', './', '/', '/.', '/./', './/', '/./.', './/.', '//'];
+      const parts = s.split('/');
+      const out = new Set<string>([s, `${s}/`]);
+      const seps = ['//', '/./', '//./', '/.//', '/././'];
+      const edges = ['./', '/.', '//', '/./', './/'];
+      const tails = ['/', '/.', '/./', '//', '/./.', '/.//', '//.'];
+      for (const e of edges) { const p = e + s; if (canonClaimPath(p) === s) out.add(p); }
+      for (const t of tails) { const p = s + t; if (canonClaimPath(p) === s) out.add(p); }
+      for (let g = 0; g + 1 < parts.length; g += 1) {
+        for (const sep of seps) {
+          const p = `${parts.slice(0, g + 1).join('/')}${sep}${parts.slice(g + 1).join('/')}`;
+          if (canonClaimPath(p) === s) out.add(p);
+        }
+      }
+      for (let g = 0; g + 2 < parts.length; g += 1) {
+        for (const s1 of seps) for (const s2 of seps) {
+          const p = `${parts[0]}/${s1}${parts[1]}/${s2}${parts.slice(2).join('/')}`;
+          if (canonClaimPath(p) === s) out.add(p);
+        }
+      }
+      return [...out];
+    };
+    const spelled: { subject: number; path: string }[] = [];
+    subjectList.forEach((s, i) => { for (const p of spellingsOf(s)) spelled.push({ subject: i, path: p }); });
+
+    const covers = (canon: string): Set<number> => {
+      const covered = new Set<number>();
+      if (canon === '') { covered.add(subjectList.indexOf('.')); return covered; }
+      for (let i = 0; i < subjectList.length; i += 1) {
+        const s = subjectList[i]!;
+        if (globMatches(canon, s) || globMatches(canon, `${s}/`)) covered.add(i);
+      }
+      return covered;
+    };
+    const coversSpellings = (canon: string): Set<number> => {
+      const covered = new Set<number>();
+      if (canon === '') { covered.add(subjectList.indexOf('.')); return covered; }
+      for (const { subject, path } of spelled) {
+        if (globMatches(canon, path)) covered.add(subject);
+      }
+      return covered;
+    };
+    const canons = [...byCanon.keys()];
+    const coverage = canons.map(covers);
+    const coverageSpelled = canons.map(coversSpellings);
+    const wildcardFree = canons.map(c => !/[*?]/.test(c));
+    let provenPairs = 0;
+    for (let i = 0; i < canons.length; i += 1) {
+      for (let j = i + 1; j < canons.length; j += 1) {
+        // Pairs with a wildcard-free side are checked under the full
+        // spelling coverage; wildcard-vs-wildcard pairs stay on the
+        // common-spelling coverage globLanguagesIntersect proves.
+        const sets = wildcardFree[i] || wildcardFree[j]
+          ? [coverageSpelled[i]!, coverageSpelled[j]!]
+          : [coverage[i]!, coverage[j]!];
+        const smaller = sets[0]!.size <= sets[1]!.size ? sets[0]! : sets[1]!;
+        let shared = false;
+        for (const s of smaller) {
+          if ((sets[0]!.has(s) && sets[1]!.has(s))) { shared = true; break; }
+        }
+        if (!shared) continue;
+        provenPairs += 1;
+        const keyA = `path:o/r:${byCanon.get(canons[i]!)!}`;
+        const keyB = `path:o/r:${byCanon.get(canons[j]!)!}`;
+        expect(claimKeysOverlap(keyA, keyB), `${keyA} vs ${keyB}`).toBe(true);
+        expect(claimKeysOverlap(keyB, keyA), `${keyB} vs ${keyA}`).toBe(true);
+      }
+    }
+    expect(provenPairs).toBeGreaterThan(5000);
   });
   it('reads the claim keys a body declares and matches them under claimKeysOverlap', () => {
     // work.post declares the claimKeys list; claim/result/release declare
@@ -262,6 +407,10 @@ describe('body kinds and work feed', () => {
 });
 
 describe('ashlr agents bus contract', () => {
+  // The dispatcher loads the bus router on demand (help text and bus verbs);
+  // pay that one-time module load here, not inside the first 5 s test.
+  beforeAll(async () => { await import('../src/cli/agents-bus-unified.js'); }, 120_000);
+
   const run = async (args: string[]) => {
     const out: string[] = [], err: string[] = [];
     const code = await runAgentsCli(args, (s) => out.push(s), (s) => err.push(s));
@@ -320,7 +469,7 @@ describe('ashlr agents bus contract', () => {
     ['mesh', 'status', '--help'],
     ['mesh', 'status', '-h'],
     ['chat', 'list', '--help'],
-  ])('answers %j with usage and exit 0', async (...args) => {
+  ])('answers %j with usage and exit 0 (row %#)', async (...args) => {
     const result = await run(args);
     expect(result.code).toBe(0);
     // The contract/help texts name the agents surface (`ashlr agents …`,

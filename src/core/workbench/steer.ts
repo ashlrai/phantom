@@ -30,9 +30,6 @@ import { appendInboxEntry, INBOX_MAX_CHARS } from '../fleet/mason-inbox.js';
 import { findJobProcesses, stopJob, type JobStopResult, type StopJobOptions } from '../fleet/job-stop.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 
-export const STEER_ACTIONS = ['steer.note', 'queue.reprioritize', 'job.stop'] as const;
-export type SteerActionName = (typeof STEER_ACTIONS)[number];
-
 export type SteerRequest =
   | { action: 'steer.note'; text: string }
   | { action: 'queue.reprioritize'; job: string; priority: string }
@@ -49,7 +46,6 @@ export const STEER_NOTE_SOURCE = 'Phantom workbench';
 const STEER_STOP_BY = 'phantom-workbench';
 
 export const STEER_PRIORITIES = ['P0', 'P1', 'P2', 'P3'] as const;
-export type SteerPriority = (typeof STEER_PRIORITIES)[number];
 
 /** Queue job ids: the queue schema's own shape, bounded like the other wb actions. */
 const QUEUE_JOB_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

@@ -1,7 +1,7 @@
 /** `phm fleet yield`: merged PRs per launch for every job family, and a ready stop row for each family that wastes launches. Read-only. */
 import { join } from 'node:path';
 import {
-  FAMILY_STOP_HOURS, FAMILY_STOP_MIN_FINISHED, FAMILY_STOP_RATE, FAMILY_WATCH_RATE,
+  FAMILY_STOP_HOURS, FAMILY_STOP_MIN_FINISHED, FAMILY_STOP_RATE, FAMILY_WATCH_RATE, FAMILY_YIELD_SCHEMA,
   readFamilyYield, type FamilyYieldReport, type FamilyYieldRow,
 } from '../core/fleet/family-yield.js';
 import { readLedgerLines, type YieldLineReader } from '../core/fleet/ledger-lines.js';
@@ -58,20 +58,30 @@ Recommendations are advisory; missing outcomes stay separate and success means a
     return 0;
   }
   let hours: number | null = null, json = false, metrics: string | null = null, byLane = false;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The schema names the view the flags asked for.
+  const usageFail = (): number => {
+    if (args.includes('--json')) {
+      const laneView = args.some((arg, i) => arg === '--by' && args[i + 1] === 'lane');
+      console.log(JSON.stringify({ schema: laneView ? LANE_YIELD_SCHEMA : FAMILY_YIELD_SCHEMA, readOnly: true, error: usage }));
+    }
+    console.error(usage); return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json' && !json) json = true;
     else if (arg === '--by' && !byLane && args[i + 1] === 'lane') { byLane = true; i++; }
     else if (arg === '--metrics' && metrics === null) {
       metrics = args[++i] ?? '';
-      if (!metrics || metrics.startsWith('-')) { console.error(usage); return 2; }
+      if (!metrics || metrics.startsWith('-')) return usageFail();
     } else if (arg === '--hours' && hours === null) {
       hours = /^\d+(\.\d+)?$/.test(args[++i] ?? '') ? Number(args[i]) : NaN;
     } else if (arg === '--since' && hours === null) {
       const match = /^(\d+(?:\.\d+)?)([hd])$/.exec(args[++i] ?? '');
       hours = match ? Number(match[1]) * (match[2] === 'd' ? 24 : 1) : NaN;
-    } else { console.error(usage); return 2; }
-    if (hours !== null && !(hours > 0 && hours <= MAX_HOURS)) { console.error(usage); return 2; }
+    } else return usageFail();
+    if (hours !== null && !(hours > 0 && hours <= MAX_HOURS)) return usageFail();
   }
   if (byLane) {
     const lanes = await readLaneYield(metrics ?? join(runsRoot(), 'metrics', 'jobs.jsonl'), hours ?? 24, now, read);

@@ -58,7 +58,7 @@ it('routes JSON, plain words and help through queue without changing its evidenc
   expect(JSON.parse(out.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'queue.wait.v1', state: 'unknown' });
 });
 
-it.each([['--apply'], ['--admin'], ['--record', '{}'], ['--events'], ['--json', '--json'], ['--events', 'a', '--events', 'b']])('rejects unsupported or duplicate options %j', async (...args) => {
+it.each([['--apply'], ['--admin'], ['--record', '{}'], ['--events'], ['--json', '--json'], ['--events', 'a', '--events', 'b']])('rejects unsupported or duplicate options %j (row %#)', async (...args) => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdQueue(['wait', ...args])).toBe(2);
 });

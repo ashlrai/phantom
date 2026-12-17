@@ -12,7 +12,6 @@ import {
 import { ensureNightlyInputs } from '../src/core/learn/retro/feed.js';
 import {
   inspectNightlyDirectory,
-  isRecord,
   learnHome,
   readKnowledge,
   RETRO_ID_PATTERN,
@@ -36,16 +35,6 @@ afterEach(async () => {
 });
 
 describe('learn retro shared store guards and patterns', () => {
-  it('isRecord accepts non-null non-array objects only', () => {
-    expect(isRecord({})).toBe(true);
-    expect(isRecord({ a: 1 })).toBe(true);
-    expect(isRecord(null)).toBe(false);
-    expect(isRecord(undefined)).toBe(false);
-    expect(isRecord([])).toBe(false);
-    expect(isRecord('text')).toBe(false);
-    expect(isRecord(42)).toBe(false);
-  });
-
   it('validates canonical owner/repo and retro identifiers', () => {
     expect(RETRO_REPO_PATTERN.test('ashlrai/phantom')).toBe(true);
     expect(RETRO_REPO_PATTERN.test('owner/repo.name_1-2')).toBe(true);

@@ -7,12 +7,15 @@ import { isAbsolute, join, parse, resolve } from 'node:path';
 import { laneDeadSignals, type LaneDeadSignal } from './lane-dead-signal.js';
 import { buildCodexResourceReport, collectCodexSessionUsages } from './codex-session-usage.js';
 import { readClaudeQuotaReading, usableClaudeWeekly } from './claude-quota-reading.js';
+import { currentZaiUsage, readZaiUsage, ZAI_USAGE_SOURCE } from '../usage/zai-usage.js';
 import { redactHomePaths, scrubPrivateText } from '../util/scrub.js';
+import { readPublishedPoolUsage, type PublishedPoolUsage } from './published-pool-usage.js';
 
 export const VERSE_LEADER_RESOURCES_PATH = '/api/verse/leader/resources';
 export interface ResourceLaneRow {
+  publishedUsage?: PublishedPoolUsage;
   lane: string; running: number | null; target: number | null; held: boolean | null;
-  window: 'weekly' | 'credits' | 'none';
+  window: QuotaMeasurement['window'];
   usedPct: number | null; creditsRemaining: number | null; resetAt: string | null;
   /** Set when `creditsRemaining` is a gift credit in US dollars (status `budget.<lane>.gift` or `.pools.gift`). */
   creditUnit?: 'usd';
@@ -22,8 +25,8 @@ export interface ResourceLaneRow {
   burnPctPerHour: number | null; tokensPerHour6h: number | null; projectedExhaustion: string | null;
   source: string | null; deadSignal: LaneDeadSignal | null;
   quotaEvidence?: QuotaEvidence;
-  observation?: { source: 'codex-personal-sessions' | 'claude-native-usage'; asOf: string };
-  /** Claude per-model weekly windows beside the all-models `usedPct`. */
+  observation?: { source: 'codex-personal-sessions' | 'claude-native-usage' | typeof ZAI_USAGE_SOURCE; asOf: string };
+  /** Additional quota windows beside the primary `usedPct`. */
   quotaScopes?: { id: string; usedPct: number; resetAt: string | null }[];
 }
 export interface ApiModelUsage {
@@ -36,7 +39,9 @@ export interface ApiSpendSummary {
   modelUsageToday: ApiModelUsage[]; modelUsageTodayOmitted: number;
 }
 export interface ResourceLedgerV1 {
-  v: 1; generatedAt: string; sources: Record<'status' | 'apiSpend' | 'jobs', 'healthy' | 'missing' | 'degraded'>;
+  v: 1; generatedAt: string; sources: Record<'status' | 'apiSpend' | 'jobs', 'healthy' | 'missing' | 'degraded'> & {
+    usageHistory?: 'healthy' | 'degraded';
+  };
   asOf: string | null; lanes: ResourceLaneRow[]; apiSpend: ApiSpendSummary | null; jobsMalformedRows: number | null;
 }
 type Obj = Record<string, unknown>;
@@ -77,8 +82,10 @@ async function readBounded(path: string, limit: number, tail: boolean): Promise<
   try {
     const info = await file.stat();
     if (!info.isFile() || (!tail && info.size > limit)) throw new Error('invalid source');
-    const start = tail ? Math.max(0, info.size - limit) : 0;
-    const bytes = Buffer.alloc(Math.min(info.size, limit));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - limit - 1) : 0;
+    const bytes = Buffer.alloc(info.size - start);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, start + offset);
@@ -169,16 +176,19 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
           if (!safeName(lane)) { result.sources.status = 'degraded'; continue; }
           const l = object(data.lanes[lane]) ? data.lanes[lane] : {};
           const b = object(budget[lane]) ? budget[lane] : {};
-          statusQuotaObservedAt.set(lane, b.estimated === true || b.stale === true ? null : budgetTimestamp(b.observed_at) ?? budgetTimestamp(b.as_of));
+          const zai = lane === 'zai';
+          statusQuotaObservedAt.set(lane, zai || b.estimated === true || b.stale === true ? null : budgetTimestamp(b.observed_at) ?? budgetTimestamp(b.as_of));
           if ((lane in data.lanes && !object(data.lanes[lane])) || (lane in budget && !object(budget[lane]))) result.sources.status = 'degraded';
           const gift = giftCredit(b, data.last_tick, now);
           const credits = number(b.credits_remaining) ?? gift.usd;
           result.lanes.push({ lane, running: number(l.running), target: number(l.target), held: typeof l.held === 'boolean' ? l.held : null,
-            window: lane === 'claude' || lane.startsWith('codex-') ? 'weekly' : credits !== null || gift.present ? 'credits' : 'none',
-            usedPct: number(b.weekly_used_pct), creditsRemaining: credits, resetAt: budgetTimestamp(b.reset_at) ?? gift.expires,
+            window: zai ? '5h' : lane === 'claude' || lane.startsWith('codex-') ? 'weekly' : credits !== null || gift.present ? 'credits' : 'none',
+            usedPct: zai ? null : number(b.weekly_used_pct), creditsRemaining: credits,
+            resetAt: zai ? null : budgetTimestamp(b.reset_at) ?? gift.expires,
             ...(gift.present ? { creditUnit: 'usd' as const, creditAsOf: gift.asOf, creditClosed: gift.closed } : {}),
-            burnPctPerHour: number(b.burn_pct_per_hour), tokensPerHour6h: number(b.tokens_per_hour_6h), projectedExhaustion: timestamp(b.projected_exhaustion),
-            source: typeof b.source === 'string' ? redactHomePaths(scrubPrivateText(b.source, { emails: true })).replace(/\p{Cc}/gu, ' ').slice(0, 160) : null, deadSignal: null });
+            burnPctPerHour: zai ? null : number(b.burn_pct_per_hour), tokensPerHour6h: number(b.tokens_per_hour_6h),
+            projectedExhaustion: zai ? null : timestamp(b.projected_exhaustion),
+            source: !zai && typeof b.source === 'string' ? redactHomePaths(scrubPrivateText(b.source, { emails: true })).replace(/\p{Cc}/gu, ' ').slice(0, 160) : null, deadSignal: null });
         }
       } catch (e) { result.sources.status = missing(e) ? 'missing' : 'degraded'; }
     })(),
@@ -248,7 +258,8 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     }
   }
   // A newer dispatcher capture wins only while its weekly window is current.
-  const claude = usableClaudeWeekly(await readClaudeQuotaReading(root), now);
+  const [claudeReading, zaiReading] = await Promise.all([readClaudeQuotaReading(root), readZaiUsage({ runsDir: root })]);
+  const claude = usableClaudeWeekly(claudeReading, now);
   const claudeStatus = statusMeasurements.get('claude');
   const claudeStatusAt = Date.parse(claudeStatus?.observedAt ?? '');
   const newerClaudeStatus = claude && claudeStatus?.usedPct != null &&
@@ -272,10 +283,40 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     lane.observation = { source: 'claude-native-usage', asOf: claude.observedAt };
     if (claude.scopes.length) lane.quotaScopes = claude.scopes;
   }
+  const zai = currentZaiUsage(zaiReading, now);
+  if (zai) {
+    let lane = result.lanes.find(row => row.lane === 'zai');
+    if (!lane) {
+      lane = { lane: 'zai', running: null, target: null, held: null, window: '5h', usedPct: null,
+        creditsRemaining: null, resetAt: null, burnPctPerHour: null, tokensPerHour6h: null,
+        projectedExhaustion: null, source: null, deadSignal: null };
+      result.lanes.push(lane);
+    }
+    lane.usedPct = zai.used;
+    lane.resetAt = zai.resetsAt;
+    lane.source = ZAI_USAGE_SOURCE;
+    lane.observation = { source: ZAI_USAGE_SOURCE, asOf: zai.asOf };
+    lane.quotaEvidence = quotaEvidence(null, { lane: lane.lane, window: lane.window,
+      usedPct: zai.used, resetAt: zai.resetsAt, source: ZAI_USAGE_SOURCE, observedAt: zai.asOf }, lane.held, now);
+    if (zai.weekly) lane.quotaScopes = [{ id: 'weekly', usedPct: zai.weekly.used, resetAt: zai.weekly.resetsAt }];
+  }
+  for (const [id, publishedUsage] of await readPublishedPoolUsage(root, now)) {
+    let lane = result.lanes.find(row => row.lane === id);
+    if (!lane) {
+      lane = { lane: id, running: null, target: null, held: null, window: 'none', usedPct: null,
+        creditsRemaining: null, resetAt: null, burnPctPerHour: null, tokensPerHour6h: null,
+        projectedExhaustion: null, source: null, deadSignal: null };
+      result.lanes.push(lane);
+    }
+    lane.publishedUsage = publishedUsage;
+  }
   if (signals !== null) {
     const byLane = new Map((signals as ReturnType<typeof laneDeadSignals>).lanes.map(signal => [signal.lane, signal]));
     for (const lane of result.lanes) lane.deadSignal = byLane.get(lane.lane) ?? { lane: lane.lane, lastFinishes: 0, emptyFailures: 0, state: 'ok' };
   }
-  if (opts.recordHistory) await (await import('./usage-history.js')).recordLedgerUsage(root, result, now);
+  if (opts.recordHistory) {
+    const record = await (await import('./usage-history.js')).recordLedgerUsage(root, result, now);
+    if (record.status === 'failed') result.sources.usageHistory = 'degraded';
+  }
   return result;
 }

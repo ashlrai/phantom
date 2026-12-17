@@ -242,7 +242,9 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
     // run to raise EISDIR: only a regular file is a readable inbox.
     if (!info.isFile()) return { sourceState: 'degraded', entries: [] };
     const { size } = info;
-    const offset = Math.max(0, size - MAX_READ_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const offset = Math.max(0, size - MAX_READ_BYTES - 1);
     const buffer = Buffer.alloc(size - offset);
     let bytesRead = 0;
     while (bytesRead < buffer.length) {

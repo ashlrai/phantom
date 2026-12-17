@@ -54,10 +54,14 @@ export const TICK_PHASE_SWAPOUT_SYNC_MS = 60_000;
 export const TICK_PHASE_RUNS_HISTORY_SAMPLE_MS = 60_000;
 export const TICK_PHASE_CI_BOUNDARY_SYNC_MS = 120_000;
 export const TICK_PHASE_LEARN_PROPOSE_MS = 60_000;
+/** OPEN harness-hypothesis promotion: bounded startExperiment drain of the registry pool. */
+export const TICK_PHASE_HYPOTHESIS_PROMOTE_MS = 60_000;
 export const TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS = 60_000;
 export const TICK_PHASE_SCORECARD_SNAPSHOT_MS = 120_000;
 export const TICK_PHASE_EVAL_PRS_EXPORT_MS = 120_000;
 export const TICK_PHASE_EXPERIMENT_STAMP_MS = 60_000;
+/** Experiment policy application: stamped arm → policy document → prompt-file overlay writes. */
+export const TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS = 60_000;
 /**
  * Sampled model race (M166): two sequential sandboxed engine runs plus
  * judging. The off-tick signal aborts the race at the deadline; a partial

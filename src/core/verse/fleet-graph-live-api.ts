@@ -32,7 +32,7 @@
  * The route is read-only: GET only, no store writes.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   fleetInventoryPath,
   readFleetInventory,

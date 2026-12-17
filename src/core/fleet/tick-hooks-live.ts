@@ -1132,6 +1132,8 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
   let ctx: TickContext | null = null;
   let overlayError: string | null = null;
   let lastState: FleetTickStateV1 | null = null;
+  /** Counts beforeTick calls, so a hook the loop stopped waiting for can tell a later tick has started. */
+  let beforeTickSeq = 0;
   let lastInsightIngestMs = 0;
   let harnessKnownThisTick = false;
   let presenceCache: { atMs: number; value: OperatorPresence } | null = null;
@@ -1329,6 +1331,9 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
     async beforeTick(hookCtx: TickHookContext): Promise<BeforeTickResult> {
       ctx = null;
       const nowMs = hookCtx.nowMs;
+      const tickSeq = ++beforeTickSeq;
+      /** The newest `at` this hook has published; lane observations during mirror prep advance it. */
+      let publishedAtMs = nowMs;
       // First, before anything can hold or return early: a KILL (which also
       // makes the standing policy null below) revokes armed merges. Runs in a
       // dry run too — revoking only lowers authority and never touches GitHub.
@@ -1339,9 +1344,11 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       } catch {
         enrolled = [];
       }
-      const finish = (result: BeforeTickResult, state: FleetTickStateV1): BeforeTickResult => {
-        lastState = state;
-        deps.writeTick(state);
+      const finish = (result: BeforeTickResult, state: FleetTickStateV1, superseded = false): BeforeTickResult => {
+        if (!superseded) {
+          lastState = state;
+          deps.writeTick(state);
+        }
         deps.audit({
           action: 'daemon:standing-tick',
           repo: null,
@@ -1456,6 +1463,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
               else if (localFleetEnabled(cfg)) observed.local = { lane: 'local', slots: 0,
                 capReason: 'Current llama-server slots, activity, or per-slot context could not be verified.' };
               if (observationClosed || signal.aborted) return;
+              publishedAtMs = Math.max(publishedAtMs, at);
               deps.writeTick({
                 ...emptyState('Mirror preparation is in progress.', unknownPresence),
                 at: new Date(at).toISOString(),
@@ -2030,7 +2038,17 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       // published now would be read by a tick that never asked for it.
       if (hookCtx.signal?.aborted) {
         const reason = 'The tick\'s preparation was cancelled before it finished (deadline or shutdown), so nothing is dispatched.';
-        return finish(heldResult(reason, enrolled), { ...state, holdProduction: reason });
+        // A cancelled hook keeps running detached and can settle an hour
+        // later (2026-12-14: 76 min on a saturated host). Once a later tick
+        // has started, that tick owns the record, so this one is only
+        // audited. Otherwise it is written no older than the lanes this hook
+        // already published during mirror prep: stamping it with the hook's
+        // start time would move the record backwards.
+        return finish(
+          heldResult(reason, enrolled),
+          { ...state, at: new Date(publishedAtMs).toISOString(), holdProduction: reason },
+          tickSeq !== beforeTickSeq,
+        );
       }
 
       const routeLaneCaps = Object.fromEntries(FLEET_ENGINES.map((lane) => [
@@ -2619,6 +2637,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         repo: record.repo,
         prNumber: record.prNumber,
         proposalId: record.proposalId,
+        revertsLandingId: record.revertsLandingId ?? null,
       });
       let registered: RegisterLandingResult;
       try {

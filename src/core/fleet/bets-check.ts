@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 export const BETS_CHECK_SCHEMA = 'bets.check.v1';
-export const MAX_MATCHES = 10;
+const MAX_MATCHES = 10;
 
 export type BetsCheckKind = 'cli' | 'api' | 'pane' | 'doc';
 export type BetsCheckVerdict = 'new' | 'partial' | 'exists';
@@ -121,7 +121,7 @@ export function isBetsCheckReport(v: unknown): v is BetsCheckReport {
 /** Help-table rows as items: the name is the command words before its first argument, e.g. `phm pulse merge-latency`. */
 export function helpItems(entries: readonly { cmd: string; desc: string }[]): BetsCheckItem[] {
   return entries.map(e => {
-    const name = e.cmd.split(/\s+/).filter((w, i, all) => !/^[\[<-]/.test(w) && all.slice(0, i).every(p => !/^[\[<-]/.test(p))).join(' ');
+    const name = e.cmd.split(/\s+/).filter((w, i, all) => !/^[[<-]/.test(w) && all.slice(0, i).every(p => !/^[[<-]/.test(p))).join(' ');
     return { kind: 'cli' as const, name: `phm ${name}`, path: 'docs/CLI-REFERENCE.md', text: e.desc };
   });
 }

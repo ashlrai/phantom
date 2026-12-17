@@ -44,7 +44,7 @@ it('displays every proof on the canonical thread with its claim and provenance',
 it.each([
   [{ tests: 'fake tests passed' }, 'tests fake tests passed'],
   [{ artifact: 'fake-report.txt' }, 'artifact fake-report.txt'],
-])('displays a single available proof', (proof, text) => {
+])('displays a single available proof (row %#)', (proof, text) => {
   post('fake-first');
   reply(proof);
   const state = readReplyState('fake-first', { root, now });

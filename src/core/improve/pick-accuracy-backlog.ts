@@ -91,6 +91,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { GRADE_WINDOWS, type GradeWindow } from '../fleet/pick-grader.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; two windows × two kinds bounds the set at four. */
 export const PICK_ACCURACY_BACKLOG_MAX_ITEMS = 4;
@@ -153,9 +154,6 @@ function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
@@ -164,16 +162,6 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : ne
 // ---------------------------------------------------------------------------
 // Fold — the grades journal's pure parse and per-window accuracy cells
 // ---------------------------------------------------------------------------
-
-/** One valid grade row inside the evidence window. */
-export interface AccuracyGrade {
-  window: GradeWindow;
-  gradedAtMs: number;
-  utcDay: string;
-  predicted: number;
-  realized: number;
-  hit: boolean;
-}
 
 /** Per-window accuracy tallies over the in-window valid grades. */
 export interface WindowAccuracy {

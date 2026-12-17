@@ -76,6 +76,9 @@ export async function cmdFleetEmptyWhy(
   }
   const parsed = parseHours(args);
   if (!parsed) {
+    // A refused invocation answers --json with the same typed envelope the
+    // unreadable-ledger failure below emits, never bare usage text on stdout.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_EMPTY_WHY_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }

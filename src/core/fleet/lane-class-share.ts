@@ -1,6 +1,6 @@
 /** Pure, read-only projection of supervisor metrics/jobs.jsonl. */
 export type LaneJobClass = 'phx' | 'fixup' | 'filler' | 'other';
-export interface LaneClassShare {
+interface LaneClassShare {
   lane: string;
   class: LaneJobClass;
   launches: number;
@@ -12,7 +12,12 @@ export interface LaneClassShare {
 export function classifyLaneJob(id: string): LaneJobClass {
   if (/^RQ-FIXUP(?:-|$)/.test(id) || /^FIXUP(?:-|$)/.test(id) || /^RQ-PREFLIGHT(?:-|$)/.test(id)) return 'fixup';
   if (/^RQ-PHX(?:-|$)/.test(id)) return 'phx';
-  if (/^RQ-FILL-\d+$/.test(id) || /^RQ-[A-Z]+\d+A\d{8}Q8$/.test(id)) return 'filler';
+  // The A<digits>Q8 stamp takes any digit run — a date (A20261031) or a
+  // time/sequence (A111623, A103123, A11180) — the same shape slot-yield's
+  // canonical FILLER_ID (`RQ-<letters><digits>A<digits>Q8`) matches. Kept
+  // inline rather than imported: this module stays a zero-dependency pure
+  // projection the isomorphic web-ui models can import; mirror FILLER_ID.
+  if (/^RQ-FILL-\d+$/.test(id) || /^RQ-[A-Z]+\d+A\d+Q8$/.test(id)) return 'filler';
   return 'other';
 }
 
@@ -62,7 +67,7 @@ export function laneClassShare(input: string | readonly unknown[], hours = 3, no
       if (row.event === 'outcome' && state === 'MERGED') group.merged.add(row.url);
     }
   }
-  return { schema: 'fleet.class-share.v1', hours, generatedAt: new Date(now).toISOString(), malformed,
+  return { schema: 'fleet.class-share.v1', readOnly: true, hours, generatedAt: new Date(now).toISOString(), malformed,
     rows: [...groups.values()].map(g => ({ ...g.result, launches: g.launches.size, tokens_total: [...g.tokens.values()].reduce((a, b) => a + b, 0), prs_opened: g.opened.size, prs_merged: g.merged.size }))
       .sort((a, b) => a.lane.localeCompare(b.lane) || a.class.localeCompare(b.class)) };
 }

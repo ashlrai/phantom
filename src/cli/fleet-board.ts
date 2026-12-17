@@ -15,8 +15,6 @@ import { readFleetReplica, refreshFleetReplicaOnRead } from '../core/fleet/fleet
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameFleetLeaderBoard } from '../core/agents/bus-cli-adapters.js';
 
-export const FLEET_BOARD_USAGE = 'Usage: ashlr fleet board [--json] | --leader [--json] [--runs-dir DIR] [--frame <cli>]';
-
 const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR] [--frame <cli>]
   --runs-dir DIR  Read DIR/coordination/leader-board.json (default: ASHLR_RUNS_DIR or ~/.ashlr-runs).
   --frame <cli>   (${BUS_CLIS.join(', ')}) Print the board as one bounded block marked untrusted under
@@ -95,6 +93,11 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
     else if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
         (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; }
     else {
+      // --json can sit after the flag that fails, so the usage refusal reads
+      // it off raw argv — the same rule the fleet report family follows. The
+      // board is read-only, so the envelope carries the report's own schema
+      // and readOnly marker; text mode keeps the stderr usage and exit 2.
+      if (args.includes('--json')) console.log(JSON.stringify({ schema: LEADER_BOARD_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
       process.stderr.write(`${USAGE}\n`);
       return 2;
     }

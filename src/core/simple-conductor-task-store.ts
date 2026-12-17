@@ -14,7 +14,7 @@ import {
   releaseLocalStoreLock,
 } from './fleet/local-store-lock.js';
 import { isSafeExecutionIdentity } from './fleet/attempt-identity.js';
-import { readStableRegularFile } from './util/stable-file-read.js';
+import { ownedByCurrentUser, readStableRegularFile } from './util/stable-file-read.js';
 import { assurePrivateStoragePath } from './util/private-storage.js';
 import { writePrivateFileAtomically } from './util/private-file-write.js';
 import { PID_REUSE_SLACK_MS, pidProvablyReusedSince, processStartedAtMs } from './daemon/pid-reuse-proof.js';
@@ -101,9 +101,6 @@ function taskLockPath(): string {
   return join(stateRoot(), '.tasks.lock');
 }
 
-function owned(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function ensureStateRoot(): boolean {
   try {
@@ -114,7 +111,7 @@ function ensureStateRoot(): boolean {
       created = true;
     }
     const before = lstatSync(root);
-    if (before.isSymbolicLink() || !before.isDirectory() || !owned(before.uid)) return false;
+    if (before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid)) return false;
     if (process.platform !== 'win32') chmodSync(root, 0o700);
     const assurance = assurePrivateStoragePath(
       root,
@@ -126,7 +123,7 @@ function ensureStateRoot(): boolean {
     );
     if (!assurance.ok) return false;
     const after = lstatSync(root);
-    return !after.isSymbolicLink() && after.isDirectory() && owned(after.uid) &&
+    return !after.isSymbolicLink() && after.isDirectory() && ownedByCurrentUser(after.uid) &&
       after.dev === before.dev && after.ino === before.ino;
   } catch {
     return false;

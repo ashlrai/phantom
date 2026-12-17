@@ -174,15 +174,27 @@ in `queue/disk-growth.json` with `queue/disk-growth-history.json`, produced by
 an earlier drop. Missing history leaves attribution unknown; preserve active
 work and protected files while collecting evidence.
 
+For the separate lightweight retention guardrail, `phm steward disk` only
+sweeps the bounded supervisor log root under `~/.ashlr-runs/supervisor`; it
+never treats `~/.ashlr-runs` as a whole delete target, so worktrees, queue
+state, metrics and other protected run-state stay outside that generic
+retention pass.
+
 ### Forecast the 150 GB free-space line
 
 Run `phm fleet disk-forecast --json` for a read-only, typed
-`fleet.disk-forecast.v1` report. It uses the first and last valid samples in
-`queue/disk-growth-history.json` (decimal GB), and counts distinct launches in
-`metrics/jobs.jsonl` during that interval. `--storage <path>` and `--jobs <path>`
-select other records. The projection extends the observed net consumption rate
-from the last sample; cleanup and other activity affect it, and the job count
-is context, not an attribution. A missing or insufficient history reports
-`unknown`; a flat or rising free-space trend reports `not-falling`. A single
-sample at or below 150 GB reports `reached`. An unreadable job ledger gives a
-null job count. Old samples describe their own interval, not current disk space.
+`fleet.disk-forecast.v1` report. Omit `--json` for the same forecast in plain
+language. The forecast uses up to 12 hours of `queue/disk-growth-history.json`
+ending at the latest sample. It prefers the last hour when it has three readings
+over at least 20 minutes, and resets the window after free space recovers by
+at least 1 GB between readings. The estimated time to 150 GB starts at the
+latest reading. A flat or rising trend reports `not-falling`, a reading at or
+below 150 GB reports `reached`, and insufficient history reports `unknown`.
+
+High confidence requires four or more readings over at least 30 minutes, gaps
+of at most 30 minutes, a latest reading within 30 minutes, and a consistent
+rate. Sparse, stale or uneven readings give low confidence when a rate can be
+calculated. `growthByCategory` reports net decimal GB/h using fixed category
+names and directories measured at both ends of the interval. Null means no
+comparable sizes. Launch counts cover that interval and require a readable ledger.
+Use `--storage <path>` and `--jobs <path>` to select other records.

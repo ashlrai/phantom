@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 import { specialistRosterDirectory } from '../src/core/fleet/roster.js';
 const send = vi.hoisted(() => vi.fn());
-vi.mock('../src/core/web/api.js', () => ({ sendJson: send }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
 import { createFleetOrchestrationApi } from '../src/core/verse/fleet-orchestration-api.js';
 
 const path = '/api/verse/fleet/control/orchestration';

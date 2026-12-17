@@ -8,15 +8,15 @@
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
 import { diskGateFromPublished, diskGateReading, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
-import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
+import { countOf } from './dispatch-router.js';
+import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
+import { laneLaunchTarget } from './lane-launch-target.js';
+import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
-import { parsePauseFile } from './pause-state.js';
-import { admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
-
-/** Same freshness rule as the spend projection: a dispatcher tick in the last two minutes. */
-const STATUS_FRESH_MS = 120_000;
 
 /** The pre-market deferral verdicts dispatchd's disk reuse-only mark
  * precedes: the post-selection deferral and the fix_main/drain
@@ -154,8 +154,6 @@ type UnfedClaims = {
     unclaimedLaunches: number;
   }
 );
-
-type FleetStopCode = 'admission_stopped' | 'global_admission';
 
 /** Outcome tallies for one group of decided jobs; every count is explicit ledger evidence. */
 interface UnfedDecisionOutcomeTally {
@@ -320,7 +318,7 @@ export interface UnfedReport {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * instant — the same rule metrics-glance and the spend projection apply.
    * Null when no evaluation clock was supplied (market.nowMs): freshness stays
    * unknown rather than guessed.
@@ -328,8 +326,9 @@ export interface UnfedReport {
   statusFresh: boolean | null;
   /**
    * The fleet-wide stop in effect this tick, in the dispatcher's own codes:
-   * `admission_stopped` when the launch gate (pause, disk hard stop or a
-   * tripped load gate) kept the market from running, `global_admission` when
+   * `admission_stopped` when the launch gate (pause, disk hard stop, a
+   * tripped load gate or the desktop-update interlock) kept the market
+   * from running, `global_admission` when
    * the per-tick launch budget or fleet-wide cap was spent. Read from
    * status.json's own admission verdict, with published blocked codes as
    * fallback evidence. Null when no stop is recorded.
@@ -340,8 +339,13 @@ export interface UnfedReport {
    * it kept them: the PAUSE file's parsed reasons (the same parse
    * pause-state.ts applies), the admission gate's reasons, the joined
    * `admission.reason`, or the cap/launch-budget comparison — bounded plain
-   * text assembled only from status.json's own fields. Null when no stop
-   * was recorded or the stop kept no readable detail.
+   * text assembled only from status.json's own fields, plus `desktop update
+   * interlock held` when an `admission_stopped` verdict arrives with no
+   * recorded reason and the caller probed the desktop-update interlock
+   * sentinel as held (the one market skip status.json cannot record). Null
+   * when no stop was recorded, the stop kept no readable detail and no
+   * sentinel evidence applies, or the sentinel was absent, released or
+   * unprobed.
    */
   fleetStopWhy: string | null;
   /** Ready rows still waiting (market-evaluated rows; see invalidRows). */
@@ -409,9 +413,6 @@ export interface UnfedReport {
   reroutes: UnfedReroutes;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -460,36 +461,6 @@ export function readyHints(readyTsv: string, routerQueue?: string | null,
   return { waiting: rows.length, byLane, rows, invalid };
 }
 
-/**
- * The fleet-stop verdict status.json carries, in the dispatcher's own codes.
- * `admission_stopped`: dispatchd's launch gate (PAUSE file, disk hard stop or
- * a tripped load gate — disk feeds the gate's reasons) failed before the
- * market ran, so every waiting row recorded admission_stopped on every unfed
- * lane. `global_admission`: the market ran but the per-tick launch budget or
- * the fleet-wide cap was spent; rows evaluated after the limit record
- * global_admission on every lane. Null when the tick admitted work or
- * published no admission verdict (older dispatcher).
- */
-function fleetStopVerdict(data: Record<string, unknown>): FleetStopCode | null {
-  if (data.paused) return 'admission_stopped';
-  const admission = isRecord(data.admission) ? data.admission : null;
-  if (admission === null || (admission.ts !== undefined && admission.ts !== data.last_tick)) return null;
-  const { admit, decision } = admission;
-  if (!validDispatcherAdmissionDecision(admit, decision)) return null;
-  const gateReason = admission.gate_reason;
-  if (typeof gateReason === 'string' && gateReason.trim().length > 0) return 'admission_stopped';
-  const cap = count(admission.cap) ? admission.cap : null;
-  const running = count(admission.running) ? admission.running : null;
-  const launched = Array.isArray(data.launched_this_tick) ? data.launched_this_tick.length : null;
-  const claimLimit = count(admission.claim_limit) ? admission.claim_limit : null;
-  if ((cap !== null && running !== null && running >= cap)
-      || (launched !== null && claimLimit !== null && launched >= claimLimit)
-      || admission.admit === false || admission.decision === 'stop') {
-    return 'global_admission';
-  }
-  return null;
-}
-
 /** Read the fleet-stop code back out of dispatcher-published blocked reasons. */
 function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode | null {
   let global = false;
@@ -498,67 +469,6 @@ function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode 
     if (r.blocked['global_admission']) global = true;
   }
   return global ? 'global_admission' : null;
-}
-
-/** One line of dispatcher- or operator-authored reason text, bounded for the report. */
-function clipReason(value: string, max = 240): string {
-  const plain = Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').replace(/\s+/g, ' ').trim();
-  const points = Array.from(plain);
-  return points.length > max ? `${points.slice(0, max - 1).join('')}…` : plain;
-}
-
-/**
- * The recorded reason a tick's fleet stop fired, assembled only from
- * status.json's own fields: the `paused` marker parsed exactly like the
- * PAUSE file pause-state.ts reads, the same-tick admission block's
- * `gate_reason`/`reason`, and — when the dispatcher kept no reason string —
- * the cap and launch-budget comparisons fleetStopVerdict already reads.
- * Null when the stop carried no readable detail; the caller keeps its
- * generic wording rather than inventing a cause.
- */
-function stopWhy(data: Record<string, unknown>): string | null {
-  const clauses: string[] = [];
-  const paused = data.paused;
-  if (typeof paused === 'string' && paused.trim().length > 0) {
-    const p = parsePauseFile(paused);
-    const since = p.since === null ? '' : `, since ${p.since}`;
-    clauses.push(p.reasons.length > 0
-      ? `pause file: ${clipReason(p.reasons.join('; '))}${since}`
-      : `pause file on${since}`);
-  } else if (paused === true) {
-    clauses.push('pause file on');
-  } else if (paused) {
-    clauses.push('pause recorded');
-  }
-  const admission = isRecord(data.admission) ? data.admission : null;
-  // The same tick guard fleetStopVerdict applies: a stale or foreign
-  // admission block is not this tick's stop evidence.
-  const tickAdmission = admission !== null &&
-    (admission.ts === undefined || admission.ts === data.last_tick) ? admission : null;
-  const gate = tickAdmission?.gate_reason;
-  if (typeof gate === 'string' && gate.trim().length > 0) {
-    clauses.push(`admission gate: ${clipReason(gate)}`);
-  }
-  const reason = tickAdmission?.reason;
-  if (clauses.length === 0 && typeof reason === 'string' && reason.trim().length > 0) {
-    clauses.push(clipReason(reason));
-  }
-  if (clauses.length === 0 && tickAdmission !== null) {
-    const launched = Array.isArray(data.launched_this_tick) ? data.launched_this_tick.length : null;
-    const claimLimit = count(tickAdmission.claim_limit) ? tickAdmission.claim_limit : null;
-    if (launched !== null && claimLimit !== null && launched >= claimLimit) {
-      clauses.push(`launch budget spent: ${launched} launches reached claim_limit ${claimLimit}`);
-    }
-    const cap = count(tickAdmission.cap) ? tickAdmission.cap : null;
-    const running = count(tickAdmission.running) ? tickAdmission.running : null;
-    if (cap !== null && running !== null && running >= cap) {
-      clauses.push(`fleet cap reached: running ${running} >= cap ${cap}`);
-    }
-  }
-  return clauses.length === 0 ? null : clipReason(clauses.join('; '), 400);
 }
 
 /**
@@ -592,11 +502,7 @@ function stopWhy(data: Record<string, unknown>): string | null {
 export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null, diskGate?: UnfedDiskGate | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const nowMs = market?.nowMs;
-  const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
-    : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(data, market?.nowMs);
   const published = isRecord(data.unfed_capacity) ? data.unfed_capacity : null;
   // status.json's admission block carries dispatchd's codex-local gate
   // verdicts (local_mid, local_mid_cap, codex_local_healthy) — the same
@@ -706,13 +612,13 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
             // feedable does not count a row that cannot launch.
             const effective = guarded && DISK_DEFER_CODES.has(code) ? 'disk_guarded' : code;
             if (effective !== code) masked = true;
-            map[effective] = (map[effective] ?? 0) + 1;
+            bumpMarketCode(map, effective, 1, null);
           }
           // The mark is observed evidence independent of the market replay:
           // a guarded row this lane would reject anyway still records it —
           // unless a masked verdict already counted the mark once.
           if (guarded && !masked) {
-            map['disk_guarded'] = (map['disk_guarded'] ?? 0) + 1;
+            bumpMarketCode(map, 'disk_guarded', 1, null);
           }
         }
       }
@@ -741,6 +647,9 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const laneStop = publishedFleetStop(resources);
   const fleetStop = stop === 'admission_stopped' || laneStop === 'admission_stopped'
     ? 'admission_stopped' : stop ?? laneStop;
+  // status.json's reason describes its own verdict. When published codes
+  // raised the verdict past it, that text would name the wrong stop.
+  const recordedWhy = fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data);
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
@@ -749,9 +658,15 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     statusAsOf,
     statusFresh,
     fleetStop,
-    // status.json's reason describes its own verdict. When published codes
-    // raised the verdict past it, that text would name the wrong stop.
-    fleetStopWhy: fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data),
+    // The desktop-update interlock skips the launch fill without a
+    // status.json reason. Name it only for an admission_stopped verdict
+    // that arrived unexplained, and only when the caller probed the
+    // sentinel as held. A released, absent or unprobed sentinel stays
+    // unexplained rather than guessed, and a reason the tick did record
+    // stays ahead of the sentinel.
+    fleetStopWhy: recordedWhy
+      ?? (fleetStop === 'admission_stopped' && market?.desktopInterlock === true
+        ? 'desktop update interlock held' : null),
     waiting,
     invalidRows: strict?.invalid ?? null,
     diskGuardedRows: diskGuarded == null || hints === null ? null
@@ -805,7 +720,7 @@ export function foldUnfedHistory(jsonl: string | null, nowMs: number, windowHour
       entry.slotTicks += slots;
       entry.last = Math.max(entry.last, ts);
       for (const [code, n] of Object.entries(blocked)) {
-        if (code in entry.blocked || Object.keys(entry.blocked).length < MAX_CODES) entry.blocked[code] = (entry.blocked[code] ?? 0) + n;
+        bumpMarketCode(entry.blocked, code, n);
       }
       lanes.set(lane, entry);
     }
@@ -942,9 +857,7 @@ export function foldMarketOverrides(jsonl: string | null, nowMs: number, windowH
     const override = decision.override;
     if (override === null) continue;
     tally.overridden++;
-    if (tally.byReason[override.reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-      tally.byReason[override.reason] = (tally.byReason[override.reason] ?? 0) + 1;
-    }
+    bumpMarketCode(tally.byReason, override.reason);
     const key = `${override.from ?? ''}\t${override.to}\t${override.reason}`;
     const entry = pairs.get(key) ?? { from: override.from, to: override.to, reason: override.reason, jobs: 0 };
     entry.jobs++;
@@ -1010,9 +923,7 @@ export function foldClaimOverrides(
     if (hint !== null && (typeof hint !== 'string' || !LANE.test(hint))) return;
     if (hint === lane) return;
     tally.overridden++;
-    if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-      tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
-    }
+    bumpMarketCode(tally.byReason, reason);
     const from = typeof hint === 'string' ? hint : null;
     const key = `${from ?? ''}\t${lane}\t${reason}`;
     const entry = pairs.get(key) ?? { from, to: lane, reason, claims: 0 };
@@ -1172,10 +1083,8 @@ export function foldDecisionOutcomes(
             ? report.open
             : report.unexplained;
     tallyOutcome(group, outcome);
-    if (group === report.overridden && decision.override !== null
-        && (report.byReason[decision.override.reason] !== undefined
-          || Object.keys(report.byReason).length < MAX_CODES)) {
-      report.byReason[decision.override.reason] = (report.byReason[decision.override.reason] ?? 0) + 1;
+    if (group === report.overridden && decision.override !== null) {
+      bumpMarketCode(report.byReason, decision.override.reason);
     }
     bumpClass(decision.workClass, outcome);
   }
@@ -1212,17 +1121,13 @@ export function foldRouteRejections(
       const entry = perLane.get(rej.lane) ?? { jobs: 0, reasons: {} };
       entry.jobs++;
       for (const code of rej.codes) {
-        if (entry.reasons[code] !== undefined || Object.keys(entry.reasons).length < MAX_CODES) {
-          entry.reasons[code] = (entry.reasons[code] ?? 0) + 1;
-        }
+        bumpMarketCode(entry.reasons, code);
         jobReasons.add(code);
       }
       perLane.set(rej.lane, entry);
     }
     for (const code of jobReasons) {
-      if (report.byReason[code] !== undefined || Object.keys(report.byReason).length < MAX_CODES) {
-        report.byReason[code] = (report.byReason[code] ?? 0) + 1;
-      }
+      bumpMarketCode(report.byReason, code);
     }
   }
   report.lanes = [...perLane.entries()]
@@ -1302,9 +1207,7 @@ export function foldReroutes(jsonl: string | null, nowMs: number, windowHours: n
     tally.receipts++;
     jobs.add(job);
     for (const reason of expiring) {
-      if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-        tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
-      }
+      bumpMarketCode(tally.byReason, reason);
       const key = `${from ?? ''}\t${to}\t${reason}`;
       const entry = pairs.get(key) ?? { from, to, reason, receipts: 0, jobSet: new Set<string>() };
       entry.receipts++;
@@ -1377,13 +1280,13 @@ export function renderUnfed(report: UnfedReport): string[] {
     // the reuse-only threshold; stale marks record ordinary market codes.
     const liveMarks = report.diskGate?.reuseOnly !== false &&
       report.diskGuardedRows !== null && report.diskGuardedRows > 0;
-    let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
+    let unfedLine = `Up to ${countOf(report.unfedSlots, 'unfed slot')} across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
     if (report.feedableSlots === 0 && report.fleetStop === null) {
       unfedLine += liveMarks
         ? ' Every row waiting elsewhere is lane-rejected or disk-guarded.'
         : ' Unfed lanes reject every row waiting elsewhere.';
     } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
-      unfedLine += ` Up to ${report.feedableSlots} feedable slot(s) across ${report.feedableLanes.join(', ')}.`;
+      unfedLine += ` Up to ${countOf(report.feedableSlots, 'feedable slot')} across ${report.feedableLanes.join(', ')}.`;
     }
     lines.push(unfedLine);
   }

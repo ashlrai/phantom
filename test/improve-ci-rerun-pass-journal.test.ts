@@ -134,6 +134,53 @@ describe('appendCiRerunPass', () => {
     expect(row!['detail']).toContain('passErrMsg=maintenance died');
   });
 
+  it('signals the verdict-evidence cells: degraded reads, unproven master, all-unknown PRs', async () => {
+    appendCiRerunPass(status({}, {
+      'ashlrai/phantom': repo({
+        degradedReads: { runsLists: 2, jobLogs: 5, masterRef: 0, failureLogs: 1 },
+        masterKnown: 0,
+        prsFreshness: 3, prsUnknown: 3,
+      }),
+      'ashlrai/lexicon': repo({ prsFreshness: 2, prsUnknown: 1, masterKnown: 1, degradedReads: { runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 } }),
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'degraded' });
+    expect(row!['signals']).toEqual(['repo-degraded-reads', 'repo-master-unproven', 'repo-prs-unverified']);
+    expect(row!['detail']).toContain('degReads=8');
+    expect(row!['detail']).toContain('degRepos=1');
+    expect(row!['detail']).toContain('masterUnproven=1');
+    expect(row!['detail']).toContain('prsUnverified=1');
+  });
+
+  it('keeps designed and partial verdicts signal-free', async () => {
+    appendCiRerunPass(status({}, {
+      // Partial unknown freshness, a proven master and zero degraded
+      // reads are ordinary churn — no evidence cell fires.
+      'ashlrai/phantom': repo({ prsFreshness: 4, prsUnknown: 1, masterKnown: 1, degradedReads: { runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 } }),
+      // No open PRs and no degradedReads block at all: unreported stays silent.
+      'ashlrai/lexicon': repo({ prsFreshness: 0, prsUnknown: 0, masterKnown: 1 }),
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    // The reporting repo's measured-zero tallies sum to an honest 0;
+    // the repo that never reported contributes nothing.
+    expect(row!['detail']).toContain('degReads=0');
+    expect(row!['detail']).not.toContain('degRepos=');
+    expect(row!['detail']).not.toContain('masterUnproven=');
+    expect(row!['detail']).not.toContain('prsUnverified=');
+  });
+
+  it('excludes a throwing repo from the verdict-evidence cells', async () => {
+    appendCiRerunPass(status({}, {
+      'ashlrai/phantom': repo({ passError: 'analyzer exploded', degradedReads: { runsLists: 9, jobLogs: 9, masterRef: 1, failureLogs: 9 }, masterKnown: 0, prsFreshness: 5, prsUnknown: 5 }),
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row!['signals']).toEqual(['repo-pass-error']);
+    expect(row!['detail']).not.toContain('degReads=');
+    expect(row!['detail']).not.toContain('masterUnproven=');
+    expect(row!['detail']).not.toContain('prsUnverified=');
+  });
+
   it('caps the adverse repo names quoted in detail', async () => {
     const repos: CiRerunPassStatus['repos'] = {};
     for (let i = 0; i < 7; i++) repos[`ashlrai/repo-${i}`] = repo({ passError: `boom ${i}` });

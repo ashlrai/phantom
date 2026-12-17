@@ -18,7 +18,7 @@ function capacityError(json: boolean, code: 'usage' | 'error', message: string, 
 }
 
 export async function cmdCapacity(args: string[]): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(HELP);
     return 0;
   }

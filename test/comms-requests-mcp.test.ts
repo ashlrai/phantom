@@ -127,7 +127,7 @@ describe('ashlr_comms_requests registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [comms-requests-mcp]', () => {
   it('defaults the page bound and accepts an empty argument set on both surfaces identically', () => {
     for (const args of [{}, { limit: 1 }, { limit: 200 }]) {
       expect(parseCommsRequestsArgs(args)).toEqual(parseFleetCommsRequestsArgs(args));
@@ -324,7 +324,7 @@ describe('ashlr_comms_requests read', () => {
   });
 });
 
-describe('handler', () => {
+describe('handler [comms-requests-mcp]', () => {
   it('returns the invalid refusal for malformed arguments and the read for well-formed ones', async () => {
     await expect(handleCommsRequestsTool({})).resolves.toMatchObject({ status: 'missing', matched: 0 });
     await expect(handleCommsRequestsTool({ status: 'bogus' })).resolves.toEqual({ error: 'invalid' });

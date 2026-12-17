@@ -6,7 +6,6 @@ import {
   finiteNumberOrNull,
   hasExactKeys,
   isCanonicalIsoTimestamp,
-  isFiniteNumber,
   strictPlainRecord,
 } from '../src/core/autonomy/protected-pr-handoff.js';
 import {
@@ -56,10 +55,6 @@ describe('autonomy shared pure validation and policy helpers', () => {
     expect(isCanonicalIsoTimestamp('2026-11-26T12:00:00.000Z', 10)).toBe(false);
     expect(isCanonicalIsoTimestamp('not-a-date')).toBe(false);
 
-    expect(isFiniteNumber(42)).toBe(true);
-    expect(isFiniteNumber(Number.NaN)).toBe(false);
-    expect(isFiniteNumber(Number.POSITIVE_INFINITY)).toBe(false);
-    expect(isFiniteNumber('42')).toBe(false);
     expect(finiteNumberOrNull(3.5)).toBe(3.5);
     expect(finiteNumberOrNull(Number.NaN)).toBeNull();
     expect(finiteNumberOrNull(undefined)).toBeNull();
@@ -68,7 +63,7 @@ describe('autonomy shared pure validation and policy helpers', () => {
     expect(configuredAutoMergeMaxRisk({} as AshlrConfig)).toBe('low');
     expect(configuredAutoMergeMaxRisk({ foundry: { autoMerge: { maxRisk: 'medium' } } } as AshlrConfig)).toBe('medium');
     expect(configuredAutoMergeMaxRisk({ foundry: { autoMerge: { maxRisk: 'high' } } } as AshlrConfig)).toBe('high');
-    expect(configuredAutoMergeMaxRisk({ foundry: { autoMerge: { maxRisk: 'other' as never } } } as AshlrConfig)).toBe('low');
+    expect(configuredAutoMergeMaxRisk({ foundry: { autoMerge: { maxRisk: 'other' as never } } } as unknown as AshlrConfig)).toBe('low');
   });
 
   it('evaluates evidence timestamp freshness and aggregate gate status consistently', () => {

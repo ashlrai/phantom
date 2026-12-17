@@ -38,14 +38,14 @@ pinned version directly from npm:
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install-release.sh
 # inspect install-release.sh, then run with a pinned version:
-PHANTOM_VERSION=3.30.116 sh ./install-release.sh
+PHANTOM_VERSION=4.0.0 sh ./install-release.sh
 ```
 
 For an offline pinned install or rollback, supply the tarball and its trusted npm
 `dist.integrity` value (`sha512-...`):
 
 ```sh
-PHANTOM_TARBALL=./phantom-3.30.116.tgz \
+PHANTOM_TARBALL=./phantom-4.0.0.tgz \
 PHANTOM_INTEGRITY='sha512-<base64-from-npm-dist-integrity>' \
 sh ./install-release.sh
 ```
@@ -53,7 +53,7 @@ sh ./install-release.sh
 Direct npm rollback:
 
 ```sh
-npm install -g @ashlr/phantom@3.30.116
+npm install -g @ashlr/phantom@4.0.0
 phm --version
 phm daemon service-status --json
 ```

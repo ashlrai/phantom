@@ -36,6 +36,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
+import { homedir } from 'node:os';
 import { extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 
 import { checkWorkspaceRootPath, expandHomePrefix, isUnderPath } from './path-guard.js';
@@ -466,9 +467,36 @@ export function publicDevServer(row: DevServerRecord): VersePreviewDevServer {
   // `command` is what Start will type, shown on the row before the click; the
   // cwd stays server-side (Start re-resolves it from discovery, never the page).
   return {
-    id: row.id, label: row.label, url: row.url, port: row.port, source: row.source, running: row.running, root: row.root,
+    id: row.id, label: row.label, url: row.url, port: row.port, source: row.source, running: row.running,
+    root: publicRoot(row.root),
     command: row.command.length > 0 ? row.command : null,
   };
+}
+
+/**
+ * A root under this user's home as `~/a/b` (always `/`), so the page can send it
+ * back through `expandHomePrefix`. Roots are native physical paths
+ * (`realpathSync.native`), but HOME can name the same folder another way (a
+ * Windows 8.3 short name, `RUNNER~1`, or an unresolved symlink). Match against
+ * both spellings so the root is redacted instead of leaking as an absolute path.
+ * The generic public-JSON scrub would also miss the native spelling, and on
+ * Windows it leaves `~\a`, which `expandHomePrefix` cannot expand. A root
+ * outside home (or a sibling such as `/Users/meagan` next to `/Users/me`) stays
+ * as it is.
+ */
+function publicRoot(root: string): string {
+  let home: string;
+  try {
+    home = homedir();
+  } catch {
+    return root;
+  }
+  for (const base of new Set([home, physical(home) ?? home])) {
+    if (!isUnderPath(root, base)) continue;
+    const rel = relative(base, root);
+    return rel.length === 0 ? '~' : `~/${rel.split(sep).join('/')}`;
+  }
+  return root;
 }
 
 // ---------------------------------------------------------------------------

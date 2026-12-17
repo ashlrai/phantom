@@ -41,7 +41,7 @@ export function fleetRuntimeDir(): string {
   return join(homedir(), '.ashlr', 'fleet', 'runtime');
 }
 
-export function tickStatePath(): string {
+function tickStatePath(): string {
   return join(fleetRuntimeDir(), 'tick.json');
 }
 
@@ -131,6 +131,13 @@ export interface LandingJournalRecord {
   repo: string;
   prNumber: number;
   proposalId: string | null;
+  /**
+   * For a revert: the `landingId` of the merge it undoes (LandingRecord
+   * .revertsLandingId), so a reader can resolve the revert back to the
+   * proposal whose merge credit it clears. Null for a merge; absent on rows
+   * written before the link was journaled.
+   */
+  revertsLandingId?: string | null;
 }
 
 export type FleetJournalRecord = DispatchJournalRecord | LandingJournalRecord;

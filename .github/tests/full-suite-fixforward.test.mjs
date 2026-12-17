@@ -27,10 +27,21 @@ test('green full attempt closes open fix-forward issues', () => {
   assert.deepEqual(plans.map(p => [p.action, p.number]), [['close', 5]]);
 });
 
-test('same SHA comments, new SHA creates', () => {
+test('same SHA comments, new SHA comments on the oldest open P0 issue, none open creates', () => {
   const failed = [{ name: 'Mac exhaustive (1/4)', conclusion: 'failure' }];
   assert.equal(planRed(run(), failed, []).action, 'create');
+  assert.equal(planRed(run(), failed, [{ number: 3, title: '[P0 fix-forward] preflight predicted reds' }]).action, 'create');
   assert.deepEqual(planRed(run(), failed, [{ number: 9, title: `${TITLE_PREFIX} ccccccc` }]).action, 'comment');
+  const other = planRed(run(), failed, [{ number: 12, title: `${TITLE_PREFIX} bbbbbbb` }, { number: 5, title: `${TITLE_PREFIX} aaaaaaa` }]);
+  assert.deepEqual([other.action, other.number], ['comment', 5]);
+  assert.match(other.body, /updating the open P0 fix-forward issue #5/);
+  const same = planRed(run(), failed, [{ number: 5, title: `${TITLE_PREFIX} aaaaaaa` }, { number: 9, title: `${TITLE_PREFIX} ccccccc` }]);
+  assert.deepEqual([same.action, same.number], ['comment', 9]);
+});
+
+test('a run cancelled before any job failed is ignored; cancelled after a failure is red', () => {
+  assert.equal(classifyRun(run({ conclusion: 'cancelled' }), [job('CI (Node 22, ubuntu, authority 1/3)', 'cancelled'), job('Mac exhaustive (1/4)', 'cancelled')]).kind, 'ignore');
+  assert.equal(classifyRun(run({ conclusion: 'cancelled' }), [job('CI (Node 22, ubuntu, authority 1/3)', 'failure'), job('Mac exhaustive (1/4)', 'cancelled')]).kind, 'red');
 });
 
 test('foreign or malformed runs refuse', () => {

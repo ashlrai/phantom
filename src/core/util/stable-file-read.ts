@@ -63,9 +63,19 @@ function isContained(anchorPath: string, candidatePath: string): boolean {
     && !isAbsolute(nested);
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return process.platform === 'win32' || typeof process.getuid !== 'function'
-    || stat.uid === BigInt(process.getuid());
+/**
+ * The shared current-user ownership predicate for private stores, ledgers and
+ * authority files. Pass the `uid` of an `lstat`/`fstat` result in number or
+ * bigint form. Where `process.getuid` is absent (Windows) it holds; callers
+ * enforce their own Windows policy. `process.getuid` is read per call so
+ * tests can stub it.
+ */
+export function ownedByCurrentUser(uid: number | bigint): boolean {
+  return typeof process.getuid !== 'function' || Number(uid) === process.getuid();
+}
+
+function ownedOnPosix(stat: BigIntStats): boolean {
+  return process.platform === 'win32' || ownedByCurrentUser(stat.uid);
 }
 
 function protectedFromOtherUsers(stat: BigIntStats): boolean {
@@ -73,13 +83,13 @@ function protectedFromOtherUsers(stat: BigIntStats): boolean {
 }
 
 function safeDirectory(stat: BigIntStats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat)
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedOnPosix(stat)
     && protectedFromOtherUsers(stat);
 }
 
 function safeFile(stat: BigIntStats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1n
-    && ownedByCurrentUser(stat) && protectedFromOtherUsers(stat);
+    && ownedOnPosix(stat) && protectedFromOtherUsers(stat);
 }
 
 function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {

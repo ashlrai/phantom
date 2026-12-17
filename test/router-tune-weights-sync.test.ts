@@ -19,6 +19,7 @@ import {
   syncTuneWeights,
   type TuneWeightsFold,
 } from '../src/core/router/tune-weights-sync.js';
+import { TUNE_WEIGHTS_SOURCE_NAMES } from '../src/core/router/tune-weight-sources.js';
 import { ROUTER_WEIGHTS_RELATIVE, ROUTER_WEIGHTS_SCHEMA } from '../src/core/router/weights-journal.js';
 import type { LedgerRead, LedgerReadState } from '../src/core/router/outcomes.js';
 
@@ -90,6 +91,34 @@ describe('syncTuneWeights', () => {
     const second = await syncTuneWeights({ runsDir: root, now: new Date('2026-11-21T12:00:00.000Z') });
     expect(second).toMatchObject({ state: 'ok', journalState: 'read', appended: 0, deduplicated: 2 });
     expect(readFileSync(path, 'utf8').trim().split('\n')).toHaveLength(2);
+  });
+
+  it('carries the fold\'s per-source join states through to the result', async () => {
+    const root = runsDirWithJobs(proposalJobs());
+    // The real fold reports every side source: on this fixture only
+    // jobs.jsonl exists, so each joined ledger reads 'missing' (eval's
+    // lane-scores projection included) — unknown stays 'missing',
+    // never a guessed 'read'.
+    const first = await syncTuneWeights({ runsDir: root, now: NOW });
+    expect(first.sources).toBeDefined();
+    expect(Object.keys(first.sources!).sort()).toEqual([...TUNE_WEIGHTS_SOURCE_NAMES].sort());
+    expect(first.sources!.eval).toEqual({ state: 'missing', truncated: false });
+    expect(first.sources!.revertLedger).toEqual({ state: 'missing', truncated: false });
+    expect(first.sources!.workMarket).toEqual({ state: 'missing', truncated: false });
+    expect(first.sources!.routeShadow).toEqual({ state: 'missing', truncated: false });
+
+    // An injected fold's own map passes through verbatim — absent keys
+    // stay absent, never back-filled.
+    const sources = {
+      eval: { state: 'healthy' as const, truncated: false },
+      revertLedger: { state: 'unreadable' as const, truncated: false },
+      workMarket: { state: 'read' as const, truncated: true },
+    };
+    const result = await syncTuneWeights({
+      runsDir: root, now: NOW,
+      fold: async () => fold({ sources }),
+    });
+    expect(result.sources).toEqual(sources);
   });
 
   it('reports unavailable when the jobs ledger is missing', async () => {

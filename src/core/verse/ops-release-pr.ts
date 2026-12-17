@@ -15,6 +15,7 @@ export interface ReleasePrV1 {
   openedAt: string | null;
   updatedAt: string | null;
   mergeable: string | null;
+  headSha?: string;
   checks: ReleasePrCheckV1[];
   failing: string[];
   pending: number;
@@ -87,7 +88,7 @@ export async function mergeReleasePr(repo: string, number: number, run: OpsRunne
 export async function probeReleasePr(repo: string, run: OpsRunner): Promise<ReleasePrV1 | null> {
   try {
     const raw = await run('gh', ['pr', 'list', '-R', repo, '--state', 'open', '--search', 'release in:title',
-      '--json', 'number,title,url,createdAt,updatedAt,mergeable,headRefName,statusCheckRollup', '-L', '10']);
+      '--json', 'number,title,url,createdAt,updatedAt,mergeable,headRefName,headRefOid,statusCheckRollup', '-L', '10']);
     if (raw === null) return null;
     const rows: unknown = JSON.parse(raw);
     if (!Array.isArray(rows)) return null;
@@ -104,6 +105,8 @@ export async function probeReleasePr(repo: string, run: OpsRunner): Promise<Rele
     return {
       number: row.number as number, title, url: githubUrl(row.url), version,
       openedAt: text(row.createdAt, 64), updatedAt: text(row.updatedAt, 64), mergeable: text(row.mergeable, 40),
+      ...(typeof row.headRefOid === 'string' && /^[0-9a-f]{40}$/i.test(row.headRefOid)
+        ? { headSha: row.headRefOid.toLowerCase() } : {}),
       checks, failing, pending, blocked: failing.length > 0,
       summary: failing.length ? `${label} blocked by ${failing.join(', ')}`
         : pending ? `${label} waiting on ${pending} checks` : `${label} green, waiting for merge`,

@@ -137,7 +137,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-work-trace-mcp]', () => {
   it('runs the shared trace read with the parsed id and reports the envelope metadata', async () => {
     const seen: string[] = [];
     const collect: typeof collectBusWorkItemEvidence = (id, opts) => {
@@ -310,7 +310,7 @@ describe('ashlr_comms_work_trace read', () => {
   });
 });
 
-describe('handler', () => {
+describe('handler [comms-work-trace-mcp]', () => {
   it('returns the invalid refusal for malformed arguments', async () => {
     await expect(handleCommsWorkTraceTool({})).resolves.toEqual({ error: 'invalid' });
     await expect(handleCommsWorkTraceTool({ id: '   ' })).resolves.toEqual({ error: 'invalid' });

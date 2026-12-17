@@ -19,7 +19,13 @@ export async function cmdFleetQueueLint(args: string[], deps: { home?: string; r
   const out = deps.out ?? console.log;
   const error = deps.error ?? console.error;
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { out(usage); return 0; }
-  if (args.some(a => a !== '--json') || args.length > 1) { error(usage); return 2; }
+  if (args.some(a => a !== '--json') || args.length > 1) {
+    // --json answers the standard read-only command envelope on stdout —
+    // {schemaVersion, command, readOnly, error:{code,message,fix}} — read off
+    // raw argv since the failing token can precede the flag.
+    if (args.includes('--json')) out(JSON.stringify({ schemaVersion: 1, command: 'queue-lint', readOnly: true, error: { code: 'usage', message: usage, fix: 'Run: phm fleet queue-lint --help' } }));
+    error(usage); return 2;
+  }
   const home = deps.home ?? homedir();
   const runs = resolve(deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(home, '.ashlr-runs'));
   try {
@@ -42,6 +48,9 @@ export async function cmdFleetQueueLint(args: string[], deps: { home?: string; r
     return errors.length ? 1 : 0;
   } catch {
     const message = 'Unable to read queue files';
+    // --json gets the typed read-only envelope on stdout; stderr keeps the
+    // queue.lint.error.v1 payload it already printed.
+    if (args.includes('--json')) out(JSON.stringify({ schemaVersion: 1, command: 'queue-lint', readOnly: true, error: { code: 'error', message, fix: 'Check the queue files under the runs directory are readable, then retry.' } }));
     error(args.includes('--json') ? JSON.stringify({ schema: 'queue.lint.error.v1', error: message }) : message);
     return 1;
   }

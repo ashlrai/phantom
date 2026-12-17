@@ -27,6 +27,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { loadOrCreateKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const HARD_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const HARD_MAX_ROWS = 25_000;
@@ -61,8 +62,8 @@ const KNOWN_KEYS = new Set([
 ]);
 
 export type PostMergeOutcome = 'regressed' | 'followed-up' | 'reverted';
-export type PostMergeObservationBasis = 'bisect-first-bad' | 'git-revert-reference' | 'overlapping-fix';
-export type PostMergeObservationConfidence = 'deterministic' | 'heuristic';
+type PostMergeObservationBasis = 'bisect-first-bad' | 'git-revert-reference' | 'overlapping-fix';
+type PostMergeObservationConfidence = 'deterministic' | 'heuristic';
 
 /** Fixed metadata-only v1 persistence schema. */
 export interface PostMergeObservation {
@@ -98,7 +99,7 @@ export type PostMergeObservationInput = Omit<
   attestation?: string;
 };
 
-export interface PostMergeObservationWriteResult {
+interface PostMergeObservationWriteResult {
   attempted: number;
   recorded: number;
   upgraded: number;
@@ -109,7 +110,7 @@ export interface PostMergeObservationWriteResult {
   failed: number;
 }
 
-export type PostMergeObservationStopReason =
+type PostMergeObservationStopReason =
   | 'byte-limit'
   | 'file-limit'
   | 'row-limit'
@@ -117,7 +118,7 @@ export type PostMergeObservationStopReason =
   | 'conflict'
   | 'io-error';
 
-export interface PostMergeObservationReadOptions {
+interface PostMergeObservationReadOptions {
   maxFiles?: number;
   maxBytes?: number;
   maxRows?: number;
@@ -350,21 +351,18 @@ function semanticFingerprint(observation: PostMergeObservation): string {
   return JSON.stringify(semantic);
 }
 
-function owner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function sameNode(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
 function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && owner(stat.uid)
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateLedger(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && owner(stat.uid) && stat.nlink === 1
+  return !stat.isSymbolicLink() && stat.isFile() && ownedByCurrentUser(stat.uid) && stat.nlink === 1
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
@@ -528,7 +526,7 @@ function appendObservation(
   }
 }
 
-export function recordPostMergeObservations(
+function recordPostMergeObservations(
   input: PostMergeObservationInput | PostMergeObservationInput[],
   options: { lockWaitMs?: number } = {},
 ): PostMergeObservationWriteResult {

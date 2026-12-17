@@ -41,7 +41,7 @@ export interface BetAuditReport {
   summary: Record<BetAuditStatus, number> & { issued: number };
 }
 
-export const BET_AUDIT_STATUSES: readonly BetAuditStatus[] =
+const BET_AUDIT_STATUSES: readonly BetAuditStatus[] =
   ['lost', 'queued', 'claimed', 'launched', 'published', 'merged'];
 export const BET_AUDIT_DEFAULT_HOURS = 24;
 const HOUR_MS = 3_600_000;

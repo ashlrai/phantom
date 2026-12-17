@@ -490,17 +490,6 @@ function compactStore(store: LeaderActionStoreV1): LeaderActionStoreV1 {
 function writeActionStore(store: LeaderActionStoreV1): void {
   ensurePrivateDirectory(leaderRoot());
   writePrivateFileAtomic(leaderActionsPath(), `${JSON.stringify(compactStore(store))}\n`);
-  storeListeners.forEach((fn) => {
-    try { fn(); } catch { /* a listener never breaks a write */ }
-  });
-}
-
-const storeListeners = new Set<() => void>();
-
-/** Called after every store write in THIS process (the API refreshes its needs-you cache). */
-export function onLeaderStoreChange(fn: () => void): () => void {
-  storeListeners.add(fn);
-  return () => storeListeners.delete(fn);
 }
 
 function archiveSuffix(): string {

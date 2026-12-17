@@ -50,9 +50,11 @@ compiled ceilings). It is **null**, so nothing runs autonomously, whenever:
   the release the resident daemon plist executes, and refuse with
   `signer-daemon-mismatch` when this CLI's compiled digest differs. The
   confirmation sheet shows both digests. A same-digest desktop update
-  installs with no pause. A different digest waits for
-  `authority.deployWindowOpen` and one re-approve; each deferral is a
-  ledger note. `phm doctor` and desktop install are not ready while more
+  installs with no pause, and so does any publisher-signed update under a
+  `signed-release` grant: the grant carries to it
+  ([durable grants](STANDING-AUTHORITY.md#durable-grants-and-signed-releases)).
+  Any other digest waits for `authority.deployWindowOpen` and one
+  re-approve; each deferral is a ledger note. `phm doctor` and desktop install are not ready while more
   than one `phm` on PATH resolves to a different release, and the daemon
   plist targets `~/.local/share/ashlr/current`;
 - this is a different Mac (`hostBinding` = sha256 of the uppercase
@@ -314,7 +316,7 @@ step's command to copy.
     it refuses agents, a dirty build, Stop, the switch at Off and an inactive
     grant, shows the release, plist and daily budget, and asks you to confirm
     — in the app, in a native dialog no page script or agent can answer
-    ([desktop/README.md](https://github.com/ashlrai/ashlr-hub/blob/master/desktop/README.md), "Fleet operations"). Setup
+    ([desktop/README.md](https://github.com/ashlrai/phantom/blob/master/desktop/README.md), "Fleet operations"). Setup
     never does this step for you ([RESIDENT-RUNTIME.md](RESIDENT-RUNTIME.md)).
 
 Your recurring actions after setup are one Touch ID per 30-day grant, and one

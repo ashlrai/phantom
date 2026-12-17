@@ -1,15 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { validCap, validId } from '../core/drive/nodes/state.js';
 import { readNodeCapacity } from '../core/drive/nodes/capacity.js';
 import { ashlrHome } from '../core/cloud/store.js';
-import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
+import { callPool, configurePool, poolDirectory, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
+import { nextWorkerBackoff, pendingWorkerBackoffMs, recordWorkerCycle, waitWorkerBackoff, workerCycleProductive, type WorkerBackoffStep } from '../core/drive/nodes/worker-backoff.js';
 import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
 import { poolJoinCapsHint, poolJoinCapsNote, poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
+import { rememberPoolNode } from '../core/pools/nodes.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
 
@@ -74,7 +76,8 @@ function poolNodeLive(config: PoolConfig): boolean {
       (entry as { live?: unknown }).live === true);
   } catch { return false; }
 }
-async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown }> {
+async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown } |
+  import('../core/pools/session-service.js').PoolSessionsRpc> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of process.stdin) {
@@ -169,10 +172,25 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           return 1;
         }
         if (result.demoted || !result.result['session']) {
-          emit({ schemaVersion: 1, command: verb, registered: false,
-            error: { code: 'held',
-              message: 'The pool answered but did not accept this node\'s registration — a live session may have appeared mid-join, or the witness moved.',
-              fix: 'Check live sessions with: phm node status --json, then retry: phm node join --json' } });
+          // A demoted reply is a custody-layer hold, not a join refusal: the
+          // request reached the witness layer under a custody origin that is
+          // not the pool's current authority (result.active), so it was fenced
+          // before join logic ran — the active witness is usually unreachable
+          // over SSH while the standby still counts it live, or custody is
+          // mid-handoff. That is a different cause and remedy than the active
+          // witness running join and returning no session (a live session
+          // appearing mid-join), so the two name different fixes instead of one
+          // "live session / witness moved" guess that sends the operator to
+          // the wrong check. result.active is the role name the reply already
+          // carries — never a host, address or credential.
+          const error = result.demoted
+            ? { code: 'held',
+                message: `The pool's active witness is '${result.active}', and this join was held because the request's custody did not match it — it was not admitted by the pool's current authority.`,
+                fix: `Check that the ${result.active} witness is reachable over SSH and its watch heartbeat is live (phm node watch --json on that host), or wait for custody to pass to the standby after about 15 minutes of its silence, then retry: phm node join --json` }
+            : { code: 'held',
+                message: 'The pool answered but did not accept this node\'s registration — a live session may have appeared mid-join, or the witness moved.',
+                fix: 'Check live sessions with: phm node status --json, then retry: phm node join --json' };
+          emit({ schemaVersion: 1, command: verb, registered: false, error });
           return 1;
         }
         // Registration proves the route, then release the probe session so the
@@ -211,6 +229,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           // comes from instead of leaving the command unrunnable.
           ...(!existing ? ['The worker needs a reviewed host-owned runner — build the wrapper per docs/NODES.md (Reference runner), then pass its absolute path to --runner.'] : []),
         ];
+        if (!rememberPoolNode(homedir(), config.node)) notes.push('Refresh the pool inventory with phm pools discover.');
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ready: !capacity.held && lanes.length > 0,
           // Same field name and meaning as the standalone join's reply:
@@ -264,6 +283,11 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         emit(await serveFleetReplica(request));
         return 0;
       }
+      if (request?.kind === 'pool-sessions') {
+        const { servePoolSessions } = await import('../core/pools/session-service.js');
+        emit(await servePoolSessions(request, { home: homedir() }));
+        return 0;
+      }
       const config = readPoolConfig();
       if (!config) throw new PoolNotConfigured(poolConfigMissing());
       emit(serveNodeRpc(config, request));
@@ -290,7 +314,19 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       const f = flags(args, ['--runner'], ['--light']);
       const runner = f.get('--runner');
       if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner — a reviewed, host-owned wrapper; build it per docs/NODES.md (Reference runner).');
-      emit({ schemaVersion: 1, ...await runNodeWorker(config, runner, f.has('--light')) });
+      // Unproductive cycles (pool unreachable, join refused, empty queue, host
+      // held) make the next cycle wait before it joins, so a host restart loop
+      // cannot spin. A worker started from a terminal reports the streak but
+      // never sleeps.
+      const backoffDir = (() => { try { return poolDirectory(); } catch { return null; } })();
+      if (backoffDir !== null && !process.stdout.isTTY) await waitWorkerBackoff(pendingWorkerBackoffMs(backoffDir));
+      const record = (productive: boolean): WorkerBackoffStep =>
+        backoffDir === null ? nextWorkerBackoff(0, productive) : recordWorkerCycle(backoffDir, productive);
+      let result: Record<string, unknown>;
+      try { result = await runNodeWorker(config, runner, f.has('--light')); }
+      catch (error) { record(false); throw error; }
+      const step = record(workerCycleProductive(result));
+      emit({ schemaVersion: 1, ...result, ...(step.delayMs ? { backoffMs: step.delayMs, idleCycles: step.idleCycles } : {}) });
       return 0;
     }
     // An explicit join (--caps/--slots bypassed enrollment above) is the
@@ -315,6 +351,27 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         if (args.filter(a => a === name || a.startsWith(`${name}=`)).length > 1) {
           throw new PoolUsageError(`${name} was given more than once.`);
         }
+      }
+      // A valued flag spelled with no value — `--caps` last on the line or
+      // `--caps --json` — reads through `take` exactly like an absent flag
+      // (undefined, or the next flag's own spelling), so it would cross SSH
+      // and come back masked as a pool failure where the pool parser's
+      // missing-value refusal is a usage error this pre-check names at exit
+      // 2. `--flag=` and `--flag ""` still carry a value — an empty caps
+      // list is a legitimate lane-less join pool-side — so only the space
+      // form with no usable next argument is refused here. --node needs no
+      // entry: its absent-or-valueless read already lands on the dedicated
+      // 'needs --node <id>' refusal below.
+      const missingValue = (name: string): boolean => {
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i]!;
+          if (a === name) return args[i + 1] === undefined || args[i + 1]!.startsWith('--');
+          if (a.startsWith(`${name}=`)) return false;
+        }
+        return false;
+      };
+      for (const name of ['--owner', '--caps', '--slots']) {
+        if (missingValue(name)) throw new PoolUsageError(`${name} needs a value.`);
       }
       const nodeId = take('--node');
       if (nodeId === undefined || nodeId.startsWith('--')) {
@@ -345,6 +402,10 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       }
     }
     const result = callPool(config, verb, args);
+    const joinedNode = result.result['nodeId'];
+    if (verb === 'join' && !result.demoted && result.result['session'] && typeof joinedNode === 'string') {
+      rememberPoolNode(homedir(), joinedNode);
+    }
     emit({ schemaVersion: 1, command: verb, active: result.active, epoch: result.epoch, demoted: result.demoted, ...result.result,
       ...(verb === 'status' ? { capacity: readNodeCapacity() } : {}) });
     return result.demoted ? 1 : 0;

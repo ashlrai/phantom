@@ -16,7 +16,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { extractJobPaths } from '../fleet/job-precheck.js';
 import { commandNouns, dupcheckGoal, flagNouns } from './dupcheck.js';
-import { escapeRegExp } from './schema.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 const run = promisify(execFile);
 const GIT_DUPCHECK_SCHEMA = 'jobs.dupcheck.v1';

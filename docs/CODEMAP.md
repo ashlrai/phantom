@@ -30,9 +30,9 @@ Check actual imports for a change rather than assuming an acyclic architecture.
 | --- | --- | --- |
 | Command dispatch and flags | `src/cli/index.ts`, `src/cli/args.ts`, matching `src/cli/<command>.ts` | [CLI reference](cli.md) |
 | Configuration, shared types, disk state | `src/core/config.ts`, `src/core/types.ts` (entry point) and `src/core/types/` (declarations), `schema/` | [Architecture: home layout](ARCHITECTURE.md#the-ashlr-home-layout) |
-| Runs, engines, sandboxes and swarms | `src/core/run/`, `sandbox/`, `swarm/`, `spec/` | [Architecture](ARCHITECTURE.md), [mailbox engine](MAILBOX-ENGINE.md) |
+| Runs, engines, sandboxes and swarms | `src/core/run/`, `sandbox/`, `swarm/`, `spec/` | [Architecture](ARCHITECTURE.md) |
 | Fleet scheduling and execution | `src/core/fleet/`, `daemon/`, `routing/`, `queue/`, `resources/` | [Fleet API](FLEET-API.md), [queue](QUEUE.md), [resource pools](RESOURCE-POOLS.md) |
-| Session recording/replay and risk | `src/fleet/` (distinct from `src/core/fleet/`) | [Replay boundary](../src/fleet/README.md) |
+| Diff risk and merge-confidence scoring | `src/fleet/` (distinct from `src/core/fleet/`) | Callers and tests found via `rg scoreMergeConfidence` |
 | Diff classification | `src/planning/triviality.ts` | Callers and tests found via `rg classifyDiff` |
 | Agent coordination and message contracts | `src/core/agents/`, `comms/` | [Agent Bus v2](AGENT-BUS.md#v2), [channels contract](contracts/CONTRACT-CHANNELS.md) |
 | External bot seats and advisory adapters | `src/core/bots/seats.ts`, `src/core/bots/devin-bot-adapter.ts`, `src/cli/bots.ts`, `src/api/bot-templates.ts`, `src/web-ui/routes/bots/` | [Bot seats](BOT-SEATS.md): quota evidence, lifecycle, write-ahead handoffs and read-only console roster |
@@ -81,7 +81,6 @@ imports, individual files, semantics or contract coverage.
 - `src/core/amplify/`
 - `src/core/approvals/`
 - `src/core/ask/`
-- `src/core/ask-flow/`
 - `src/core/authority/`
 - `src/core/autofix/`
 - `src/core/automations/`
@@ -95,6 +94,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/ci/`
 - `src/core/classify/`
 - `src/core/cloud/`
+- `src/core/codemode/`
 - `src/core/commands/`
 - `src/core/comms/`
 - `src/core/comms-agent/`
@@ -102,7 +102,6 @@ imports, individual files, semantics or contract coverage.
 - `src/core/context/`
 - `src/core/cos/`
 - `src/core/daemon/`
-- `src/core/dailyfix/`
 - `src/core/decide/`
 - `src/core/deepwiki/`
 - `src/core/desktop/`
@@ -115,9 +114,9 @@ imports, individual files, semantics or contract coverage.
 - `src/core/eval/`
 - `src/core/events/`
 - `src/core/fabric/`
+- `src/core/failures/`
 - `src/core/fleet/`
 - `src/core/foundry/`
-- `src/core/ft/`
 - `src/core/generative/`
 - `src/core/genome/`
 - `src/core/github/`
@@ -148,7 +147,6 @@ imports, individual files, semantics or contract coverage.
 - `src/core/observability/`
 - `src/core/observe/`
 - `src/core/onboard/`
-- `src/core/one-ask/`
 - `src/core/openai-agents/`
 - `src/core/org/`
 - `src/core/owner-assist/`
@@ -156,6 +154,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/playbooks/`
 - `src/core/plugins/`
 - `src/core/policy/`
+- `src/core/pools/`
 - `src/core/portfolio/`
 - `src/core/proactive/`
 - `src/core/providers/`
@@ -177,6 +176,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/run/`
 - `src/core/sandbox/`
 - `src/core/seams/`
+- `src/core/secrets/`
 - `src/core/security/`
 - `src/core/spec/`
 - `src/core/spend/`
@@ -185,7 +185,6 @@ imports, individual files, semantics or contract coverage.
 - `src/core/subagent/`
 - `src/core/swarm/`
 - `src/core/teams/`
-- `src/core/toolgraph/`
 - `src/core/tune/`
 - `src/core/types/`
 - `src/core/universe/`

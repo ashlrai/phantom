@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleetLaneModelDrift, formatLaneModelDrift } from '../src/cli/fleet-lane-model-drift.js';
 import { KNOWN_MODELS } from '../src/core/run/model-catalog.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const tagOf = (id: string) => id.slice(id.indexOf(':') + 1);
 const KNOWN_TAG = tagOf(KNOWN_MODELS.find(m => !m.historical)!.id);
 const HISTORICAL_TAG = tagOf(KNOWN_MODELS.find(m => m.historical)!.id);
 const UNKNOWN_MODEL = 'fake-notamodel-9'; // plainly fake — no catalog entry spells it
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 let dir: string;
 beforeEach(async () => {
@@ -55,7 +55,7 @@ it('exits 1 and prints the unknown row when a lane names a model the catalog doe
   expect(plain.out).not.toContain(KNOWN_TAG); // known rows stay hidden without --all
   expect(plain.out).toContain('1 unknown');
   const all = await run(['--all']);
-  expect(all.out).toMatch(new RegExp(`${esc(KNOWN_TAG)}\\s+known\\s+via codex-personal$`, 'm'));
+  expect(all.out).toMatch(new RegExp(`${escapeRegExp(KNOWN_TAG)}\\s+known\\s+via codex-personal$`, 'm'));
 });
 
 it('exits 0 when only known and historical models resolve, printing the historical row', async () => {
@@ -72,6 +72,7 @@ it('emits the fleet.lane-model-drift.v1 object under --json', async () => {
   expect(code).toBe(1);
   const report = JSON.parse(out);
   expect(report.schema).toBe('fleet.lane-model-drift.v1');
+  expect(report.readOnly).toBe(true);
   expect(report.counts).toEqual({ known: 0, historical: 1, unknown: 1 });
   expect(report.rows).toEqual([
     { lane: 'claude', tier: 'work', model: HISTORICAL_TAG, via: 'claude.work', status: 'historical' },
@@ -98,7 +99,7 @@ it('refuses unknown flags and relative paths with exit 2', async () => {
 
 it('formats known rows only under --all and always appends the total', () => {
   const report = {
-    schema: 'fleet.lane-model-drift.v1' as const, generatedAt: '2026-11-04T20:00:00Z',
+    schema: 'fleet.lane-model-drift.v1' as const, readOnly: true as const, generatedAt: '2026-11-04T20:00:00Z',
     rows: [
       { lane: 'claude', tier: 'work', model: 'fake-a', via: 'claude.work', status: 'known' as const },
       { lane: 'codex', tier: 'fast', model: 'fake-b', via: 'codex.fast', status: 'unknown' as const },

@@ -23,6 +23,15 @@
  *     git-verified scan `phm fleet reverts --record` writes. A record whose
  *     `relandedBy` is set is positive re-land evidence and supplies the
  *     commit; `relandedBy: null` is a standing revert.
+ *   - metrics/red-master.jsonl under the runs dir — the merge-bisect
+ *     pipeline's recorded post-merge breakage incidents. A contract-valid
+ *     row naming a culprit_pr AND an exact 40-hex culprit_sha is proof the
+ *     PR's merge observably broke the default branch; it becomes a
+ *     `broke-master` observation carrying the culprit commit. The journal
+ *     covers only this install's hub repository, so its culprit keys join
+ *     under both reviewed repository labels and no other repo's proposal
+ *     can match. An unreadable journal contributes no breakage evidence
+ *     and reports 'unreadable', matching the revert journal's rule.
  *
  * Both delivery lanes feed this pass: Devin tasks (devin/types.ts
  * DevinTaskV1) claim the same backlog items and share the PR/intake shapes,
@@ -57,6 +66,12 @@
  *     (a revert record's `relandedBy`, or a fresh merge observation for a
  *     proposal with none). Merge evidence alone never resurrects a reverted
  *     proposal — same rule scoreOutcomes applies.
+ *   - A `broke-master` observation is permanent incident evidence: the
+ *     merge observably broke the default branch is a recorded fact no
+ *     later observation clears, and the only dedup is the same culprit
+ *     commit already observed. scoreOutcomes reads it beside the merge
+ *     state — it can neither stand in for a merge nor mask a standing
+ *     revert.
  *   - An unreadable revert ledger contributes no journal evidence (its
  *     verified prefix can be staler than the task fields it would override);
  *     task outcome fields still apply and `revertLedger` reports 'unreadable'.
@@ -64,10 +79,13 @@
  *     unavailable store appends nothing and says why; a second run on
  *     unchanged evidence appends nothing.
  */
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { appendLedger, readLedger, type LedgerEvent, type LedgerRead, type LedgerRecord } from './outcomes.js';
 import { prKey } from './lesson-trial.js';
 import { readRevertOutcomeRecords, type RevertLedgerRead } from './revert-ledger.js';
 import type { RevertOutcomeRecord } from './reverted.js';
+import { readRedMasterBreakageIndex, RED_MASTER_JOURNAL_RELATIVE, type RedMasterBreakageIndex } from './merge-bisect-backlog.js';
 import { listCloudTasks } from '../cloud/store.js';
 import type { CloudIntakeMemo, CloudSupersededBy, CloudTaskPr, CloudTaskState, CloudTaskV1 } from '../cloud/types.js';
 import { listDevinTasks } from '../devin/store.js';
@@ -89,9 +107,16 @@ interface PrEvidence {
   taskRevertSha: string | null;
   /** True when the newest revert-ledger record supplied the revert verdict. */
   ledgerVerdict: boolean;
+  /**
+   * The recorded red-master culprit commit for this PR — the merge
+   * observably broke the default branch. Permanent incident evidence;
+   * null when the journal named no culprit for the PR or carried no
+   * usable commit.
+   */
+  breakSha: string | null;
 }
 
-const emptyEvidence = (): PrEvidence => ({ mergeSha: null, revertSha: null, relandSha: null, taskRevertSha: null, ledgerVerdict: false });
+const emptyEvidence = (): PrEvidence => ({ mergeSha: null, revertSha: null, relandSha: null, taskRevertSha: null, ledgerVerdict: false, breakSha: null });
 
 /**
  * The slice of a delivery-lane task the observation fold reads — a cloud
@@ -109,15 +134,21 @@ export interface OutcomeObservationTask {
 }
 
 /**
- * Fold task outcomes and the revert journal into per-PR evidence. The
- * journal's newest record per PR is authoritative for revert state: a
- * `relandedBy` clears the revert and names the re-land commit. Task
- * `outcome.revertedBy` is the fallback for PRs the journal never scanned.
+ * Fold task outcomes, the revert journal and the red-master breakage
+ * index into per-PR evidence. The journal's newest record per PR is
+ * authoritative for revert state: a `relandedBy` clears the revert and
+ * names the re-land commit. Task `outcome.revertedBy` is the fallback
+ * for PRs the journal never scanned. `breakages` maps prKey → recorded
+ * culprit commit (readRedMasterBreakageIndex's byPr); each entry lands
+ * on its own PR's evidence as permanent incident proof — it needs no
+ * task or merge record to stand, because the journal's culprit verdict
+ * already asserts the merge landed and broke the default branch.
  */
 export function outcomeObservationEvidence(
   tasks: readonly OutcomeObservationTask[],
   revertRecords: readonly RevertOutcomeRecord[],
   fleetState: (key: string) => FleetMergeStateRead = readFleetMergeState,
+  breakages?: ReadonlyMap<string, string>,
 ): Map<string, PrEvidence> {
   const byPr = new Map<string, PrEvidence>();
   const entry = (key: string): PrEvidence => {
@@ -172,11 +203,24 @@ export function outcomeObservationEvidence(
     if (rec.relandedBy === null) { e.revertSha = rec.revertedBy; e.relandSha = null; }
     else { e.revertSha = null; e.relandSha = rec.relandedBy; }
   }
+  for (const [key, sha] of breakages ?? []) entry(key).breakSha ??= sha;
   for (const e of byPr.values()) if (!e.ledgerVerdict) e.revertSha = e.taskRevertSha;
   return byPr;
 }
 
 type ObservedRecord = LedgerRecord & { type: 'observed' };
+
+/**
+ * The default red-master read: <runsDir>/metrics/red-master.jsonl where
+ * runsDir is $ASHLR_RUNS_DIR or ~/.ashlr-runs — the same resolution
+ * mergeBisectBacklogItems applies. readRedMasterBreakageIndex never
+ * throws; missing and unreadable journals report their own state.
+ */
+function defaultRedMasterBreakageIndex(): RedMasterBreakageIndex {
+  const envRuns = process.env['ASHLR_RUNS_DIR']?.trim();
+  const runsDir = envRuns !== undefined && envRuns !== '' ? envRuns : join(homedir(), '.ashlr-runs');
+  return readRedMasterBreakageIndex(join(runsDir, RED_MASTER_JOURNAL_RELATIVE));
+}
 
 /** The observation events that move one proposal's ledger tail to the evidence state. */
 export function observationEvents(
@@ -184,33 +228,50 @@ export function observationEvents(
   records: readonly LedgerRecord[],
   evidence: PrEvidence,
 ): LedgerEvent[] {
-  const last = [...records].reverse().find((r): r is ObservedRecord => r.type === 'observed');
+  const observed = records.filter((r): r is ObservedRecord => r.type === 'observed');
+  // Merge-state evidence (merged / reverted / re-land) folds over the
+  // merge-state subsequence only: 'broke-master' rows are incident
+  // evidence beside the merge state, so they can neither stand in for a
+  // merge nor mask a standing revert — and a standing revert still
+  // blocks merge evidence exactly as before.
+  const mergeObserved = observed.filter((o) => o.observation !== 'broke-master');
+  const last = mergeObserved.at(-1);
+  const events: LedgerEvent[] = [];
+
   let desired: { observation: 'merged' | 'reverted'; sha: string; reland: boolean } | null = null;
   if (evidence.revertSha !== null) desired = { observation: 'reverted', sha: evidence.revertSha, reland: false };
   else if (evidence.relandSha !== null) desired = { observation: 'merged', sha: evidence.relandSha, reland: true };
   else if (evidence.mergeSha !== null) desired = { observation: 'merged', sha: evidence.mergeSha, reland: false };
-  if (desired === null) return [];
 
-  if (desired.observation === 'reverted') {
-    if (last?.observation === 'reverted' && last.sha === desired.sha) return [];
-    const events: LedgerEvent[] = [];
-    // A fresh proposal records the merge it is being reverted from first;
-    // a proposal already observed needs only the new tail event.
-    if (last === undefined && evidence.mergeSha !== null) {
-      events.push({ type: 'observed', proposalId, observation: 'merged', sha: evidence.mergeSha });
+  if (desired !== null) {
+    if (desired.observation === 'reverted') {
+      if (!(last?.observation === 'reverted' && last.sha === desired.sha)) {
+        // A fresh merge-state tail records the merge it is being reverted
+        // from first; a proposal already observed needs only the new tail.
+        if (mergeObserved.length === 0 && evidence.mergeSha !== null) {
+          events.push({ type: 'observed', proposalId, observation: 'merged', sha: evidence.mergeSha });
+        }
+        events.push({ type: 'observed', proposalId, observation: 'reverted', sha: desired.sha });
+      }
+    } else if (last?.observation === 'reverted') {
+      // Merge evidence alone cannot clear a standing revert; only a
+      // recorded re-land (the revert journal's relandedBy) can.
+      if (desired.reland) events.push({ type: 'observed', proposalId, observation: 'merged', sha: desired.sha });
+    } else if (!(last?.observation === 'merged' && last.sha === desired.sha)) {
+      events.push({ type: 'observed', proposalId, observation: 'merged', sha: desired.sha });
     }
-    events.push({ type: 'observed', proposalId, observation: 'reverted', sha: desired.sha });
-    return events;
   }
 
-  if (last?.observation === 'reverted') {
-    // Merge evidence alone cannot clear a standing revert; only a recorded
-    // re-land (the revert journal's relandedBy) can.
-    if (!desired.reland) return [];
-    return [{ type: 'observed', proposalId, observation: 'merged', sha: desired.sha }];
+  // Breakage evidence: a recorded red-master incident naming the carrier
+  // PR is permanent — nothing clears it — so the only dedup is the same
+  // culprit commit already observed. It appends after the merge-state
+  // tail so a fresh proposal still records merge-then-harm order;
+  // scoreOutcomes reads the kinds independently of position.
+  if (evidence.breakSha !== null
+    && !observed.some((o) => o.observation === 'broke-master' && o.sha === evidence.breakSha)) {
+    events.push({ type: 'observed', proposalId, observation: 'broke-master', sha: evidence.breakSha });
   }
-  if (last?.observation === 'merged' && last.sha === desired.sha) return [];
-  return [{ type: 'observed', proposalId, observation: 'merged', sha: desired.sha }];
+  return events;
 }
 
 export interface OutcomeObservationSyncDeps {
@@ -228,6 +289,14 @@ export interface OutcomeObservationSyncDeps {
   ledger?: () => LedgerRead;
   /** Revert-outcomes journal read; defaults to readRevertOutcomeRecords. */
   reverts?: () => RevertLedgerRead;
+  /**
+   * Red-master breakage index read; defaults to
+   * readRedMasterBreakageIndex on <runsDir>/metrics/red-master.jsonl
+   * ($ASHLR_RUNS_DIR or ~/.ashlr-runs). Its byPr map joins recorded
+   * culprit commits onto proposal carrier PRs as `broke-master`
+   * observations.
+   */
+  redMaster?: () => RedMasterBreakageIndex;
   /** Fleet merge-state read by state key; defaults to readFleetMergeState. */
   fleetState?: (key: string) => FleetMergeStateRead;
   /** Ledger append; defaults to appendLedger. */
@@ -248,8 +317,12 @@ export interface OutcomeObservationSync {
   /** Appended events by observation kind. */
   merged: number;
   reverted: number;
+  /** Appended `broke-master` events — recorded red-master culprits joined to carrier PRs. */
+  brokeMaster: number;
   /** 'unreadable' when the revert journal could not be trusted whole; task outcome fields still applied. */
   revertLedger: 'read' | 'missing' | 'unreadable';
+  /** Red-master journal read state; 'unreadable' contributes no breakage evidence, never a guess. */
+  redMasterLedger: 'read' | 'missing' | 'unreadable';
   /** Proposals whose ledger `pr` event was re-pointed at a superseding fleet PR. */
   rekeyed: number;
   /** Set when the pass stopped early; absent on a complete run. */
@@ -258,18 +331,21 @@ export interface OutcomeObservationSync {
 
 /**
  * Append `observed` events for every registered proposal whose PR has
- * checkout-free post-merge evidence — merged task outcomes and the
- * revert-outcomes journal. Safe to run on the scheduler tick beside
+ * checkout-free post-merge evidence — merged task outcomes, the
+ * revert-outcomes journal and the red-master breakage index. Safe to run
+ * on the scheduler tick beside
  * syncCloudBacklogOutcomes: never throws, appends nothing on an unreadable
  * ledger, and a repeat call on unchanged evidence appends nothing.
  */
 export function syncCloudOutcomeObservations(deps: OutcomeObservationSyncDeps = {}): OutcomeObservationSync {
   const out: OutcomeObservationSync = {
-    intact: true, reasons: [], proposals: 0, matched: 0, appended: 0, merged: 0, reverted: 0, revertLedger: 'missing', rekeyed: 0,
+    intact: true, reasons: [], proposals: 0, matched: 0, appended: 0, merged: 0, reverted: 0, brokeMaster: 0,
+    revertLedger: 'missing', redMasterLedger: 'missing', rekeyed: 0,
   };
   let records: LedgerRecord[];
   let tasks: readonly OutcomeObservationTask[];
   let revertRead: RevertLedgerRead;
+  let redMasterRead: RedMasterBreakageIndex;
   try {
     const led = (deps.ledger ?? readLedger)();
     if (!led.intact) return { ...out, intact: false, reasons: led.reasons };
@@ -284,12 +360,19 @@ export function syncCloudOutcomeObservations(deps: OutcomeObservationSyncDeps = 
     } catch { /* unreadable ⇒ none */ }
     tasks = [...cloud, ...devin];
     revertRead = (deps.reverts ?? readRevertOutcomeRecords)();
+    redMasterRead = (deps.redMaster ?? defaultRedMasterBreakageIndex)();
   } catch {
     return { ...out, reason: 'source-unavailable' };
   }
   out.revertLedger = revertRead.state;
+  out.redMasterLedger = redMasterRead.state;
   const fleetState = deps.fleetState ?? readFleetMergeState;
-  const evidence = outcomeObservationEvidence(tasks, revertRead.state === 'read' ? revertRead.records : [], fleetState);
+  const evidence = outcomeObservationEvidence(
+    tasks,
+    revertRead.state === 'read' ? revertRead.records : [],
+    fleetState,
+    redMasterRead.state === 'read' ? redMasterRead.byPr : undefined,
+  );
 
   const byProposal = new Map<string, LedgerRecord[]>();
   for (const r of records) byProposal.set(r.proposalId, [...(byProposal.get(r.proposalId) ?? []), r]);
@@ -318,7 +401,7 @@ export function syncCloudOutcomeObservations(deps: OutcomeObservationSyncDeps = 
       out.rekeyed += 1;
     }
     const ev = evidence.get(prKey(carrier?.repository ?? prEvent.repository, carrier?.number ?? prEvent.number));
-    if (ev && (ev.mergeSha !== null || ev.revertSha !== null || ev.relandSha !== null)) {
+    if (ev && (ev.mergeSha !== null || ev.revertSha !== null || ev.relandSha !== null || ev.breakSha !== null)) {
       out.matched += 1;
       events.push(...observationEvents(proposalId, rs, ev));
     }
@@ -336,6 +419,7 @@ export function syncCloudOutcomeObservations(deps: OutcomeObservationSyncDeps = 
       out.appended += 1;
       if (event.type === 'observed' && event.observation === 'merged') out.merged += 1;
       if (event.type === 'observed' && event.observation === 'reverted') out.reverted += 1;
+      if (event.type === 'observed' && event.observation === 'broke-master') out.brokeMaster += 1;
     }
   }
   return out;

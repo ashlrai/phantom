@@ -25,7 +25,7 @@ describe('app restart refusal contract', () => {
   it.each([
     ['restart'], ['restart', '--json', '--force'], ['restart', '--json', '/Applications/Phantom.app'],
     ['restart', '--json', '--stage', 'a'.repeat(32)], ['update', '--json'], ['--json', 'restart'],
-  ])('rejects unsupported arguments %j without emitting a restart receipt', async (...args) => {
+  ])('rejects unsupported arguments %j without emitting a restart receipt (row %#)', async (...args) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdApp(args)).toBe(2);

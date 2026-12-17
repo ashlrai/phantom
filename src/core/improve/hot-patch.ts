@@ -40,7 +40,9 @@ export function readHotPatchLog(path: string): string {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error('Hot-patch log must be a regular file.');
-    const length = Math.min(stat.size, MAX_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const length = Math.min(stat.size, MAX_BYTES + 1);
     const buffer = Buffer.alloc(length);
     const read = readSync(fd, buffer, 0, length, stat.size - length);
     const text = buffer.subarray(0, read).toString('utf8');

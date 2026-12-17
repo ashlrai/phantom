@@ -39,6 +39,41 @@ it('explains bounded posture evidence, falls back to routing inputs, and keeps i
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('answers --help and -h with usage and exit 0 while bare or unknown verbs still refuse', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const args of [['--help'], ['-h'], ['seats', '--help'], ['shadow', 'eval', '-h'], ['explain', '--help']]) {
+      expect(await cmdRoute(args), args.join(' ')).toBe(0);
+    }
+    expect(log.mock.calls.at(-1)![0]).toContain('Usage: phm route explain');
+    expect(error).not.toHaveBeenCalled();
+    log.mockClear();
+    for (const args of [[], ['bogus'], ['explain', '--bogus']]) {
+      expect(await cmdRoute(args), args.join(' ') || '(bare)').toBe(2);
+    }
+    expect(error.mock.calls.at(-1)![0]).toContain('Usage: phm route explain');
+  } finally { log.mockRestore(); error.mockRestore(); }
+});
+
+it('answers an unresolved route verb under --json with the typed usage envelope on stdout', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    // --json is read off raw argv: the bad token can precede it, and a
+    // --json consumer must never parse the prose usage dump for the verdict.
+    for (const args of [['--json'], ['bogus', '--json'], ['explain', 'extra', '--json'], ['explain', '--bogus', '--json'], ['--json', 'bogus']]) {
+      expect(await cmdRoute(args), args.join(' ')).toBe(2);
+      const envelope = JSON.parse(log.mock.calls.at(-1)![0] as string);
+      expect(envelope).toMatchObject({ schemaVersion: 1, command: 'route',
+        error: { code: 'usage', fix: 'Run: phm route --help' } });
+      expect(envelope.error.message).toContain('Usage: phm route explain');
+      log.mockClear();
+    }
+    expect(error).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); error.mockRestore(); }
+});
+
 it('explains a job mode and its spending evidence through the real JSON CLI without model calls', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mode-explain-'));
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});

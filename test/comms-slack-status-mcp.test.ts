@@ -152,7 +152,7 @@ describe('ashlr_comms_slack_status registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [comms-slack-status-mcp]', () => {
   it('accepts the empty argument set and refuses every key', () => {
     expect(parseCommsSlackStatusArgs({})).toEqual({});
     for (const bad of [
@@ -165,7 +165,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-slack-status-mcp]', () => {
   it('keeps the five-second bound the fleet server has always applied', () => {
     expect(COMMS_SLACK_STATUS_TIMEOUT_MS).toBe(5_000);
     expect(FLEET_SLACK_STATUS_TIMEOUT_MS).toBe(COMMS_SLACK_STATUS_TIMEOUT_MS);
@@ -190,7 +190,7 @@ describe('adapter readers', () => {
   });
 });
 
-describe('path projection', () => {
+describe('path projection [comms-slack-status-mcp]', () => {
   const status: SlackBridgeStatus = {
     v: 1,
     at: '2026-01-01T00:00:00.000Z',
@@ -202,6 +202,12 @@ describe('path projection', () => {
     teamIdentities: { slack: 2, total: 2 },
     comms: { confirmedByMason: true },
     journal: { state: 'ok', ingested: 3, ignored: 1, lastAt: '2026-01-01T00:00:00.000Z', ignoredReasons: [], ignoredReasonsOmitted: 0 },
+    outbound: {
+      state: 'degraded', lastAt: '2026-01-01T00:05:00.000Z', skipped: 1,
+      deliveries: { sent: 2, duplicate: 1, uncertain: 0, refused: 1 },
+      noticePasses: { completed: 3, degraded: 1, dryRun: 0, boardUnavailable: 0,
+        ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0 },
+    },
     replies: {
       state: 'ok', answered: 1, unanswered: 1, oldestUnansweredAt: null,
       uncertainSends: 0, unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0,
@@ -218,6 +224,7 @@ describe('path projection', () => {
     expect(projected.config.path).toBe('agent-network.toml');
     expect(projected.config.state).toBe('ok');
     expect(projected.journal).toEqual(status.journal);
+    expect(projected.outbound).toEqual(status.outbound);
     expect(projected.replies).toEqual(status.replies);
     expect(projected.work).toEqual(status.work);
     expect(projected.credentials).toEqual(status.credentials);
@@ -271,6 +278,9 @@ describe('ashlr_comms_slack_status read', () => {
 
   it('serves the configured report with receipt-backed replies and basename-only paths', async () => {
     writeConfiguredHome();
+    const envelopeId = 'fixture-outbound-envelope';
+    const outboundRow = { at: '2026-01-01T00:05:00.000Z', kind: 'delivery', status: 'refused', envelopeId };
+    writeFileSync(join(runsDir, 'slack-bridge', 'outbound.jsonl'), `${JSON.stringify(outboundRow)}\n`, { mode: 0o600 });
     const page = payload(await callNativeTool(TOOL_NAME, {}));
     expect(page['config']).toEqual({ path: 'agent-network.toml', state: 'ok' });
     expect(page['slackSection']).toBe('ok');
@@ -287,12 +297,13 @@ describe('ashlr_comms_slack_status read', () => {
     expect(page['comms']).toEqual({ confirmedByMason: true });
     expect(page['journal']).toMatchObject({ state: 'ok', ingested: 2, ignored: 1, lastAt: '2026-01-01T00:05:00.000Z' });
     expect(page['journal']).toMatchObject({ ignoredReasons: [{ reason: 'unmapped-topic', count: 1, lastAt: '2026-01-01T00:05:00.000Z' }] });
+    expect(page['outbound']).toMatchObject({ state: 'ok', lastAt: outboundRow.at, deliveries: { refused: 1 } });
     expect(page['replies']).toMatchObject({ state: 'ok', answered: 1, unanswered: 1 });
     expect(page['ready']).toBe(true);
     expect(page['transport']).toMatchObject({ health: 'unknown', observedAt: null });
     expect(String(page['next'])).toContain('probe');
     const serialized = JSON.stringify(page);
-    for (const forbidden of [home, ashlarHome, runsDir, stateDir, answeredRequestId, unansweredRequestId, sentReceipt.digest, sentReceipt.clientId]) {
+    for (const forbidden of [home, ashlarHome, runsDir, stateDir, answeredRequestId, unansweredRequestId, sentReceipt.digest, sentReceipt.clientId, envelopeId]) {
       expect(serialized).not.toContain(forbidden);
     }
   });
@@ -307,7 +318,7 @@ describe('handleCommsSlackStatusTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-status-mcp]', () => {
   it('serves the identical report through the fleet-facing reader shapes', async () => {
     writeConfiguredHome();
     const report = { v: 1, marker: 'parity' };

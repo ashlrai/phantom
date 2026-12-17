@@ -45,10 +45,10 @@ describe('serial CPU collection partition', () => {
     const project = (name: string) => config.test.projects.find((entry) => entry.test.name === name)!.test;
     expect(config.test.include).toBeUndefined();
     expect(config.test.pool).toBe('forks');
-    expect(SERIAL_CPU_TEST_FILES).toEqual(['test/memory-evaluation-performance.test.ts']);
+    expect(SERIAL_CPU_TEST_FILES).toEqual(['test/memory-evaluation-performance.test.ts', 'test/runtime-probe-event-loop.test.ts']);
     expect(project('unit').exclude).toEqual(expect.arrayContaining([...SERIAL_CPU_TEST_FILES]));
     expect(project('real-io').include).toEqual(REAL_IO_TEST_FILES);
-    expect(REAL_IO_TEST_FILES).not.toContain(SERIAL_CPU_TEST_FILES[0]);
+    for (const file of SERIAL_CPU_TEST_FILES) expect(REAL_IO_TEST_FILES).not.toContain(file);
     expect(project('serial-cpu')).toMatchObject({ include: [...SERIAL_CPU_TEST_FILES], maxWorkers: 1,
       fileParallelism: false, testTimeout: 5000, hookTimeout: 5000, sequence: { groupOrder: 3 } });
     expect(project('unit').sequence).toEqual({ groupOrder: 1 });

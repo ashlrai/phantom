@@ -26,9 +26,9 @@ import { computeLanesHeld, type LaneHeldRow } from './lane-held.js';
 import { parseDoneName, parseIngestedTsv } from './drop-job-fate.js';
 import { readGapProposals } from './gap-proposal-record.js';
 
-export const SUPPLY_DOCTOR_SCHEMA = 'doctor.supply.v1';
+const SUPPLY_DOCTOR_SCHEMA = 'doctor.supply.v1';
 /** The prefix gapJobId() gives every gap job id (after RQ-PHX-). */
-export const GAP_JOB_ID_PREFIX = 'GAP';
+const GAP_JOB_ID_PREFIX = 'GAP';
 const DAY_MS = 24 * 3_600_000;
 /** Read at most this much of the end of ingested.tsv (rows are ~200 bytes; this is ~5000 rows). */
 const TAIL_BYTES = 1024 * 1024;
@@ -67,7 +67,7 @@ export interface SupplyDoctorReport {
   verdict: string;
 }
 
-export interface SupplyDoctorOptions {
+interface SupplyDoctorOptions {
   /** EMPTY jobs in 24 h by final reason; null when unreadable. Defaults to the empty-job reader. */
   readEmpty?: (runsDir: string, nowMs: number) => Promise<{ total: number; reasons: Record<string, number> } | null>;
   runsDir?: string;
@@ -87,7 +87,7 @@ export interface SupplyDoctorOptions {
 
 const errText = (e: unknown): string => (e as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'unreadable';
 
-export function ingestRowSource(id: string, pass: string): string {
+function ingestRowSource(id: string, pass: string): string {
   if (id.startsWith(`RQ-PHX-${GAP_JOB_ID_PREFIX}`)) return 'gap';
   return pass.trim() || 'unknown';
 }
@@ -97,12 +97,14 @@ async function readTail(path: string): Promise<string> {
   if (!stat.isFile()) throw new Error('not a file');
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const start = Math.max(0, stat.size - TAIL_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, stat.size - TAIL_BYTES - 1);
     const buffer = Buffer.alloc(stat.size - start);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
     const text = buffer.subarray(0, bytesRead).toString('utf8');
     // A cut first line is partial: drop it.
-    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+    return start > 0 ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text;
   } finally { await handle.close(); }
 }
 

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { loadConfigReadOnlyStrict } from '../config.js';
 import { readManifest } from '../plugins/manifest.js';
 import { listSkills, SKILL_LIST_MAX_LIMIT, type SkillListReport } from './skill-list.js';
+import { isEnoent } from '../util/errors.js';
 
 export interface InstalledItem {
   name: string;
@@ -49,13 +50,11 @@ export const LEARNED_SKILLS_SOURCE = 'Learned from merged PRs';
 
 type Read<T> = { state: 'read'; value: T } | { state: 'none' | 'unknown' };
 
-const missing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'ENOENT';
-
 function readJson(path: string): Read<Record<string, unknown>> {
   try {
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
     return value && typeof value === 'object' && !Array.isArray(value) ? { state: 'read', value: value as Record<string, unknown> } : { state: 'unknown' };
-  } catch (err) { return { state: missing(err) ? 'none' : 'unknown' }; }
+  } catch (err) { return { state: isEnoent(err) ? 'none' : 'unknown' }; }
 }
 
 /** Visible subdirectories of `dir`, sorted. */
@@ -63,7 +62,7 @@ function readDirs(dir: string): Read<string[]> {
   try {
     const names = readdirSync(dir).filter(name => !name.startsWith('.')).sort();
     return { state: 'read', value: names.filter(name => { try { return statSync(join(dir, name)).isDirectory(); } catch { return false; } }) };
-  } catch (err) { return { state: missing(err) ? 'none' : 'unknown' }; }
+  } catch (err) { return { state: isEnoent(err) ? 'none' : 'unknown' }; }
 }
 
 function collect(schema: InstalledPanel['schema'], now: Date, parts: Array<{ source: string; read: Read<InstalledItem[]> }>): InstalledPanel {
@@ -136,12 +135,33 @@ function learned(read: () => SkillListReport): Read<InstalledItem[]> {
   return { state: 'read', value: report.skills.map(skill => ({ name: skill.name, source: LEARNED_SKILLS_SOURCE, agents: 'No lane yet (observe-only)', enabled: skill.status === 'verified', lastUsed: 'unknown' })) };
 }
 
-/** Skills: Claude Code and Codex user skills, and Phantom's learned skill cards. */
+/**
+ * User-level SKILL.md directories fleet agents read, beyond Claude Code and
+ * Codex: Devin's own config dir plus the global paths Devin CLI imports
+ * (agents standard, Windsurf channels, Copilot, Kiro), Cursor's personal
+ * skills, and Antigravity's global customization root. Tool-builtin skill
+ * dirs (`~/.cursor/skills-cursor`, `~/.gemini/antigravity-cli/builtin`) are
+ * deliberately absent: they ship with the tool, not the user.
+ */
+const SKILL_DIR_SOURCES: ReadonlyArray<readonly [source: string, agents: string, dir: (home: string) => string]> = [
+  ['Claude Code', 'Claude lanes', home => join(home, '.claude', 'skills')],
+  ['Codex', 'Codex lanes', home => join(home, '.codex', 'skills')],
+  ['Devin', 'Devin lanes', home => join(home, '.config', 'devin', 'skills')],
+  ['Agents', 'Shared agents dir (Devin lanes read it)', home => join(home, '.agents', 'skills')],
+  ['Cursor', 'Cursor lanes', home => join(home, '.cursor', 'skills')],
+  ['GitHub Copilot', 'Copilot lanes', home => join(home, '.copilot', 'skills')],
+  ['Windsurf', 'Windsurf lanes', home => join(home, '.codeium', 'windsurf', 'skills')],
+  ['Windsurf Next', 'Windsurf lanes', home => join(home, '.codeium', 'windsurf-next', 'skills')],
+  ['Windsurf Insiders', 'Windsurf lanes', home => join(home, '.codeium', 'windsurf-insiders', 'skills')],
+  ['Kiro', 'Kiro and Devin lanes', home => join(home, '.kiro', 'skills')],
+  ['Antigravity', 'Antigravity lanes', home => join(home, '.gemini', 'config', 'skills')],
+];
+
+/** Skills: every fleet agent's user skill directories, and Phantom's learned skill cards. */
 export function readSkillsPanel(opts: InstalledPanelOptions = {}): InstalledPanel {
   const home = opts.home ?? homedir();
   return collect('fleet.skills-panel.v1', opts.now?.() ?? new Date(), [
-    { source: 'Claude Code', read: skillDirs(join(home, '.claude', 'skills'), 'Claude Code', 'Claude lanes') },
-    { source: 'Codex', read: skillDirs(join(home, '.codex', 'skills'), 'Codex', 'Codex lanes') },
+    ...SKILL_DIR_SOURCES.map(([source, agents, dir]) => ({ source, read: skillDirs(dir(home), source, agents) })),
     { source: LEARNED_SKILLS_SOURCE, read: learned(opts.learnedSkills ?? (() => listSkills({ limit: SKILL_LIST_MAX_LIMIT }))) },
   ]);
 }

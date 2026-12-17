@@ -72,7 +72,7 @@ describe('repeatable review-pick --repo', () => {
   it.each([
     ['--repo'], ['--repo', repo, '--repo'], ['--repo', repo, '--repo', 'invalid'],
     ['--repo', repo, '--limit', '0'], ['--repo', repo, '--unknown'],
-  ])('returns 2 for bad usage %j', async (...args) => {
+  ])('returns 2 for bad usage %j (row %#)', async (...args) => {
     const result = await run(args);
     expect(result.code).toBe(2);
     expect(result.stdout).toBe('');

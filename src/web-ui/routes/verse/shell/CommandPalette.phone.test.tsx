@@ -2,6 +2,9 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { evictAll, getQuerySnapshot } from '../../../data/cache.js';
+import '../agents/checks.pane.js';
+import '../fleet-board/fleet-board.pane.js';
+import '../fleet-dispatch/fleet-dispatch.pane.js';
 import { MockEventSource } from '../fixtures.test-support.js';
 import { useVerseUi } from '../useVerseUi.js';
 import { openVerseOverlay, resetVerseUi } from '../verse-ui-store.js';
@@ -12,6 +15,8 @@ import { activity, shellFetch } from './shell-fixtures.test-support.js';
 import { resetActivityForTest } from './useActivity.js';
 
 vi.mock('../voice/VoiceInput.js', () => ({ default: () => null }));
+// The three imported panes define the expected results while the phone route is absent.
+vi.mock('../panes/index.js', () => ({}));
 const url = 'https://phantom.example/verse/m';
 const notify = vi.fn();
 let gateway: 'running' | 'not-running';
@@ -86,7 +91,7 @@ it('does not list the phone command when the route is absent', async () => {
   await searchPhone();
   await waitFor(() => expect(getQuerySnapshot(palettePhoneQuery.key).data).toEqual({ kind: 'notInBuild' }));
   expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
-    'Open pane: Dispatch', 'Open pane: Checks',
+    'Open pane: Board', 'Open pane: Dispatch', 'Open pane: Checks',
   ]);
   expect(screen.queryByRole('option', { name: /Copy phone URL|Open phone URL/ })).not.toBeInTheDocument();
 });

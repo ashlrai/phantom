@@ -28,9 +28,8 @@
  * gate stays unmodelled and the row counts as waiting.
  * Pure: text in, codes out. No job ids, task text or credentials.
  */
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+import { escapeRegExp } from '../util/escape-regexp.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Reason codes are short lowercase identifiers written by the dispatcher. */
 export const MARKET_REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -60,6 +59,28 @@ export function marketBlockedCodes(value: unknown, waitingElsewhere: number): Re
   }
   return out;
 }
+
+/**
+ * Bump one market reason code's count in a `Record<string, number>` tally.
+ * Reason codes reach these tallies only through the `MARKET_REASON_CODE`
+ * shape — journal-supplied strings such as a `skipped_empty` verdict's
+ * `reason` or an empty-retry lane block — and that shape admits
+ * `constructor`, the one Object.prototype member spelling it reaches. A
+ * plain `{}` tally resolves the inherited constructor through `in`,
+ * `!== undefined` and `?? 0` reads, and `+ by` then concatenates a string
+ * into a field every consumer types as a number; own-property checks keep
+ * every tally numeric. A code already counted still updates past the cap
+ * while a new one respects it. `cap` bounds distinct codes where the fold
+ * sets one (MAX_MARKET_CODES); pass null where the tally is bounded by its
+ * input rows instead — the per-tick derived maps the replay builds carry
+ * no code cap.
+ */
+export const bumpMarketCode = (tally: Record<string, number>, code: string, by = 1, cap: number | null = MAX_MARKET_CODES): void => {
+  const own = Object.hasOwn(tally, code);
+  if (!own && cap !== null && Object.keys(tally).length >= cap) return;
+  const prior = own ? (tally[code] ?? 0) : 0;
+  tally[code] = prior + by;
+};
 
 /** Usable lane observations in a decoded unfed_capacity row. */
 export function unfedTickLanes(row: Record<string, unknown>): { lane: string; slots: number; blocked: Record<string, number> }[] {
@@ -329,6 +350,16 @@ export interface UnfedMarketInputs {
   localMidCap?: number | null;
   /** status.json admission.codex_local_healthy — dispatchd's codex-local loopback probe verdict this tick; absent or null stays unknown. */
   codexLocalHealthy?: boolean | null;
+  /**
+   * dispatchd's desktop-update interlock, probed at report time the way the
+   * disk gate is. `desktop_update_interlock.held` lstats
+   * `~/.ashlr/DESKTOP_UPDATE_STOP` and skips the launch fill without writing
+   * any status.json field — the one market stop the tick cannot explain
+   * itself. True names that cause when an `admission_stopped` verdict
+   * arrives with no recorded reason. Absent, null or false leaves the
+   * reason unknown rather than guessed.
+   */
+  desktopInterlock?: boolean | null;
 }
 
 /**
@@ -512,8 +543,6 @@ const WORK_CLASSES = new Set(['bulk', 'standard', 'judgment']);
 const MARKET_PRIORITY = /^P[0-9]{1,6}$/;
 const MARKET_FLOAT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** work_market.from_envelope's attr reader: first `name=value` after start/space/punct. */
 function envelopeField(attrs: string, name: string): string | null {
   const match = new RegExp(`(?:^|[,;\\s])${name}=([^,;\\s]+)`).exec(attrs);
@@ -564,7 +593,7 @@ function envelopeSpec(attrs: string): Record<string, unknown> | null {
 function envelopeAttrs(routerQueue: string | null | undefined, job: string): string | null {
   if (routerQueue === null || routerQueue === undefined || !routerQueue.includes(job)) return null;
   const match = new RegExp(
-    `^- [A-Z][A-Z-]* (?:[A-Za-z0-9._:@/-]+ )*?${escapeRe(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`,
+    `^- [A-Z][A-Z-]* (?:[A-Za-z0-9._:@/-]+ )*?${escapeRegExp(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`,
     'm',
   ).exec(routerQueue);
   return match === null ? null : match[1]!;
@@ -579,7 +608,7 @@ function envelopeAttrs(routerQueue: string | null | undefined, job: string): str
  * path under that directory, then the runs-root <job>.prompt fallback).
  */
 export function promptSizeHint(job: string, promptText: string): number {
-  const match = new RegExp(`^${escapeRe(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`, 'm').exec(promptText);
+  const match = new RegExp(`^${escapeRegExp(job)}(?: r\\d+)? \\(([^)\\n]*)\\):`, 'm').exec(promptText);
   if (match === null) return Infinity;
   const size = /(?:^|[,;\s])size<=([0-9]+)(?=[,;\s]|$)/.exec(match[1]!);
   return size === null ? Infinity : Number(size[1]);

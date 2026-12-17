@@ -1,6 +1,6 @@
 import { configureReleaseArticles, defaultReleaseArticlesDeps, importProposedRelease, readReleaseArticles, syncReleaseArticles, type ReleaseArticlesDeps } from '../core/release-articles.js';
 import { readPrivateFileCapped } from '../core/verse/preferences.js';
-import { verifyLatestWorkbenchRelease } from '../core/release-public-facts.js';
+import { verifyLatestWorkbenchRelease, withholdReason } from '../core/release-public-facts.js';
 import { execFileSync } from 'node:child_process';
 
 export const RELEASE_ARTICLES_USAGE = 'phm release-articles status | metadata | gap | enable [ashlrai/ashlr-hub|ashlrai/phantom] | disable | import <proposed.json> | sync [version] [--json]';
@@ -65,9 +65,11 @@ export async function runReleaseArticlesCli(args: string[], deps: ReleaseArticle
     else { print(RELEASE_ARTICLES_USAGE); return 2; }
     print(json ? JSON.stringify(result) : JSON.stringify(result, null, 2));
     return 0;
-  } catch {
-    print(json ? JSON.stringify({ ok: false, reason: 'Release article operation withheld; inspect configuration and public verification.' }) :
-      'Release article operation withheld. Configuration or public verification is unavailable; no publication was performed.');
+  } catch (error) {
+    // Only a fixed reason code is surfaced. The thrown message, URLs, headers and environment never reach the output.
+    const code = withholdReason(error);
+    print(json ? JSON.stringify({ ok: false, reason: 'Release article operation withheld; inspect configuration and public verification.', code }) :
+      'Release article operation withheld (' + code + '). Configuration or public verification is unavailable; no publication was performed.');
     return 1;
   }
 }

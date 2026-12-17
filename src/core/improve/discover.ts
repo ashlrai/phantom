@@ -13,8 +13,9 @@
  *     retention, team feedback), in their public form;
  *   - the fleet's own outcome learning: recurring breakage, revert, dirty,
  *     fixup, empty-failure, launch-death, publish-death, pool-cap,
- *     provider-wall, empty-cause, review-reject and
- *     low-merge patterns the jobs ledger and dispatch log already prove
+ *     provider-wall, empty-cause, review-reject, ci-failure, low-merge
+ *     and slow-merge patterns the jobs ledger and dispatch log already
+ *     prove
  *     (fleetLearningBacklogItems below), so the fleet's self-diagnosed
  *     improvement work reaches the backlog that does it;
  *   - the nightly local retro's proposals: recurring verification, scope,
@@ -52,6 +53,14 @@
  *     skips for want of a local provider or whose runs keep dying before
  *     a verdict reaches the backlog instead of leaving the lane-scores
  *     projection frozen on the last good report;
+ *   - the saved attention-eval reports: the metadata-only roll-ups
+ *     `phm eval attention --save` persists under
+ *     <eval root>/eval/attention/reports/ — the writer's own
+ *     repoAttention verdict and dataQuality warnings
+ *     (attentionReportBacklogItems below), so a deliberately saved
+ *     evaluation's concentrated-attention verdict or recurring
+ *     coverage warnings reach the backlog instead of sitting in a
+ *     write-only store;
  *   - the fleet friction fold's firing categories: the dispatch→merge drags
  *     `phm friction` scores over a 7-day window — empty finishes,
  *     anomalous diffs, requeues, lane auth, quota, invalid tiers, red
@@ -121,9 +130,11 @@
  *     outcome-watcher and post-merge-stability passes record to
  *     fleet/post-merge-observations.jsonl, folded through the same
  *     jobs-ledger join `phm fleet eval-report` prints into per-lane,
- *     per-tier, per-lane+tier and per-repo durability tallies
- *     (postMergeBacklogItems below), so merges that keep not holding
- *     become work instead of sitting in a report someone had to run;
+ *     per-tier, per-lane+tier and per-repo durability tallies plus the
+ *     standing revert union and red-master culprit keys every sibling
+ *     outcome consumer folds (postMergeBacklogItems below), so merges
+ *     that keep not holding become work instead of sitting in a
+ *     report someone had to run;
  *   - the post-merge watch store's own machinery health: the
  *     authority/post-merge-watch.json watches the daemon tick's
  *     advancePostMergeWatches pass steps every tick — a store the
@@ -1144,6 +1155,22 @@
  *     withhold rather than guess, and items emit only for the fleet's
  *     own repository since the store describes this install's lesson
  *     machinery;
+ *   - the learn-store retention-loss evidence: the learn.pruned.v1
+ *     journal (readLearnPruned over ~/.ashlr/learn/pruned.jsonl)
+ *     recordLearnPrune appends from pruneRetros (retros past
+ *     MAX_RETROS) and updateKnowledge's pruneNotes (notes past
+ *     MAX_NOTES) — until now both bounds shed recorded learn evidence
+ *     silently, so review or sweep inflow outpacing retention looked
+ *     identical to a quiet store (learnPruneBacklogItems below). A
+ *     pending-notes cell emits at its in-window dropped bar — pending
+ *     drops are unreviewed suggestions destroyed, rejected drops ride
+ *     as designed-housekeeping context only — and a retros cell at its
+ *     own; notes rows' exact pending/rejected tallies are the fold's
+ *     counts (the item sample is capped), only 'read' journal states
+ *     fold, truncated tails are named lower bounds, invalid rows are
+ *     counted and skipped, and items emit only for the fleet's own
+ *     repository since the store describes this install's lesson
+ *     machinery;
  *   - the learn eval-gate decision journal's recurring adverse cells:
  *     the {at, candidateId, kind, status, reason, pairs} rows
  *     promoteWithEval (src/core/learn/eval-gate.ts) appends to
@@ -1237,6 +1264,22 @@
  *     are stated as lower bounds, and items emit only for the fleet's
  *     own repository since the market view describes this install's
  *     lanes;
+ *   - the work market's per-lane view calibration: the same
+ *     route_decision ranking_inputs, scored against realized outcomes
+ *     — every RouterOutcome's market_view carries the newest decision's
+ *     yield_rate/empty_rate for the lane that ran the job, and
+ *     foldMarketViewCalibration pairs each recorded estimate with that
+ *     job's held-merge/empty verdict into per-lane Brier and signed
+ *     mean-gap tallies (marketViewCalibrationBacklogItems below). The
+ *     pooled dose-response fold bands all lanes together and cannot
+ *     see a lane whose estimate is systematically biased, so a lane
+ *     the market keeps ranking on a wrong signal never became work.
+ *     A signal emits only at the scored-pair floor and the absolute
+ *     gap bar — bias wide enough to reorder choose()'s eligible-lane
+ *     sort, not sampling noise — degraded market/revert/authority
+ *     joins are named as coverage, truncated outcome tails are stated
+ *     as lower bounds, and items emit only for the fleet's own
+ *     repository since the market view describes this install's lanes;
  *   - the live fleet-config audit journal's recurring per-key churn and
  *     off-contract rows: the {v, at, op, key, from, to, by, reason}
  *     fleet.config.audit.v1 rows `phm fleet config set|unset` appends to
@@ -1578,10 +1621,34 @@
  *     evidence nobody read (harnessOutcomeBacklogItems below). Items
  *     emit per version the registry still records as 'adopted' or
  *     'canary' at the canary's own run floor, its baseline-minus-one-SE
- *     merge bar and the adoption gate's +20% cost bound; versions the
+ *     merge bar and the adoption gate's +20% bound on median dispatch
+ *     cost and, at the fleet's three-merge evidence floor, median
+ *     dispatch→merge wall time; versions the
  *     state file no longer records as live, an absent or degraded
  *     projection and another repository all stay quiet, and items emit
  *     only for the fleet's own repository;
+ *   - the harness state file's settled-experiment calibration record:
+ *     the same ~/.ashlr/learn/harness/state.json folded prediction-to-
+ *     measurement — every 'done' experiment with a measured lift.mean
+ *     joined through experimentMeta to its hypothesis's proposal-time
+ *     predictedDelta (a heuristic the producers write once and never
+ *     revise). Until now no reader joined the two columns — the ledger
+ *     feed folds only terminal lifecycle rows, the queue feed only
+ *     non-terminal starvation, the outcome feed only post-adoption
+ *     production results — so predictedDelta was write-only evidence
+ *     and a miscalibrated proposer kept feeding wrong magnitudes into
+ *     experiment selection with nothing saying so, the gap the RSI
+ *     strategy's "publish prediction error" names for this track
+ *     (harnessPredictionBacklogItems below). One item emits when the
+ *     retained record's settled, pass-rate-metric, meta-joinable
+ *     samples reach the floor and miss by more than the absolute or
+ *     systematic-bias bar; done experiments whose lift never
+ *     materialized count as unmeasured and lifts without a comparable
+ *     prediction count as unjoinable, both reported never guessed, the
+ *     fold runs over the whole retained record and quotes its span,
+ *     per-proposer-kind tallies ride inside the prompt, and items emit
+ *     only for the fleet's own repository since the rows carry no repo
+ *     column;
  *   - the improve.experiment.v1 journal's recurring adverse evidence
  *     and store health: the digest-chained runtime-policy experiment
  *     journal at $ASHLR_HOME/improve/experiments.jsonl — every
@@ -1934,6 +2001,25 @@
  *     failures at the adverse bar, truncated tails are stated as
  *     lower bounds, and only the fleet's own repository inherits
  *     the items since the journal describes this install's routing;
+ *   - the shadow policies' accrued prospective matched evidence:
+ *     the same route.shadow.jsonl records folded per registered
+ *     policy into resolved record↔outcome pairs — the exact set
+ *     buildShadowPolicyReport's off_policy IPS/SNIPS scores and its
+ *     promotion_gate's requires_prospective_matched_evidence demands
+ *     (shadowPolicyEvidenceBacklogItems below). The sibling feeds
+ *     watch the two failure directions — adverse divergence and
+ *     class-failure-avoidance's thin supply — but neither fires when
+ *     the evidence is simply sufficient, and the only producer of
+ *     the off-policy verdict stayed `phm route shadow report
+ *     --policy <name>`, a report someone had to run, so accrued
+ *     evidence never became work. A policy emits one item at the
+ *     pairs/disagreed materiality bars inside the 7-day window,
+ *     quoting its support and resolution tallies and pointing the
+ *     session at the report; the outcome join runs only when a
+ *     policy's both-lane records could reach the bar, truncated
+ *     tails are stated as lower bounds, and only the fleet's own
+ *     repository inherits the items since the journal describes
+ *     this install's routing;
  *   - the community feedback pipeline's recurring adverse submission
  *     classes: the {at, job, source, ref, kind} admission rows
  *     recordFeedbackQueued appends to feedback/feedback-queued.jsonl
@@ -2846,6 +2932,23 @@
  *     a clean never-ran state, both files are read once through the
  *     writers' own bounded readers, and items emit only for the
  *     fleet's own repository;
+ *   - the Agent OS observer's attempt receipts: the HMAC-attested
+ *     start/terminal records the per-tick observer keeps under
+ *     ~/.ashlr/agent-os-observer-attempts-v1/ while
+ *     daemon.agentOsObserver is enabled — until now read only by the
+ *     machinery's own gates (the scheduler's already-observed,
+ *     retry-backoff and capacity decisions and the child's recovery
+ *     path), so a degraded attempt store over a present root, an
+ *     exhausted record bound, attempts that started but never
+ *     recorded a terminal outcome past their deadline and a
+ *     recurring adverse terminal outcome never became work
+ *     (agentOsObserverBacklogItems below). The store is read once
+ *     through the writer's own bounded HMAC-verifying reader;
+ *     missing or unverifiable state is a clean never-ran source,
+ *     only a degraded read over a present store emits, outcome
+ *     cells need the recurring-across-days bar or the fresh
+ *     latest-verdict, and items emit only for the fleet's own
+ *     repository;
  *   - the incident pipeline ledger's recurring re-opened incidents,
  *     aged un-receipted criticals and contract-drifted rows: the
  *     { schema: 'incident.v1', entries, admissions } document
@@ -3656,6 +3759,28 @@
  *     keeps and moved drops stay context, and items emit only for
  *     the fleet's own repository since the journals describe this
  *     install's arm gate and carry no repo column;
+ *   - the Grok Bot changelog watch's recurring adverse cells: the
+ *     `<local-ts> GROKBOT_WATCH <msg>` lines
+ *     contrib/mac/grokbot_changelog_watch.py's log() appends through
+ *     the com.ashlr.grokbot-changelog-watch launchd StandardOutPath to
+ *     <runs>/logs/grokbot-changelog-watch.out.log — one deterministic
+ *     daily tick reading the public changelog RSS/HTML and docs
+ *     sources and filing new (url, heading) pairs as staged
+ *     RQ-GROKBOT-IDEA drafts under ~/.ashlr-runs/staged/changelog-ideas/
+ *     (grokbotWatchBacklogItems below). Until now nothing read the
+ *     journal: a watch whose fetches kept failing, whose RSS feed
+ *     broke shape, or whose docs pages kept failing looked identical
+ *     to a healthy quiet day while the idea intake went dark. Cells
+ *     key on the pinned adverse kinds — every-source failure, the
+ *     changelog leg's terminal failure, the docs index failure, RSS
+ *     degradation under the HTML fallback, and skipped docs pages —
+ *     and emit at three adverse rows across two distinct UTC days
+ *     inside the 7-day window; deferred filings stay designed
+ *     backpressure, healthy telemetry and off-contract lines never
+ *     become evidence, truncated tails are stated as lower bounds,
+ *     recorded text is scrubbed and capped, and items emit only for
+ *     the fleet's own repository since the journal describes this
+ *     install's idea intake and carries no repo column;
  *   - the merge-outcome reconciler's run journal: the untimestamped
  *     lines dispatchd's detached metrics-outcomes.sh spawn appends to
  *     metrics/outcomes.log under the fleet runs directory — one
@@ -4094,6 +4219,29 @@
  *     jobs.jsonl yields no dead-dep claims rather than guesses, and
  *     items emit only for the fleet's own repository since the
  *     journals describe this install's dispatch machinery;
+ *   - the merge-rate recovery's own starvation evidence: the
+ *     PARKED-MERGERATE class's persistent state file
+ *     queue/mergerate-observed.json (restock.py's ready.lock rewrite —
+ *     per-job first-observed-parked epochs, per-job capacity
+ *     reservations, the legacy reserved tally and the last fresh
+ *     open-PR count) paired with the runs-root dispatch-events.log's
+ *     'UNPARK <job> reason=MERGERATE observed_wait_seconds=<n>'
+ *     release rows (mergerateParkBacklogItems below). Until now the
+ *     state file had no reader at all and the unpark rows were folded
+ *     only as a context tally by the dep-gate feed — `phm fleet
+ *     parked --json` and the ops queue view are point-in-time
+ *     projections with no wait history — so jobs waiting days for
+ *     merge capacity while the open-PR count sits at the recovery
+ *     ceiling never became work. A stall cell emits on recurring
+ *     multi-hour release waits across distinct UTC days, a parked
+ *     cell on day-scale waits still standing in the first map, and a
+ *     corrupt cell when the file fails to read or parse (the writer's
+ *     failure path resets observed={} every pass — waits and
+ *     reservations lost); waits are stated as first-observed lower
+ *     bounds, the count field's age is stated as unknown, a missing
+ *     file is absence rather than corruption, and items emit only
+ *     for the fleet's own repository since both files describe this
+ *     install's dispatch machinery;
  *   - the dispatcher's ready-queue skip verdicts: the SKIP_RETIRED_CHECK
  *     / SKIP_RETIRED / SKIP_DONE / SKIP_BATCHED rows ev() appends to the
  *     runs-root dispatch-events.log as it rebuilds ready.tsv each adapt
@@ -4252,6 +4400,47 @@
  *     signal identity so refreshes re-derive rather than twin, and
  *     items emit only for the fleet's own repository since the
  *     ledgers describe this install's dispatch machinery;
+ *   - the merge-queue blocker outcome evidence the outcome fold now
+ *     carries: the merge-events ledger's `blocked` rows record the
+ *     queue's own five-value blocker vocabulary per standing PR and
+ *     the fold joins it as router.outcome.v1 `merge_queue`, so
+ *     "which recorded merge-queue blockers precede weak merge
+ *     outcomes" finally has recorded evidence
+ *     (mergeQueueBlockBacklogItems below). A reason cell emits only
+ *     at the feed's bars — >=4 blocked jobs and either the cell's
+ *     held-merge rate trailing the same repository's queue-observed
+ *     unblocked cohort by >=0.25 over >=6 resolved verdicts each
+ *     side, or >=2 standing reverts covering >=a third of >=6
+ *     resolved — cells overlap by design since one PR carries
+ *     several reasons, merged:null unknowns never count, every rate
+ *     stays null on a zero denominator, repo attribution is the
+ *     outcome's recorded target repo under the fleet repo-name rule,
+ *     truncated tails and degraded merge-events/revert/authority
+ *     joins are named as recorded floors, and item ids hash the
+ *     (repo, reason) identity so refreshes re-derive rather than
+ *     twin;
+ *   - the recorded failure-class outcome evidence the outcome fold
+ *     now carries: every finish row's failure_class/failure_reason/
+ *     pool_error precedence and every launch_failed give_up reason
+ *     resolve into router.outcome.v1 `failure_class` — the job's
+ *     standing recorded failure cause, sticky across later
+ *     attempts — and foldFailureClassOutcomes rolls each distinct
+ *     class against realized merge/CI/cost/wall/empty verdicts, so
+ *     "which recorded failure causes are transient and which are
+ *     terminal" finally has recorded evidence
+ *     (failureClassBacklogItems below). A class cell emits only at
+ *     the feed's bars — >=4 cohort jobs and either the cell's
+ *     held-merge rate trailing the same repository's
+ *     no-recorded-failure cohort by >=0.25 over >=6 resolved
+ *     verdicts each side, >=2 standing reverts covering >=a third
+ *     of >=6 resolved, or >=3 recorded empty finishes covering >=a
+ *     half of >=4 known finish verdicts — merged:null unknowns
+ *     never count, every rate stays null on a zero denominator,
+ *     repo attribution is the outcome's recorded target repo under
+ *     the fleet repo-name rule, truncated tails and degraded
+ *     merge-events/reward/revert/authority joins are named as
+ *     recorded floors, and item ids hash the (repo, class)
+ *     identity so refreshes re-derive rather than twin;
  *   - the task-attempt churn evidence the outcome fold now carries:
  *     dispatchd's claim_identity spreads launch_precheck's attempt
  *     identity onto `claim` rows and empty-gate `skipped_empty`
@@ -4363,7 +4552,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationGh } from '../automations/github.js';
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -4373,15 +4562,10 @@ import {
   outcomeLearningView,
   type ImprovementJob,
 } from '../routing/outcome-learning.js';
+import { readFleetOutcomeEvidence } from '../routing/fleet-outcome-evidence.js';
 import {
-  foldCrossReviewRejects,
-  foldEmptyTags,
-  foldMergeEvents,
   readLedgerTail,
   readTerminationOutcomeRows,
-  ROUTER_CROSS_REVIEW_LEDGER_RELATIVE,
-  ROUTER_EMPTY_TAGS_LEDGER_RELATIVE,
-  ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { kindOf } from './outcomes.js';
@@ -4396,6 +4580,7 @@ import { mirrorStateBacklogItems } from './mirror-state-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
 import { passkAlertBacklogItems } from './passk-backlog.js';
 import { evalPasskBacklogItems } from './eval-passk-backlog.js';
+import { attentionReportBacklogItems } from './attention-report-backlog.js';
 import { frictionBacklogItems } from './friction-backlog.js';
 import { tickHealthBacklogItems } from './tick-health-backlog.js';
 import { discoveryErrorsBacklogItems } from './discovery-errors-backlog.js';
@@ -4434,6 +4619,7 @@ import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { skillJobsBacklogItems } from './skill-jobs-backlog.js';
 import { skillNudgeBacklogItems } from './skill-nudge-pass-backlog.js';
 import { weightReplaySyncPassBacklogItems } from './weight-replay-pass-backlog.js';
+import { tuneWeightsSyncPassBacklogItems } from './tune-weights-pass-backlog.js';
 import { promptEvalSyncPassBacklogItems } from './prompt-eval-pass-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -4457,6 +4643,7 @@ import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
 import { readyLockBacklogItems } from './ready-lock-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { publishDripBacklogItems } from './publish-drip-backlog.js';
+import { publishJudgeBacklogItems } from './publish-judge-backlog.js';
 import { reapTimeoutBacklogItems } from './reap-timeout-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -4516,17 +4703,20 @@ import { custodyBacklogItems } from './custody-backlog.js';
 import { launchCostBacklogItems } from './launch-cost-backlog.js';
 import { knowledgeOutcomeBacklogItems } from './knowledge-outcome-backlog.js';
 import { knowledgeServeBacklogItems } from './knowledge-serve-backlog.js';
+import { learnPruneBacklogItems } from './learn-prune-backlog.js';
 import { playbookOutcomeBacklogItems } from './playbook-outcome-backlog.js';
 import { landedCloseBacklogItems } from './landed-close-backlog.js';
 import { supersededCloseBacklogItems } from './superseded-close-backlog.js';
 import { marketPostureBacklogItems } from './market-posture-backlog.js';
 import { marketRankingBacklogItems } from './market-ranking-backlog.js';
+import { marketViewCalibrationBacklogItems } from './market-view-calibration-backlog.js';
 import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { imessageAckSendsBacklogItems } from './imessage-ack-sends-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { agentContextBacklogItems } from './agent-context-backlog.js';
+import { agentOsObserverBacklogItems } from './agent-os-observer-backlog.js';
 import { selectionBlockersBacklogItems } from './selection-blockers-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
@@ -4537,6 +4727,7 @@ import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
 import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
+import { harnessPredictionBacklogItems } from './harness-prediction-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { experimentBacklogItems } from './experiment-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
@@ -4557,11 +4748,13 @@ import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
 import { stuckFixesBacklogItems } from './stuck-fixes-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
 import { sessionLeaseBacklogItems } from './session-lease-backlog.js';
+import { nodeRunnerBacklogItems } from './node-runner-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
 import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
 import { outsidePrBacklogItems } from './outside-pr-backlog.js';
 import { outsidePrAgentBacklogItems } from './outside-pr-agent-backlog.js';
+import { outsidePrModelBacklogItems } from './outside-pr-model-backlog.js';
 import { outsidePrCiBacklogItems } from './outside-pr-ci-backlog.js';
 import { outsidePrReviewBacklogItems } from './outside-pr-review-backlog.js';
 import { outsidePrHeldBacklogItems } from './outside-pr-held-backlog.js';
@@ -4609,7 +4802,7 @@ import { cruiseActionsBacklogItems } from './cruise-actions-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
 import { northstarBacklogItems } from './northstar-backlog.js';
 import { routeExplainBacklogItems } from './route-explain-backlog.js';
-import { readStandingRevertKeys } from './revert-ledger.js';
+import { standingRevertedPrKeys } from './reverted.js';
 import { reviewBlocksBacklogItems } from './review-blocks-backlog.js';
 import { capacityHistoryBacklogItems } from './capacity-history-backlog.js';
 import { laneTargetChangesBacklogItems } from './lane-target-changes-backlog.js';
@@ -4644,8 +4837,12 @@ import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
+import { claimMoveBacklogItems } from './claim-move-backlog.js';
+import { mergeQueueBlockBacklogItems } from './merge-queue-block-backlog.js';
+import { failureClassBacklogItems } from './failure-class-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
+import { coverOutcomeBacklogItems } from './cover-outcome-backlog.js';
 import { weightReplayBacklogItems } from './weight-replay-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
@@ -4661,6 +4858,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
+import { scorecardSnapshotPassBacklogItems } from './scorecard-snapshot-pass-backlog.js';
 import { releaseAnnounceBacklogItems, releaseLiveBacklogItems } from './release-live-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
@@ -4681,7 +4879,9 @@ import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
 import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
-import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
+import { mergeBisectBacklogItems } from './merge-bisect-backlog.js';
+import { checkFlapBacklogItems } from './check-flap-backlog.js';
+import { proposalPrBacklogItems } from './proposal-pr-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
@@ -4689,6 +4889,7 @@ import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 import { armGateBacklogItems } from './arm-gate-backlog.js';
+import { grokbotWatchBacklogItems } from './grokbot-watch-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
@@ -4716,14 +4917,18 @@ import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
 import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
+import { shadowPolicyEvidenceBacklogItems } from './shadow-policy-evidence-backlog.js';
 import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
 import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
 import { outcomeWatcherPassBacklogItems } from './outcome-watcher-pass-backlog.js';
+import { counterfactualReplayPassBacklogItems } from './counterfactual-replay-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
+import { mergerateParkBacklogItems } from './mergerate-park-backlog.js';
+import { repoReapBacklogItems } from './repo-reap-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
@@ -4733,6 +4938,8 @@ import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
 import { testSupplyBacklogItems } from './test-supply-backlog.js';
+import { testSupplyDeriveBacklogItems } from './test-supply-derive-backlog.js';
+import { testSupplyOutcomeBacklogItems } from './test-supply-outcome-backlog.js';
 import { testSupplyProbePassBacklogItems } from './test-supply-probe-pass-backlog.js';
 import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
@@ -4807,7 +5014,12 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // negative record fall to the back — the outcome ledger feeding back into
   // which self-improvement work the loop proposes next. rankWork leaves the
   // order untouched on a missing or broken ledger (unknown stays unmeasured).
-  for (const p of rankWork(deps.proposals ?? [], (p) => area(p.kind ?? 'proposal'))) {
+  // The lookup key is the proposal's own kind, not the emitted area: the
+  // ledger groups by proposalKind — kindOf's whole 64-char space — while
+  // item.area keeps the 40-char backlog bound, so ranking by the truncated
+  // label would drop every longer kind into the unmeasured tier however
+  // good its realized record.
+  for (const p of rankWork(deps.proposals ?? [], (p) => p.kind ?? 'proposal')) {
     items.push({
       id: `proposal-${p.id}`, priority: 2, area: area(p.kind ?? 'proposal'), repo, title: p.title,
       prompt: [`Implement this evidence-backed improvement in ${repo}.`, '', `Why: ${p.rationale}`, '', 'Evidence:', ...p.evidence.map((e) => `- ${e.summary} (${e.ref})`),
@@ -4873,6 +5085,15 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // left the lane-scores projection silently frozen; same fleet-repo
   // gate as the sibling passk-alert source.
   await feed('evalPasskBacklogItems', () => evalPasskBacklogItems({ repo }));
+
+  // Saved attention-eval reports: the metadata-only roll-ups
+  // `phm eval attention --save` persists under the eval root — the
+  // writer's own repoAttention verdict and dataQuality warnings —
+  // become backlog items too. Until now the store was write-only:
+  // loadAttentionReports had no non-test caller, so a deliberately
+  // saved evaluation never became work; same fleet-repo gate as the
+  // sibling passk sources.
+  await feed('attentionReportBacklogItems', () => attentionReportBacklogItems({ repo }));
 
   // Fleet friction fold: the dispatch→merge drag categories `phm friction`
   // scores become backlog items too — until now they only surfaced in that
@@ -5079,11 +5300,12 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // later reverted, regressed or needed follow-up fixes — become backlog
   // items too. Until now they only ever reached `phm fleet eval-report`,
   // a report someone had to run and read, and the standing merge pass's
-  // internal pacing read. The same bounded jobs-ledger tail and the same
-  // verified observation read feed the fold; a group emits only at the
-  // recurring adverse bar inside the report window, lane/tier cells only
-  // for the fleet's own repository, and repo cells only when the fold's
-  // recorded repo name matches the target.
+  // internal pacing read. The same bounded jobs-ledger tail, the same
+  // verified observation read and the same standing revert/red-master
+  // joins every sibling outcome consumer folds feed the fold; a group
+  // emits only at the recurring adverse bar inside the report window,
+  // lane/tier cells only for the fleet's own repository, and repo cells
+  // only when the fold's recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
 
   // Publisher proof ↔ outcome join: the digest-bound fleet.proof.v1
@@ -5782,6 +6004,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lanes.
   await feed('marketRankingBacklogItems', () => marketRankingBacklogItems({ repo }));
 
+  // Per-lane market-view calibration: the same route_decision
+  // ranking_inputs the ranking feed reads level-wise, scored against
+  // realized outcomes — every RouterOutcome's market_view carries the
+  // newest decision's yield_rate/empty_rate for the lane that ran the
+  // job, and foldMarketViewCalibration pairs each recorded estimate
+  // with that job's held-merge/empty verdict (Brier + signed mean
+  // gap). The pooled dose-response fold bands all lanes together and
+  // cannot see a lane whose estimate is systematically biased; a lane
+  // emits here only at the scored-pair floor and the absolute gap bar
+  // — estimate bias wide enough to reorder choose()'s eligible-lane
+  // sort, not sampling noise. Same bounded outcome-window read as the
+  // sibling jobs-ledger feeds; degraded market/revert/authority joins
+  // are named as coverage, and only the fleet's own repository
+  // inherits the items since the market view describes this install's
+  // lanes.
+  await feed('marketViewCalibrationBacklogItems', () => marketViewCalibrationBacklogItems({ repo }));
+
   // Pre-launch dupcheck gate precision: the queue.dupcheck-event.v1
   // ledger's recurring missed duplicates — let-through jobs that still
   // finish EMPTY already_done — and recurring false skips — skipped jobs
@@ -5819,6 +6058,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the drip only ever holds this install's phantom
   // jobs (publishDripBacklogItems below).
   await feed('publishDripBacklogItems', () => publishDripBacklogItems({ repo }));
+
+  // Fresh-context publish judge verdicts: with PUBLISH_JUDGE_CMD set and
+  // no sensitive or G1-pinned path, publish.sh runs contrib/mac/
+  // judge_gate.py — a judge shown only the diff (200 KB cap), the job's
+  // done-contract and a tail of test evidence — which prints
+  // `JUDGE <pass|fail|leader-review> conf=<c> <reasons>` into the same
+  // <job>.publish receipt. Every non-pass outcome flips JUDGE_OK and
+  // prints `NOTE AUTO_MERGE skipped judge (leader review)`, leaving the
+  // PR unarmed for human review; judge_gate.py dying before printing
+  // leaves the NOTE with no verdict line. Until now the verdict line
+  // had no reader at all — job-state.ts and publish-drip parse only
+  // RESULT, land.ts reads RESULT/AUTO_MERGE notes, arm-gate owns the
+  // deferred-arm journals — so a gate deciding what may auto-merge was
+  // invisible to the loop that should notice when it keeps rejecting
+  // work or keeps breaking. Cells key per recorded repo (the RESULT PR
+  // url's owner/name) × verdict class — infra (conf 0 with the gate's
+  // own failure vocabulary), crash (skipped NOTE, no verdict), rejected
+  // (confident fails) and borderline (non-infra leader-reviews) — and
+  // emit at the sibling recurring bars of three adverse records across
+  // two distinct UTC days inside the 7-day window; pass verdicts and
+  // judge-less receipts are coverage only, truncated scans are stated
+  // as lower bounds, and only the fleet's own repository inherits the
+  // items since the receipts describe this install's publish machinery
+  // (publishJudgeBacklogItems below).
+  await feed('publishJudgeBacklogItems', () => publishJudgeBacklogItems({ repo }));
 
   // Per-job max-runtime watchdog events: the same journal's REAP TIMEOUT
   // family — job_watchdog()'s per-job kill decisions
@@ -6921,6 +7185,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // machinery.
   await feed('knowledgeServeBacklogItems', () => knowledgeServeBacklogItems({ repo }));
 
+  // Learn-store retention prunes: the learn.pruned.v1 journal
+  // (readLearnPruned over ~/.ashlr/learn/pruned.jsonl) records every
+  // pruneRetros/pruneNotes pass that actually dropped records — pending
+  // knowledge notes destroyed before any owner decision, and retros
+  // destroyed past MAX_RETROS. Until now both bounds shed evidence
+  // silently, so a review queue or sweep inflow outpacing retention looked
+  // identical to a quiet store. A pending-notes cell emits at the
+  // in-window dropped bar (rejected drops ride as designed-housekeeping
+  // context only) and a retros cell at its own, only 'read' journal
+  // states fold, truncated tails are named lower bounds, invalid rows
+  // are counted and skipped, and only the fleet's own repository
+  // inherits the items since the store describes this install's lesson
+  // machinery.
+  await feed('learnPruneBacklogItems', () => learnPruneBacklogItems({ repo }));
+
   // Playbook-version trajectory outcome tallies: the per-version
   // {merged, refused, reverted, failed, total} buckets
   // countPlaybookOutcomes (src/core/playbooks/stats.ts) folds from the
@@ -7326,6 +7605,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // dead baseline row leaves only the absolute zero-merge cell honest.
   await feed('harnessOutcomeBacklogItems', () => harnessOutcomeBacklogItems({ repo }));
 
+  // Harness proposer calibration: the same state file's settled-experiment
+  // record joined prediction-to-measurement — every 'done' experiment
+  // with a measured lift carries BOTH the hypothesis's proposal-time
+  // predictedDelta (a heuristic: learn/propose.ts's failures-per-cluster
+  // curve, learn/tuning.ts's flat +10 pp, Leader/memo author claims) and
+  // lift.mean (the paired pass-rate lift the eval actually measured).
+  // Until now no reader ever joined the two columns, so predictedDelta
+  // was write-only evidence and a systematically miscalibrated proposer
+  // kept feeding wrong magnitudes into experiment selection with nothing
+  // saying so — the RSI strategy's "publish prediction error" for this
+  // track. One item emits when the retained record's settled,
+  // pass-rate-metric, meta-joinable samples reach the floor and miss by
+  // more than the absolute or systematic-bias bar; done experiments
+  // whose lift never materialized count as unmeasured and lifts without
+  // a comparable prediction count as unjoinable — both reported, never
+  // guessed. The fold runs over the whole retained record (the registry
+  // already bounds and prunes it) and quotes the sample span; only the
+  // fleet's own repository inherits the item since the rows carry no
+  // repo column.
+  await feed('harnessPredictionBacklogItems', () => harnessPredictionBacklogItems({ repo }));
+
   // improve.experiment.v1 journal: the digest-chained runtime-policy
   // experiment record at $ASHLR_HOME/improve/experiments.jsonl — the
   // guarded pipeline for routing/prompt/skill/loop policy candidates
@@ -7651,6 +7951,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // install's node-pool session machinery and carry no repo column.
   await feed('sessionLeaseBacklogItems', () => sessionLeaseBacklogItems({ repo }));
 
+  // Node-runner adverse finishes: the phm-node-runner.v1 finish rows
+  // runNodeRunner (src/core/drive/nodes/runner.ts) appends to
+  // metrics/jobs.jsonl — one per claimed pack execution carrying the
+  // logical jobId, the node that ran it, the pack and the recorded
+  // outcome ('succeeded'/'fenced'/'failed'). The router outcome fold
+  // joins the newest row onto each job's node_outcome/node_id/
+  // node_pack and `phm router outcomes` prints the per-node tallies,
+  // but every dispatchd-dialect jobs.jsonl feed skips node-pool rows
+  // and no fold turned recurring fenced or failed executions into
+  // work — the sibling session-pool machinery got session-lease for
+  // exactly this signal and the node runner was the uncovered
+  // sibling. The fleet cell emits only at the recurring bars of
+  // adverse finishes across distinct UTC days holding a material
+  // share of recorded finishes; a node or pack cell emits when one
+  // recorded id carries its own recurrence and share bars; a job
+  // cell emits when one logical job (`ready:<job>:<attempt>`
+  // normalized) went adverse at its own recurrence bars; truncated
+  // tails are stated as lower bounds; and only the fleet's own
+  // repository inherits the items since the rows describe this
+  // install's node-pool execution machinery and carry no repo column.
+  await feed('nodeRunnerBacklogItems', () => nodeRunnerBacklogItems({ repo }));
+
   // Job-reissue audit ledger: the {at, from, to, lane, tier, file} rows
   // reissueJob appends to queue/job-reissues.jsonl under the fleet runs
   // directory for POST /api/verse/outcomes/fleet-reissue and the Fleet
@@ -7732,6 +8054,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // question — intake guidance and attribution conventions — lives in
   // this repository's machinery.
   await feed('outsidePrAgentBacklogItems', () => outsidePrAgentBacklogItems({ repo }));
+
+  // Outside-PR declared-model journal: the same
+  // metrics/outside-pr-outcomes.jsonl rows folded per journaled `model`
+  // — the parenthesized label the body's declared "Agent used:" line
+  // records, resolved only when exactly one product and one label
+  // parse, and null on every other row. The agent sibling folds the
+  // product axis and the community-seat report quotes the label as
+  // seat metadata, but until now no fold keyed outcomes on the model
+  // axis at all, so a declared model label whose outside merges keep
+  // being reverted across repos — too spread out for any per-repo or
+  // per-agent cell to reach its bar — never became work. A model cell
+  // emits only at the same recurring bar of reverted merges inside the
+  // window ('unknown' verdicts and undeclared rows never count), the
+  // per-agent and per-repo spreads are quoted so single-attribution or
+  // single-repo concentration reads differently from a label-wide
+  // pattern, degraded scan coverage is quoted, truncated tails are
+  // stated as lower bounds, and items emit only for the fleet's own
+  // repository since the declared-model question — intake guidance and
+  // attribution conventions — lives in this repository's machinery.
+  await feed('outsidePrModelBacklogItems', () => outsidePrModelBacklogItems({ repo }));
 
   // Outside-PR CI-verdict journal: the same
   // metrics/outside-pr-outcomes.jsonl rows folded per repository on
@@ -8303,7 +8645,14 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // view rather than a trend, so a bridge that kept holding passes,
   // refusing the same rows for the same capability/capacity reason
   // across days, or sitting on scope-mismatched leases never became
-  // work. Same bounded tail read; a signal cell emits only at the
+  // work. The same feed also folds the journal's cadence: while
+  // ~/.ashlr/node-bridge.json exists the daemon launches the pass on
+  // every resident maintenance tick and every completed pass records a
+  // row, so a configured bridge whose newest on-contract row ages past
+  // the silence bound while daemon.json proves a live, ticking daemon
+  // emits a leading silence item — the pass either stopped launching or
+  // stopped being recorded, evidence no content cell can show. Same
+  // bounded tail read; a signal cell emits only at the
   // recurring bars of three carrying passes across two distinct UTC
   // days inside the 7-day window, deliberate operator states, lifecycle
   // aborts, queue-hygiene refusals, correct-by-design gates and
@@ -8630,7 +8979,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's machinery and carries no owner/name
   // column.
-  items.push(...await selfHealCycleBacklogItems({ repo }));
+  await feed('selfHealCycleBacklogItems', () => selfHealCycleBacklogItems({ repo }));
 
   // Queued-job reassignment audit journal (<runs>/queue/reassign.log):
   // the guarded append-only audit trail reassignQueuedJobs writes —
@@ -8942,6 +9291,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // read once through the writers' own bounded readers; items emit
   // only for the fleet's own repository.
   await feed('resolutionObserverBacklogItems', () => resolutionObserverBacklogItems({ repo }));
+
+  // Agent OS observer attempt receipts (~/.ashlr/
+  // agent-os-observer-attempts-v1/): the per-tick machinery that turns
+  // source-bundle changes into attested observation snapshots records
+  // every attempt's start and terminal receipt — until now read only
+  // by the machinery's own gates (the scheduler's already-observed,
+  // retry-backoff and capacity decisions and the child's recovery
+  // path), a point-in-time view nobody folds into work, so a degraded
+  // attempt store, an exhausted record bound, attempts dying before
+  // they could record a terminal outcome and a recurring adverse
+  // terminal outcome never became backlog items
+  // (agentOsObserverBacklogItems below). The store is read once
+  // through the writer's own HMAC-verifying bounded reader; missing
+  // or unverifiable state is a clean never-ran source, only a
+  // degraded read over a present store emits, outcome cells need the
+  // recurring-across-days bar or the fresh latest-verdict, and items
+  // emit only for the fleet's own repository.
+  await feed('agentOsObserverBacklogItems', () => agentOsObserverBacklogItems({ repo }));
 
   // Incident pipeline ledger (<runs>/incidents/incidents.v1.json): the
   // incident.v1 state document ingestSignal and sendReceipts rewrite
@@ -9379,6 +9746,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // machinery is this install's daemon.
   await feed('weightReplaySyncPassBacklogItems', () => weightReplaySyncPassBacklogItems({ repo }));
 
+  // Tune-weights producer pass journal
+  // (<runs>/metrics/improve-tune-weights-sync.jsonl): the daemon's
+  // tune-weights-sync off-tick job — syncTuneWeights on the
+  // self-improvement cadence, running the same tuneRouterWeights fold
+  // `phm router tune --apply` performs by hand over the bounded
+  // outcome, work-market and route-shadow reads and appending the
+  // deduplicated router.weights.v1 proposals the route-shadow
+  // tune-weights policy replays on live traffic — ended in a {state,
+  // ledgerState, journalState, cohorts, weightsProposed, appended,
+  // deduplicated} result the tick wrapper reduced to the
+  // ok/degraded/skipped verdict, and a reported 'error' carried no
+  // failure text at all: a dark outcome fold, an unverifiable weights
+  // journal blocking every append or a starved cohort fold looked
+  // identical to a healthy pass over an unchanged evidence window.
+  // appendTuneWeightsPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark fold's 'src-ledger-<state>', an
+  // unverifiable journal's 'src-journal-<state>', 'empty-cohorts',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the
+  // machinery is this install's daemon.
+  await feed('tuneWeightsSyncPassBacklogItems', () => tuneWeightsSyncPassBacklogItems({ repo }));
+
   // Prompt-eval producer pass journal
   // (<runs>/metrics/improve-prompt-eval-sync.jsonl): the daemon's
   // prompt-eval-sync off-tick job — syncPromptArmEval on the
@@ -9453,6 +9852,75 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // install's dispatch machinery.
   await feed('batchCohortBacklogItems', () => batchCohortBacklogItems({ repo }));
 
+  // Claim lane-move outcome evidence (claimMoveBacklogItems below):
+  // dispatchd's claim/batch_claim rows record the launch's own lane
+  // decision — lane_hint the lane the claim left, lane_override the
+  // recorded move reason, lane the lane the job actually ran — and
+  // the outcome fold keeps the newest claim's verdict as
+  // router.outcome.v1 lane_hint/lane_override/lane, but until now
+  // foldClaimMoveOutcomes' per-(lane_hint → lane) cells only ever
+  // reached `phm router outcomes`' printed claim_moves block — a
+  // report someone had to run and read — so "which recorded lane
+  // move keeps producing work that finishes empty or comes back
+  // reverted" stayed unanswerable as recurring evidence. A cell
+  // emits only at the feed's bars (>=3 no-diff finishes making up
+  // at least half of >=4 known finish verdicts, or >=2 standing
+  // reverts covering at least a third of >=6 resolved merge
+  // verdicts); on-hint claims record no override and join no cell —
+  // a recorded floor, never a guessed grouping — merged:null
+  // unknowns never count, every rate stays null on a zero
+  // denominator, truncated tails and degraded side ledgers are named
+  // as recorded floors, item ids hash the (pair, signal) identity so
+  // refreshes re-derive rather than twin, and items emit only for
+  // the fleet's own repository since the ledgers describe this
+  // install's dispatch machinery.
+  await feed('claimMoveBacklogItems', () => claimMoveBacklogItems({ repo }));
+
+  // Merge-queue blocker outcome evidence (mergeQueueBlockBacklogItems
+  // below): the merge-events ledger's `blocked` rows record the queue's
+  // own five-value blocker vocabulary per standing PR, the outcome fold
+  // joins it as router.outcome.v1 `merge_queue`, and
+  // foldMergeQueueReasonOutcomes rolls each distinct recorded reason
+  // against realized merge/CI/empty verdicts — but until now the rollup
+  // only ever reached `phm router outcomes`' printed cells, so "which
+  // recorded merge-queue blockers precede weak merge outcomes" stayed a
+  // report someone had to run and read. A reason cell emits only at the
+  // feed's bars (>=4 blocked jobs, and either the cell's held-merge rate
+  // trailing the same repository's queue-observed unblocked cohort by
+  // >=0.25 over >=6 resolved verdicts each side, or >=2 standing reverts
+  // covering >=a third of >=6 resolved); cells overlap by design since
+  // one PR carries several reasons, merged:null unknowns never count,
+  // every rate stays null on a zero denominator, repo attribution is
+  // the outcome's recorded target repo under the fleet repo-name rule,
+  // truncated tails and degraded merge-events/revert/authority joins
+  // are named as recorded floors, item ids hash the (repo, reason)
+  // identity so refreshes re-derive rather than twin.
+  await feed('mergeQueueBlockBacklogItems', () => mergeQueueBlockBacklogItems({ repo }));
+
+  // Recorded failure-class outcome evidence (failureClassBacklogItems
+  // below): the finish row's failure_class/failure_reason/pool_error
+  // precedence and the launch_failed give_up reason resolve into
+  // router.outcome.v1 `failure_class` — the job's standing recorded
+  // failure cause, sticky across later attempts — and
+  // foldFailureClassOutcomes rolls each distinct class against
+  // realized merge/CI/cost/wall/empty verdicts, but until now the
+  // rollup only ever reached `phm router outcomes`' printed
+  // failure_classes cells, so "which recorded failure causes are
+  // transient and which are terminal" stayed a report someone had to
+  // run and read. A class cell emits only at the feed's bars (>=4
+  // cohort jobs, and either the cell's held-merge rate trailing the
+  // same repository's no-recorded-failure cohort by >=0.25 over >=6
+  // resolved verdicts each side, >=2 standing reverts covering >=a
+  // third of >=6 resolved, or >=3 recorded empty finishes covering
+  // >=a half of >=4 known finish verdicts); merged:null unknowns
+  // never count, every rate stays null on a zero denominator, repo
+  // attribution is the outcome's recorded target repo under the
+  // fleet repo-name rule, truncated tails and degraded
+  // merge-events/reward/revert/authority joins are named as
+  // recorded floors, item ids hash the (repo, class) identity so
+  // refreshes re-derive rather than twin.
+  await feed('failureClassBacklogItems', () => failureClassBacklogItems({ repo }));
+
   // Task-attempt churn evidence (taskChurnBacklogItems below):
   // dispatchd's claim_identity spreads launch_precheck's attempt
   // identity onto claim rows and empty-gate skipped_empty declines —
@@ -9476,6 +9944,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the ledgers describe this install's
   // dispatch machinery.
   await feed('taskChurnBacklogItems', () => taskChurnBacklogItems({ repo }));
+
+  // Cover-link outcome evidence (coverOutcomeBacklogItems below):
+  // two standing verdicts on a router outcome carry a recorded
+  // covering job — the keep-queued hold's defer_repeat_of
+  // (dispatchd's dispatch_deferred duplicate-request owner and
+  // recut_admission's in-flight prior attempt) and the terminal
+  // no-op's noop_repeat_of (the recut verdict's cited prior
+  // attempt) — and foldCoverOutcomes rolls the retained window into
+  // per-(kind, reason) cells classifying each distinct cited cover
+  // once by its standing merge verdict, but until now the covers
+  // block only ever reached `phm router outcomes`' printed cells —
+  // the defers block and the pending no-op fold count a recorded
+  // cover, never what the cover did — so "of the covering attempts
+  // the fleet's holds and no-op retirements cite, per recorded
+  // reason, how many closed unmerged or came back reverted" stayed
+  // unanswerable as recurring evidence. A cell emits only at the
+  // feed's bars (>=2 dead covers — cover_closed + cover_reverted =
+  // cover_resolved - cover_held — covering at least a third of >=6
+  // resolved cover verdicts); cover_absent and cover_open covers
+  // are unknown or pending, never dead — a recorded floor, never a
+  // guessed verdict — self-links (the active-attempt defer naming
+  // the job itself) join no cover figure, merged:null unknowns
+  // never count, every rate stays null on a zero denominator,
+  // truncated tails and degraded merge-verdict joins are named as
+  // recorded floors, item ids hash the (kind, reason, signal)
+  // identity so refreshes re-derive rather than twin, and items
+  // emit only for the fleet's own repository since the ledgers
+  // describe this install's dispatch machinery.
+  await feed('coverOutcomeBacklogItems', () => coverOutcomeBacklogItems({ repo }));
 
   // Launch-time host-pressure outcome evidence
   // (launchPressureBacklogItems below): dispatchd's mem() reads the
@@ -9753,6 +10250,42 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // (scorecardSourceBacklogItems below).
   await feed('scorecardSourceBacklogItems', () => scorecardSourceBacklogItems({ repo }));
 
+  // Scorecard-snapshot pass journal (same runs dir,
+  // metrics/improve-scorecard-snapshot.jsonl): the daemon's
+  // scorecard-snapshot off-tick job offers snapshotScorecardIfDue on
+  // the self-improvement cadence, appending the daily '7d' and '30d'
+  // fleet scorecard snapshots to ~/.ashlr/scorecard-history/
+  // <YYYY-MM>.jsonl — the journal the trend fold, the Growth charts,
+  // the fleet-history API and the scorecard history/source feeds
+  // above all read. Until scorecard-snapshot-pass-journal.ts the
+  // pass's whole verdict was one {wrote, state, failedWindows?}
+  // reduced to the tick ledger's ok/skipped/degraded record: a due
+  // append refused ('append-failed', with the failed window(s)) or
+  // the defensive catch firing ('error' — a history read, a
+  // computeFleetScorecard or an appendScorecardSnapshot threw inside)
+  // degraded the phase, but the per-pass record itself was dropped,
+  // and a pass that threw before reporting left only the tick
+  // ledger's error bit. appendScorecardSnapshotPass now journals
+  // every completed pass — 'wrote', 'fresh' and 'unsupported' rows
+  // included, so the journal doubles as the pass's heartbeat — plus
+  // 'pass-error' rows for passes that threw before reporting; a
+  // signal cell ('pass-error', 'append-failed') emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence the pass-journal cadence feed owns; the
+  // scorecard-history feeds keep owning the frozen-journal
+  // consequence fold, which cannot distinguish a refused append from
+  // a pass that never ran — this fold names the producer. A missing
+  // journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the journal describes this install's
+  // machinery.
+  await feed('scorecardSnapshotPassBacklogItems', () => scorecardSnapshotPassBacklogItems({ repo }));
+
   // Release announce observation journal (<leaderRoot>/
   // release-live-observations.jsonl): runDefaultReleaseAnnouncement
   // fires on every leader tick and is the fleet's only scheduled
@@ -9956,6 +10489,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the machinery is this install's daemon
   // (outcomeWatcherPassBacklogItems below).
   await feed('outcomeWatcherPassBacklogItems', () => outcomeWatcherPassBacklogItems({ repo }));
+
+  // Counterfactual judge-replay pass journal: the foundry.counterfactual-
+  // gated runCounterfactualReplay pass inside producer-maintenance ancillary
+  // (src/core/daemon/loop.ts) now journals one {v:1, at, state, signals[],
+  // detail} row per completed replay to metrics/improve-counterfactual-
+  // replay.jsonl — healthy passes included, so the journal doubles as the
+  // pass's heartbeat. Until the journal the whole CounterfactualReport was
+  // awaited and dropped: a replay that ran but measured nothing, or threw
+  // before reporting, left no pass-level trace while the persisted
+  // calibration report only reaches discover on a successful write.
+  // counterfactualReplayPassBacklogItems folds recurring 'no-replay' and
+  // 'pass-error' signals into items; a missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is this
+  // install's daemon (counterfactualReplayPassBacklogItems below).
+  await feed('counterfactualReplayPassBacklogItems', () => counterfactualReplayPassBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to
@@ -10381,6 +10930,50 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since neither journal carries a repo column.
   await feed('mergeBisectBacklogItems', () => mergeBisectBacklogItems({ repo }));
 
+  // Merge-events same-head check recoveries: the merge queue's own
+  // journal records check_observed rows (rollup conclusion + head_sha)
+  // and the once-per-PR checks_passed boundary, so a 'failure'
+  // observation later followed by a 'success' or checks_passed on the
+  // SAME head_sha is a check-rollup recovery with no new push —
+  // flake-shaped evidence at rollup level. Until now nothing folded
+  // it: foldMergeEvents collapses the ledger to per-PR counts,
+  // foldMergeEventsCiFirstPass to a binary verdict, and ci-flakes.ts
+  // reads only the fleet's own rerun journal (test-id granularity) —
+  // a check recovering through a GitHub-side retry, a manual rerun or
+  // rollup-level nondeterminism left no evidence anywhere. The fold
+  // keeps only the two read event types under the writer's contract,
+  // dedupes exact receipts, counts a flap per (PR, head) only inside
+  // the window, emits at three flaps across two PRs and two UTC days,
+  // attributes rows by exact owner/name, and states a truncated tail
+  // as a recorded floor.
+  await feed('checkFlapBacklogItems', () => checkFlapBacklogItems({ repo }));
+
+  // Draft-proposal PR lifecycle outcomes: improve/proposal-prs.jsonl
+  // records every draft PR `phm improve propose --open-pr` opened and
+  // improve/proposal-pr-states.jsonl records each observed GitHub
+  // verdict (open/merged/closed — 'closed' is closed UNMERGED) the
+  // scheduler's hourly syncProposalPrStates pass resolves. Until now
+  // the states journal's only consumer was the `phm improve outcomes`
+  // report — a display someone had to run — while scheduled-sync's
+  // backlog covers only the sync PASS's health, so two recorded
+  // conditions of the draft-proposal loop never became work: a
+  // proposal kind whose drafts keep closing unmerged (the
+  // gatherProposals rule keeps re-proposing a shape review refuses)
+  // and drafts sitting open or unresolved past the staleness bound
+  // (each stalled 'open' draft also suppresses re-proposal of its
+  // proposalId through the propose pass's live state check). The fold
+  // judges each distinct PR url once — latest opened row for
+  // identity, newest state row for the verdict, the same grain the
+  // outcomes report uses — emits a rejection cell at three in-window
+  // closed verdicts across two UTC days outnumbering in-window merges
+  // per (repo, kind), a stalled cell at two awaiting-verdict drafts
+  // past seven days per repo, attributes rows by exact owner/name,
+  // treats an unreadable opened journal or a non-clean states read as
+  // a silent feed (unresolved unknowable, sync health already owned
+  // by the scheduled-sync backlog), counts unplaceable timestamps
+  // rather than guessing days, and states nothing it cannot verify.
+  await feed('proposalPrBacklogItems', () => proposalPrBacklogItems({ repo }));
+
   // Caps-sweep journal EMPTY_READY starvation: the pinned dispatcher's
   // dynamic-caps sweep appends one status 'event' row per transition
   // into no_ready_lines to export/caps-sweep.jsonl — the lane's
@@ -10539,6 +11132,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journals describe this
   // install's arm gate.
   await feed('armGateBacklogItems', () => armGateBacklogItems({ repo }));
+
+  // Grok Bot changelog-watch tick journal (logs/grokbot-changelog-watch.out.log
+  // under the runs dir): the com.ashlr.grokbot-changelog-watch launchd unit's
+  // daily deterministic tick — public changelog RSS/HTML + docs fetches that
+  // file new (url, heading) pairs as staged RQ-GROKBOT-IDEA drafts. Until now
+  // nothing read the journal, so a dark or degraded watch looked identical to
+  // a healthy quiet day. grokbotWatchBacklogItems emits a cell at three adverse
+  // rows across two distinct UTC days inside the 7-day window; deferred filings
+  // stay designed backpressure, healthy telemetry never becomes evidence, and
+  // only the fleet's own repository inherits the items since the journal
+  // describes this install's idea intake and carries no repo column.
+  await feed('grokbotWatchBacklogItems', () => grokbotWatchBacklogItems({ repo }));
 
   // Merge-outcome reconciler run journal (metrics/outcomes.log under
   // the runs dir): dispatchd's detached metrics-outcomes.sh spawn —
@@ -10894,6 +11499,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
 
+  // Route shadow-policy prospective matched evidence
+  // (<runs>/metrics/route.shadow.jsonl): the same advisory
+  // route.shadow.v1 records the divergence and starvation feeds read,
+  // folded per registered policy into resolved record↔outcome pairs —
+  // the set buildShadowPolicyReport's off_policy IPS/SNIPS scores and
+  // its promotion_gate's requires_prospective_matched_evidence demands.
+  // The sibling feeds watch adverse divergence and class-failure-
+  // avoidance's thin supply, but neither fires when the evidence is
+  // simply sufficient, and the only producer of the off-policy verdict
+  // stayed `phm route shadow report --policy <name>` — a report
+  // someone had to run — so accrued evidence never became work. A
+  // policy emits one item at the pairs/disagreed materiality bars
+  // inside the 7-day window; the outcome join runs only when a
+  // policy's both-lane records could reach the bar, truncated tails
+  // are stated as lower bounds, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // routing.
+  await feed('shadowPolicyEvidenceBacklogItems', () => shadowPolicyEvidenceBacklogItems({ repo }));
+
   // Route-shadow-eval producer pass journal
   // (<runs>/metrics/improve-route-shadow-eval-sync.jsonl): the daemon's
   // route-shadow-eval-sync off-tick job — syncRouteShadowEvaluations on
@@ -10993,6 +11617,54 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journals describe this install's dispatch
   // machinery.
   await feed('parkedDepBacklogItems', () => parkedDepBacklogItems({ repo }));
+
+  // Merge-rate recovery starvation: the PARKED-MERGERATE class's own
+  // evidence pair — queue/mergerate-observed.json, the atomic state
+  // file restock.py rewrites inside ready.lock on every mutating run
+  // that reaches its recovery block (per-job first-observed-parked
+  // epochs, per-job capacity reservations, the legacy reserved tally
+  // and the last fresh open-PR count), and the runs-root
+  // dispatch-events.log's 'UNPARK <job> reason=MERGERATE
+  // observed_wait_seconds=<n>' release rows the sibling dep-gate feed
+  // counts only as context. Until now the state file had no reader at
+  // all and the unpark rows no dedicated fold — `phm fleet parked
+  // --json` and the ops queue view are point-in-time projections with
+  // no wait history — so jobs waiting days for merge capacity while
+  // the open-PR count sits at the 150 recovery ceiling never became
+  // work. A stall cell emits on recurring multi-hour release waits
+  // across distinct UTC days, a parked cell on day-scale waits still
+  // standing in the state file's first map, and a corrupt cell when
+  // the file fails to read or parse (the writer's json.loads failure
+  // path resets observed={} every pass — waits AND capacity
+  // reservations lost); waits are stated as first-observed lower
+  // bounds, the count field's age is stated as unknown, a missing
+  // file is absence rather than corruption, and items emit only for
+  // the fleet's own repository since both files describe this
+  // install's dispatch machinery.
+  await feed('mergerateParkBacklogItems', () => mergerateParkBacklogItems({ repo }));
+
+  // Standing repo reaper verdicts: queue/repo-reap.json, the atomic
+  // repo-reap.v1 report contrib/mac/repo_reap.py rewrites every run
+  // (cwd_inventory, rejected_roots, diskguard, counts, actions[]), plus
+  // queue/repo-reap.log, the appended per-run human report dispatchd
+  // spawns the reaper (detached, at most every 30 minutes via the
+  // queue/.repo-reap.stamp gate, always dry-run — --apply and
+  // live_enabled stay a separate Security-pinned change) into. Until
+  // now neither surface had a reader in src/ — the disk-maint journals
+  // cover the TypeScript sweeps, a different reaper — so a cwd/proc
+  // inventory that keeps failing every target blind, an unpushed-work
+  // publish path that keeps failing (those commits have no other
+  // preservation path), duplicate clones piling up in permanent
+  // coverage holds, targets streaking the same hold signature run after
+  // run, and configured roots failing validation silently never became
+  // work. Cells emit on the recorded-run recurrence bars and the
+  // snapshot tallies only, waits are stated as stamp-gated cadence
+  // lower bounds (the log carries no timestamps), a missing report is
+  // designed absence (REPO_REAP_OFF/paused reaper is indistinguishable
+  // from silence, so there is no stall cell), and items emit only for
+  // the fleet's own repository since both files describe this
+  // install's reaper and disk.
+  await feed('repoReapBacklogItems', () => repoReapBacklogItems({ repo }));
 
   // Dispatchd ready-queue skip verdicts: the runs-root
   // dispatch-events.log's SKIP_RETIRED_CHECK / SKIP_RETIRED /
@@ -11171,13 +11843,41 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // dir describes this install's phantom checkout.
   await feed('testSupplyBacklogItems', () => testSupplyBacklogItems({ repo }));
 
+  // Agent-derived test-supply producer gap: the DRIVER-3 seam's
+  // --emit-candidates producer covers only the checkout's todo-mode
+  // vitest declarations, so every other evidence class (review findings,
+  // flake reports, coverage gaps) must be derived by an agent into
+  // metrics/test-supply-candidates.jsonl — but nothing told an agent
+  // WHERE to point that derivation. This feed folds the jobs ledger's
+  // per-area adverse outcomes (merged-then-reverted, task_outcome=failed,
+  // failure_class on unmerged jobs) and emits a derivation prompt naming
+  // the recurring areas while the candidates journal holds zero valid
+  // agent-derived rows — the bootstrap half that retires on the first
+  // appended row. Degraded ledgers yield no items, and only the fleet's
+  // own repository inherits the item.
+  await feed('testSupplyDeriveBacklogItems', () => testSupplyDeriveBacklogItems({ repo }));
+
+  // Test-supply delivery outcomes: every supply-side feed above reads
+  // healthy once RQ-TESTSUPPLY- ids exist in the queue — but nothing
+  // measured whether the minted batches actually shipped tests. This
+  // feed folds the retained router.outcome.v1 window for RQ-TESTSUPPLY-*
+  // job ids into delivery tallies (held, reverted, broke_master,
+  // task_failed, failure_class, empty, closed_unmerged, skipped,
+  // pending) and emits one item while adverse delivery recurs — the
+  // missing close of the supply loop. Degraded ledgers yield no items,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the item.
+  await feed('testSupplyOutcomeBacklogItems', () => testSupplyOutcomeBacklogItems({ repo }));
+
   // Scheduled test-supply probe pass journal: the daemon's
   // test-supply-probe off-tick job (selfImprove + every-20th-tick
   // cadence, child-process checkout scan throttled to one per day)
   // journals every pass to improve-test-supply-probe.jsonl — 'fresh'
   // heartbeats included — carrying the measured supply tallies the
-  // starvation feed above could never see. This fold turns recurring
-  // adverse signals (pass-error, src-queue-<state>, scan-truncated)
+  // starvation feed above could never see, plus the armed apply
+  // half's outcome while foundry.testSupplyApply is set. This fold
+  // turns recurring adverse signals (pass-error, src-queue-<state>,
+  // src-candidates-<state>, apply-busy, apply-failed, scan-truncated)
   // into backlog items while they are still occurring; a recovered
   // condition stops re-adding on its own. Missing journal is a clean
   // empty source (the writer creates it lazily); only the fleet's own
@@ -11250,7 +11950,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 // already computes the self-improvement work those statistics justify:
 // `improvementJobs` — recurring breakage, revert, dirty, fixup,
 // empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-// empty-cause, review-reject and low-merge
+// empty-cause, review-reject, ci-failure, low-merge and slow-merge
 // patterns, each
 // with a concrete task ("add a regression check that fails before merge").
 // Until now those jobs only surfaced in `phm fleet outcomes`, a report
@@ -11369,60 +12069,6 @@ async function readFleetLedgerText(opts: FleetLearningItemsOptions, home: string
   return tail.state === 'read' ? tail.text : null;
 }
 
-/**
- * Bounded tail of the merge-events ledger folded per PR — the same
- * foldMergeEvents output `phm fleet outcomes --merge-events` reads. Null
- * when the file is missing or unreadable; the outcome fold then runs on
- * the jobs ledger's own evidence alone.
- */
-async function readFleetMergeQueue(opts: FleetLearningItemsOptions, home: string): Promise<ReturnType<typeof foldMergeEvents> | null> {
-  const path = opts.mergeEventsPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_MERGE_EVENTS_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldMergeEvents(tail.text) : null;
-}
-
-/**
- * Standing breakage keys from the red-master incident journal — the same
- * bounded tail `mergeBisectBacklogItems` reads, folded to the
- * `owner/repo#n` culprit set `learnFleetOutcomes`'s breakage join consumes.
- * An empty set when the journal is missing or unreadable; the outcome fold
- * then runs without breakage evidence, exactly like `phm fleet outcomes`.
- */
-async function readFleetBreakageKeys(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlySet<string>> {
-  const path = opts.redMasterPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), RED_MASTER_JOURNAL_RELATIVE);
-  const tail = await readLedgerTail(path, MERGE_BISECT_TAIL_BYTES);
-  return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : new Set<string>();
-}
-
-/**
- * Per-job WHY tags folded from the empty-tags ledger — the same
- * foldEmptyTags map `phm fleet outcomes` joins. Null when the file is
- * missing or unreadable; the outcome fold then runs on the jobs ledger's
- * own evidence alone, exactly like the merge-queue join.
- */
-async function readFleetEmptyTags(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlyMap<string, string> | null> {
-  const path = opts.emptyTagsPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_EMPTY_TAGS_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
-}
-
-/**
- * Per-PR newest cross-review reject stamps folded from the cross-review
- * verdict journal — the same foldCrossReviewRejects map `phm fleet
- * outcomes --cross-review` joins. Null when the file is missing or
- * unreadable; the outcome fold then runs without review evidence,
- * exactly like the merge-queue join. The journal lives under the ASHLR
- * home root, not the runs dir, so the default follows ashlrHome().
- */
-async function readFleetCrossReviewRejects(opts: FleetLearningItemsOptions): Promise<ReadonlyMap<string, number> | null> {
-  const path = opts.crossReviewPath ?? join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldCrossReviewRejects(tail.text) : null;
-}
-
 /** The repository name both vocabularies record: the last path segment, lowercased. */
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
@@ -11459,13 +12105,17 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const repo = opts.repo.trim();
     if (repo === '') return [];
     const home = opts.homeDir ?? homedir();
-    const [eventsText, ledgerText, mergeQueue, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
+    const [eventsText, ledgerText, evidence] = await Promise.all([
       readFleetEventsText(opts, home),
       readFleetLedgerText(opts, home),
-      readFleetMergeQueue(opts, home),
-      readFleetBreakageKeys(opts, home),
-      readFleetEmptyTags(opts, home),
-      readFleetCrossReviewRejects(opts),
+      readFleetOutcomeEvidence({
+        runsDir: opts.runsDir,
+        homeDir: home,
+        mergeEventsPath: opts.mergeEventsPath,
+        redMasterPath: opts.redMasterPath,
+        emptyTagsPath: opts.emptyTagsPath,
+        crossReviewPath: opts.crossReviewPath,
+      }),
     ]);
     if (eventsText === null && ledgerText === null) return [];
     const now = opts.now ?? new Date();
@@ -11477,7 +12127,7 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
     const terminationRows = await readTerminationOutcomeRows(runsDir, ledgerText, now.getTime());
     const jobsText = terminationRows === null ? ledgerText : ledgerText === null ? terminationRows : `${terminationRows}\n${ledgerText}`;
-    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
+    const learning = learnFleetOutcomes(eventsText, jobsText, censor, standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass, evidence.reviewRejectReasons);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {

@@ -69,6 +69,7 @@ import {
   type AgentWorkTransitionV1,
   type AgentWorkTriggerV1,
 } from '../learning/agent-work-transitions.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
@@ -95,7 +96,7 @@ const EVIDENCE_OUTCOME_KEYS = new Set([
   'policyAction', 'policyTier', 'gateCount',
 ]);
 
-export type AgentActionActor =
+type AgentActionActor =
   | 'daemon'
   | 'agent'
   | 'judge'
@@ -104,7 +105,7 @@ export type AgentActionActor =
   | 'fleet'
   | 'system';
 
-export type AgentActionKind =
+type AgentActionKind =
   | 'tick'
   | 'selection'
   | 'route'
@@ -402,12 +403,12 @@ const WORK_SOURCES = new Set<WorkSource>([
   'invent',
 ]);
 
-export interface AgentActionCount {
+interface AgentActionCount {
   key: string;
   count: number;
 }
 
-export interface AgentWorkspaceAttention {
+interface AgentWorkspaceAttention {
   kind: 'repo' | 'backend' | 'action' | 'outcome' | 'source';
   topic: string;
   weight: number;
@@ -433,14 +434,14 @@ export interface AgentWorkspaceRecentAction {
   model?: string | null;
 }
 
-export interface AgentWorkspaceRunSignal {
+interface AgentWorkspaceRunSignal {
   runId: string;
   terminal: 'completed' | 'blocked' | 'unknown';
   proposal: 'created' | 'not-created' | 'unknown';
   latestAt: string;
 }
 
-export interface AgentWorkspacePeerState {
+interface AgentWorkspacePeerState {
   runId: string;
   phase: AgentWorkPhaseV1;
   transition: AgentWorkTransitionCodeV1;
@@ -901,12 +902,12 @@ function validOptionalCausalRecord(
     !syntheticKeys.includes(key) || rawKeys.has(key));
 }
 
-export interface AgentActionWriteResult {
+interface AgentActionWriteResult {
   attempted: number;
   recorded: number;
 }
 
-export interface ReadAgentActionsOptions {
+interface ReadAgentActionsOptions {
   sinceMs?: number;
   /** Inclusive upper timestamp bound in epoch milliseconds. */
   asOfMs?: number;
@@ -923,7 +924,7 @@ export interface ReadAgentActionsOptions {
   inspectionOnly?: boolean;
 }
 
-export type AgentActionReadStopReason = 'event-limit' | 'file-limit' | 'byte-limit' | 'row-limit' | 'io-error';
+type AgentActionReadStopReason = 'event-limit' | 'file-limit' | 'byte-limit' | 'row-limit' | 'io-error';
 
 export interface AgentActionSourceQuality {
   sourceState: 'missing' | 'healthy' | 'degraded';
@@ -947,23 +948,20 @@ function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof f
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function ownedByCurrentUser(stat: ReturnType<typeof fstatSync>): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 export function isSafeAgentActionLedgerFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && Number(stat.nlink) === 1 &&
-    ownedByCurrentUser(stat) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
+    ownedByCurrentUser(stat.uid) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 
 export function isSafeAgentActionLedgerDirectory(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat) &&
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 

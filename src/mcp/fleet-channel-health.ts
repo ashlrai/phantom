@@ -11,13 +11,11 @@
  * the fleet tests import.
  */
 import {
-  COMMS_CHANNEL_HEALTH_TIMEOUT_MS, parseCommsChannelHealthArgs, readCommsChannelHealth,
+  parseCommsChannelHealthArgs, readCommsChannelHealth,
 } from '../core/comms/channel-health-mcp.js';
 import type {
   CommsChannelHealthDeps, CommsChannelHealthResult,
 } from '../core/comms/channel-health-mcp.js';
-
-export const FLEET_CHANNEL_HEALTH_TIMEOUT_MS = COMMS_CHANNEL_HEALTH_TIMEOUT_MS;
 
 export type FleetChannelHealthArgs = Record<string, never>;
 export type FleetChannelHealthDeps = CommsChannelHealthDeps;

@@ -53,8 +53,9 @@ conflicting PR references supplies no verdict. Reverts without a PR
 reference retain job-wide attribution.
 Reverted also covers the
 standing revert set the daemon supplies (`revertedPrKeys` — outcome-ledger,
-cloud-task, revert-outcomes-ledger detections and the daemon's
-post-merge observation ledger): a merged job whose
+cloud-task, revert-outcomes-ledger detections, the daemon's
+post-merge observation ledger and the authority ledger's revert:landed
+evidence): a merged job whose
 standing verdict row identifies a PR claimed by exactly that job and whose
 lowercase `owner/repo#n` key stands in the set counts as reverted, the same
 unambiguous-claim rule the outcome learners apply. The fold checks every
@@ -62,8 +63,13 @@ supported URL field (`url`, `pr_url`, `prUrl`, `pr`, and `html_url`).
 Repository case and a trailing slash do not distinguish claims on the same
 PR. A verdict with links to multiple PRs cannot establish which PR was
 reverted, and each link still counts when checking whether another job
-uniquely claims that PR. A merged,
-non-reverted job that needed a retry, a
+uniquely claims that PR. A parallel breakage set (`breakagePrKeys` — the
+red-master journal's recorded culprit PRs, `metrics/red-master.jsonl`
+folded by `redMasterBreakageKeys` under both repository labels) joins the
+same way and marks the job `brokeMaster`: the merge is recorded as having
+broken the default branch, the post-merge failure mode a later revert
+cannot see. The marks stay distinct when a PR stands in both sets, and a
+merged, non-reverted, unbroken job that needed a retry, a
 recut, or recovered a failure class seen on three earlier failed jobs seeds
 one bounded draft card.
 Each draft lists up to 16 source job IDs and always includes the latest
@@ -161,9 +167,11 @@ phm skills list --jobs --json
 One obvious path: `list` is read-only and needs no setup. It prints the newest
 revision of each skill, newest first.
 
-To see every skill fleet agents have (Claude Code and Codex user skills plus
-these learned cards), run `phm skills list --all --json`. The desktop Skills
-pane shows the same list. A source that cannot be read says `unknown`.
+To see every skill fleet agents have — the user skill directories of each
+agent tool (Claude Code, Codex, Devin, Cursor, GitHub Copilot, Windsurf,
+Kiro, Antigravity and the shared agents dir) plus these learned cards — run
+`phm skills list --all --json`. The desktop Skills pane shows the same list.
+A source that cannot be read says `unknown`.
 
 ```json
 {
@@ -201,6 +209,54 @@ signature field exists; selection for future runs still verifies it.
 An empty corpus is normal on a fresh install: the plain-text output says
 "No skills yet", and `--json` returns `"total": 0`.
 
+## Withdraw a skill
+
+```bash
+phm skills deprecate <skill-id> [--json]
+phm skills revoke <skill-id> [--json]
+```
+
+Cards are append-only revisions — nothing edits a row in place. Both verbs
+append ONE successor revision that preserves every content and provenance
+field and changes only `revision`, `ts` and `status` to `deprecated` or
+`revoked`. `deprecated` is the ordinary withdrawal; `revoked` is the
+stronger verdict. Retrieval keys on the newest revision, so the successor
+immediately takes the card out of verified selection — it never falls back
+to the older live revision.
+
+When the live revision verifies (a `verified` card retrieval can see), the
+successor is re-signed through the same attestation boundary the mint path
+uses, because an unsigned successor would be invisible to retrieval and the
+"withdrawal" would suppress nothing. If the successor cannot be attested —
+a verified card missing `proposalId` or `verification.diffHash` — the
+transition refuses and writes nothing. A live revision that never verified
+(candidate/imported drafts) was never retrieval-visible, so its successor
+is appended unsigned and the report says `attested: false`.
+
+```json
+{
+  "schemaVersion": 1,
+  "status": "deprecated",
+  "state": "applied",
+  "skillId": "skill.proposal.p-123",
+  "fromRevision": 1,
+  "fromStatus": "verified",
+  "toRevision": 2,
+  "attested": true,
+  "detail": "appended attested revision 2 with status 'deprecated'"
+}
+```
+
+`state` is `applied` (successor appended and confirmed by read-back),
+`unchanged` (the live revision already carries the target status — a
+repeat is a no-op), `not-found`, `corpus-missing`, `corpus-degraded`
+(refuses rather than supersede a revision it cannot prove), `unattestable`
+(see above), `write-unverified` (the append was attempted but the read-back
+could not confirm it — the write may or may not have landed) or `refused`.
+There is no path back: `deprecated`/`revoked` → `verified` would need the
+full verification and credit-release evidence chain re-proven, which is the
+mint path's job, not a status flip.
+
 ## Did a skill help?
 
 Eligible verified skills are consumed, not only observed. When the fleet
@@ -215,12 +271,16 @@ trajectory join measures skills that actually steered a run alongside the
 read-only launches never inject and never record.
 
 Eligibility stays fail-closed: only the newest revision of a `verified`,
-`verified-proposal` card with passing verification evidence, proven
-post-merge credit release and no tainting can inject — the same gate shadow
-selection applies. Today no card can prove credit release (the release
-protocol is report-only pending its remaining proofs), so the selection is
-empty, the prompt is byte-identical and no events are written; the wiring
-activates automatically when release proof exists.
+`verified-proposal` card with passing verification evidence, a signed
+post-merge credit release token that verifies and no tainting can inject —
+the same gate shadow selection applies. `parseCard` sets `creditReleased`
+only when `hasReleasedPostMergeCredit` verifies the card's `labelBasis`
+release token (the same ops gate that mints the tokens also gates their
+verification), so caller-supplied labels and tags never count as release
+proof. Today the release protocol is report-only pending its remaining
+proofs, so no card carries a verifiable token, the selection is empty, the
+prompt is byte-identical and no events are written; the wiring activates
+automatically when release proof exists.
 
 Shadow skill selections are observe-only, but their outcomes are recorded:
 `phm fleet status --json` exposes `trajectoryLearning.skillOutcomes`, which
@@ -295,10 +355,14 @@ The flag folds the same jobs-ledger tail the daemon's
 `skill-nudge` job reads (`<runs>/metrics/jobs.jsonl`, bounded to its
 newest bytes, `--runs-dir` overrides the runs dir) through the same
 `skillNudgeJobsFromLedger`, including the termination journals'
-synthesized outcome rows and the standing revert-set join. Each
+synthesized outcome rows, the standing revert-set join and the red-master
+breakage join (the same `metrics/red-master.jsonl` culprit set the daemon's
+sync reads). Each
 card that recorded source jobs receives a `jobs` tally: `cited` distinct
 ids, `resolved` terminal outcomes partitioned into `held` merges,
-`reverted` merges, `failed`, `empty` and `cancelled`, plus `pending`
+`reverted` merges, `brokeMaster` merges (merged, un-reverted and recorded
+as a red-master culprit — held-merge evidence that did not hold),
+`failed`, `empty` and `cancelled`, plus `pending`
 jobs with no terminal outcome yet and `unseen` ids the retained tail
 never saw — coverage, not failure, so `cited` always equals
 `resolved + pending + unseen`. The report's `jobsLedger` records the
@@ -346,8 +410,9 @@ dormant it is the only outcome evidence the corpus carries, so
 `phm improve discover` reads the same `readSkillJobsEvidence` fold and
 queues a priority-3 backlog item for `ashlrai/phantom` (same repository
 gate as the trajectory feed) when a live card revision's cited merge
-evidence has fully reverted — `held` at zero with at least one recorded
-`reverted` merge. Failed, empty and cancelled finishes are the drafting
+evidence has fully collapsed — `held` at zero with at least one recorded
+`reverted` or `brokeMaster` merge. Failed, empty and cancelled finishes
+are the drafting
 evidence itself and never count toward the bar; `pending` and `unseen`
 coverage is quoted in the item, never counted. Only the corpus's newest
 revision in a `candidate` or `verified` status qualifies, a non-`read`
@@ -359,10 +424,26 @@ Discovery also surfaces the learned-skills pipeline's deliberate dormancy
 as work rather than silence: on a healthy card corpus that records rows
 while the retrieval fold's eligible count stays zero — the post-merge
 credit release hold means no verified-proposal card is ever minted and the
-`creditReleased` parse gate keeps every attested card unselectable — a
+`creditReleased` parse gate (the verified `labelBasis` release token, kept
+false for every card while the ops flag is closed) keeps every attested
+card unselectable — a
 priority-3 item names the release flag, the parse gate and the empty
 use-event stream, so skills distilled from merged outcomes stop being
 invisible to routing and dispatch.
+
+The dormancy item's own exit is watched too: once eligible cards exist
+but the bounded use-event read still returns zero events on a clean
+window, a priority-3 item reports the selectable-but-unobserved
+verdict. `observeShadowSkills` records a selection only when every
+selected skill is backed by a current release proof
+(`verifiedSkillReleaseProofs` in `src/core/fleet/skill-retrieval.ts` —
+the same eligibility fold the selector applies, re-derived from the
+cards the observer was given), so while the release gate stays closed
+every real selection still fails closed into the dormant result and a
+fleet whose release proofs opened records verified selections
+automatically; zero events with eligible cards then reads as nothing
+dispatched, queries no card matched, or silent persistence failure —
+never a guessed event.
 
 Skill-evidence ledger and trajectory evidence-gap repair briefs from
 `phm improve discover` also target `ashlrai/phantom` or the bare `phantom`
@@ -370,5 +451,8 @@ shorthand, matching case-insensitively.
 
 ## Exit codes
 
-`0` listed (including an empty list), `2` bad usage (unknown flag, bad
-`--status`, `--limit` outside 1-200). With `--json`, usage errors are JSON too.
+`0` listed or transitioned (`unchanged` counts as success), `1` a transition
+that could not be proven (`not-found`, `corpus-*`, `unattestable`,
+`write-unverified`, `refused`), `2` bad usage (unknown flag, bad
+`--status`, `--limit` outside 1-200, missing or extra `<skill-id>`). With
+`--json`, usage errors and transition reports are JSON too.

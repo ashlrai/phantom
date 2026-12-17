@@ -3,13 +3,16 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshness, readQueueStatusReport,
+  statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+} from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = `Usage: ashlr fleet lane-idle [--json]
 Explain why lanes are below their launch target (the configured target tightened by the controller's effective_target shed) from queue/status.json. Read-only.
 A lane is blocked by the global cap when it has queued work, is under its launch target, and global running is at the cap while admission is otherwise open.
-Missing, unreadable or invalid status exits 2.`;
+The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.`;
 
 export type LaneIdleReader = (path: string) => Promise<string>;
 export type LaneIdleReason = 'held' | 'nothing queued' | 'admission closed' | 'blocked by the global cap' | 'queued work not launching';
@@ -22,25 +25,6 @@ export interface IdleLane {
   reason: LaneIdleReason;
   gate_reason: string | null;
   line: string;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
 }
 
 /** Project only idle-lane metadata; never expose unrelated status-file contents. */
@@ -80,18 +64,31 @@ export function explainIdleLanes(value: unknown): IdleLane[] {
 export async function cmdFleetLaneIdle(
   args: string[],
   reader: LaneIdleReader = path => readFile(path, 'utf8'),
+  now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(usage);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
+  // Every sibling lane report names the refused shape on stderr; a silent
+  // exit 2 leaves a first-run operator or agent guessing which flag broke.
+  // Under --json the refusal also answers with the same typed envelope the
+  // status-read failure below emits, never bare usage text on stdout.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.lane-idle.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return usageFail();
   const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
   // The whole report is this one read, so its failure is classified like the
   // sibling lane reports (starved, lane-starve, launchable, ...): missing
   // names the probed path and the no-fleet fix, unreadable and invalid say
   // which — never one content-free sentence for all three.
-  const result = await readQueueStatusReport(statusPath, reader, status => explainIdleLanes(status));
+  const result = await readQueueStatusReport(statusPath, reader, status => ({
+    lanes: explainIdleLanes(status),
+    ...queueStatusFreshness(status, now),
+  }));
   if (!result.ok) {
     const error = queueStatusFailureMessage('phm fleet lane-idle', statusPath, result.failure);
     console.log(args.includes('--json')
@@ -99,9 +96,21 @@ export async function cmdFleetLaneIdle(
       : error);
     return 2;
   }
-  const lanes = result.report;
-  console.log(args.includes('--json')
-    ? JSON.stringify(sanitizePublicJson({ schema: 'fleet.lane-idle.v1', readOnly: true, lanes }))
-    : sanitizePublicJson(lanes.map(lane => lane.line).join('\n') || 'No lanes below target.'));
+  const { lanes, statusAsOf, statusFresh } = result.report;
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(sanitizePublicJson({ schema: 'fleet.lane-idle.v1', readOnly: true, lanes, statusAsOf, statusFresh })));
+  } else {
+    const lines = lanes.length ? lanes.map(lane => lane.line) : ['No lanes below target.'];
+    if (statusFresh === false) {
+      lines.push(statusAsOf === null
+        ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
+        : `Status snapshot is stale: last dispatcher tick ${statusAsOf}; counts above are the last published state, not live.`);
+    }
+    console.log(sanitizePublicJson(lines.join('\n')));
+  }
+  // A stale or untimestamped snapshot cannot support a live verdict: the
+  // reasons above are the dispatcher's last published state, so exit 2 the
+  // same way fleet starved, unfed, launchable, lane-share and idle-lanes do.
+  if (statusFresh !== true) return 2;
   return 0;
 }

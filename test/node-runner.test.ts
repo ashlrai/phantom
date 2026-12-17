@@ -64,7 +64,7 @@ describe('reference node runner', () => {
     (r: any) => { r.claim.token = 0; },
     (r: any) => { r.claim.session = 1.5; },
     (r: any) => { r.claim.leaderToken = Number.MAX_SAFE_INTEGER + 1; },
-  ])('rejects malformed or credential-bearing requests before execution', mutate => {
+  ])('rejects malformed or credential-bearing requests before execution (row %#)', mutate => {
     const r = request(); mutate(r);
     expect(() => parseNodeRunnerRequest(JSON.stringify(r))).toThrow('Invalid node runner request');
     expect(ports.exec).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe('reference node runner', () => {
     expect(ports.exec).not.toHaveBeenCalled();
   });
   it.each([[302, 'redirect'], [200, '{}'], [200, 'x'.repeat(16 * 1024 + 1)]] as const)(
-    'refuses bad, redirected and oversized local model responses', async (status, body) => {
+    'refuses bad, redirected and oversized local model responses (row %#)', async (status, body) => {
       responseStatus = status; responseBody = body;
       await expect(runNodeRunner({ ...request(), job: { ...request().job, pack: 'omlx-chat' } })).rejects.toThrow();
       expect(readdirSync(join(home, '.ashlr-runs/node-results'))).toEqual([]);
@@ -214,5 +214,37 @@ describe('reference node runner', () => {
     // stderr is the only diagnostic a hand-run caller gets: it names which
     // boundary refused instead of the old three-cause guess.
     expect(err).toHaveBeenCalledWith(expect.stringContaining('Invalid node runner request'));
+  });
+  it('answers a --json usage refusal with the standard command envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // --json can sit after the flag that fails; the refusal still reads it off
+    // raw argv and prints {schemaVersion, command, error:{code,message,fix}} —
+    // the same envelope every sibling node verb emits — while text mode keeps
+    // the stderr usage and an empty stdout. run-once executes reviewed packs,
+    // so the envelope carries no readOnly marker.
+    for (const [args, detail] of [
+      [['run-once', '--bogus', '--json'], 'Unexpected argument --bogus.'],
+      [['run-once', '--json', '--bogus'], 'Unexpected argument --bogus.'],
+      [['run-once', 'packs', '--json'], 'packs takes no other arguments.'],
+      [['run-once', 'packs', 'extra', '--json'], 'packs takes no other arguments.'],
+      [['run-once', '--json', '--json'], 'Usage: phm node run-once'],
+    ] as const) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdNode([...args])).toBe(2);
+      expect(err).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledTimes(1);
+      const envelope = JSON.parse(String(log.mock.calls[0]![0]));
+      expect(envelope).toMatchObject({ schemaVersion: 1, command: 'run-once',
+        error: { code: 'usage', fix: 'Run: phm node run-once --help' } });
+      expect(envelope).not.toHaveProperty('readOnly');
+      expect(envelope.error.message).toContain(detail);
+      expect(envelope.error.message).toContain('Usage: phm node run-once');
+    }
+    // Without --json the refusal stays prose on stderr and stdout stays empty.
+    log.mockClear(); err.mockClear();
+    expect(await cmdNode(['run-once', '--bogus'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('Usage: phm node run-once'));
   });
 });
