@@ -75,7 +75,7 @@ describe('buildRepoPack', () => {
     expect(result.possiblyDone).toEqual(['inbox merge speedup (#1)', 'merge queue wait (#3)']);
   });
 
-  it('says unknown when nothing matches', () => {
+  it('says unknown when no goal keyword matches any file, command or title', () => {
     expect(pack({ goal: 'zebra quantum', files: ['src/a.ts'], commandLines: ['phm a - b'], recentTitles: ['c d'] }))
       .toMatchObject({ verdict: 'unknown', keywords: ['zebra', 'quantum'], files: [], commands: [], possiblyDone: [] });
   });
