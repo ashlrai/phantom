@@ -128,6 +128,9 @@ export async function ensureFleetApps(options: FleetAppsEnsureOptions, deps: Fle
   const monotonicNow = deps.monotonicNow ?? (() => performance.now());
   const wallDeadline = monotonicNow() + timeoutMs;
   const remaining = (): number => Math.min(Math.floor(deadline - now()), Math.ceil(wallDeadline - monotonicNow()));
+  // Set once a child's hard budget timer fired: that timer IS the batch deadline, even if it fired up to ~1 ms
+  // early and remaining() still rounds a sub-millisecond remainder up to 1.
+  let budgetExpired = false;
   const forwarded = [...(root === undefined ? [] : ['--root', root]), ...(intervalMs === undefined ? [] : ['--interval-ms', String(intervalMs)])];
 
   /** One app-ensure child; the remaining budget bounds both its own timeout and a hard wall timer. */
@@ -154,6 +157,7 @@ export async function ensureFleetApps(options: FleetAppsEnsureOptions, deps: Fle
     const bound = new Promise<AppsEnsureChildRun>(resolve => {
       timer = setTimeout(() => {
         timedOut = true;
+        budgetExpired = true;
         controller.abort();
         resolve({ code: null, stdout: '' });
       }, budgetMs);
@@ -178,7 +182,7 @@ export async function ensureFleetApps(options: FleetAppsEnsureOptions, deps: Fle
   // Sequential on purpose: one heavy child at a time, budget checked before each one.
   const results: AppResult[] = [];
   for (const app of apps) {
-    if (signal?.aborted || remaining() <= 0) break;
+    if (signal?.aborted || budgetExpired || remaining() <= 0) break;
     const result = await attempt(app);
     results.push(result);
     if (!result.attempted) break;

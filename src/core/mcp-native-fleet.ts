@@ -5,9 +5,10 @@ import { registerNativeToolPreparation, registerNativeTools, type NativeToolImpl
 import { FLEET_APPS } from './fleet/app-await.js';
 
 // The apps-recovery source for the unified inbox. Installing it loads the
-// inbox's ~250-module graph, so it waits for the first tool call instead of
-// riding every gateway start and `phm mcp list`.
+// inbox's ~250-module graph, so it waits for the first unified-inbox tool call
+// instead of riding gateway start, `phm mcp list`, or unrelated tool calls.
 const installAppsRecovery = (): Promise<unknown> => import('./comms/unified-inbox-apps-recovery.js');
+const needsAppsRecoverySource = (toolName: string): boolean => toolName === 'ashlr_comms_inbox';
 
 const runsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 
@@ -185,5 +186,5 @@ const tools: NativeToolImpl[] = [
 
 export function registerFleetNativeTools(): void {
   registerNativeTools(tools);
-  registerNativeToolPreparation(installAppsRecovery);
+  registerNativeToolPreparation(installAppsRecovery, needsAppsRecoverySource);
 }
