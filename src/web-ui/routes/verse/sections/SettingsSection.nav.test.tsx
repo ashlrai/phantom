@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../components/primitives/Toast.js';
 import { clearMutationToken } from '../../../data/auth-store.js';
 import { evictAll } from '../../../data/cache.js';
@@ -15,6 +15,11 @@ import {
   searchSettings,
   setSettingsView,
 } from './settings-groups.js';
+
+// FleetPaneShortcuts (Settings > Shortcuts) fires import('../panes/index.js') from an
+// effect. Load that graph before any render so the effect resolves from the module
+// cache instead of loading pane chunks after the environment is torn down.
+beforeAll(async () => { await import('../panes/index.js'); });
 
 function renderSettings() {
   return render(<ToastProvider><SettingsSection /></ToastProvider>);
