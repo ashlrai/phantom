@@ -128,7 +128,7 @@ export const RELEASE_CI_JOBS = Object.freeze([
   'Native macOS broker foundation (Rust 1.97.1)', 'Windows service authority (Server 2022)',
 ]);
 /** Pinned ci.yml revisions that run the Linux exhaustive split; every older pin keeps the legacy role set. */
-const LINUX_SPLIT_CI_WORKFLOW_SHA256: ReadonlySet<string> = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef']);
+const LINUX_SPLIT_CI_WORKFLOW_SHA256: ReadonlySet<string> = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5']);
 const releaseCiJobsFor = (workflowSha: string | undefined): readonly string[] =>
   workflowSha !== undefined && LINUX_SPLIT_CI_WORKFLOW_SHA256.has(workflowSha) ? RELEASE_CI_JOBS : LEGACY_RELEASE_CI_JOBS;
 export function releaseRequiredSteps(name: string, legacy = false): readonly string[] {
@@ -393,6 +393,8 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // runs only the macOS-specific files. Merge Gate, secret-shape, secret-scan,
   // triggers and permissions are unchanged. Exact bytes only.
   '148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef',
+  // Release-please provenance reads the queued PR head in merge_group runs. Jobs unchanged from the Linux split.
+  '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5',
 ]);
 const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
   'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
@@ -427,6 +429,8 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
   ['2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
   ['798b58666503a0ea6cfe6841cca7dcd447c715630cb90227a5dbdaed7995ce4b', ISOLATED_SPLIT_CI_JOB_INVENTORY],
   ['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`)])],
+  ['515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
     ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`)])],
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
