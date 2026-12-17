@@ -4,6 +4,7 @@ import { lstat, open, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { extractJobPaths } from './job-precheck.js';
+import { isEnoent } from '../util/errors.js';
 
 /** `RQ-PHX-<id>.md` — the only queued prompt names that claim paths. */
 const QUEUED_NAME = /^RQ-PHX-([A-Z0-9]{3,40})\.md$/;
@@ -54,8 +55,6 @@ async function readPromptFile(path: string): Promise<string> {
     await handle.close();
   }
 }
-
-const isEnoent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 /**
  * Reads `<runsRoot>/queue/prompts` (ASHLR_RUNS_DIR, default ~/.ashlr-runs).

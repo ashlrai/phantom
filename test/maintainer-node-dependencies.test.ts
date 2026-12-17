@@ -170,7 +170,9 @@ packages:
     const packages = Object.fromEntries(Array.from({ length: 20_001 }, (_, index) => [`foo@${index}`, {}]));
     const text = JSON.stringify({ lockfileVersion: '9.0', importers: {}, packages });
     expect(() => validateMaintainerNodeLockfile('pnpm', text, worktree)).toThrow('package-count-limit');
-  });
+    // Builds and parses a 20,001-entry lockfile; took 7.2 s on a loaded macOS runner,
+    // past the 5 s unit-lane timeout (Mac exhaustive 2/4, run 49843570037).
+  }, 30_000);
 
   it('detects all Node package-manager command forms', () => {
     expect(needsMaintainerNode(['pnpm', 'bun', 'npm', 'npx', 'yarn'].map((manager) => command(manager)))).toBe(true);

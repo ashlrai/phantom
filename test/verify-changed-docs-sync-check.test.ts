@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { selectChangedFiles } from '../scripts/verify-changed.mjs';
 
-// scripts/docs-sync.mjs --check --local is the drift verdict for the five
+// scripts/docs-sync.mjs --check --local is the drift verdict for the
 // generated surfaces its LOCAL_SURFACES owns — markdown-freshness,
-// site-freshness, codemap, docs-llms and site-llms. verify-changed runs it
+// site-freshness, codemap, config-reference, docs-llms and site-llms. verify-changed runs it
 // when a diff can stale any of them, so these selections decide when a stale
 // generated doc fails locally instead of only inside test/docs-sync.test.ts,
 // which related-test selection reaches for a fraction of the surface inputs.
@@ -14,11 +14,13 @@ describe('selectChangedFiles docs-sync freshness coverage', () => {
       'CHANGELOG.md',
       'README.md',
       '.mcp.json',
+      'schema/config.schema.json',
       'scripts/docs-sync.mjs',
       'scripts/site-freshness.mjs',
       'scripts/codemap.mjs',
       'scripts/generate-site-llms.mjs',
       'scripts/lib/docs-pages.mjs',
+      'scripts/lib/config-reference.mjs',
       'scripts/freshness/sync.mjs',
       'scripts/freshness/check.mjs',
     ]) {
@@ -30,6 +32,7 @@ describe('selectChangedFiles docs-sync freshness coverage', () => {
     for (const path of [
       'docs/NEW-PAGE.md',
       'docs/CODEMAP.md',
+      'docs/CONFIG-REFERENCE.md',
       'docs/llms.txt',
       'docs/llms-source.txt',
       'docs/llms-full.txt',
@@ -61,6 +64,7 @@ describe('selectChangedFiles docs-sync freshness coverage', () => {
       'docs/gone.md',
       'examples/gone.md',
       'package.json',
+      'schema/config.schema.json',
     ]) {
       expect(selectChangedFiles([path], []).docsSyncCheck).toBe(true);
     }

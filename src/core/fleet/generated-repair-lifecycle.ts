@@ -61,6 +61,7 @@ import { workItemObjectiveHash } from './work-item-objective.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { fsyncDirectory as fsyncDirectoryDurably } from '../util/durability.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_RECORDS = 100_000;
 const MAX_LEDGER_BYTES = 32 * 1024 * 1024;
@@ -1350,9 +1351,6 @@ interface LifecycleWriteFailureMarker {
   candidateDigest: string;
 }
 
-function ownedByCurrentUser(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function safeStoreFile(stat: Stats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&

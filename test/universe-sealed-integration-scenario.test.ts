@@ -70,8 +70,8 @@ it('rejects independently green changes at downstream checkout and publishes onl
       objective: 'Keep checkout usable after fee and budget changes', seed: { repo, revision: baseCommit },
       metric: { name: 'checkout', direction: 'maximize', minImprovement: 0 },
       budget: { maxTrials: 1, maxDurationMs: 10_000, trialTimeoutMs: 5_000, maxParallel: 1 },
-      evaluation: { command: ['/bin/false'], timeoutMs: 5_000, integrationScenario: pin },
-      variants: [{ id: 'fixture', niche: 'checkout', hypothesis: 'Update fee or budget', command: ['/bin/false'] }] };
+      evaluation: { command: [process.execPath, '-e', 'process.exit(1)'], timeoutMs: 5_000, integrationScenario: pin },
+      variants: [{ id: 'fixture', niche: 'checkout', hypothesis: 'Update fee or budget', command: [process.execPath, '-e', 'process.exit(1)'] }] };
     expect(() => initUniverse({ ...manifest, evaluation: { ...manifest.evaluation, integrationScenario: { ...pin, digest: digest('changed') } } },
       { root })).toThrow(/scenario identity or digest mismatch/);
     expect(existsSync(root)).toBe(false);

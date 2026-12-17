@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates seventy-six local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -244,6 +244,11 @@
  *               may include entries a leader reply already answered, so
  *               the set is an upper bound. Act: `phm fleet inbox-acks
  *               --flush`, `phm fleet inbox-acks`, `phm comms inbox read`.
+ *   imessage-ack-sends  failed owner acknowledgement attempts from the
+ *               bounded iMessage send journal. Warnings expire seven days
+ *               after the recorded attempt. The source reports partial
+ *               coverage when older bytes or malformed rows were skipped.
+ *               Act: `phm imessage doctor`, `phm fleet imessage-acks`.
  *   drafts      outbound email drafts still pending approval
  *               (`phm drafts list --status pending`), act: show/approve/reject —
  *               plus pending Comms-agent reply drafts that have no cos mirror
@@ -2220,7 +2225,10 @@ import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } fro
 import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';
 import { planOrderMergeNotices, readOrderNoticeLedger, type OrderMergeNotice } from '../fleet/order-notice-plan.js';
 import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
-import { readLedgerFile } from '../router/outcomes.js';
+import { readLedgerFile, readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
+import {
+  IMESSAGE_ACK_SENDS_FILE, IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS, IMESSAGE_ACK_SENDS_WINDOW_MS, parseImessageAckSendJournal,
+} from './imessage-ack-evidence.js';
 import { FLEET_NEEDS_YOU_LEDGER_KINDS, FLEET_NEEDS_YOU_LEDGER_WINDOW_MS, needsYouFrom } from '../fleet/fleet-needs-you.js';
 import { listRepoHolds } from '../fleet/quarantine.js';
 import { readLedger } from '../authority/ledger.js';
@@ -2281,7 +2289,7 @@ const LEADER_REPLIES_LEDGER_MAX_BYTES = 1024 * 1024;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'teammate-findings', 'owner-thread',
-  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'imessage-ack-sends', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'slack-outbound', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'channels', 'queue-parked', 'queue-defects',
@@ -2316,7 +2324,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'teammate-finding-owed', 'teammate-patch-owed', 'teammate-findings-unreadable', 'owner-message',
-  'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'imessage-ack-send-failed', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
@@ -2326,7 +2334,7 @@ export const UNIFIED_INBOX_KINDS = [
   'leader-reply-failed', 'leader-reply-orphaned', 'leader-reply-unclaimed',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
-  'claim-unbound', 'claim-notice-pending',
+  'claim-unbound', 'claim-notice-pending', 'claim-notice-delivery-unproven',
   'send-gate-kill', 'send-gate-pause', 'devin-consumption-unconfirmed', 'devin-task-waiting', 'devin-task-failed', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
@@ -3091,6 +3099,8 @@ export interface UnifiedInboxOptions {
    * ledger and reply journals `phm fleet inbox-acks` serves through
    * `readInboxAcks`. */
   readInboxAcks?: (options: { runsDir?: string; limit?: number }) => Promise<InboxAcksRead>;
+  /** Bounded read of the post-attempt owner acknowledgement journal. */
+  readImessageAckSendTail?: typeof readLedgerTail;
   readConversations?: typeof readAgentConversations;
   /** Wake-hint seam; default reads `readAllWakes` fleet-wide under the same
    * bus root and runs dir `agents bus wakes --all`/`fleet_agent_wakes` use. */
@@ -4288,6 +4298,49 @@ async function inboxAckItems(
     };
   });
   return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+const IMESSAGE_ACK_SENDS_INBOX_TAIL_BYTES = 2 * 1024 * 1024;
+
+async function imessageAckSendItems(
+  read: typeof readLedgerTail,
+  runsDir: string | undefined,
+  nowMs: number,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let tail: LedgerTailRead;
+  try {
+    tail = await read(join(imessageStateDir(runsDir), IMESSAGE_ACK_SENDS_FILE), IMESSAGE_ACK_SENDS_INBOX_TAIL_BYTES);
+  } catch {
+    return { report: { state: 'unavailable', pending: null }, items: [] };
+  }
+  if (tail.state !== 'read') {
+    const state = tail.state === 'missing' ? 'missing' : 'unavailable';
+    return { report: { state, pending: pendingCount(state, 0) }, items: [] };
+  }
+  const { rows, invalidRows } = parseImessageAckSendJournal(tail.text);
+  const sent = rows.reduce((count, row) => count + Number(row.send === 'sent'), 0);
+  const windowStart = nowMs - IMESSAGE_ACK_SENDS_WINDOW_MS;
+  const windowEnd = nowMs + IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS;
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const row of rows) {
+    if (row.send !== 'failed' || row.atMs < windowStart || row.atMs > windowEnd) continue;
+    const key = createHash('sha256').update(`${row.atMs}:${row.rowid}:${row.receipt}`).digest('hex').slice(0, 24);
+    const since = iso(row.atMs);
+    items.push({
+      id: `imessage-ack-sends:${key}`,
+      source: 'imessage-ack-sends',
+      kind: 'imessage-ack-send-failed',
+      severity: 'warn',
+      blocking: false,
+      title: 'iMessage owner ack send failed',
+      detail: `Send failed at ${since} · Transport reported 'sent' for ${sent} attempts in the retained journal`,
+      since,
+      expiresAt: iso(row.atMs + IMESSAGE_ACK_SENDS_WINDOW_MS),
+      act: ['phm imessage doctor --json', 'phm fleet imessage-acks --json', 'phm comms status'],
+    });
+  }
+  const state = tail.truncated || invalidRows > 0 ? 'degraded' : 'healthy';
+  return { report: { state, pending: items.length }, items };
 }
 
 async function draftItems(
@@ -8173,14 +8226,28 @@ const readClaimNoticesDefault = (o: { runsRoot?: string; now?: () => number }) =
  * ledgers it sent — naming the transition state and bound thread with the
  * generated (already scrubbed) notice text as detail; `since`/`expiresAt`
  * stay null since the plan exposes no per-notice clock — the pass's own
- * interval decides when it sends. The view's section knowledge gates the
- * source: a verified-absent runs root is 'missing', an unreadable sent
- * ledger 'unavailable', a board or ledger/bindings/snapshot read that
- * leaves either section unproven 'degraded' — the proven section's items
- * still list and the pending count is a stated floor — both sections
- * unproven 'unavailable', and a full view window (the pending page at its
- * row bound, or `unbound.total` past its shown rows) degrades the same
- * way since the proven set may continue past the page.
+ * interval decides when it sends. A sent-ledger row whose Slack delivery the
+ * view cannot prove also lists: the pass ledgers a notice sent the moment it
+ * appends the durable bus note, fences that dedupe key forever and never
+ * retries — so a `no-slack-receipt` row (the send store read healthy yet
+ * holds no matching sent receipt) is a warn `claim-notice-delivery-unproven`,
+ * and an `unknown` row (missing or ambiguous binding, unparseable thread key,
+ * or unproven send-store evidence) an info one, each `since` the ledger time
+ * and `expiresAt` null because no clock retries it. Only rows ledgered within
+ * `CHANNEL_BUS_TTL_MS` qualify: a sent receipt lives the envelope ttl past
+ * its drain attempt and a drain cannot precede the ledger append, so inside
+ * that window a missing receipt is proven absence rather than receipt
+ * pruning. The view's section knowledge gates the source: a verified-absent
+ * runs root is 'missing', an unreadable sent ledger 'unavailable', a board or
+ * ledger/bindings/snapshot read that leaves either section unproven
+ * 'degraded' — the proven section's items still list and the pending count
+ * is a stated floor — both sections unproven 'unavailable' unless proven
+ * delivery rows still list, which degrades the same way, a degraded
+ * send-store read degrades the source since every delivery verdict is then
+ * a floor, and a full view window (the pending page at its row bound,
+ * `unbound.total` past its shown rows, or `sent.total` past its shown rows
+ * while unproven deliveries list) degrades the same way since the proven
+ * set may continue past the page.
  */
 async function claimNoticeItems(
   read: NonNullable<UnifiedInboxOptions['readClaimNotices']>,
@@ -8249,13 +8316,46 @@ async function claimNoticeItems(
     }
   }
 
+  // Sent-ledger rows whose Slack delivery is unproven. The sent ledger fences
+  // each dedupe key forever — an unproven row never retries on its own — so
+  // each one is pending work, not history. Rows older than the envelope ttl
+  // are skipped: their sent receipt may have legitimately pruned, so a
+  // missing receipt there proves nothing.
+  let unprovenDeliveries = 0;
+  for (const row of view.sent.recent) {
+    if (row.delivery === 'slack-sent' || !Number.isFinite(row.at)) continue;
+    if (nowMs - row.at > CHANNEL_BUS_TTL_MS) continue;
+    unprovenDeliveries += 1;
+    const rawId = `claim-notices:delivery:${row.claimId}:${row.state}:${row.repo ?? ''}:${row.at}`;
+    const id = rawId.length <= 200 && /^[\x21-\x7e]+$/.test(rawId) ? rawId
+      : `claim-notices:delivery:${createHash('sha256').update(`${row.claimId}\n${row.state}\n${row.repo ?? ''}\n${row.at}`, 'utf8').digest('hex').slice(0, 24)}`;
+    items.push({
+      id,
+      source: 'claim-notices',
+      kind: 'claim-notice-delivery-unproven',
+      severity: row.delivery === 'no-slack-receipt' ? 'warn' : 'info',
+      blocking: false,
+      title: oneLine(row.delivery === 'no-slack-receipt'
+        ? `Claim notice ${row.state} has no Slack delivery receipt`
+        : `Claim notice ${row.state} delivery unverifiable`, TITLE_MAX),
+      detail: oneLine(`claim ${row.claimId}${row.repo !== undefined ? ` · repo ${row.repo}` : ''} · ledgered ${plainAge(Math.max(0, nowMs - row.at))} ago · ${row.delivery === 'no-slack-receipt'
+        ? 'the send store is healthy but holds no matching sent receipt — the bus note may still be queued or the send failed, and the sent ledger will not retry it'
+        : 'the binding or send-store evidence is incomplete, so Slack delivery can be neither proven nor ruled out'}`, DETAIL_MAX) || null,
+      since: new Date(row.at).toISOString(),
+      expiresAt: null,
+      act: ['phm fleet claim-notices --json', 'phm channels slack status --json', 'phm channels slack run --seconds 60 --json'],
+    });
+  }
+
   const pendingKnown = view.pendingObservation.state === 'known';
   const unboundKnown = view.unbound.state === 'known';
   const truncated = view.pending.length >= CLAIM_NOTICE_VIEW_ROWS
-    || (unboundKnown && view.unbound.total > view.unbound.rows.length);
+    || (unboundKnown && view.unbound.total > view.unbound.rows.length)
+    || (unprovenDeliveries > 0 && view.sent.total > view.sent.recent.length);
+  const sendStoreDegraded = view.delivery.sendStore === 'degraded';
   const state: UnifiedInboxSourceState =
-    pendingKnown && unboundKnown ? (truncated ? 'degraded' : 'healthy')
-    : pendingKnown || unboundKnown ? 'degraded'
+    pendingKnown && unboundKnown ? (truncated || sendStoreDegraded ? 'degraded' : 'healthy')
+    : pendingKnown || unboundKnown || unprovenDeliveries > 0 ? 'degraded'
     : 'unavailable';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
@@ -12050,6 +12150,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const channelMirror = channelMirrorItems(options.readChannelReceipts ?? ((o) => readChannelReceipts(o.runsDir)),
     options.runsDir, now);
   const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
+  const imessageAckSends = await imessageAckSendItems(options.readImessageAckSendTail ?? readLedgerTail, options.runsDir, now());
   const drafts = await draftItems(options.listPendingDrafts ?? listDrafts, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const commsMail = await commsMailItems(options.readCommsInbox ?? readCommsAgentInbox, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const commsApprovals = await commsApprovalsItems(options.readCommsApprovals ?? readOwnerApprovals);
@@ -12139,6 +12240,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'owner-chat': ownerChat.report,
     'channel-mirror': channelMirror.report,
     'inbox-acks': inboxAcks.report,
+    'imessage-ack-sends': imessageAckSends.report,
     drafts: drafts.report,
     'comms-mail': commsMail.report,
     'comms-agent': commsApprovals.report,
@@ -12205,7 +12307,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...channels.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...imessageAckSends.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...channels.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

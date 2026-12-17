@@ -25,6 +25,29 @@ function scheduleDirectory(path: string, home: string): void {
   }
 }
 
+/** POSIX single-quote a word so a printed fix command pastes safely into a shell. */
+function shellWord(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+/** True when the compiled CLI that every schedule unit runs has been built. */
+export function compiledCliBuilt(): boolean {
+  return existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url)));
+}
+
+/**
+ * The refusals every `<verb> schedule --install` shares, checked before any
+ * file is written so each verb prints the same why-and-fix text.
+ */
+export function assertScheduleInstallable(built: () => boolean = compiledCliBuilt): void {
+  if (process.getuid?.() === 0) {
+    throw new Error('Schedules install as per-user jobs, so --install refuses to run as root. Re-run the same command without sudo.');
+  }
+  if (!built()) {
+    throw new Error('Compiled CLI missing: the scheduled job runs dist/cli/index.js, which has not been built. Run `npm run build` in the Phantom checkout, then re-run with --install.');
+  }
+}
+
 /**
  * Write schedule units under HOME and activate them. Shared by
  * `phm steward schedule` and `phm disk-maint schedule`: exclusive creates
@@ -38,7 +61,12 @@ export function installScheduleUnits(units: ScheduleUnit[], opts: { home?: strin
     for (const unit of units) {
       scheduleDirectory(dirname(unit.path), home);
       // Exclusive create also refuses symlinks and preserves existing jobs.
-      const fd = openSync(unit.path, 'wx', 0o600);
+      let fd: number;
+      try { fd = openSync(unit.path, 'wx', 0o600); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        throw new Error(`A scheduled job already exists at ${unit.path}, so it was left unchanged. To reinstall, remove it with \`rm ${shellWord(unit.path)}\` (unload it first if it is active), then re-run with --install.`);
+      }
       created.push(unit.path);
       try { writeFileSync(fd, unit.contents); } finally { closeSync(fd); }
     }
@@ -58,8 +86,8 @@ export function installScheduleUnits(units: ScheduleUnit[], opts: { home?: strin
     if (!unit.activate.length) continue;
     const result = spawnSync(unit.activate[0]!, unit.activate.slice(1), { stdio: 'inherit', timeout: 30_000 });
     if (result.error || result.status !== 0) {
-      console.error('Schedule files written, but activation failed. Run these commands manually:');
-      for (const pending of units) console.error(JSON.stringify(pending.activate));
+      console.error('Schedule files written, but activation failed. Run these commands to activate them:');
+      for (const pending of units) if (pending.activate.length) console.error(`  ${pending.activate.map(shellWord).join(' ')}`);
       return 1;
     }
   }
@@ -91,10 +119,7 @@ function schedule(argv: string[]): number {
       for (const unit of units) console.log(`# ${unit.path}\n${unit.contents}`);
       console.log('Re-run with --install to enable (report-only unless --apply).'); return 0;
     }
-    if (process.getuid?.() === 0) throw new Error('Install the steward as a regular user, not root.');
-    if (!existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url)))) {
-      throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
-    }
+    assertScheduleInstallable();
     const code = installScheduleUnits(units, { logName: 'steward.jsonl' });
     if (code !== 0) return code;
     console.log(`Steward scheduled daily (${flags.has('--apply') ? 'apply' : 'report-only'}).`);

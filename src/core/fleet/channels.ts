@@ -25,6 +25,8 @@ import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
 import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from '../comms/leader-replies-ledger.js';
 import { readCommsQueue, type CommsQueueRead } from '../comms/requests.js';
+import { isOwnerChannel, type OwnerChannel } from '../comms/leader-mailbox.js';
+import { readOwnerUndeliveredReplies } from '../comms/owner-thread.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { replyTime } from './mason-outbox.js';
@@ -46,7 +48,7 @@ export interface ChannelStatusRow {
   received: CountOrUnknown;
   /** `at` string of the newest attributed entry; null when none; 'unknown' when unreadable. */
   lastSeenAt: string | null | 'unknown';
-  /** Messages queued for the channel's outbound path. */
+  /** Outbound work the channel still owes: queued sends plus recorded owner-thread deliveries not yet confirmed. */
   pendingOutbound: CountOrUnknown;
   /** True when nothing stands between the channel and its next message. */
   ready: boolean;
@@ -335,6 +337,29 @@ async function imessagePendingOutbound(runsDir: string, now: () => Date): Promis
   return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length + leader;
 }
 
+/**
+ * Owner-thread reply destinations still owed a confirmed delivery, per
+ * channel: the `readOwnerUndeliveredReplies` items the unified inbox's
+ * `owner-delivery` source itemizes and `phm comms status` reports as
+ * `undeliveredReplies`. `failed`, `pending` and unproven attempts all count.
+ * Slack destinations fold into the map but have no row here. Exact only
+ * under a complete thread read AND receipts fold: an unreadable thread or a
+ * truncated/damaged receipts tail can hide a 'delivered' proof, so the whole
+ * leg is 'unknown'. A missing thread is a verified zero.
+ */
+function ownerDeliveryPendingOutbound(runsDir: string): ReadonlyMap<OwnerChannel, number> | 'unknown' {
+  const read = readOwnerUndeliveredReplies({ runsDir });
+  if (read.status !== 'ok') return 'unknown';
+  if (read.receiptsCoverage.truncated || read.receiptsCoverage.skipped > 0) return 'unknown';
+  const perChannel = new Map<OwnerChannel, number>();
+  for (const item of read.items) {
+    for (const destination of item.destinations) {
+      perChannel.set(destination.channel, (perChannel.get(destination.channel) ?? 0) + 1);
+    }
+  }
+  return perChannel;
+}
+
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
 
 export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Promise<ChannelsStatus> {
@@ -403,6 +428,14 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
   const chatDbState = probeChatDb(join(homeDir, 'Library', 'Messages', 'chat.db'));
   const imessageReady = imessageConfigured && chatDbState === 'ok';
 
+  // The owner thread only fans out to owner channels; any other row kind
+  // (mobile, page, cli) carries no owner outbound, a verified 0.
+  const ownerPending = ownerDeliveryPendingOutbound(runsDir);
+  const ownerLeg = (kind: InboundChannel): CountOrUnknown => {
+    if (!isOwnerChannel(kind)) return 0;
+    return ownerPending === 'unknown' ? 'unknown' : ownerPending.get(kind) ?? 0;
+  };
+
   const rows: ChannelStatusRow[] = [
     {
       kind: 'telegram',
@@ -412,7 +445,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       received: receivedOf('telegram'),
       lastSeenAt: lastSeenOf('telegram'),
       pendingOutbound: addOutboundCounts(
-        telegramPendingOutbound(homeDir),
+        addOutboundCounts(telegramPendingOutbound(homeDir), ownerLeg('telegram')),
         requestsChannel === 'telegram' ? requestsPending : 0),
       ready: telegramConfigured && telegramCred !== 'missing',
       ...(telegramConfigured && telegramCred !== 'missing' ? {} : {
@@ -428,7 +461,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: emailPairs === 'unknown' ? 'unknown' : emailPairs > 0,
       received: receivedOf('email'),
       lastSeenAt: lastSeenOf('email'),
-      pendingOutbound: emailPendingOutbound(emailConfig.config),
+      pendingOutbound: addOutboundCounts(emailPendingOutbound(emailConfig.config), ownerLeg('email')),
       ready: emailConfigured && !emailPaused,
       ...(emailPaused ? { paused: true } : {}),
       ...(emailConfigured && !emailPaused ? {} : {
@@ -447,7 +480,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       received: receivedOf('imessage'),
       lastSeenAt: lastSeenOf('imessage'),
       pendingOutbound: addOutboundCounts(
-        await imessagePendingOutbound(runsDir, now),
+        addOutboundCounts(await imessagePendingOutbound(runsDir, now), ownerLeg('imessage')),
         requestsChannel === 'imessage' ? requestsPending : 0),
       ready: imessageReady,
       ...(imessageReady ? {} : {
@@ -478,7 +511,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: null,
       received: receivedOf(kind),
       lastSeenAt: lastSeenOf(kind),
-      pendingOutbound: 0,
+      pendingOutbound: ownerLeg(kind),
       ready: true,
     })),
   ];

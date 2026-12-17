@@ -31,7 +31,7 @@ import { resetActivityForTest } from '../shell/useActivity.js';
 import { mockWideViewport, type ViewportMock } from '../shell/viewport.test-support.js';
 import { useVerseUi } from '../useVerseUi.js';
 import { getVerseUiState, openVerseNeedsYou, resetVerseUi, setVerseSection } from '../verse-ui-store.js';
-import { getLeaderFocus, resetLeaderFocus } from './leader-focus.js';
+import { getLeaderFocus, resetLeaderFocus } from '../section-focus.js';
 import { msg, QUESTION_TEXT, threadMessages } from './thread-fixtures.test-support.js';
 
 beforeEach(() => {

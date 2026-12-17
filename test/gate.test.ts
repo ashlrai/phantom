@@ -421,6 +421,10 @@ describe('gate data files', () => {
     expect(pkg.scripts['typecheck:fast']).toContain('tsgo');
     expect(pkg.scripts['typecheck:fast']).toContain('src/web-ui/tsconfig.json');
     expect(pkg.scripts['typecheck:fast']).toContain('desktop/tsconfig.json');
+    // Both gate and npm run lint enable parallel ESLint linting with content-safe caching.
+    const eslintSpec = specs.find((spec) => spec.name === 'eslint');
+    expect(eslintSpec?.args).toContain('--concurrency=auto');
+    expect(pkg.scripts.lint).toContain('eslint --concurrency=auto --cache --cache-strategy content');
   });
 
   it('--check typechecks every tsconfig project with the native compiler', () => {

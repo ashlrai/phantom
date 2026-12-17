@@ -30,6 +30,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { canonicalFilesystemPathIdentity } from '../sandbox/policy.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DEFAULT_READ_MAX_FILES = 32;
@@ -375,27 +376,24 @@ function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof f
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function ownedByCurrentUser(stat: ReturnType<typeof fstatSync>): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 function unsafeFile(stat: ReturnType<typeof fstatSync>): boolean {
-  return Number(stat.nlink) !== 1 || !ownedByCurrentUser(stat) ||
+  return Number(stat.nlink) !== 1 || !ownedByCurrentUser(stat.uid) ||
     (process.platform !== 'win32' && (Number(stat.mode) & 0o077) !== 0);
 }
 
 function migratableFile(stat: ReturnType<typeof fstatSync>): boolean {
-  return Number(stat.nlink) === 1 && ownedByCurrentUser(stat) &&
+  return Number(stat.nlink) === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 
 function unsafeDirectory(stat: ReturnType<typeof fstatSync>): boolean {
-  return !ownedByCurrentUser(stat) ||
+  return !ownedByCurrentUser(stat.uid) ||
     (process.platform !== 'win32' && (Number(stat.mode) & 0o077) !== 0);
 }
 
 function migratableDirectory(stat: ReturnType<typeof fstatSync>): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat) &&
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 

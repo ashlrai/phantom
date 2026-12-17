@@ -8,10 +8,11 @@
  * argument names only, with every value replaced.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from './cloud/store.js';
 import { scrubSecrets } from './util/scrub-secrets.js';
+import { writePrivateFileAtomic } from './verse/preferences.js';
 
 export const ACTIVITY_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const ID_PATTERN = /^gs_[0-9a-f]{12}$/;
@@ -47,12 +48,6 @@ export const activityLogPath = (): string => join(gatewayDir(), 'activity.jsonl'
 
 export const isGatewaySessionId = (id: string): boolean => ID_PATTERN.test(id);
 
-function writeAtomic(file: string, text: string): void {
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, file);
-}
-
 function readRecord(id: string): GatewaySessionRecord | undefined {
   try {
     const raw = JSON.parse(readFileSync(sessionFile(id), 'utf8')) as Partial<GatewaySessionRecord>;
@@ -86,7 +81,7 @@ export function registerGatewaySession(identity: { agent?: string; groups: strin
     pid: process.pid,
     startedAt: now.toISOString(),
   };
-  writeAtomic(sessionFile(record.id), `${JSON.stringify(record)}\n`);
+  writePrivateFileAtomic(sessionFile(record.id), `${JSON.stringify(record)}\n`);
   return record;
 }
 
@@ -94,7 +89,7 @@ export function registerGatewaySession(identity: { agent?: string; groups: strin
 export function endGatewaySession(id: string, now = new Date()): void {
   try {
     const record = readRecord(id);
-    if (record) writeAtomic(sessionFile(id), `${JSON.stringify({ ...record, endedAt: now.toISOString() })}\n`);
+    if (record) writePrivateFileAtomic(sessionFile(id), `${JSON.stringify({ ...record, endedAt: now.toISOString() })}\n`);
   } catch { /* best effort */ }
 }
 
@@ -124,7 +119,7 @@ export function revokeGatewaySession(id: string, now = new Date()): RevokeResult
   if (!record) return { ok: false, reason: 'not-found' };
   if (record.revokedAt) return { ok: true, session: view(record), alreadyRevoked: true };
   const revoked = { ...record, revokedAt: now.toISOString() };
-  writeAtomic(sessionFile(id), `${JSON.stringify(revoked)}\n`);
+  writePrivateFileAtomic(sessionFile(id), `${JSON.stringify(revoked)}\n`);
   return { ok: true, session: view(revoked), alreadyRevoked: false };
 }
 
@@ -171,6 +166,38 @@ export function readGatewayActivity(): GatewayActivityEntry[] {
 }
 
 /**
+ * How often a gateway start sweeps the log and old session records. The sweep
+ * reads every session record, and a busy host keeps tens of thousands of them
+ * inside the 14-day window (one per `phm mcp` spawn); sweeping on every start
+ * stalled the MCP `initialize` answer for seconds. Retention is measured in
+ * days, so an hourly sweep loses nothing.
+ */
+export const ROTATION_INTERVAL_MS = 60 * 60 * 1000;
+const rotationStampPath = (): string => join(gatewayDir(), '.rotated-at');
+
+/**
+ * Run rotateGatewayActivity() unless a sweep started within the last
+ * ROTATION_INTERVAL_MS. The stamp records the sweep's own clock (so injected
+ * `now` values behave) and is claimed before sweeping, so gateways starting
+ * together do not all sweep. An unreadable, unparseable or future-dated stamp
+ * counts as due. Returns rows removed, or null when skipped. Never throws.
+ */
+export function rotateGatewayActivityIfDue(now = new Date()): number | null {
+  try {
+    const stamp = rotationStampPath();
+    let last = Number.NaN;
+    try { last = Date.parse(readFileSync(stamp, 'utf8').trim()); } catch { /* no stamp yet */ }
+    const age = now.getTime() - last;
+    if (Number.isFinite(age) && age >= 0 && age < ROTATION_INTERVAL_MS) return null;
+    mkdirSync(gatewayDir(), { recursive: true, mode: 0o700 });
+    writePrivateFileAtomic(stamp, `${now.toISOString()}\n`);
+    return rotateGatewayActivity(now);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Drop activity older than 14 days (and, if still oversized, the oldest rows),
  * and delete session records that ended or were revoked more than 14 days ago.
  * Returns how many log rows were removed.
@@ -187,7 +214,7 @@ export function rotateGatewayActivity(now = new Date()): number {
       text = kept.map(row => `${JSON.stringify(row)}\n`).join('');
     }
     removed = rows.length - kept.length;
-    if (removed > 0) writeAtomic(activityLogPath(), text);
+    if (removed > 0) writePrivateFileAtomic(activityLogPath(), text);
   } catch { /* best effort */ }
   for (const session of listGatewaySessions()) {
     const finished = session.revokedAt ?? session.endedAt ?? (session.status === 'ended' ? session.startedAt : undefined);

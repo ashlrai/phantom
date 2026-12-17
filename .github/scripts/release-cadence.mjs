@@ -525,14 +525,19 @@ export async function planReleaseCadenceWhenAvailable(input) {
   }
 }
 
-// Public reads deliberately carry no credential. The existing release-please
-// job has no Actions permission; adding a scheduling read must not widen it.
-export function createPublicMetadataReader({ fetchImpl = fetch, now = () => performance.now(),
+// Reads are GET-only public metadata. Anonymous reads share the runner IP's
+// 60-per-hour budget, which merge bursts exhaust (metadata-rate-limited on
+// every other run held the 4.0.8 release PR). When the job's existing
+// GITHUB_TOKEN is supplied it is sent as a bearer header so reads count
+// against the repository's own quota; no permission is added or widened.
+export function createPublicMetadataReader({ fetchImpl = fetch, now = () => performance.now(), token = '',
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), report = message => console.warn(message),
   timeoutSignal = ms => AbortSignal.timeout(ms) } = {}) {
   // One small budget covers the whole plan, not a renewed budget per endpoint.
   // Only timeouts and 500/gateway/service failures retry; JSON, identity and permission failures
-  // still refuse. This reader never receives credentials or performs writes.
+  // still refuse. This reader never performs writes.
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (typeof token === 'string' && token.length > 0) headers.Authorization = 'Bearer ' + token;
   const deadline = now() + 30_000;
   let firstTransient;
   const remaining = () => {
@@ -549,7 +554,7 @@ export function createPublicMetadataReader({ fetchImpl = fetch, now = () => perf
       let response, text, transient;
       try {
         response = await fetchImpl(`https://api.github.com/${endpoint}`, {
-          method: 'GET', headers: { Accept: 'application/vnd.github+json' }, redirect: 'error', signal,
+          method: 'GET', headers, redirect: 'error', signal,
         });
         if ([500, 502, 503, 504].includes(response.status)) {
           void response.body?.cancel().catch(() => {});
@@ -593,7 +598,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   try {
     assert.equal(process.env.GITHUB_REF, 'refs/heads/master');
     const plan = await planReleaseCadenceWhenAvailable({ repository: process.env.GITHUB_REPOSITORY,
-      minutes: cadenceMinutes(process.env.RELEASE_CADENCE_MINUTES || '5'), read: createPublicMetadataReader() });
+      minutes: cadenceMinutes(process.env.RELEASE_CADENCE_MINUTES || '5'), read: createPublicMetadataReader({ token: process.env.GH_TOKEN || '' }) });
     assert.ok(process.env.GITHUB_OUTPUT);
     appendFileSync(process.env.GITHUB_OUTPUT, `due=${plan.due}\nversion=${plan.version ?? ''}\n`);
     console.log(JSON.stringify(plan));

@@ -5,7 +5,7 @@
  * comments or merges, and never sends gh or parser error text. Unknown
  * verdicts carry only a fixed reason code. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { defaultGh, type Gh } from '../autopilot/github.js';
 
 export const VERSE_FLEET_INTERJECT_PR_CHECK_PATH = '/api/verse/fleet/control/interject-pr-check';

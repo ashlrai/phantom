@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import { buildRuntimeReleaseDependencyInventory, type RuntimeReleasePackFileReco
 const roots: string[] = [];
 const report = JSON.parse(readFileSync(new URL('./fixtures/build-inventory-pack-report/umask-077.json', import.meta.url), 'utf8')) as RuntimeReleasePackFileRecord[];
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'build-pack-report-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'build-pack-report-')));
   roots.push(root);
   const manifest = { name: 'fixture', version: '1.0.0', files: ['bin', 'dist', 'scripts/run-verify-command.mjs'], dependencies: {}, bundledDependencies: [] };
   writeFileSync(join(root, 'package.json'), JSON.stringify(manifest));

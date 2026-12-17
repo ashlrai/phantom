@@ -19,10 +19,6 @@ import type { McpSeat, McpServer, McpSnapshot } from '../mcp/mcp-contract.js';
 import { reasonSentence, SEAT_REASON_COPY } from '../mcp/mcp-contract.js';
 import type { AccountStatus, CapacityRow } from '../usage/capacity-strip-model.js';
 
-/** SPEC-310C §4 order. */
-export const APPS_GROUP_ORDER = ['accounts', 'desktop', 'terminal-agents', 'local-models', 'mcp-servers'] as const;
-export type AppsGroupId = (typeof APPS_GROUP_ORDER)[number];
-
 const HEALTH_TONE: Readonly<Record<VerseAppHealthState, HealthTone | 'off'>> = {
   ok: 'success',
   warn: 'warning',

@@ -84,7 +84,7 @@ function todayStr(): string {
 
 function yesterdayStr(): string {
   const d = new Date();
-  d.setDate(d.getDate() - 1);
+  d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
 
@@ -296,6 +296,7 @@ describe('M24 loadDaemonStateStrict — fail-closed ledger reads', () => {
   });
 
   it('rejects spend accounting receipts with unknown keys instead of normalizing away authority', () => {
+    freezeDate();
     const p = daemonStatePath();
     const budgetDay = todayStr();
     fs.mkdirSync(path.dirname(p), { recursive: true });

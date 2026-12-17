@@ -16,6 +16,7 @@ import {
   INBOX_PROPOSALS_FRAME_BEGIN,
   INBOX_PROPOSALS_FRAME_END,
 } from '../src/core/agents/bus-cli-adapters.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const origHome = process.env.HOME;
 let tmpHome: string;
@@ -129,7 +130,7 @@ describe('inbox show --frame', () => {
     expect(out.split('\n')[0]).toBe(INBOX_PROPOSALS_FRAME_BEGIN);
     expect(out.trimEnd().split('\n').at(-1)).toBe(INBOX_PROPOSALS_FRAME_END);
     expect(out).toContain('[frame marker removed]');
-    expect(out.match(new RegExp(INBOX_PROPOSALS_FRAME_BEGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')))
+    expect(out.match(new RegExp(escapeRegExp(INBOX_PROPOSALS_FRAME_BEGIN), 'g')))
       .toHaveLength(1);
   });
 

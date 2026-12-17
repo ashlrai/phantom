@@ -3,7 +3,7 @@
  * they contribute. Metadata only: no credential, mail or message content lives here or in the
  * join record, and nothing in this module sends anything or reads provider auth.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse, stringify, TomlError } from 'smol-toml';
@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { ashlrHome } from '../cloud/store.js';
 import { assertMetadata, ConnectorError } from '../connectors/profile.js';
 import type { ResourceView } from '../fabric/resource-view.js';
+import { writePrivateFileAtomic } from '../verse/preferences.js';
 
 export class OrgError extends Error {}
 export class OrgNotConfiguredError extends OrgError {}
@@ -78,9 +79,7 @@ export function joinRecordPath(memberId: string, machineId: string, dir = joinsD
 
 function writePrivateAtomic(file: string, content: string): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, content, { mode: 0o600 });
-  renameSync(tmp, file);
+  writePrivateFileAtomic(file, content);
 }
 
 function memberLaneKey(memberId: string, laneId: string): string {

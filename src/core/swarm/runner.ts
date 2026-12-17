@@ -56,7 +56,6 @@ import type {
   EscalationEvent,
   EscalationReasonKind,
   Sandbox,
-  SandboxCleanupResult,
   SandboxDiff,
   DelegationScope,
 } from '../types.js';
@@ -103,22 +102,11 @@ import { registerExecutionLease, type ExecutionLease } from '../sandbox/executio
 // if the module hasn't been built yet the feature degrades silently.
 // ---------------------------------------------------------------------------
 
-// Inline type stubs so we can reference without a hard circular dep.
-type SignFn = (content: string, cfg: AshlrConfig) => import('../types.js').OutputSignature;
-type VerifyFn = (
-  content: string,
-  sig: import('../types.js').OutputSignature,
-  cfg: AshlrConfig,
-) => boolean;
-type RiskScanFn = (text: string) => { risky: boolean; reason: string };
-type ShouldEscalateFn = (ctx: {
-  verifyFailed?: boolean;
-  overBudget?: boolean;
-  tamper?: boolean;
-  risk?: boolean;
-  lowConfidence?: boolean;
-}) => EscalationReasonKind | null;
-type SnapshotFn = (project: string | null) => import('../types.js').RollbackSnapshot;
+type SignFn = typeof import('./sign.js').signOutput;
+type VerifyFn = typeof import('./sign.js').verifyOutput;
+type RiskScanFn = typeof import('./gate.js').riskScan;
+type ShouldEscalateFn = typeof import('./gate.js').shouldEscalate;
+type SnapshotFn = typeof import('./rollback.js').snapshotProject;
 
 let _signOutput: SignFn | null = null;
 let _verifyOutput: VerifyFn | null = null;
@@ -163,7 +151,7 @@ async function loadM17(): Promise<void> {
   if (_m17Loaded) return;
   _m17Loaded = true;
   try {
-    const sign = await import('./sign.js') as { signOutput: SignFn; verifyOutput: VerifyFn };
+    const sign = await import('./sign.js');
     _signOutput = sign.signOutput;
     _verifyOutput = sign.verifyOutput;
   } catch (err) {
@@ -179,7 +167,7 @@ async function loadM17(): Promise<void> {
     );
   }
   try {
-    const gate = await import('./gate.js') as { riskScan: RiskScanFn; shouldEscalate: ShouldEscalateFn };
+    const gate = await import('./gate.js');
     _riskScan = gate.riskScan;
     _shouldEscalate = gate.shouldEscalate;
   } catch (err) {
@@ -198,7 +186,7 @@ async function loadM17(): Promise<void> {
     );
   }
   try {
-    const rb = await import('./rollback.js') as { snapshotProject: SnapshotFn };
+    const rb = await import('./rollback.js');
     _snapshotProject = rb.snapshotProject;
   } catch (err) {
     // rollback.ts exists in the repo. Snapshot creation is already
@@ -220,40 +208,22 @@ async function loadM17(): Promise<void> {
 // so autonomous edits NEVER touch the user's working tree.
 // ---------------------------------------------------------------------------
 
-type CreateSandboxFn = (sourceRepo: string, opts?: { allowAnyRepo?: boolean }) => Sandbox;
-type SandboxDiffFn   = (sb: Sandbox) => SandboxDiff;
-type RemoveSandboxFn = (sb: Sandbox) => SandboxCleanupResult | void;
+type CreateSandboxFn = typeof import('../sandbox/worktree.js').createSandbox;
+type SandboxDiffFn   = typeof import('../sandbox/worktree.js').sandboxDiff;
+type RemoveSandboxFn = typeof import('../sandbox/worktree.js').removeSandbox;
 type BorrowedSandboxCleanupAuthority =
   import('../sandbox/worktree.js').BorrowedSandboxCleanupAuthority;
-type BorrowSandboxCleanupAuthorityFn = (
-  fence: OutwardMutationFence | null | undefined,
-) => BorrowedSandboxCleanupAuthority | null;
-type RemoveSandboxWithBorrowedAuthorityFn = (
-  sb: Sandbox,
-  authority: BorrowedSandboxCleanupAuthority | null,
-) => SandboxCleanupResult | void;
+type BorrowSandboxCleanupAuthorityFn = typeof import('../sandbox/worktree.js').borrowSandboxCleanupAuthority;
+type RemoveSandboxWithBorrowedAuthorityFn = typeof import('../sandbox/worktree.js').removeSandboxWithBorrowedAuthority;
 type OwnSandboxRemovalRight = import('../sandbox/worktree.js').OwnSandboxRemovalRight;
-type MintOwnSandboxRemovalRightFn = (
-  fence: OutwardMutationFence | null | undefined,
-  sb: Sandbox,
-) => OwnSandboxRemovalRight | null;
-type RemoveSandboxAsyncFn = (
-  sb: Sandbox,
-  opts?: { fenceWaitMs?: number; signal?: AbortSignal; ownRemovalRight?: OwnSandboxRemovalRight | null },
-) => Promise<SandboxCleanupResult>;
-type AuditFn         = (entry: Omit<import('../types.js').AuditEntry, 'ts'>) => void;
+type MintOwnSandboxRemovalRightFn = typeof import('../sandbox/worktree.js').mintOwnSandboxRemovalRight;
+type RemoveSandboxAsyncFn = typeof import('../sandbox/worktree.js').removeSandboxAsync;
+type AuditFn         = typeof import('../sandbox/audit.js').audit;
 // M24: lazy proposal sink — when opts.propose is set the captured sandbox diff
 // is recorded as a PENDING inbox proposal (applied LATER only by a human).
-type CreateProposalFn = (
-  p: Omit<import('../types.js').Proposal, 'id' | 'status' | 'createdAt'>,
-) => import('../types.js').Proposal;
-type LoadProposalFn = (id: string) => import('../types.js').Proposal | null;
-type SetProposalStatusFn = (
-  id: string,
-  status: import('../types.js').ProposalStatus,
-  result?: string,
-  reason?: string,
-) => void;
+type CreateProposalFn = typeof import('../inbox/store.js').createProposal;
+type LoadProposalFn = typeof import('../inbox/store.js').loadProposal;
+type SetProposalStatusFn = typeof import('../inbox/store.js').setStatus;
 
 let _createSandbox:  CreateSandboxFn  | null = null;
 let _sandboxDiff:    SandboxDiffFn    | null = null;
@@ -268,10 +238,12 @@ let _loadProposal:   LoadProposalFn   | null = null;
 let _setProposalStatus: SetProposalStatusFn | null = null;
 let _m21Loaded = false;
 
-function optionalModuleFunction<T>(mod: object, name: string): T | null {
+function optionalModuleFunction<T extends (...args: never[]) => unknown>(
+  read: () => T | undefined,
+): T | null {
   try {
-    const value = (mod as Record<string, unknown>)[name];
-    return typeof value === 'function' ? value as T : null;
+    const value = read();
+    return typeof value === 'function' ? value : null;
   } catch {
     return null;
   }
@@ -285,29 +257,23 @@ async function loadM21(): Promise<void> {
     // what it can see, and a variable specifier always misses there — which
     // silently turned sandbox mode into a no-op in the binary. The modules all
     // exist now; the try/catch still degrades gracefully if one fails to load.
-    const wt = await import('../sandbox/worktree.js') as {
-      createSandbox: CreateSandboxFn;
-      sandboxDiff: SandboxDiffFn;
-      removeSandbox: RemoveSandboxFn;
-      borrowSandboxCleanupAuthority?: BorrowSandboxCleanupAuthorityFn;
-      removeSandboxWithBorrowedAuthority?: RemoveSandboxWithBorrowedAuthorityFn;
-    };
+    const wt = await import('../sandbox/worktree.js');
     _createSandbox = wt.createSandbox;
     _sandboxDiff   = wt.sandboxDiff;
     _removeSandbox = wt.removeSandbox;
-    _borrowSandboxCleanupAuthority = wt.borrowSandboxCleanupAuthority ?? null;
-    _removeSandboxWithBorrowedAuthority = wt.removeSandboxWithBorrowedAuthority ?? null;
     // Newer exports, read one at a time: a test double of worktree.js may
     // predate them, and a module mock THROWS on access to an export its
     // factory did not define. Absent = the run falls back to the
     // KILL-refused synchronous removal (orphan sweep reclaims the rest).
-    _mintOwnSandboxRemovalRight = optionalModuleFunction<MintOwnSandboxRemovalRightFn>(wt, 'mintOwnSandboxRemovalRight');
-    _removeSandboxAsync = optionalModuleFunction<RemoveSandboxAsyncFn>(wt, 'removeSandboxAsync');
+    _borrowSandboxCleanupAuthority = optionalModuleFunction(() => wt.borrowSandboxCleanupAuthority);
+    _removeSandboxWithBorrowedAuthority = optionalModuleFunction(() => wt.removeSandboxWithBorrowedAuthority);
+    _mintOwnSandboxRemovalRight = optionalModuleFunction(() => wt.mintOwnSandboxRemovalRight);
+    _removeSandboxAsync = optionalModuleFunction(() => wt.removeSandboxAsync);
   } catch {
     // worktree.ts not built yet — sandbox mode degrades to no-op (default behavior)
   }
   try {
-    const au = await import('../sandbox/audit.js') as { audit: AuditFn };
+    const au = await import('../sandbox/audit.js');
     _audit = au.audit;
   } catch (err) {
     // audit.ts exists in the repo. Every call site already treats _audit?.()
@@ -322,11 +288,7 @@ async function loadM21(): Promise<void> {
   }
   try {
     // M24: the inbox proposal sink — used ONLY when opts.propose is set.
-    const ib = await import('../inbox/store.js') as {
-      createProposal: CreateProposalFn;
-      loadProposal: LoadProposalFn;
-      setStatus: SetProposalStatusFn;
-    };
+    const ib = await import('../inbox/store.js');
     _createProposal = ib.createProposal;
     _loadProposal = ib.loadProposal;
     _setProposalStatus = ib.setStatus;
@@ -1117,18 +1079,19 @@ function spawnBackgroundWorker(swarmId: string): Promise<boolean> {
   const binPath = path.join(projectRoot, 'bin', 'ashlr');
 
   const handoffToken = randomUUID();
+  const childEnv: NodeJS.ProcessEnv = {
+    ...withLocusJobChildEnv(),
+    // Worker must NOT set ASHLR_IN_SWARM itself — it IS the swarm runner.
+    ASHLR_IN_SWARM: undefined,
+    ASHLR_BACKGROUND_HANDOFF_TOKEN: handoffToken,
+  };
   const child = child_process.spawn(
     process.execPath,
     [binPath, 'swarm', '--resume', swarmId, '--_worker'],
     {
       detached: true,
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      env: {
-        ...withLocusJobChildEnv(),
-        // Worker must NOT set ASHLR_IN_SWARM itself — it IS the swarm runner.
-        ASHLR_IN_SWARM: undefined as unknown as string,
-        ASHLR_BACKGROUND_HANDOFF_TOKEN: handoffToken,
-      },
+      env: childEnv,
     },
   );
   return new Promise((resolve) => {
@@ -1152,9 +1115,9 @@ function spawnBackgroundWorker(swarmId: string): Promise<boolean> {
     const onMessage = (message: unknown): void => {
       if (
         typeof message === 'object' && message !== null &&
-        (message as Record<string, unknown>)['protocol'] === BACKGROUND_HANDOFF_PROTOCOL &&
-        (message as Record<string, unknown>)['swarmId'] === swarmId &&
-        (message as Record<string, unknown>)['token'] === handoffToken
+        'protocol' in message && message.protocol === BACKGROUND_HANDOFF_PROTOCOL &&
+        'swarmId' in message && message.swarmId === swarmId &&
+        'token' in message && message.token === handoffToken
       ) finish(true);
     };
     const timer = setTimeout(() => finish(false), BACKGROUND_HANDOFF_ACK_MS);
@@ -1230,10 +1193,9 @@ async function fireEmitSwarm(run: SwarmRun, cfg: AshlrConfig): Promise<void> {
  */
 async function checkGovernanceSwarm(cfg: AshlrConfig, overBudgetFlag: boolean): Promise<string | null> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const govMod = await import('../observability/governance.js') as any;
+    const govMod = await import('../observability/governance.js');
     if (typeof govMod.evalGovernance !== 'function') return null;
-    const verdict = govMod.evalGovernance(cfg) as import('../types.js').GovernanceStatus;
+    const verdict = govMod.evalGovernance(cfg);
     if (verdict.level === 'over') {
       process.stderr.write(`\n[ashlr swarm] SPEND GOVERNANCE OVER-CAP: ${verdict.message}\n\n`);
       if (cfg.telemetry?.govAction === 'block' && !overBudgetFlag) {
@@ -1265,8 +1227,7 @@ async function checkGovernanceSwarm(cfg: AshlrConfig, overBudgetFlag: boolean): 
 function fireCaptureFromSwarm(run: SwarmRun, cfg: AshlrConfig): void {
   void (async () => {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const capMod = await import('../genome/capture.js') as any;
+      const capMod = await import('../genome/capture.js');
       if (typeof capMod.captureFromSwarm === 'function') {
         capMod.captureFromSwarm(run, cfg);
       }
@@ -1877,11 +1838,9 @@ async function runSwarmInternal(
 
   // -------------------------------------------------------------------------
   // M19: Spend governance check (advisory; block only when govAction==='block').
-  // Read --over-budget as an extended property (same pattern as noCapture).
   // -------------------------------------------------------------------------
   {
-    const overBudgetFlag =
-      (opts as SwarmOptions & { overBudget?: boolean }).overBudget === true;
+    const overBudgetFlag = opts.overBudget === true;
     const govBlock = await checkGovernanceSwarm(cfg, overBudgetFlag);
     if (govBlock !== null) {
       const now = new Date().toISOString();

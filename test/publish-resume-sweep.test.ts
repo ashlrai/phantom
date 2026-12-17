@@ -46,6 +46,7 @@ function fakeGh(w: World) {
     if (line.includes('/pulls?')) return JSON.stringify(w.prs ?? []);
     if (line.includes('/compare/')) return JSON.stringify(w.compare ?? {});
     if (line.endsWith('repos/ashlrai/phantom')) return JSON.stringify({ default_branch: 'master' });
+    if (line.endsWith('repos/mine/phantom')) return JSON.stringify({ full_name: 'mine/phantom', fork: true, owner: { login: 'mine' }, parent: { full_name: 'ashlrai/phantom' } });
     throw new Error(`unexpected call: ${line}`);
   };
   return { gh, calls };
