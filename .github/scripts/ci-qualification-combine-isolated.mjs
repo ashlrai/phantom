@@ -8,11 +8,26 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeReport, reportNames } from './ci-qualification-lane.mjs';
 
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+
+// The POSIX shard runs on Linux, so its report names that runner's checkout
+// (/home/runner/work/<repo>/<repo>) rather than this macOS one. Accept exactly
+// one absolute checkout root per report, with the same repository directory
+// name as this checkout, and validate the report against it.
+export function producerRoot(raw, root) {
+  const names = Array.isArray(raw?.testResults) ? raw.testResults.map((module) => module?.name) : [];
+  if (names.length && names.every((name) => typeof name === 'string' && name.startsWith(root + '/'))) return root;
+  const first = typeof names[0] === 'string' ? names[0] : '';
+  const at = first.indexOf('/test/');
+  const candidate = at > 0 ? first.slice(0, at) : '';
+  assert.ok(candidate.startsWith('/') && basename(candidate) === basename(root), 'report checkout root differs');
+  assert.ok(names.every((name) => typeof name === 'string' && name.startsWith(candidate + '/test/')), 'report names more than one checkout root');
+  return candidate;
+}
 
 export function combineIsolatedShards({ parts, root, parent }) {
   assert.equal(parts.length, 3, 'three isolated shard lanes required');
@@ -47,7 +62,8 @@ export function combineIsolatedShards({ parts, root, parent }) {
     const bytes = readFileSync(join(reports, file));
     assert.equal(bytes.length, report.bytes, 'report size differs');
     assert.equal(createHash('sha256').update(bytes).digest('hex'), report.sha256, 'report sha256 differs');
-    normalizeReport(JSON.parse(bytes), root);
+    const raw = JSON.parse(bytes);
+    normalizeReport(raw, producerRoot(raw, root));
     return report;
   });
   const startedAt = lanes.map((l) => l.startedAt).sort()[0];
