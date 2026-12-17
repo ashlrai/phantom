@@ -22,6 +22,28 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 - Link `docs/CODE-MODE.md` (`phm codemode status|compile|replay|savings|candidates`, shipped in 4.0.5) from the docs index, where it was reachable only through the generated `docs/llms.txt`.
 
+### Since v4.0.7
+
+Merged after v4.0.7 and the 4.0.8 task-id one-liners below, written here in plain words. Test-only fixes and generated-file refreshes are left out.
+
+**Fleet**
+
+- Add `--pool <id>` to `phm fleet spend-ledger` to read one exact pool. The report carries a `selection` block, and the totals cover that pool only. It exits 1 when the pool has no listed row ([#14395](https://github.com/ashlrai/phantom/pull/14395)).
+- Add `--row-stdin` to `phm fleet spend-record` as an alternative to `--row-file`. It reads one bounded row from a non-interactive stream, and exactly one of the two is required ([#14387](https://github.com/ashlrai/phantom/pull/14387)).
+- Add `--runs-dir <absolute-path>` to `phm fleet pool-readings` to read a standby snapshot or another machine's runs directory, read-only. The path must sit outside `~/.codex` and is never echoed ([#14384](https://github.com/ashlrai/phantom/pull/14384)).
+- Add `--lane <name>` to `phm fleet resources` to report one exact lane. An unknown or unseen lane exits 1 ([#14369](https://github.com/ashlrai/phantom/pull/14369)).
+- Add `--json` to `phm fleet usage add` for a one-line receipt (`recorded`, `pct`, `at`) ([#14376](https://github.com/ashlrai/phantom/pull/14376)).
+- Make `phm fleet pool-reach` exit 0 only when both the primary and backup slots are online with no evidence reasons, so a caller can tell a real read from an uninformative report. Missing, offline or unknown evidence exits 1 ([#14367](https://github.com/ashlrai/phantom/pull/14367)).
+
+**Desktop**
+
+- Show repeated launches of the same job in the Launches card ([#14424](https://github.com/ashlrai/phantom/pull/14424)).
+- Show the Slack bridge journal in the fleet view: how many messages were taken in and how many ignored, with a warning when every message was ignored ([#14422](https://github.com/ashlrai/phantom/pull/14422)).
+
+**CI**
+
+- Run the complete test inventory on 12 Linux shards, and keep the Mac exhaustive run to macOS-specific tests ([#14426](https://github.com/ashlrai/phantom/pull/14426)).
+
 ### Since v4.0.0
 
 Merged after the v4.0.0 release (#13849 to #13928). Test-only renames, CI plumbing, release-fact pins and bridge bookkeeping are left out; the release PR carries the commit-level list.
