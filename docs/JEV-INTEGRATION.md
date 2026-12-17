@@ -135,6 +135,7 @@ readings as zero or claiming invoice completeness.
 | trigger-triage | exported `triageTrigger` | 0.8 | label/keyword triage | every part must clear the gate |
 | action-class | `suggestActionClass`, called by `vision/leader-advice.ts` after `enactLeaderActions` (≤ 8 actions per memo) | 0.85 | the deterministic class | advisory, escalate-only: a `memo.actionAdvice` label and a line in the memo message; asked after every class and window is decided, read by no gate, can never lower a class or approve |
 | operator-intent | exported `classifyOperatorIntent` | 0.8 | regex ladder | routing only; Jev can never introduce `approval` |
+| fleet-triage | exported `decideJobDone`, `decideLaneStall`, `decidePrSuperseded` | 0.85 | status/exit/PR rules, guardrail-stall regex over the output tail, file coverage + `supersedes #n` | escalate-only toward caution: Jev can never declare a job done, clear a stall or mark a PR superseded |
 
 ## The option form: `decide({ question, options, context? })`
 
