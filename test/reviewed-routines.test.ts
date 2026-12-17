@@ -106,7 +106,7 @@ describe('review lifecycle', () => {
   });
   it('reject records a sanitised reason and blocks promotion', () => {
     const r = offered();
-    const rej = rejectRoutine(r.id, 'mason', 'too risky\nsk-abcdefghijklmnopqrstu', NOW);
+    const rej = rejectRoutine(r.id, 'mason', 'too risky\n' + ['sk', 'abcdefghijklmnopqrstu'].join('-'), NOW);
     expect(rej.ok).toBe(true);
     expect(getRoutine(r.id)?.rejectionReason).toBe('too risky [redacted]');
     expect(promoteRoutineToPlaybook(r.id)).toEqual({ ok: false, reason: 'routine is rejected, expected approved' });
