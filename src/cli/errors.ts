@@ -5,7 +5,7 @@ import { isTty, makeColors } from './ui.js';
 
 const STACK_FRAME = /^\s+at /;
 
-type ErrnoLike = { code?: unknown; syscall?: unknown; path?: unknown; cause?: unknown };
+type ErrnoLike = { code?: unknown; syscall?: unknown; path?: unknown; port?: unknown; cause?: unknown };
 
 function errnoOf(error: unknown): ErrnoLike | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -74,8 +74,18 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
         return { why: 'a required path argument was not given.', fix: 'Pass it explicitly, e.g. `phm <command> path/to/file` (`phm <command> --help` lists arguments).' };
       }
       break;
-    case 'ECONNREFUSED':
+    case 'ECONNREFUSED': {
+      const port = String(e?.port ?? /:(\d{2,5})\s*$/.exec(message)?.[1] ?? '');
+      if (port === '11434') return { why: 'the local Ollama server is not running.', fix: 'Start it with `ollama serve` (or open the Ollama app), then retry.' };
+      if (port === '1234') return { why: 'the LM Studio local server is not running.', fix: 'In LM Studio open Developer and start the server, then retry.' };
       return { why: 'nothing is accepting connections at that address.', fix: 'Start the service, or run `phm doctor` to see which endpoint is down.' };
+    }
+    case 'ENOMEM':
+    case 'ERR_WORKER_OUT_OF_MEMORY':
+      return { why: 'the machine ran out of memory.', fix: 'Close other apps, narrow the scope (fewer files or a smaller `--limit`), or retry with `NODE_OPTIONS=--max-old-space-size=4096`.' };
+    case 'EXDEV':
+      return { why: `a file cannot be moved between two different disks or volumes${target}.`,
+        fix: 'Keep both paths on one disk (for example `mkdir -p ~/.ashlr/tmp && export TMPDIR=~/.ashlr/tmp`), then retry.' };
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
       return { why: 'the host name could not be resolved (offline, DNS or typo).', fix: 'Check your network with `ping -c1 example.com`, then retry.' };
@@ -126,6 +136,30 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
 /** Message-shaped failures (git, HTTP, SQLite) that carry no errno code. First match wins. */
 type Hint = { why: string; fix: string };
 const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> = [
+  [/Author identity unknown|Please tell me who you are|unable to auto-detect email address/i,
+    { why: 'git does not know who is committing.', fix: 'Run `git config --global user.name "<your name>"` and `git config --global user.email "<you@example.com>"`, then retry.' }],
+  [/GH006|Protected branch update failed|protected branch hook declined/i,
+    { why: 'the branch is protected, so direct pushes are refused.', fix: 'Push a new branch with `git switch -c <new-branch> && git push -u origin <new-branch>`, then open a pull request with `gh pr create`.' }],
+  [/hook declined|(?:pre-commit|commit-msg|pre-push) hook (?:failed|exited|returned)/i,
+    { why: 'a git hook or a server-side check rejected the change.', fix: 'Read the hook output just above this error, fix what it reports, and retry (do not bypass hooks with `--no-verify`).' }],
+  [/GH001|exceeds GitHub's file size limit|this exceeds GitHub/i,
+    { why: 'a file in the push is over GitHub\'s 100 MB limit.', fix: 'Untrack it with `git rm --cached <file>`, add it to `.gitignore`, run `git commit --amend`, and push again.' }],
+  [/has no upstream branch|no upstream configured/i,
+    { why: 'this branch has not been pushed yet, so git has nowhere to push or pull.', fix: 'Run `git push --set-upstream origin "$(git branch --show-current)"`, then retry.' }],
+  [/remote: Permission to \S+ denied to|requested URL returned error: 403/i,
+    { why: 'your GitHub account cannot push to that repository.', fix: 'Check the signed-in account with `gh auth status`; without write access fork it with `gh repo fork --remote`, then push there.' }],
+  [/shallow update not allowed|--unshallow|fatal: no merge base/i,
+    { why: 'this clone is shallow, so git is missing the history it needs.', fix: 'Fetch the full history with `git fetch --unshallow`, then retry.' }],
+  [/a pull request for branch "[^"]+" into branch "[^"]+" already exists|pull request[^\n]*already exists/i,
+    { why: 'a pull request for this branch is already open.', fix: 'Open it with `gh pr view --web`, or push more commits to the same branch to update it.' }],
+  [/gpg failed to sign the data|failed to write commit object/i,
+    { why: 'git could not sign the commit (gpg agent not reachable or key missing).', fix: 'Run `export GPG_TTY=$(tty)`, `gpgconf --kill gpg-agent` and check `gpg --list-secret-keys`, then retry (keep signing on).' }],
+  [/SQLITE_CANTOPEN|unable to open database file/i,
+    { why: 'a local database file or its folder cannot be opened (missing folder, permissions or full disk).', fix: 'Run `mkdir -p ~/.ashlr && chmod u+rwx ~/.ashlr`, check space with `df -h`, then `phm doctor`.' }],
+  [/model ['"]?([\w.:/-]+)['"]? not found,? try pulling/i,
+    (m) => ({ why: `the local model ${m[1]} has not been downloaded.`, fix: `Run \`ollama pull ${m[1]}\`, then retry.` })],
+  [/EBADENGINE|Unsupported engine|engine "node" is incompatible/i,
+    { why: 'this Node.js version is too old (Phantom needs 22.15 or newer).', fix: 'Check `node --version`, install Node 22.15+ (for example `nvm install 22`), then reinstall.' }],
   [/not a git repository/i, { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' }],
   [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
     { why: 'another git process is running here, or one crashed and left a lock file.',
