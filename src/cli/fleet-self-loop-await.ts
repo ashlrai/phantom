@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute, parse, resolve } from 'node:path';
+import { abortableSleep } from '../core/util/await-support.js';
 
 // Read-only: waits for a record written by `fleet self-loop-record`. It never
 // launches, retries or signals a loop; it only polls one regular file.
@@ -140,7 +141,7 @@ export async function cmdFleetSelfLoopAwait(args: string[], deps: Dependencies =
     emit(false, 'invalid arguments'); return 2;
   }
   const now = deps.now ?? (() => performance.now());
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(done => setTimeout(done, ms)));
+  const sleep = deps.sleep ?? abortableSleep;
   const read = deps.read ?? readReceiptFile;
   const deadline = now() + timeout;
   // Sequential polls; the deadline is checked before every read, never after it.

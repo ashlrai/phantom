@@ -18,6 +18,7 @@ import {
   type BusEnvelope, type BusJsonValue, type BusPriority, type BusProtocolKind,
 } from './bus-envelope.js';
 import { localWriteGate } from '../agents/send-gate.js';
+import { abortableSleep } from '../util/await-support.js';
 
 /** Transport-level envelope. `kind` is a bus protocol v1 kind. */
 export interface TransportEnvelope {
@@ -262,7 +263,7 @@ export function createBusRouter(options: BusRouterOptions): BusRouter {
   // Strict identity check: a truthy look-alike is not owner approval.
   const egressApproved = options.egress?.ownerApproved === true;
   const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? abortableSleep;
 
   const matching = (role: string) => routes.filter(route => route.roles.some(pattern => roleMatches(pattern, role)));
 

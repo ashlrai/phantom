@@ -8,7 +8,7 @@ import {
   realpathSync,
   type BigIntStats,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import {
   assurePrivateStoragePath,
@@ -367,4 +367,22 @@ export function readStableRegularFile(
       try { closeSync(fd); } catch { /* best-effort close after observational read */ }
     }
   }
+}
+
+/**
+ * Read one owner-controlled regular file under `directory`, returning its UTF-8
+ * text or `''` on any failure (missing, symlink, oversized, unreadable, or
+ * changed during read). Fail-closed shorthand for anchored config readers.
+ */
+export function readStableRegularTextOrEmpty(
+  directory: string,
+  name: string,
+  maxFileBytes: number,
+): string {
+  const result = readStableRegularFile(join(directory, name), {
+    anchorPath: directory,
+    maxFileBytes,
+    remainingBytes: maxFileBytes,
+  });
+  return result.ok ? result.text : '';
 }

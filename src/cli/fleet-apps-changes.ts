@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { createAppsChangesPublisher } from '../core/fleet/apps-changes-bus.js';
 import { FLEET_APPS } from '../core/fleet/app-await.js';
 import { selfCliPrefix, type AppsEnsureChildRunner } from './fleet-apps-ensure.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const exec = promisify(execFile);
 const usage = 'Usage: ashlr fleet apps-changes --duration-ms <1..300000> [--interval-ms <100..60000>] [--root <dir>] [--stop-file <path>] [--app <name>]... [--jsonl] [--bus]';
@@ -120,11 +121,7 @@ export async function observeFleetAppsChanges(
   const now = deps.now ?? (() => performance.now());
   const start = now(), wallStart = performance.now();
   const remaining = (): number => Math.max(0, duration - Math.max(0, now() - start, performance.now() - wallStart));
-  const sleep = deps.sleep ?? ((ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
-    const done = (): void => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-  }));
+  const sleep = deps.sleep ?? abortableSleep;
   let fileStopped = false, fileError = false;
   const bounded = async <T>(ms: number, operation: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> => {
     const controller = new AbortController();

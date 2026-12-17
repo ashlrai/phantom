@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { readJsonSyncOrNull } from '../util/json-read.js';
 import { isReadOnlyArgv } from './replay.js';
 import type { CompileEvidence, CompiledScript, ReplayResult, ScriptTemplate } from './types.js';
 
@@ -28,13 +29,7 @@ export function templateSha(t: ScriptTemplate): string {
 }
 
 export function readCompiled(runs: string, family: string): CompiledScript | null {
-  const p = join(scriptsDir(runs), family + '.json');
-  if (!existsSync(p)) return null;
-  try {
-    return JSON.parse(readFileSync(p, 'utf8')) as CompiledScript;
-  } catch {
-    return null;
-  }
+  return readJsonSyncOrNull<CompiledScript>(join(scriptsDir(runs), family + '.json'));
 }
 
 export function listCompiled(runs: string): CompiledScript[] {

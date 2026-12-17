@@ -82,10 +82,6 @@ function storePath(): string {
   return join(storeDir(), 'requests.jsonl');
 }
 
-function ensureDir(): void {
-  tryEnsureDir(storeDir());
-}
-
 // ---------------------------------------------------------------------------
 // Low-level JSONL I/O
 // ---------------------------------------------------------------------------
@@ -232,7 +228,7 @@ const TERMINAL_REQUEST_STATUSES: ReadonlySet<string> = new Set(['answered', 'exp
 
 function saveAll(requests: CommsRequest[]): void {
   try {
-    ensureDir();
+    tryEnsureDir(storeDir());
     const lines = requests.map((r) => JSON.stringify(r));
     // Compaction, walked newest→oldest: keep every non-terminal row — live
     // queue state is never expendable history — plus the newest terminal
@@ -257,7 +253,7 @@ function saveAll(requests: CommsRequest[]): void {
 
 function atomicAppend(req: CommsRequest): void {
   try {
-    ensureDir();
+    tryEnsureDir(storeDir());
     appendFileSync(storePath(), JSON.stringify(req) + '\n', 'utf8');
   } catch {
     // best-effort

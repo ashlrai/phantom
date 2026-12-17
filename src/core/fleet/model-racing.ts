@@ -100,11 +100,6 @@ function todayPath(): string {
   return join(racingDir(), `${today}.jsonl`);
 }
 
-/** Ensure the racing directory exists. Never throws. */
-function ensureDir(): void {
-  tryEnsureDir(racingDir());
-}
-
 /**
  * Run one side of the race through the runner that owns its engine kind:
  * api-model specs run in-process via runApiModelSandboxed; cli-agent (and
@@ -202,7 +197,7 @@ function recordRaceJudgeFailure(
 /** Persist one race record. Never throws. */
 function persistRace(record: RaceRecord): void {
   try {
-    ensureDir();
+    tryEnsureDir(racingDir());
     appendFileSync(todayPath(), JSON.stringify(record) + '\n', 'utf8');
   } catch {
     // best-effort: disk write failure must not propagate

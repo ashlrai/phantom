@@ -41,6 +41,7 @@ import { replaceQueueText } from './dedupe.js';
 import { queueAgeText, type QueueActionRequest, type QueueActionV1, type QueueOrderMarket, type QueueOrderV1, type QueueSteerCode } from './order-types.js';
 import { isEnoent } from './schema.js';
 import { ROUTER_LINE, appendGuarded, cycleOf, eventClock, parked, repoKey, supersedeQueue } from './supersede.js';
+import { abortableSleep } from '../util/await-support.js';
 
 export const READY_BACKUP = 'ready.tsv.bak';
 const DROP_ARCHIVE = 'dropped.tsv';
@@ -302,7 +303,7 @@ export async function steerQueue(req: QueueActionRequest, opts: QueueOrderOption
   const runsDir = opts.runsDir ?? defaultRunsDir(), queueDir = join(runsDir, 'queue'), path = join(queueDir, 'ready.tsv');
   if (req.action === 'lane' && !(await openLanes(runsDir)).includes(req.lane ?? '')) throw new QueueSteerError('lane-closed');
   const attempts = Math.max(1, Math.floor(opts.attempts ?? 3)), dryRun = req.dryRun === true;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(done => setTimeout(done, ms)));
+  const sleep = opts.sleep ?? abortableSleep;
   let from: QueueActionV1['from'] | undefined, planned = false, writes = 0, verified: boolean | null = null, archive: string | null = null;
   for (let pass = 0; ; pass++) {
     const lock = await (opts.lock ?? (process.platform === 'win32' ? lockfileReady : flockReady))(queueDir);

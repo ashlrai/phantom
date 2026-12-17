@@ -35,6 +35,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
+import { defaultVerseRoot } from './preferences.js';
 
 export type VerseLogLevel = 'info' | 'warn' | 'error' | 'fatal';
 
@@ -43,11 +44,6 @@ export const VERSE_LOG_FILE = 'verse.log';
 export const VERSE_LOG_MAX_BYTES = 1024 * 1024;
 /** One line is capped so a runaway stack or payload cannot dominate the file. */
 export const VERSE_LOG_MAX_LINE_CHARS = 8 * 1024;
-
-/** The default Verse root. Resolved per call so a relocated HOME (tests) is honoured. */
-export function defaultVerseRoot(): string {
-  return join(homedir(), '.ashlr', 'verse');
-}
 
 export function verseLogPath(root: string = defaultVerseRoot()): string {
   return join(root, VERSE_LOG_FILE);
