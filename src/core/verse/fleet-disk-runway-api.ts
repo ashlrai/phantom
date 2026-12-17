@@ -7,7 +7,7 @@
 import { diskForecast, type DiskForecast } from '../fleet/disk-forecast.js';
 import { DISKGUARD_REUSE_ONLY_GB } from '../disk-maint/plan.js';
 import { readFleetDiskForecast } from '../../mcp/fleet-disk-forecast.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_DISK_RUNWAY_PATH = '/api/verse/fleet/control/disk-runway';

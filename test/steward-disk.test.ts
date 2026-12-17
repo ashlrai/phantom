@@ -70,4 +70,35 @@ describe('steward disk guardrails', () => {
     expect(r.deleted.files).toBe(0);
     expect(existsSync(f)).toBe(true);
   });
+
+  it('targets only supervisor retention under the runs root, preserving active worktrees and protected state', () => {
+    const supervisorOld = file('.ashlr-runs/supervisor/run.2026-10-01T00-00-00.log', 10, 60);
+    const supervisorRecent = file('.ashlr-runs/supervisor/run.recent.log', 10, 2);
+    const worktreeArtifact = file('.ashlr-runs/wt/RQ-KEEP/target/payload', 10, 60);
+    const queueState = file('.ashlr-runs/queue/status.json', 1, 60);
+    const metricsState = file('.ashlr-runs/metrics/jobs.jsonl', 1, 60);
+
+    const report = runSteward(defaultStewardPolicy(home), { home, now, apply: true });
+    const runsRoot = report.roots.find((x) => x.id === 'ashlr-runs')!;
+
+    expect(runsRoot.path).toBe(join(home, '.ashlr-runs/supervisor'));
+    expect(existsSync(supervisorOld)).toBe(false);
+    expect(existsSync(supervisorRecent)).toBe(true);
+    expect(existsSync(worktreeArtifact)).toBe(true);
+    expect(existsSync(queueState)).toBe(true);
+    expect(existsSync(metricsState)).toBe(true);
+    expect(report.deleted.files).toBe(1);
+    expect(report.deleted.bytes).toBe(10 * 1024);
+  });
+
+  it('is safe to repeat once bounded supervisor retention has already cleaned the old logs', () => {
+    const old = file('.ashlr-runs/supervisor/run.old.log', 8, 60);
+    const first = runSteward(defaultStewardPolicy(home), { home, now, apply: true });
+    expect(existsSync(old)).toBe(false);
+    expect(first.deleted).toEqual({ files: 1, bytes: 8 * 1024 });
+
+    const second = runSteward(defaultStewardPolicy(home), { home, now, apply: true });
+    expect(second.deleted).toEqual({ files: 0, bytes: 0 });
+    expect(second.roots.find((x) => x.id === 'ashlr-runs')!).toMatchObject({ exists: true, files: 0, bytes: 0, reclaimable: { files: 0, bytes: 0 } });
+  });
 });

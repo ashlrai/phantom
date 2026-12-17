@@ -79,12 +79,13 @@
 
 import { createHash } from 'node:crypto';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
   readDispatchManifestEventsDetailed,
   type DispatchManifestEvent,
 } from '../fleet/dispatch-manifest.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Evidence window: one week of dated partitions, matching sibling feeds. */
 export const DISPATCH_MANIFEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -104,8 +105,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_SOURCE_CHARS = 40;
 /** UTC days quoted inside one prompt before the "+N more" fold. */
 const MAX_PROMPT_DAYS = 7;
-/** The fleet's own repository label: manifest evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface DispatchManifestBacklogItemsOptions {
   /** Backlog target in owner/name form; starved-item cells emit only when the item's own repo basename matches its name, the fleet cell only for 'phantom'. */
@@ -194,11 +193,6 @@ export interface DispatchManifestFold {
 // Small pure helpers
 // ---------------------------------------------------------------------------
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 const inWindow = (atMs: number, windowStartMs: number, nowMs: number): boolean =>
@@ -207,10 +201,6 @@ const inWindow = (atMs: number, windowStartMs: number, nowMs: number): boolean =
 /** Ledger-adjacent text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

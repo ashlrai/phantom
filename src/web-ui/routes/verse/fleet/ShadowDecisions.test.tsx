@@ -3,7 +3,7 @@
  * proposal with its G0–G7 chips and why, regressions above the list, the PR
  * link, and the cloud evidence timeline when a cloud task filed the proposal.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { evictAll } from '../../../data/cache.js';
@@ -16,6 +16,15 @@ import { mockWideViewport, type ViewportMock } from '../shell/viewport.test-supp
 import { overview, task } from '../cloud/cloud-fixtures.test-support.js';
 
 let vp: ViewportMock | null = null;
+
+// Preload lazy views before timing rendered data and interactions so cold
+// Vite transforms never race findBy's 1 s timeout or depend on test order.
+beforeAll(async () => {
+  await Promise.all([
+    import('./ShadowDecisions.js'),
+    import('../cloud/EvidenceTimeline.js'),
+  ]);
+}, 30_000);
 
 beforeEach(() => {
   evictAll();
@@ -39,8 +48,6 @@ function cloudOverview(now: number) {
 
 describe('Shadow decisions on Fleet', () => {
   it('lists each decision with gate chips, why, size, stage and links; regressions sit above, loud', async () => {
-    // Load the real lazy view before timing its rendered data and interactions.
-    await import('./ShadowDecisions.js');
     const now = Date.now();
     const regressedAt = new Date(now - 3 * 3_600_000).toISOString();
     stubSurfaceFetch({

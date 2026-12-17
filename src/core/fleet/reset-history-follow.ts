@@ -11,6 +11,7 @@
  */
 import { abortableSleep, isAwaitMs, wireAwaitCancel } from '../util/await-support.js';
 import { readResetReleases, type ResetReleaseRecord } from './usage-reset-release.js';
+import { errorMessage } from '../util/errors.js';
 
 /** Finite caps keep an unattended follow bounded: 24 h overall, 1 h between reads. */
 export const RESET_FOLLOW_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -53,7 +54,6 @@ export interface ResetFollowDeps {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 /** Same redaction the history CLI applies: audit strings are untrusted display data. */
 const clean = (value: string | null): string | null =>
   value?.replace(/(?:[A-Za-z]:[\\/]|\/)[^\s"']+/g, '[path]') ?? null;
@@ -122,7 +122,7 @@ export async function followResetReleases(options: ResetFollowOptions,
         if ('stopped' in pending) { outcome = pending.stopped; break; }
         inFlight = false;
         rows = pending.value;
-      } catch (error) { inFlight = false; fail(message(error)); break; }
+      } catch (error) { inFlight = false; fail(errorMessage(error)); break; }
       reads += 1;
       // Reader order is newest-first; emit oldest-first so a consumer's next
       // --after watermark misses as little as possible.
@@ -149,7 +149,7 @@ export async function followResetReleases(options: ResetFollowOptions,
         const slept = await wait(sleep(remaining, controller.signal));
         if ('stopped' in slept) { outcome = slept.stopped; break; }
       } catch (error) {
-        if (controller.signal.aborted) outcome = 'cancelled'; else fail(message(error));
+        if (controller.signal.aborted) outcome = 'cancelled'; else fail(errorMessage(error));
         break;
       }
     }

@@ -18,10 +18,10 @@ import {
   decodeCanonicalJsonFrame,
   isCanonicalTimestamp as canonicalTimestamp,
   runtimePermitKeyId,
-  sha256Hex as sha256,
   strictDataRecord as dataRecord,
   verifyEd25519RuntimePermit,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 
 export const RUNTIME_ACTIVATION_STOPPED_CONSUMER_V2_PROTOCOL =
   'runtime-activation-stopped-consumer-v2' as const;

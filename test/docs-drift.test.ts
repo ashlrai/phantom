@@ -2,11 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-// @ts-expect-error Standalone repository checker is intentionally not shipped in dist.
-import { checkDocsDrift, fixPlan, main } from '../scripts/check-docs-drift.mjs';
-// @ts-expect-error Standalone source adapters have no declaration output.
-import { extractSource, extractHelp, extractSchema, inventory, references } from '../scripts/docs-drift/extract.mjs';
-// @ts-expect-error Standalone publisher adapter has no declaration output.
+import { checkDocsDrift, fixPlan, main, PHANTOM_PROFILE } from '../scripts/check-docs-drift.mjs';
+import { extractSource, extractScriptEnv, extractHelp, extractSchema, inventory, references } from '../scripts/docs-drift/extract.mjs';
 import { publishFix } from '../scripts/docs-drift/publish.mjs';
 
 const roots: string[] = [];
@@ -196,6 +193,60 @@ describe('docs drift inventory and comparison', () => {
   it('does not treat a different fenced marker as a closing fence', () => {
     const refs = references('````sh\n~~~\nphm gone\n````', 'README.md', profile);
     expect(refs).toContainEqual(expect.objectContaining({ kind: 'command', value: 'gone', line: 3 }));
+  });
+
+  it('extracts env variables from declared shell, PowerShell and Python scripts while ignoring comments', () => {
+    const root = fixture({
+      'scripts/install.sh': '# ${ASHLR_COMMENTED}\nval="${ASHLR_SH_VAR:-1}"\n',
+      'scripts/install.ps1': '# $env:ASHLR_PS_COMMENT\n$v = $env:ASHLR_PS_VAR\n',
+      'scripts/helper.py': '"""ASHLR_PY_DOCSTRING"""\n# env.get("ASHLR_PY_COMMENT")\nvalue = os.environ.get("ASHLR_PY_VAR")\nplain = "ASHLR_NOT_ENV"\n',
+      'docs/guide.md': '`ASHLR_SH_VAR` `ASHLR_PS_VAR` `ASHLR_PY_VAR` `ASHLR_COMMENTED` `ASHLR_PS_COMMENT` `ASHLR_PY_COMMENT` `ASHLR_PY_DOCSTRING` `ASHLR_NOT_ENV`\n',
+    });
+    const scriptProfile = {
+      ...profile,
+      envScriptSources: ['scripts/install.sh', 'scripts/install.ps1', 'scripts/helper.py'],
+    };
+    const report = checkDocsDrift({ root, profile: scriptProfile });
+    expect(report.mismatches.map((f: { value: string }) => f.value)).toEqual([
+      'ASHLR_COMMENTED', 'ASHLR_PS_COMMENT', 'ASHLR_PY_COMMENT', 'ASHLR_PY_DOCSTRING', 'ASHLR_NOT_ENV',
+    ]);
+    const facts = inventory();
+    extractScriptEnv(readFileSync(join(root, 'scripts/install.sh'), 'utf8'), 'scripts/install.sh', facts, ['ASHLR_']);
+    expect([...facts.env.keys()]).toEqual(['ASHLR_SH_VAR']);
+  });
+
+  it('routes design and proposed-design docs to review while checking active docs', () => {
+    const root = fixture({
+      'docs/proposal.md': '# Proposal\n\nStatus: proposed design.\n\n`phm future`\n',
+      'docs/design.md': '# Design\n\nStatus: design (Dec 15 2026).\n\n`ASHLR_FUTURE`\n',
+      'docs/live.md': '# Live\n\nStatus: implemented.\n\n`phm missing`\n',
+    });
+    const report = checkDocsDrift({ root, profile });
+    expect(report.mismatches).toEqual([expect.objectContaining({ file: 'docs/live.md', value: 'missing' })]);
+    expect(report.review).toEqual(expect.arrayContaining([
+      expect.objectContaining({ file: 'docs/proposal.md', value: 'future', reason: 'historical-reference' }),
+      expect.objectContaining({ file: 'docs/design.md', value: 'ASHLR_FUTURE', reason: 'historical-reference' }),
+    ]));
+  });
+
+  it('PHANTOM_PROFILE declared envSources and envScriptSources supply the documented installer and bridge env vars', () => {
+    const repoRoot = join(__dirname, '..');
+    const facts = inventory();
+    for (const file of PHANTOM_PROFILE.envSources) {
+      extractSource(readFileSync(join(repoRoot, file), 'utf8'), file, facts);
+    }
+    for (const file of PHANTOM_PROFILE.envScriptSources) {
+      extractScriptEnv(readFileSync(join(repoRoot, file), 'utf8'), file, facts, PHANTOM_PROFILE.envPrefixes);
+    }
+    for (const name of [
+      'ASHLR_TEST_CI_FAILURE_FIRST', 'ASHLR_TEST_CI_FEEDBACK_SNAPSHOT', 'ASHLR_TEST_CI_FEEDBACK_ROLE',
+      'PHANTOM_PREFIX', 'PHANTOM_PATH_MODE', 'PHANTOM_PREFER_NATIVE', 'PHANTOM_VERIFY_RELEASE',
+      'PHANTOM_VERSION', 'PHANTOM_TARBALL', 'PHANTOM_INTEGRITY',
+      'ASHLR_SCCACHE', 'PHANTOM_MEMORY_STATE_DIR', 'PHANTOM_MEMORY_PAUSE_FILE',
+      'ASHLR_CONCURRENCY_MIN', 'ASHLR_READY_LOCK_TIMEOUT',
+    ]) {
+      expect(facts.env.has(name), `missing ${name} from declared env sources`).toBe(true);
+    }
   });
 });
 

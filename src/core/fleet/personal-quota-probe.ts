@@ -13,15 +13,21 @@ const failure = (): Error => new Error('Personal quota refresh unavailable');
 async function personalHome(home: string): Promise<string> {
   if (!isAbsolute(home) || home !== home.trim() || home.length > 4096 || /\p{Cc}/u.test(home) ||
       home.split(/[\\/]+/).some(p => p === '.codex' || p === '..') || resolve(home) === parse(home).root) throw failure();
-  let prefix = parse(home).root;
-  for (const part of home.slice(prefix.length).split(sep).filter(Boolean)) {
-    prefix = resolve(prefix, part);
-    const canonical = await realpath(prefix);
-    if (canonical.split(/[\\/]+/).includes('.codex')) throw failure();
+  // A missing or unreadable component is the same generic failure: the raw
+  // fs error would carry the absolute path out to the caller.
+  try {
+    let prefix = parse(home).root;
+    for (const part of home.slice(prefix.length).split(sep).filter(Boolean)) {
+      prefix = resolve(prefix, part);
+      const canonical = await realpath(prefix);
+      if (canonical.split(/[\\/]+/).includes('.codex')) throw failure();
+    }
+    const canonical = await realpath(home);
+    if (!(await stat(canonical)).isDirectory()) throw failure();
+    return canonical;
+  } catch {
+    throw failure();
   }
-  const canonical = await realpath(home);
-  if (!(await stat(canonical)).isDirectory()) throw failure();
-  return canonical;
 }
 
 // Validated against codex-cli 0.165.0 generate-ts (InitializeResponse,

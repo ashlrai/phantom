@@ -4552,7 +4552,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationGh } from '../automations/github.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -12067,11 +12067,6 @@ async function readFleetLedgerText(opts: FleetLearningItemsOptions, home: string
     ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_OUTCOME_LEDGER_RELATIVE);
   const tail = await readLedgerTail(path);
   return tail.state === 'read' ? tail.text : null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function fleetImprovementItem(job: ImprovementJob, repo: string): CloudBacklogItem | null {

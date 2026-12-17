@@ -4,7 +4,7 @@
  * The PR's portable agent profiles (agent-profile.ts), the fail-closed send
  * policy (send-policy.ts), the `phm agents` dispatcher and the profile docs
  * all landed on master already — including its send-policy test verbatim as
- * test/agent-send-decision.test.ts. The piece that never landed is the outbox
+ * test/send-policy.test.ts. The piece that never landed is the outbox
  * half of the intent: an outside send (To not on the owner's allowlist)
  * answers to the agent send policy instead of drafting unconditionally.
  *

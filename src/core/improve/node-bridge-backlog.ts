@@ -90,7 +90,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN, ashlrHome } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   NODE_BRIDGE_HELD_SET,
@@ -151,8 +151,6 @@ const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_TITLE_CHARS = 200;
 /** Example job ids quoted per cell inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** The fleet's own repository label: bridge evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface NodeBridgeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -211,11 +209,6 @@ export interface NodeBridgeCell {
   lastSeen: string | null;
   /** True when the journal's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const inWindow = (atMs: number, cutoffMs: number, nowMs: number): boolean =>

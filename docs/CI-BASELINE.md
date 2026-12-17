@@ -406,7 +406,7 @@ repo-relative or through the same `/<repo>/<repo>/` checkout marker as
 TAP locations, so the group keys on the real source file whose import
 closure decides touched. Helper groups seed their direct data inputs as
 static inputs (authority-surface's toolchain manifests, copy-assets'
-web public assets and toolgraph manifest, build-preparation-builtin's
+web public assets, build-preparation-builtin's
 evaluator entries and trusted preparation sources, build-identity's
 package.json); the release-dependency-inventory script imports compiled
 dist modules so its closure cannot resolve and it uses a closed input

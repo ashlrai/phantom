@@ -99,7 +99,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
@@ -138,8 +138,6 @@ export const PROPOSAL_OUTCOME_UNKNOWN_MIN_EVENTS = 3;
 export const PROPOSAL_OUTCOME_UNKNOWN_MIN_PROPOSALS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the outcome machinery is this repo's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
 const MAX_FIELD_CHARS = 160;
 const MAX_REASONS_QUOTED = 3;
@@ -156,11 +154,6 @@ export interface ProposalOutcomeItemsOptions {
   limit?: number;
   /** Clock for the window, grace and stall-age reads (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

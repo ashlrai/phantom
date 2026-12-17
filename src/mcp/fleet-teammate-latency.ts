@@ -19,6 +19,4 @@ export {
 export type {
   CommsTeammateLatencyArgs as FleetTeammateLatencyArgs,
   CommsTeammateLatencyDeps as FleetTeammateLatencyDeps,
-  CommsTeammateLatencyResult as FleetTeammateLatencyResult,
-  CommsTeammateLatencyUnavailable as FleetTeammateLatencyUnavailable,
 } from '../core/comms/teammate-latency-mcp.js';

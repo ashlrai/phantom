@@ -84,7 +84,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseDoneName } from '../fleet/drop-job-fate.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -125,8 +125,6 @@ const MAX_EXAMPLE_IDS = 3;
 const MAX_PROMPT_REASONS = 4;
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on filesystem timestamps. */
 const SKEW_MS = 300_000;
-/** The fleet's own repository label: rejection evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface DropRejectItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -173,11 +171,6 @@ export interface DropRejectCell {
   lastSeen: string | null;
   /** True when the directory listing hit the entry cap: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Filename-recorded text is unbounded; scrub secrets, strip control bytes, flatten to one line and cap. */

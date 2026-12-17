@@ -105,7 +105,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -140,8 +140,6 @@ export const RESTOCK_RUN_MIN_DRIFT_ROWS = 3;
 export const RESTOCK_BOLD_FLOOR = 0.3;
 /** Journal path under the runs dir: the runs-ROOT file restock.py appends to (never queue/dispatch-events.log, a different stream). */
 export const RESTOCK_EVENTS_RELATIVE = 'dispatch-events.log';
-/** The fleet's own repository label: queue evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Distinct body samples quoted on the unrecognized cell before the remainder is summarized. */
@@ -230,11 +228,6 @@ export interface RestockRunFold {
   secTotal: number;
   unparkTotal: number;
   parkedDepTotal: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

@@ -13,7 +13,6 @@ import {
   parseModelParamSizeB,
   pickBestLocalModel,
 } from '../src/core/run/model-profile.js';
-import { isRecord } from '../src/core/run/tool-calls.js';
 import type { AshlrConfig } from '../src/core/types.js';
 
 describe('M41 resolveModelProfile', () => {
@@ -118,14 +117,5 @@ describe('consolidated run helpers', () => {
     expect(pickBestLocalModel([])).toBe('default');
     expect(pickBestLocalModel(['nomic-embed-text', 'llama3.1:70b', 'qwen2.5:7b', 'qwen2.5-coder:7b'])).toBe('qwen2.5-coder:7b');
     expect(pickBestLocalModel(['nomic-embed-text'])).toBe('nomic-embed-text');
-  });
-
-  it('checks plain non-array object records via isRecord', () => {
-    expect(isRecord({ a: 1 })).toBe(true);
-    expect(isRecord(Object.create(null))).toBe(true);
-    expect(isRecord(null)).toBe(false);
-    expect(isRecord(undefined)).toBe(false);
-    expect(isRecord([])).toBe(false);
-    expect(isRecord('text')).toBe(false);
   });
 });

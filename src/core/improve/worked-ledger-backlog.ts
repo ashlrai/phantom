@@ -59,7 +59,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   isWorkedOutcome,
@@ -81,8 +81,6 @@ export const WORKED_LEDGER_MIN_DAYS = 2;
 export const WORKED_LEDGER_WINDOW_HOURS = 168;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: worked-ledger evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's own replay-text bound; longer ids are not contract evidence. */
 const MAX_ITEM_ID_CHARS = 240;
 /** Prompt-safe example ids: printable non-space ASCII, matching the bus-hoplog id shape. */
@@ -112,11 +110,6 @@ export interface WorkedLedgerItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

@@ -71,7 +71,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
@@ -89,8 +89,6 @@ export const CAP_BACKOFF_WINDOW_HOURS = 168;
 export const CAP_BACKOFF_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: cap evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Reason strings the producer writes verbatim. */
 const REASON_BOUNDS = 'bounds';
 const REASON_RAISE = 'raise headroom';
@@ -138,11 +136,6 @@ export interface CapBackoffCell {
   /** ISO bounds of the cell's recorded rows; null when none carried a usable timestamp. */
   firstSeen: string | null;
   lastSeen: string | null;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function dayOf(ms: number): string {

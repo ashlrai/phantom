@@ -83,7 +83,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { pickGraderPaths, type GradeWindow } from '../fleet/pick-grader.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -106,8 +106,6 @@ export const PICK_GRADE_MIN_DAYS = 2;
 export const PICK_GRADE_ERROR_MARGIN = 0.4;
 /** The grades journal is append-only and unbounded; a 1 MiB tail holds years of hourly grades. */
 const PICK_GRADES_TAIL_BYTES = 1024 * 1024;
-/** The fleet's own repository label: grade evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * The id shape the grader accepts (pick-grade-sync.ts PICK_ID): any
  * journal-safe token. Rows outside it are malformed and skipped.
@@ -144,11 +142,6 @@ export interface PickGradesItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

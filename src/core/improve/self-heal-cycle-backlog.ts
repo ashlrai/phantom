@@ -82,7 +82,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { repoIdentityOfPath } from '../fleet/repo-identity.js';
 import { SELF_HEAL_CYCLE_SCHEMA } from '../fleet/self-heal.js';
@@ -112,8 +112,6 @@ const MAX_TITLE_CHARS = 200;
 const FIELD_MAX = 160;
 /** A checkout path longer than this is not the writer's contract. */
 const PATH_MAX = 1024;
-/** The fleet's own repository label: self-heal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 type CellKind = 'cycle-deferred' | 'repo-broken';
 
@@ -143,11 +141,6 @@ export interface SelfHealCycleRecord {
   healProposed: number;
   deferred: number;
   budgetExhausted: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

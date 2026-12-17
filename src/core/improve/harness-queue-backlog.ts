@@ -81,11 +81,12 @@
  */
 import { lstatSync } from 'node:fs';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { harnessStatePath } from '../learn/harness-registry.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
 export const HARNESS_QUEUE_MAX_ITEMS = 6;
@@ -114,8 +115,6 @@ const HARNESS_STATE_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_LISTED_IDS = 5;
 /** Identifier-shaped row ids join only bounded identifier values; anything else is skipped. */
 const ROW_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
-/** The fleet's own repository label: harness evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface HarnessQueueItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -127,9 +126,6 @@ export interface HarnessQueueItemsOptions {
   /** Clock anchoring the staleness bounds (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Recorded timestamps are ISO strings; anything else is "not recorded". */
 const parseMs = (value: unknown): number | null => {
@@ -234,11 +230,6 @@ function readQueueState(statePath: string): QueueRead {
     });
   }
   return { kind: 'ok', hypotheses, experiments };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Recorded identifiers are unbounded text; scrub secrets, flatten to one line and cap. */

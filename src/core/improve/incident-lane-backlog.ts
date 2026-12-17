@@ -92,7 +92,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -117,8 +117,6 @@ const INCIDENT_LANE_TAIL_BYTES = 1024 * 1024;
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
 const FIELD_MAX = 120;
-/** The fleet's own repository label: incident-lane evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 /**
  * The writer's lane-key shape (incident_lane.py slug()): detector prefix
@@ -161,11 +159,6 @@ export interface IncidentLaneRow {
   key: string;
   event: string;
   detail: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

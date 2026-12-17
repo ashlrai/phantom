@@ -18,9 +18,11 @@ describe('routines engine seam', () => {
     expect(read('test/routine-placement.test.ts')).not.toContain('sandboxed-engine');
   });
 
+  // A cold import of the engine's module graph takes ~6s on a loaded host,
+  // past vitest's 5s default; the assertion itself is instant.
   it('re-exports both sandbox runners the dispatcher selects between', async () => {
     const seam = await import('../src/cli/routines-engines.js');
     expect(typeof seam.runEngineSandboxed).toBe('function');
     expect(typeof seam.runApiModelSandboxed).toBe('function');
-  });
+  }, 30_000);
 });

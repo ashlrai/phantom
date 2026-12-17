@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { flagNouns } from '../src/core/queue/dupcheck.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 import {
   compareLexical,
-  escapeRegExp,
   isEnoent,
   isIsoTimestamp,
-  isNonEmptyString,
   isNonNegativeFinite,
   isNonNegativeInt,
   isPlainRecord,
@@ -30,9 +29,6 @@ describe('queue shared helpers', () => {
     expect(isPlainRecord([])).toBe(false);
     expect(isPlainRecord('text')).toBe(false);
 
-    expect(isNonEmptyString('ok')).toBe(true);
-    expect(isNonEmptyString('  ')).toBe(false);
-    expect(isNonEmptyString(42)).toBe(false);
     expect(nonEmptyString('  trimmed  ')).toBe('trimmed');
     expect(nonEmptyString('   ')).toBeNull();
     expect(nonEmptyString(undefined)).toBeNull();

@@ -13,7 +13,7 @@ With Node.js 22.15+ and Git installed, run `npm install -g @ashlr/phantom@latest
 Phantom is MIT licensed and free. Signed-in CLI accounts use your vendor's plan, API keys are billed by their provider, and local models run on your hardware.
 
 ## Which agents can it run?
-Job lanes run Claude Code, Codex, Devin, Z.ai GLM and local models served through Ollama or another OpenAI-compatible server. Gemini, Grok and Cursor can still be connected in the console even though they are not job lanes. In the console, open **Resources** and check chat readiness for the intended resource; check fleet readiness separately before unattended work. A connection alone does not establish readiness. Follow the displayed hold reason and see the [first readiness check](QUICKSTART.md#complete-your-first-readiness-check). See also [fleet lanes](lanes.md) and [local inference](LOCAL-INFERENCE.md).
+Job lanes run Claude Code, Codex, Devin, Z.ai GLM and local models served through Ollama or another OpenAI-compatible server. Gemini, Grok and Cursor are not job lanes yet. In the console, open **Resources** and check chat readiness for the intended resource; check fleet readiness separately before unattended work. A connection alone does not establish readiness. Follow the displayed hold reason and see the [first readiness check](QUICKSTART.md#complete-your-first-readiness-check). See also [fleet lanes](lanes.md) and [local inference](LOCAL-INFERENCE.md).
 
 ## Where does my data live?
 Phantom keeps its own state on your machine under `~/.ashlr/`. Its cloud model providers refuse to run unless you pass `--allow-cloud` and a key is present. A coding CLI or API key you connect sends work to that vendor under its own terms. See [SECURITY.md](../SECURITY.md).
@@ -23,7 +23,6 @@ Phantom Secrets, Locus, Ashlr Plugin, Lexicon, Ashlr MD and Ashlr Stack are comp
 
 ## How do I contribute?
 Follow [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md) from clone to auto-merge. Contributors and the fleet take the same path: one focused branch, local checks run once, a pull request, and the one required hosted check, `Merge Gate`. [CONTRIBUTING.md](../CONTRIBUTING.md) has the full conventions and the safety invariants contributors must never weaken.
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup, test conventions, and the safety invariants contributors must never weaken. To work with a coding agent from a fork, follow [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md): the checks to run once, what Merge Gate requires, and auto-merge.
 
 ## How do I report a security issue?
 Do **not** open a public issue for security-sensitive reports. Use GitHub's **private vulnerability reporting** (Security → Report a vulnerability). See [SECURITY.md](../SECURITY.md).

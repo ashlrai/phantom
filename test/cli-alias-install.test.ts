@@ -40,8 +40,14 @@ it('npm installs both real workbench launchers without taking the Secrets phanto
   for (const path of ['user.npmrc', 'global.npmrc']) writeFileSync(join(root, path), '');
   const env: NodeJS.ProcessEnv = { PATH: process.env['PATH'], HOME: root, USERPROFILE: root,
     TMPDIR: root, TMP: root, TEMP: root, SystemRoot: process.env['SystemRoot'] };
-  const npmCli = process.env['npm_execpath'] ?? join(dirname(process.execPath),
-    ...(process.platform === 'win32' ? ['node_modules'] : ['..', 'lib', 'node_modules']), 'npm', 'bin', 'npm-cli.js');
+  const npmCandidates = [
+    process.env['npm_execpath'],
+    join(dirname(process.execPath),
+      ...(process.platform === 'win32' ? ['node_modules'] : ['..', 'lib', 'node_modules']), 'npm', 'bin', 'npm-cli.js'),
+    // Homebrew Node places npm as a sibling symlink in Cellar/node/<ver>/bin/npm -> .../lib/node_modules/npm/bin/npm-cli.js.
+    ...(process.platform === 'win32' ? [] : [join(dirname(process.execPath), 'npm')]),
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  const npmCli = npmCandidates.find(candidate => existsSync(candidate)) ?? npmCandidates[0]!;
   expect(existsSync(npmCli), 'npm CLI must exist beside the Node installation or at npm_execpath').toBe(true);
   expect(statSync(npmCli).isFile()).toBe(true);
   const result = spawnSync(process.execPath, [npmCli, 'install', '--offline', '--ignore-scripts',
@@ -99,6 +105,24 @@ describe.skipIf(process.platform === 'win32')('source installer alias safety (Ba
     expect(['phm', 'ashlr'].map(name => readlinkSync(join(bins, name)))).toEqual([source, source]);
     expect(['phm', 'ashlr'].map(name => lstatSync(join(bins, name)).ino)).toEqual(before);
     expect(readFileSync(join(bins, 'phantom'), 'utf8')).toBe('existing Secrets command');
+  });
+  it('formats unsupported Node version errors without a duplicated v prefix', () => {
+    const root = fixture();
+    const checkout = join(root, 'checkout');
+    const home = join(root, 'home');
+    const tools = join(root, 'tools');
+    for (const path of [checkout, home, tools]) mkdirSync(path, { recursive: true });
+    copyFileSync(join(repo, 'install.sh'), join(checkout, 'install.sh'));
+    writeFileSync(join(tools, 'node'), '#!/bin/bash\nif [[ "$1" == -e ]]; then echo 0; elif [[ "$1" == --version ]]; then echo v20.11.0; fi\n');
+    chmodSync(join(tools, 'node'), 0o755);
+    const result = spawnSync('/bin/bash', [join(checkout, 'install.sh')], {
+      cwd: checkout,
+      env: { PATH: `${tools}:/usr/bin:/bin`, HOME: home },
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('found v20.11.0');
+    expect(result.stderr).not.toContain('vv20.11.0');
   });
   for (const racedAlias of ['phm', 'ashlr']) {
     it(`refuses a racing ${racedAlias} directory and rolls back its earlier own link`, () => {

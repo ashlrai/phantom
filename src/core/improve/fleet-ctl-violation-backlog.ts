@@ -86,7 +86,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -109,8 +109,6 @@ export const FLEET_CTL_VIOLATION_MIN_ROWS = 3;
 export const FLEET_CTL_VIOLATION_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
 export const FLEET_CTL_VIOLATION_EVENTS_RELATIVE = 'dispatch-events.log';
-/** The fleet's own repository label: violation evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Lane-id shape the sibling folds apply to this journal's lane tokens. */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -169,11 +167,6 @@ export interface FleetCtlViolationFold {
   cells: FleetCtlViolationCell[];
   /** Timestamped FLEET_CTL_VIOLATION rows whose body failed the lane contract, plus other corrupt timestamped rows. */
   malformedLines: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

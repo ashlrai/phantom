@@ -56,7 +56,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { findStuckFixes, STUCK_FIX_MIN_AGE_MINUTES, type StuckFixRow } from '../fleet/stuck-fixes.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -77,8 +77,6 @@ const PROMPT_ROWS_MAX = 5;
 const FIELD_MAX = 160;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the ledger describes this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 
 const JOBS_LEDGER_RELATIVE = join('metrics', 'jobs.jsonl');
 
@@ -96,8 +94,6 @@ export interface StuckFixesItemsOptions {
   /** Clock the stuck age and publish days anchor on (default: now). */
   now?: Date;
 }
-
-const fleetRepoName = (repo: string): string => (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 /** Journal-recorded fields are unbounded text; flatten, scrub and cap before prompt use. */
 function fieldText(value: string, max = FIELD_MAX): string {

@@ -72,6 +72,7 @@ import { parseLedgerTs } from '../metrics/loop.js';
 import { defaultRouterRunsDir, readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { listGoals } from '../goals/store.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Merge ledger tail bound — merge-events.jsonl is a small per-PR journal; 4 MiB covers months of queue traffic. */
 export const GOAL_DRIFT_MERGE_EVENTS_TAIL_BYTES = 4 * 1024 * 1024;
@@ -116,10 +117,6 @@ export interface MergeVelocityEvidence {
   reading: MetricReading | null;
   /** Recorded `merged` rows whose repo#pr never got a usable `at` — excluded from both windows. */
   unplacedMerged: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

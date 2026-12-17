@@ -13,7 +13,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AshlrConfig } from '../types.js';
 import type { ApiModule } from '../verse/api-modules.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { effectiveThreshold } from './decide.js';
 import { ALL_DECISION_KINDS, DECISION_KINDS } from './registry.js';
 import { jevStatus } from './status.js';

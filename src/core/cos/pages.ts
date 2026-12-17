@@ -37,6 +37,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { basename, extname, join, resolve, sep } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Types and constants
@@ -156,9 +157,6 @@ function titleFromMarkdown(markdown: string): string | undefined {
   return undefined;
 }
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const truncateDescription = (text: string): string =>
   text.length > DESCRIPTION_MAX ? `${text.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : text;
 
@@ -229,7 +227,7 @@ function parseJsonSource(text: string, filePath: string): ParsedSource | { reaso
   } catch {
     return { reason: 'invalid-json' };
   }
-  if (!isPlainObject(doc)) {
+  if (!isRecord(doc)) {
     return { reason: 'invalid-json' };
   }
   const record = doc;
@@ -348,7 +346,7 @@ export function publishPage(opts: PublishOptions): PublishResult {
 // ---------------------------------------------------------------------------
 
 function parsePageRecord(raw: unknown, slug: string): PublishedPage | null {
-  if (!isPlainObject(raw)) return null;
+  if (!isRecord(raw)) return null;
   const record = raw;
   if (
     record.schemaVersion !== PAGES_SCHEMA_VERSION

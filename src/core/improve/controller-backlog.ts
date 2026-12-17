@@ -64,10 +64,11 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the fold yields a handful of umbrellas plus bounded per-key cells. */
 export const CONTROLLER_MAX_ITEMS = 10;
@@ -94,8 +95,6 @@ const SIGNAL_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 const LANE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Shed-driver reason entries look like `load=2`; the level digit is recorded but only the name keys the cell. */
 const DRIVER_REASON = /^([a-z][a-z0-9_]{0,31})=(\d+)$/;
-/** The fleet's own repository label: controller evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger path named inside item prompts, relative to the runs dir. */
 const CONTROLLER_LEDGER_RELATIVE = join('metrics', 'fleet-controller.jsonl');
 /** Shed levels that count as real throttling for the umbrella: shed25 and freeze (level names in fleet_controller.py). */
@@ -114,11 +113,6 @@ export interface ControllerItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded names are unbounded text; scrub secrets, flatten to one line and cap. */
@@ -152,9 +146,6 @@ interface ControllerTick {
   qualityTotal: number;
   qualityUnmeasured: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const stringList = (value: unknown, pattern: RegExp): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && pattern.test(v)) : [];

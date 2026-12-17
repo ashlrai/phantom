@@ -2,7 +2,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { queueStatusFailureMessage, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
+import { queueStatusFailureMessage, queueStatusFreshness, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
 
 const USAGE = `Usage: ashlr fleet lane-stall [--min-minutes N] [--json]
 List unfinished jobs older than N minutes (default 45) on lanes with running 0, grouped by lane. 
@@ -61,26 +61,6 @@ function laneStatusMap(status: unknown): Record<string, { running?: unknown } | 
   return lanes as Record<string, { running?: unknown } | null>;
 }
 
-/** Same freshness window `phm fleet unfed`, `starved`, `lane-share` and `idle-lanes` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
-
-/**
- * status.json's `last_tick` freshness for the lane verdict: fresh only when the
- * document is a dispatchd.status.v1 status whose tick parses, is not in the
- * future, and is within STATUS_FRESH_MS of the evaluation clock — the identical
- * rule the sibling lane reports apply, so a dead dispatcher's last snapshot
- * never reads as a live "running 0" lane set.
- */
-function statusSnapshotFreshness(status: unknown, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
-  const data = (typeof status === 'object' && status !== null && !Array.isArray(status) ? status : {}) as Record<string, unknown>;
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  return {
-    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
-    statusFresh: data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
-      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS,
-  };
-}
-
 /** Pure: group the marker scan's rows by explicitly idle lane. */
 export function fleetLaneStallView(
   status: unknown,
@@ -106,7 +86,7 @@ export function fleetLaneStallView(
     minMinutes,
     lanes: [...groups].sort(([a], [b]) => a.localeCompare(b))
       .map(([lane, jobs]) => ({ lane, jobs: jobs.sort((a, b) => b.ageMinutes - a.ageMinutes || a.job.localeCompare(b.job)) })),
-    ...statusSnapshotFreshness(status, now),
+    ...queueStatusFreshness(status, now),
   };
 }
 

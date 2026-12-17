@@ -82,11 +82,12 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { decisionsLogPath, DECISIONS_LOG_MAX_BYTES } from '../routing/budget-store.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
 export const SHADOW_DECISIONS_BACKLOG_MAX_ITEMS = 12;
@@ -97,8 +98,6 @@ export const SHADOW_DECISIONS_WINDOW_HOURS = 168;
 export const SHADOW_DECISIONS_MIN_ROWS = 3;
 /** ...across at least this many distinct UTC days. */
 export const SHADOW_DECISIONS_MIN_DAYS = 2;
-/** The fleet's own repository label: shadow-routing evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's closed source vocabulary (budget-store.ts SHADOW_SOURCES; the const itself is module-private). */
 const SHADOW_SOURCES: readonly string[] = ['daemon', 'gateway', 'best-of-n', 'leader', 'verse', 'test'];
 /** Exclusion reason kinds that mean the seat's eligibility EVIDENCE is broken or missing — never ordinary capacity or policy states. */
@@ -139,14 +138,6 @@ export interface ShadowDecisionsItemsOptions {
   /** Clock anchoring the window (default: now). */
   now?: Date;
 }
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {

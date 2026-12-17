@@ -7,7 +7,7 @@
  */
 import { execFile } from 'node:child_process';
 import { buildCommandCatalog, COMMANDS_SCHEMA, type CatalogCommand } from '../commands/catalog.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export interface CommandRun { exitCode: number | null; output: string }

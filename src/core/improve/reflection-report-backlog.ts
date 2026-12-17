@@ -100,7 +100,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import { loadConfigReadOnly } from '../config.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -144,8 +144,6 @@ export const REFLECTION_SUCCESS_FLOOR = 0.5;
 const MAX_TITLE_CHARS = 200;
 /** Report-recorded strings are unbounded text; flatten, scrub and cap before use. */
 const FIELD_MAX = 96;
-/** The fleet's own repository label: reflection evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface ReflectionReportItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -158,11 +156,6 @@ export interface ReflectionReportItemsOptions {
   limit?: number;
   /** Clock anchoring the window and skew checks, ms epoch (default: now). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

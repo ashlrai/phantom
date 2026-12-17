@@ -87,17 +87,8 @@ Rules:
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
-interface RawPhaseTask {
-  id?: unknown;
-  goal?: unknown;
-}
-
-interface RawPlan {
-  scaffold?: RawPhaseTask[];
-  build?: RawPhaseTask[];
-  integrate?: RawPhaseTask[];
-  verify?: RawPhaseTask[];
-  review?: RawPhaseTask[];
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -137,7 +128,7 @@ function extractJson(raw: string): unknown {
  * Assigns canonical ids of the form "<phase>-<N>" if the model's ids look wrong.
  */
 function parsePhase(
-  raw: RawPhaseTask[] | undefined,
+  raw: unknown,
   phase: SwarmPhaseName,
   maxCount: number,
   budgetRemaining: number,
@@ -148,11 +139,11 @@ function parsePhase(
   const effectiveMax = Math.min(maxCount, budgetRemaining);
 
   for (let i = 0; i < Math.min(raw.length, effectiveMax); i++) {
-    const item = raw[i];
-    if (!item || typeof item !== 'object') continue;
+    const item: unknown = raw[i];
+    if (!isRecord(item)) continue;
 
-    const goal = typeof item.goal === 'string' && item.goal.trim().length > 0
-      ? item.goal.trim()
+    const goal = typeof item['goal'] === 'string' && item['goal'].trim().length > 0
+      ? item['goal'].trim()
       : null;
 
     if (!goal) continue;
@@ -213,26 +204,24 @@ function wireDeps(tasks: SwarmTaskSpec[]): SwarmTaskSpec[] {
  */
 function parsePlan(raw: string, goal: string): SwarmPlan | null {
   const parsed = extractJson(raw);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-
-  const rp = parsed as RawPlan;
+  if (!isRecord(parsed)) return null;
 
   // Track total budget across phases
   let totalRemaining = MAX_TOTAL_TASKS;
 
-  const scaffoldTasks = parsePhase(rp.scaffold, 'scaffold', 2, totalRemaining);
+  const scaffoldTasks = parsePhase(parsed['scaffold'], 'scaffold', 2, totalRemaining);
   totalRemaining -= scaffoldTasks.length;
 
-  const buildTasks = parsePhase(rp.build, 'build', MAX_TASKS_PER_PHASE, totalRemaining);
+  const buildTasks = parsePhase(parsed['build'], 'build', MAX_TASKS_PER_PHASE, totalRemaining);
   totalRemaining -= buildTasks.length;
 
-  const integrateTasks = parsePhase(rp.integrate, 'integrate', 2, totalRemaining);
+  const integrateTasks = parsePhase(parsed['integrate'], 'integrate', 2, totalRemaining);
   totalRemaining -= integrateTasks.length;
 
-  const verifyTasks = parsePhase(rp.verify, 'verify', 2, totalRemaining);
+  const verifyTasks = parsePhase(parsed['verify'], 'verify', 2, totalRemaining);
   totalRemaining -= verifyTasks.length;
 
-  const reviewTasks = parsePhase(rp.review, 'review', 2, totalRemaining);
+  const reviewTasks = parsePhase(parsed['review'], 'review', 2, totalRemaining);
 
   const allTasks = [
     ...scaffoldTasks,
@@ -326,13 +315,16 @@ function abortReason(signal: AbortSignal): Error {
 }
 
 function plannerUsage(usage: unknown): SwarmPlan['usage'] {
-  if (!usage || typeof usage !== 'object') return undefined;
-  const value = usage as { tokensIn?: unknown; tokensOut?: unknown };
-  if (!Number.isFinite(value.tokensIn) || !Number.isFinite(value.tokensOut)) return undefined;
-  return {
-    tokensIn: value.tokensIn as number,
-    tokensOut: value.tokensOut as number,
-  };
+  if (!isRecord(usage)) return undefined;
+  const tokensIn = usage['tokensIn'];
+  const tokensOut = usage['tokensOut'];
+  if (
+    typeof tokensIn !== 'number' || !Number.isFinite(tokensIn) ||
+    typeof tokensOut !== 'number' || !Number.isFinite(tokensOut)
+  ) {
+    return undefined;
+  }
+  return { tokensIn, tokensOut };
 }
 
 function withUsage(plan: SwarmPlan, usage: SwarmPlan['usage']): SwarmPlan {
@@ -385,11 +377,11 @@ export async function planSwarm(
     let signedLimits: { maxOutputTokens: number } | undefined;
     let signedPromptReservation: number | undefined;
     if (providerQuota) {
-      if (!Number.isSafeInteger(signedTokenBudget) || (signedTokenBudget ?? 0) < 1) {
+      if (typeof signedTokenBudget !== 'number' || !Number.isSafeInteger(signedTokenBudget) || signedTokenBudget < 1) {
         throw new GoalConductorQuotaRefusal('goal-conductor-signed-planner-budget-invalid');
       }
       signedPromptReservation = conservativeRequestTokenReservation(messages, []);
-      const remaining = (signedTokenBudget as number) - signedPromptReservation;
+      const remaining = signedTokenBudget - signedPromptReservation;
       if (remaining < 1) {
         throw new GoalConductorQuotaRefusal('goal-conductor-signed-planner-budget-exhausted');
       }

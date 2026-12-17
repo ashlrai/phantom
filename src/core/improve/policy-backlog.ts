@@ -45,7 +45,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { buildOutcomeMetrics } from '../fleet/outcome-metrics.js';
 import { suggestOutcomePolicy, type PolicySuggestion } from '../fleet/policy-suggest.js';
@@ -60,8 +60,6 @@ export const FLEET_POLICY_WINDOW_HOURS = 168;
 const MAX_TITLE_CHARS = 200;
 /** Evidence references named inside one item prompt before the remainder is summarized. */
 const PROMPT_EVIDENCE_MAX = 10;
-/** The fleet's own repository label: policy advice is this repo's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface FleetPolicyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -78,11 +76,6 @@ export interface FleetPolicyItemsOptions {
   limit?: number;
   /** Clock for the metrics window and cohort bound (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const itemId = (kind: string, key: string): string =>

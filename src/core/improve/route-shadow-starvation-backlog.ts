@@ -101,7 +101,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { routeIdSchema } from '../routing/decision-schema.js';
 import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
@@ -114,6 +114,7 @@ import {
   SHADOW_POLICY_RECORD_SCHEMA,
   type ShadowPolicyName,
 } from '../router/shadow-policy.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the shadow journal stamps ISO `at`. */
 export const ROUTE_SHADOW_STARVATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -134,8 +135,6 @@ export const ROUTE_SHADOW_MIN_MATCHED_EVIDENCE = 3;
  */
 export const ROUTE_SHADOW_WITNESS_MIN_OBSERVED = 10;
 export const ROUTE_SHADOW_WITNESS_MIN_SPAN_S = 12 * 3_600;
-/** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /**
@@ -164,15 +163,7 @@ export interface RouteShadowStarvationItemsOptions {
   now?: Date;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const SUPPORT_STATUSES: ReadonlySet<string> = new Set(['supported', 'insufficient_support', 'no_candidates']);
 

@@ -97,6 +97,7 @@ import {
   type OperatorDirective,
   type OperatorDirectiveKind,
 } from './leader-operator.js';
+import { isRecord } from '../util/is-record.js';
 
 export type { OperatorDirective, OperatorDirectiveKind } from './leader-thread-types.js';
 
@@ -245,10 +246,6 @@ function indexPath(): string {
 
 function emptyIndex(): ThreadIndexV1 {
   return { v: 1, updatedAt: new Date(0).toISOString(), delivery: {}, memosPosted: [], modelCalls: {} };
-}
-
-function isRecord(x: unknown): x is Record<string, unknown> {
-  return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
 function readIndex(): ThreadIndexV1 {

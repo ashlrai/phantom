@@ -2382,9 +2382,13 @@ exclude items for this plan. Re-run planning after restoring the precheck.
 
 The typed `fleet.restock-plan.v1` response contains `readOnly: true`,
 `jobs` (stable job ids, repository, original items and combined prompt),
-`excluded` (id, precheck code and reason), `held` (ids waiting for enough
-items), and `invalid` (admission lint drops). Groups smaller than six wait
-for more work. No candidate task text is executed by the planner. The
+`excluded` (id plus structured precheck context: code, reason,
+classification, action, retryable flag, and a small context object naming
+which target failed without copying raw precheck output), `held` (ids waiting
+for enough items), and `invalid` (admission lint drops). This lets tests and
+operators distinguish invalid targets, duplicate work, transient failures, and
+unproven completion evidence without logging secrets. Groups smaller than six
+wait for more work. No candidate task text is executed by the planner. The
 planner does not install or change host scripts. A missing or unreadable
 `router-queue.md` answers the same schema with `readOnly` and an `error`
 message naming the probed path — under `--json` on stdout, otherwise on
@@ -2394,9 +2398,9 @@ stderr — and exits 1.
 
 Run `phm queue dedupe --json` to preview repeated READY jobs in the local router queue. Add `--apply` to mark repeats `SUPERSEDED-BY-<first id>`, or `--file <path>` to inspect another router queue. The first READY or CLAIMED line wins. Matching uses the repository, first named target file, and either normalized acceptance text or the same quoted acceptance phrase. Lines missing evidence are reported as unknown. This is a partial, text-based check; review quoted matches for different intended outcomes.
 
-Run `phm queue dupcheck <job-id|prompt-file> [--json]` before launching a job to see whether its work is already on master. It pulls the commands (a `phm`-prefixed name like `foo bar`), flags, file paths and panel names out of the goal and looks each up in the CLI command list, `docs/CLI-REFERENCE.md`, the file tree and the pull requests merged in the last 7 days in `metrics/jobs.jsonl`. It prints `likely_done`, `partial`, `new` or `unknown` (the goal names nothing to look up) with the matching file or PR; a job id is read from `queue/ready.tsv`. `--json` carries `schema: "queue.dupcheck.v1"`. Read-only; the dispatcher can call `dupcheckJob` from `src/core/queue/dupcheck.ts`. An existing file alone never proves the work is done.
+Run `phm queue dupcheck <job-id|prompt-file> [--json]` before launching a job to see whether its work is already on master or already queued under another job. It pulls the commands (a `phm`-prefixed name like `foo bar`), flags, file paths and panel names out of the goal and looks each up in the CLI command list, `docs/CLI-REFERENCE.md`, the file tree, queued prompts in `queue/ready.tsv`, and the pull requests merged in the last 7 days in `metrics/jobs.jsonl`. It prints `duplicate`, `likely_done`, `partial`, `new` or `unknown` (the goal names nothing to look up) with the matching queued job, file or PR; a job id is read from `queue/ready.tsv`. `--json` carries `schema: "queue.dupcheck.v1"`. Read-only; the dispatcher can call `dupcheckJob` from `src/core/queue/dupcheck.ts`. An existing file alone never proves the work is done.
 
-The dispatcher runs the same check as a gate before it claims a row: `phm queue dupcheck <prompt-file> --gate --json` (schema `queue.dupcheck-gate.v1`). High confidence (this job id already merged, or every named command, flag and file is there and a named flag exists) means `skip`: the row is dropped as `DONE-NOOP`, never launched, and the reason and evidence (matching file, command or merged job) are recorded. Medium confidence (`likely_done` without that proof) means `warn`: the row launches and `contrib/mac/launch_precheck.py` adds one `Check this first:` line to its prompt. Everything else launches as before. Each decision is one row in `metrics/dupcheck.jsonl`; the daemon's `empty-tag-sync` job and `phm jobs empty --record` add an `outcome` row when a launched or warned job ends EMPTY `already_done`. `phm queue dupcheck --stats [--json]` (schema `queue.dupcheck-stats.v1`) shows skips, warned and plain launches, launches that ended `already_done`, and false skips (a job whose first recorded decision was skip and later received a launch or warn decision). Unrecognized actions are excluded from the stats and backlog discovery. The gate fails open: if `phm` is missing, slow or answers anything unexpected, the row launches.
+The dispatcher runs the same check as a gate before it claims a row: `phm queue dupcheck <prompt-file> --gate --json` (schema `queue.dupcheck-gate.v1`). High confidence (this job id already merged, the same work is already queued, or every named command, flag and file is there and a named flag exists) means `skip`: the row is dropped as `DONE-NOOP`, never launched, and the reason and evidence (matching queued job, file, command or merged job) are recorded. Medium confidence (`likely_done` without that proof) means `warn`: the row launches and `contrib/mac/launch_precheck.py` adds one `Check this first:` line to its prompt. Everything else launches as before. Each decision is one row in `metrics/dupcheck.jsonl`; the daemon's `empty-tag-sync` job and `phm jobs empty --record` add an `outcome` row when a launched or warned job ends EMPTY `already_done`. `phm queue dupcheck --stats [--json]` (schema `queue.dupcheck-stats.v1`) shows skips, warned and plain launches, launches that ended `already_done`, and false skips (a job whose first recorded decision was skip and later received a launch or warn decision). Unrecognized actions are excluded from the stats and backlog discovery. The gate fails open: if `phm` is missing, slow or answers anything unexpected, the row launches.
 
 When the empty-tag journal exceeds the tail read limit, the daemon scans
 the full journal for tags belonging to the current candidates. An older
@@ -2561,7 +2565,7 @@ Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
 `--contributor` is the same scan aimed at an outside contributor's agent
-instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--json]`
+instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--good-first] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, a `ROADMAP*.md` file:line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, a fetchable `url`
@@ -2697,7 +2701,11 @@ to 20, and `--skip <n>` reads the next window of the same ranked list past
 the first page — the report's `skip` field echoes the offset and `nextSkip`
 names the `--skip` that reaches the following window while supply remains,
 so items ranked past `--n` stay reachable instead of `available` counting
-work no flag could emit. The report also carries `inFlight`: the open pull requests whose title
+work no flag could emit. `--good-first` narrows the whole scan to issues carrying the
+`good first issue` label before any ranking or marking runs (roadmap and TODO
+suggestions carry no labels and drop out), so the marks, the page and
+`available`/`emitted`/`gap` describe the filtered pool; the report's `goodFirst`
+field echoes the filter, and the flag is refused without `--contributor`. The report also carries `inFlight`: the open pull requests whose title
 or body closes one of the listed issues (`Fixes #N`, `Closes: #N`,
 `Resolves https://github.com/ashlrai/phantom/issues/N` — the same closing
 keywords GitHub itself honors, with the optional colon separator and the

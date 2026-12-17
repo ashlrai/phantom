@@ -80,7 +80,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -118,11 +118,6 @@ const TRACK_ERRORS_MAX = 8;
 const PROMPT_RECUTS_MAX = 3;
 /** The journal's path inside the fleet runs dir (closeSupersededPrs appends it). */
 const SUPERSEDED_CLOSE_JOURNAL_RELATIVE = join('queue', 'superseded-closes.jsonl');
-/** The repository name the writer hardcodes (SUPERSEDED_CLOSE_REPO); the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name the gate matches: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 type CellKind = 'failed' | 'close-path';
 

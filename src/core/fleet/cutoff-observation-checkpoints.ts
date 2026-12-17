@@ -40,6 +40,7 @@ import {
   type EnrollmentCutoffSnapshotV2,
 } from './enrollment-cutoff-snapshot.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_ROWS = 256;
 const MAX_ROW_BYTES = 8 * 1024 * 1024;
@@ -170,17 +171,14 @@ function sameNode(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function owned(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && owned(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 && owned(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
@@ -208,7 +206,7 @@ function lockPath(): string {
 function ensurePrivateDirectory(path: string): Stats {
   if (!existsSync(path)) mkdirSync(path, { recursive: false, mode: 0o700 });
   let stat = lstatSync(path);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat)) throw new Error('unsafe checkpoint directory');
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid)) throw new Error('unsafe checkpoint directory');
   if (process.platform !== 'win32') chmodSync(path, 0o700);
   stat = lstatSync(path);
   if (!privateDirectory(stat)) throw new Error('checkpoint directory is not private');

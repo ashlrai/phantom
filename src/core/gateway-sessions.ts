@@ -166,6 +166,38 @@ export function readGatewayActivity(): GatewayActivityEntry[] {
 }
 
 /**
+ * How often a gateway start sweeps the log and old session records. The sweep
+ * reads every session record, and a busy host keeps tens of thousands of them
+ * inside the 14-day window (one per `phm mcp` spawn); sweeping on every start
+ * stalled the MCP `initialize` answer for seconds. Retention is measured in
+ * days, so an hourly sweep loses nothing.
+ */
+export const ROTATION_INTERVAL_MS = 60 * 60 * 1000;
+const rotationStampPath = (): string => join(gatewayDir(), '.rotated-at');
+
+/**
+ * Run rotateGatewayActivity() unless a sweep started within the last
+ * ROTATION_INTERVAL_MS. The stamp records the sweep's own clock (so injected
+ * `now` values behave) and is claimed before sweeping, so gateways starting
+ * together do not all sweep. An unreadable, unparseable or future-dated stamp
+ * counts as due. Returns rows removed, or null when skipped. Never throws.
+ */
+export function rotateGatewayActivityIfDue(now = new Date()): number | null {
+  try {
+    const stamp = rotationStampPath();
+    let last = Number.NaN;
+    try { last = Date.parse(readFileSync(stamp, 'utf8').trim()); } catch { /* no stamp yet */ }
+    const age = now.getTime() - last;
+    if (Number.isFinite(age) && age >= 0 && age < ROTATION_INTERVAL_MS) return null;
+    mkdirSync(gatewayDir(), { recursive: true, mode: 0o700 });
+    writePrivateFileAtomic(stamp, `${now.toISOString()}\n`);
+    return rotateGatewayActivity(now);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Drop activity older than 14 days (and, if still oversized, the oldest rows),
  * and delete session records that ended or were revoked more than 14 days ago.
  * Returns how many log rows were removed.

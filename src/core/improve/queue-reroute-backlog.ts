@@ -72,7 +72,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   REWARD_SIGNAL_MAX_BYTES,
@@ -84,6 +84,7 @@ import {
   ROUTER_MARKET_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; churn and lane cells stay well under this. */
 export const REROUTE_BACKLOG_MAX_ITEMS = 10;
@@ -133,9 +134,6 @@ const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const REROUTE_MARKER = 'resource_plan_under_target';
 /** Expiring-quota reason codes the writer can record (docs/QUEUE.md). */
 const EXPIRING_PREFIX = 'expiring_';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -457,12 +455,6 @@ export interface QueueRerouteBacklogOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-const FLEET_REPO_NAME = 'phantom';
-
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

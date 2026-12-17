@@ -74,7 +74,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -105,8 +105,6 @@ const MAX_FIELD_CHARS = 80;
 const MAX_PROMPT_TALLIES = 4;
 /** Example job ids quoted inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** The fleet's own repository label: reissue evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The `from` id shape reissueJob itself validates before writing a row. */
 const FROM_JOB_ID = /^RQ-PHX-[A-Z0-9]{3,40}$/;
 /** The `to` id shape the drop writer's DROP_JOB_ID accepts. */
@@ -154,11 +152,6 @@ export interface JobReissueJournalFold {
   records: JobReissueRecord[];
   /** Retained-tail lines that failed JSON parse or never formed a valid row. */
   invalidRows: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

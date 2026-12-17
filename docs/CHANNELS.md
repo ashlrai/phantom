@@ -756,7 +756,28 @@ with a null pending — never an empty board passed off as fact — and
 unreadable claims or coordination evidence, a truncated board, or inbox
 rows the settled scan had to skip past damage, is `degraded`. Act: `phm
 fleet work-board --state <state>`, `phm fleet
-work-trace --id <id>` — plus agent
+work-trace --id <id>` — plus the work-board notifier's attempt journal
+(the same bounded tail `phm improve`'s board-notify backlog fold reads,
+`<runs>/work-board-notify/attempts.jsonl`: one row per plan drop and per
+non-delivered send result each board-notify pass appends;
+sent.jsonl owns durable receipts, so until now a refused, unavailable or
+no-sender send, or a postable ASSIGNED/BLOCKED/VERIFIED transition the
+planner dropped for missing evidence, left no current-state trace on any
+pending-work surface). Each adverse cell over the trailing day folds into
+one warn item: send outcomes keyed by (channel, outcome, reason) as
+`board-notify-send-refused`/`board-notify-send-unavailable`/
+`board-notify-send-no-sender`, plan drops keyed by their evidence signal as
+`board-notify-plan-dropped`; 'already notified' dedupe drops are the sent
+ledger working as designed and never list. Cells carry the row count, the
+distinct item count (a retried notice for one item is one event), the
+scrubbed channel, outcome, signal and reason and first/last seen ages;
+`since` is the cell's newest row and `expiresAt` is null, and items carry no
+job/channel/topic fields since the journal's channel is a source-channel
+label and itemId a bus envelope id. Source state is the read's own: `ok` is
+`healthy` unless a truncated tail, an omitted projection or damaged skipped
+rows make coverage a floor (`degraded`), a verified-absent journal is
+`missing`, a throwing seam `unavailable` with pending null. Items deep-link the board-notify
+dry-run plan and the latest pass report (both `--json`) — plus agent
 conversation threads still needing a person — the same `waiting` and
 `blocked` threads the one shared conversations projection computes,
 fleet-wide: a waiting item names who must answer, how long it has waited
@@ -1712,7 +1733,7 @@ for a status table past the 30-minute bound or with no parseable stamp,
 emitted only when the guardian is not off — the switch explains the
 silence; `since` is the repo's `checkedAt` or the table's `statusAt`,
 the read's own recorded times, null when unparseable — never a guessed
-clock — and `expiresAt` null: chief-of-staff reply deliveries still owed a reconcile verdict (the `<runsDir>/cos/<id>.delivery.json` claims `deliverCosResult` writes on approval and `reconcileCosDelivery` settles by hand — until now the only readers were `phm fleet cos status <id>`'s point-in-time lookup, which needed the id already, and the desktop's capped newest-50 task list, while `reconcile.jsonl`'s backlog fold sees only past reconciles: a reply whose send ended 'uncertain' — the transport threw, so the reply may or may not have reached its channel — or whose 'sending' claim went stale past the ten-minute window — a crash mid-send — waited on a `phm fleet cos-reconcile` run nothing listed, and the still-open NEEDS-MASON approval line pointed at a re-approval the exclusive claim refuses. Each claim lists once under its own kind — warn `cos-delivery-uncertain` for the unproven outcome, warn `cos-delivery-orphaned` for the stale claim — `since` the delivery file's mtime, the read's own recorded time, `expiresAt` null: each waits for a reconcile verdict, never a guessed deadline; a 'sending' claim inside the window may still be in flight and never lists, 'sent' and 'declined' are settled and never list, the job id is the item's own `--job` citation, and no item is Mason-blocking — the reconcile verdict is operator bookkeeping that sends nothing. The scan applies the private-store gate every bounded record read shares: a verified-absent `cos/` dir is `missing`, an unsafe or unlistable one `unavailable` — the pending set unknown, never an empty list passed off as fact — and a delivery file that cannot be read or prove the writer's `{state}` contract, or a scan that hits its file or byte bound, reports `degraded` with the proven claims as a floor) — and each waits for a fix, a switch flip or a
+clock — and `expiresAt` null: chief-of-staff intake jobs still owed a worker pass, a finish or a replay (the unsettled `cos-*` rows of the shared job queue `<runsDir>/queue/queue.v1.json`, the store `phm queue` reads; cos membership is proven as `pickCosJob` proves it - a `cos-intake` route in `acceptance` plus a `cos-<32 hex>` root through `replayOf`. Each job lists once under its own kind - warn `cos-intake-waiting` (READY and other unsettled non-claimed statuses), info `cos-intake-held` (HOLD), warn `cos-intake-claimed` (a claim with no recorded finish; a pass may be in flight or may have died - never guessed), warn `cos-intake-blocked` (a failed attempt no covering replay descendant carries) - `since` the store's own recorded clock, null where it keeps none, `expiresAt` null, no item Mason-blocking, the `--job` citation the root id. A verified-absent queue document is `missing`; an unsafe, unreadable, oversized or non-`queue.v1` one `unavailable`; a malformed row or unresolvable replay chain `degraded` with the proven jobs as a floor. Act: `phm fleet cos status <id> --json`, `phm fleet cos-work`, `phm queue replay --failed`, `phm comms inbox --source cos-intake`) - and chief-of-staff reply deliveries still owed a reconcile verdict (the `<runsDir>/cos/<id>.delivery.json` claims `deliverCosResult` writes on approval and `reconcileCosDelivery` settles by hand — until now the only readers were `phm fleet cos status <id>`'s point-in-time lookup, which needed the id already, and the desktop's capped newest-50 task list, while `reconcile.jsonl`'s backlog fold sees only past reconciles: a reply whose send ended 'uncertain' — the transport threw, so the reply may or may not have reached its channel — or whose 'sending' claim went stale past the ten-minute window — a crash mid-send — waited on a `phm fleet cos-reconcile` run nothing listed, and the still-open NEEDS-MASON approval line pointed at a re-approval the exclusive claim refuses. Each claim lists once under its own kind — warn `cos-delivery-uncertain` for the unproven outcome, warn `cos-delivery-orphaned` for the stale claim — `since` the delivery file's mtime, the read's own recorded time, `expiresAt` null: each waits for a reconcile verdict, never a guessed deadline; a 'sending' claim inside the window may still be in flight and never lists, 'sent' and 'declined' are settled and never list, the job id is the item's own `--job` citation, and no item is Mason-blocking — the reconcile verdict is operator bookkeeping that sends nothing. The scan applies the private-store gate every bounded record read shares: a verified-absent `cos/` dir is `missing`, an unsafe or unlistable one `unavailable` — the pending set unknown, never an empty list passed off as fact — and a delivery file that cannot be read or prove the writer's `{state}` contract, or a scan that hits its file or byte bound, reports `degraded` with the proven claims as a floor) — and each waits for a fix, a switch flip or a
 guardian write, never a guessed deadline; no item is Mason-blocking and
 none cites a job — a listed red row has no live fix job by construction;
 item ids keep the verdict in the ref (`main-health:red:<repo>`,

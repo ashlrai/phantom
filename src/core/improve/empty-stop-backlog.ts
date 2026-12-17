@@ -71,7 +71,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readEmptyStopOff } from '../fleet/empty-family-apply.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -116,8 +116,6 @@ export const EMPTY_STOP_MIN_MISSED_COMMITS = 2;
 const EMPTY_STOP_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: apply-stage evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's action-record schema stamp (jobs.empty.actions.v1). */
 const STATE_SCHEMA = 'jobs.empty.actions.v1';
 /** The writer's id shape for retired job ids inside entries (SAFE_ID in empty-family-apply.ts). */
@@ -175,11 +173,6 @@ export interface EmptyStopCell {
   invalidEntries: number;
   /** True when the self-tick journal tail was truncated: tick counts are lower bounds. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

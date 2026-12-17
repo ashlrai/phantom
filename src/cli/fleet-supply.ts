@@ -1,9 +1,10 @@
 /** Read-only: counts what each batch did in the last 24 h, per hour; with --lane and --n it suggests READY queue lines, with --contributor it lists open starter work for an outside contributor. Never changes dispatch or merge authority. */
 import { readTaskCheckJobs, skipKindOf, taskBatch, type TaskCheckReader } from './fleet-task-check.js';
 import { ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerRows } from '../core/fleet/empty-cause.js';
+import { ledgerRowOutcome } from '../core/fleet/jobs-ledger-dialect.js';
 import { FLEET_SUPPLY_DESCRIPTION } from '../core/fleet/supply-help.js';
 
-const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--skip <n>] [--json]';
+const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--skip <n>] [--good-first] [--json]';
 const HOUR_MS = 3_600_000;
 const WINDOW_HOURS = 24;
 const COUNTS = ['launch', 'skipped_empty', 'precheck_skip', 'pr_opened', 'merged'] as const;
@@ -58,25 +59,24 @@ const empty = (): SupplyCounts => ({ launch: 0, skipped_empty: 0, precheck_skip:
 
 /** Which counts one metrics row adds to. Reads the jobs ledger's full dialect
  * (event|type|kind, phase|state|outcome|status|result|conclusion, the jobId
- * alias and every timestamp/PR-link spelling) through the shared empty-cause
- * readers, so reconciler and PUBLISHED rows count like the dispatcher's own. */
+ * alias and every timestamp/PR-link spelling) through empty-cause and
+ * jobs-ledger-dialect (`ledgerRowOutcome`), so reconciler terminal verdicts
+ * take precedence over copied publish state and plain publish claims without
+ * a reconciler source never establish a merge. */
 function classify(row: Record<string, unknown>): Count[] {
   const event = ledgerEventName(row);
   const phase = ledgerPhase(row);
+  const outcome = ledgerRowOutcome(row);
   const hit: Count[] = [];
   if (event === 'launch' || phase === 'LAUNCH') hit.push('launch');
   const skip = skipKindOf(row);
   if (skip !== null) hit.push(skip);
   // A publish claim — the publish event or a PUBLISHED phase — carrying a PR
-  // link is a PR opened. A resolved phase on a publish-spelled row is the
+  // link is a PR opened. A resolved outcome on a publish-spelled row is the
   // reconciler's verdict on an already-open PR, never a fresh open.
-  const resolved = phase === 'MERGED' || phase === 'CLOSED';
+  const resolved = outcome === 'MERGED' || outcome === 'CLOSED';
   if (!resolved && (event === 'publish' || phase === 'PUBLISHED') && ledgerPrUrl(row) !== null) hit.push('pr_opened');
-  // Merge evidence is the terminal phase on any event spelling — the
-  // metrics-outcomes reconciler keeps the publish row's event (or none)
-  // while swapping in MERGED — or a bare `merged` event name, the same read
-  // queue/job-outcomes' outcomeState makes.
-  if (phase === 'MERGED' || (phase === null && event === 'merged')) hit.push('merged');
+  if (outcome === 'MERGED') hit.push('merged');
   return hit;
 }
 
@@ -137,14 +137,14 @@ export function formatSupply(report: SupplyReport): string {
 }
 
 export async function cmdFleetSupply(args: string[], read: SupplyReader = readTaskCheckJobs, now = Date.now()): Promise<number> {
-  // --lane=<v>, --n=<v>, --contributor=<v> and --skip=<v> spell the same
+  // --lane=<v>, --n=<v>, --contributor=<v>, --skip=<v> and --good-first=<v> spell the same
   // flags as their space forms — the form the node, org, nodes, pool and
   // unfed parsers already take. The '=' suffix keeps lookalikes (--lanes,
-  // --node, --nonsense, --skipjack) out. --skip routes too so an orphaned
-  // one reaches the work parser's "--skip needs --contributor" refusal
+  // --node, --nonsense, --skipjack) out. --skip and --good-first route too so an orphaned
+  // one reaches the work parser's "needs --contributor" refusal
   // instead of the batch report's generic argument error.
-  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' || arg === '--skip' ||
-      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor=') || arg.startsWith('--skip='))) {
+  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' || arg === '--skip' || arg === '--good-first' ||
+      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor=') || arg.startsWith('--skip=') || arg.startsWith('--good-first='))) {
     const { cmdFleetSupplyWork } = await import('../core/fleet/supply-command.js');
     return cmdFleetSupplyWork(args);
   }

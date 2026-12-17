@@ -76,7 +76,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -116,8 +116,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_FIELD_CHARS = 120;
 /** Distinct tallies quoted inside one prompt. */
 const MAX_PROMPT_TALLIES = 4;
-/** The fleet's own repository label: detector evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface SelfAwareItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -206,11 +204,6 @@ export interface SelfAwareCell {
   lastSeen: string | null;
   /** True when the source ledger's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

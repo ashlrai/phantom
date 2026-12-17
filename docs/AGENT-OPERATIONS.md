@@ -402,9 +402,11 @@ phm verse             # console at http://127.0.0.1:7777/verse/
 - `phm docs --agent [--json]` prints the command registry for agents. `phm docs
   --json` without `--agent` prints a JSON usage error and exits 2.
 
-**Output for agents.** `--help` and `-h` print usage and exit 0 without acting,
+**Output for agents.** `--help` and `-h` print usage without acting and exit 0,
 including on commands that mutate (`fleet pause`, `worker setup`, `roadmap run`,
-`gh pr create`, `swarm approve`). Set `NO_COLOR` to any non-empty value to drop
+`gh pr create`, `swarm approve`). A few commands with a strict argument grammar
+(`phm skills`, `phm improve`, `phm signals`, `phm owner-live`) print the same
+usage and exit 2 instead; none of them act. Set `NO_COLOR` to any non-empty value to drop
 ANSI codes from human output. Commands that take `--json` print one JSON object
 on stdout; `enroll add --json` and `authority stop --json` send their prose to
 stderr.

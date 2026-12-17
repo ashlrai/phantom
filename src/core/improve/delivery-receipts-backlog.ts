@@ -73,7 +73,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { realHome } from '../real-home.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -91,8 +91,6 @@ export const DELIVERY_RECEIPTS_MIN_ROWS = 3;
 export const DELIVERY_RECEIPTS_MIN_DAYS = 2;
 /** Distinct message ids those rows must span — one retried reply is one send. */
 export const DELIVERY_RECEIPTS_MIN_MESSAGES = 2;
-/** The fleet's own repository label: the ledger describes this install's comms, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The ledger filename inside the owner runs dir's leader/ folder — the writer's fileOf. */
@@ -468,11 +466,6 @@ function deliveryItem(cell: DeliveryReceiptsCell, repo: string): CloudBacklogIte
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**
