@@ -9,8 +9,6 @@
 import type { RedAgeRow } from '../../../../core/fleet/main-red-age.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
-import { openInterjectDialog } from './interject-dialog-store.js';
-import { mainHealthTellPrefill } from './main-health-tell.js';
 import { mainRedAgeQuery } from './main-red-age-query.js';
 import styles from './fleet.module.css';
 
@@ -45,16 +43,6 @@ export function MainHealthRows() {
               <span className={styles.mainHealthRepo}>{row.repo}</span>
               <span className={styles.laneSep} aria-hidden="true">{' · '}</span>
               <span className={styles.mainHealthLine}>{mainHealthLine(row)}</span>
-              {row.state === 'red' && (
-                <button
-                  type="button"
-                  className={styles.mainHealthTell}
-                  aria-label={`Tell the leaders about main on ${row.repo}`}
-                  onClick={() => openInterjectDialog({ prefill: mainHealthTellPrefill(row) })}
-                >
-                  Tell the leaders
-                </button>
-              )}
             </li>
           ))
         )}
