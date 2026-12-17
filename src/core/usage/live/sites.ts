@@ -129,7 +129,7 @@ const SIGNIN_PATH = /\/(?:log-?in|sign-?in|signin|auth|oauth|accounts|sso|author
 const SIGNIN_TEXT = /\b(?:sign in|log in|continue with google|continue with email|enter your password)\b/i;
 
 /** True when the browser landed on a sign-in surface instead of the usage page. */
-export function needsSignin(site: UsageSite, finalUrl: string, text: string, windows: readonly VisibleWindow[]): boolean {
+export function needsSignin(site: Pick<UsageSite, 'hosts'>, finalUrl: string, text: string, windows: readonly unknown[]): boolean {
   let url: URL;
   try { url = new URL(finalUrl); } catch { return true; }
   const onHost = site.hosts.includes(url.hostname);

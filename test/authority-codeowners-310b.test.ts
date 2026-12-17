@@ -96,7 +96,16 @@ describe('.github/CODEOWNERS', () => {
   const codeowners = readFileSync(CODEOWNERS_PATH, 'utf8');
   const lines = codeowners.split('\n').filter((line) => line.trim() && !line.startsWith('#'));
   const patterns = lines.map((line) => line.split(' ')[0]!);
-  const regexes = patterns.map((pattern) => codeownersRegExp(pattern));
+  // Most generated entries are anchored literal paths (/test/...); checking them
+  // in O(1) via a Set and falling back to compiled glob RegExps is identical to
+  // testing every compiled RegExp linearly, without O(files * 1900) regex calls.
+  const exactOwnedPaths = new Set(
+    patterns.filter((pattern) => pattern.startsWith('/') && !/[*?]/.test(pattern)).map((pattern) => pattern.slice(1)),
+  );
+  const globRegexes = patterns
+    .filter((pattern) => !pattern.startsWith('/') || /[*?]/.test(pattern))
+    .map((pattern) => codeownersRegExp(pattern));
+  const matchesCodeowners = (path: string): boolean => exactOwnedPaths.has(path) || globRegexes.some((re) => re.test(path));
 
   it('contains exactly the owner-lane block for this repo (regenerate on drift)', () => {
     expect(codeowners.endsWith(block), 'CODEOWNERS drifted: ASHLR_UPDATE_CODEOWNERS=1 npx vitest run test/authority-codeowners-310b.test.ts').toBe(true);
@@ -118,15 +127,19 @@ describe('.github/CODEOWNERS', () => {
     expect(tier1Tests.length).toBeGreaterThan(100);
     const missing: string[] = [];
     for (const file of tree) {
-      const imports = testContentImportsTier1(file.path, [file.content]);
-      const hit = matchProtectedPath(file.path, imports ? { selfRepo: true, testsImportingTier1: new Set([file.path]) } : { selfRepo: true });
+      // matchProtectedPath checks path rules, safety suites and name stems before
+      // consulting testsImportingTier1; only scan imports when those miss.
+      let hit = matchProtectedPath(file.path, { selfRepo: true });
+      if (!hit && testContentImportsTier1(file.path, [file.content])) {
+        hit = matchProtectedPath(file.path, { selfRepo: true, testsImportingTier1: new Set([file.path]) });
+      }
       if (!hit) continue;
-      if (!regexes.some((re) => re.test(file.path))) missing.push(`${file.path} (${hit.ruleId})`);
+      if (!matchesCodeowners(file.path)) missing.push(`${file.path} (${hit.ruleId})`);
     }
     expect(missing, 'G1 protects these but GitHub does not — regenerate CODEOWNERS').toEqual([]);
     // The invariant suites the review named, concretely.
     for (const path of ['test/merge-gates-310b.test.ts', 'test/authority-rollout-310b.test.ts', 'test/host-merge-310b.test.ts', 'test/authority-review-fixes-310.test.ts']) {
-      expect(regexes.some((re) => re.test(path)), path).toBe(true);
+      expect(matchesCodeowners(path), path).toBe(true);
     }
     // CPU-bound scan of every test/ file (~3k files, ~40 MB of fixtures) plus the
     // G1 classifier; it runs ~3-6s, so the 5s default flaked under parallel workers.
@@ -139,11 +152,17 @@ describe('.github/CODEOWNERS', () => {
   });
 
   it('the glob matcher is not vacuous', () => {
-    const matches = (path: string) => regexes.some((re) => re.test(path));
-    expect(matches('src/core/authority/rollout.ts')).toBe(true);
-    expect(matches('pkg/nested/package.json')).toBe(true);
-    expect(matches('README.md')).toBe(false);
-    expect(matches('src/web-ui/routes/verse/Workspace.tsx')).toBe(false);
+    expect(matchesCodeowners('src/core/authority/rollout.ts')).toBe(true);
+    expect(matchesCodeowners('pkg/nested/package.json')).toBe(true);
+    expect(matchesCodeowners('README.md')).toBe(false);
+    expect(matchesCodeowners('src/web-ui/routes/verse/Workspace.tsx')).toBe(false);
+    // Exact-path Set + glob RegExp fast path agrees with codeownersRegExp on anchored literals.
+    for (const pattern of ['/test/merge-gates-310b.test.ts', '/contrib/mac/release-autorun.sh']) {
+      const target = pattern.slice(1);
+      expect(exactOwnedPaths.has(target), pattern).toBe(true);
+      expect(codeownersRegExp(pattern).test(target), pattern).toBe(true);
+      expect(codeownersRegExp(pattern).test(`prefix/${target}`), pattern).toBe(false);
+    }
   });
 
   it('protects every authority-surface root and the authority tooling itself', () => {

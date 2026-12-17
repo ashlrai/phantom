@@ -3,31 +3,17 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { extname, isAbsolute, resolve } from 'node:path';
-import {
-  auditExternalSkillPack,
-  EXTERNAL_SKILL_AUDIT_REPORT_MAX_BYTES,
-  failedExternalSkillAudit,
-  formatExternalSkillAudit,
-} from '../core/fleet/external-skill-audit.js';
 import type { ExternalSkillAuditReport } from '../core/fleet/external-skill-audit.js';
-import {
-  formatSkillList,
-  isSkillCardStatus,
-  listSkills,
-  SKILL_LIST_MAX_LIMIT,
-} from '../core/fleet/skill-list.js';
-import { readSkillTrajectoryOutcomes } from '../core/fleet/skill-outcomes.js';
-import { readSkillJobsEvidence } from '../core/fleet/skill-jobs-evidence.js';
-import { formatInstalledPanel, readSkillsPanel } from '../core/fleet/installed-panels.js';
-import {
-  formatSkillLifecycleReport,
-  transitionSkillCard,
-  type SkillLifecycleStatus,
-} from '../core/fleet/skill-lifecycle.js';
+import type { SkillLifecycleStatus } from '../core/fleet/skill-lifecycle.js';
+
+// Each verb loads only the core graph it needs: usage and bad-argument paths
+// load none of it, and `list` never pays for the audit, lifecycle, panel or
+// outcome readers (the outcome reader alone pulls ~400 modules).
 
 const AUDIT_TIMEOUT_MS = 30_000;
 
-function runAuditProcess(packPath: string): Promise<ExternalSkillAuditReport> {
+async function runAuditProcess(packPath: string): Promise<ExternalSkillAuditReport> {
+  const { EXTERNAL_SKILL_AUDIT_REPORT_MAX_BYTES, failedExternalSkillAudit } = await import('../core/fleet/external-skill-audit.js');
   const currentFile = fileURLToPath(import.meta.url);
   const extension = extname(currentFile);
   const worker = fileURLToPath(new URL(`./skills-audit-process${extension}`, import.meta.url));
@@ -92,6 +78,7 @@ function runAuditProcess(packPath: string): Promise<ExternalSkillAuditReport> {
 /** Hidden self-reentry used by the Node CLI and Bun compiled binary. */
 export async function cmdSkillsAuditWorker(args: string[]): Promise<number> {
   if (args.length !== 1) return 2;
+  const { auditExternalSkillPack } = await import('../core/fleet/external-skill-audit.js');
   const report = auditExternalSkillPack(resolve(args[0]!));
   process.stdout.write(`${JSON.stringify(report)}\n`);
   return 0;
@@ -140,10 +127,12 @@ async function cmdSkillsList(args: string[]): Promise<number> {
   if (args.includes('--all')) {
     const rest = args.filter(arg => arg !== '--all');
     if (args.length - rest.length !== 1 || rest.some(arg => arg !== '--json') || rest.length > 1) return invalidUsage(args.includes('--json'));
+    const { formatInstalledPanel, readSkillsPanel } = await import('../core/fleet/installed-panels.js');
     const panel = readSkillsPanel();
     process.stdout.write(rest.length ? `${JSON.stringify(panel, null, 2)}\n` : `${formatInstalledPanel(panel, 'skills')}\n`);
     return 0;
   }
+  const { formatSkillList, isSkillCardStatus, listSkills, SKILL_LIST_MAX_LIMIT } = await import('../core/fleet/skill-list.js');
   let json = false;
   let outcomes = false;
   let jobs = false;
@@ -165,11 +154,13 @@ async function cmdSkillsList(args: string[]): Promise<number> {
     } else return invalidUsage(args.includes('--json'));
   }
   if (status !== undefined && !isSkillCardStatus(status)) return invalidUsage(json);
+  const skillOutcomes = outcomes ? (await import('../core/fleet/skill-outcomes.js')).readSkillTrajectoryOutcomes() : undefined;
+  const readJobs = jobs ? (await import('../core/fleet/skill-jobs-evidence.js')).readSkillJobsEvidence : undefined;
   const report = listSkills({
     ...(status !== undefined ? { status } : {}),
     ...(limit !== undefined ? { limit } : {}),
-    ...(outcomes ? { skillOutcomes: readSkillTrajectoryOutcomes() } : {}),
-    ...(jobs ? { jobsEvidence: await readSkillJobsEvidence({ ...(runsDir !== undefined ? { runsDir } : {}) }) } : {}),
+    ...(skillOutcomes !== undefined ? { skillOutcomes } : {}),
+    ...(readJobs ? { jobsEvidence: await readJobs({ ...(runsDir !== undefined ? { runsDir } : {}) }) } : {}),
   });
   process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : `${formatSkillList(report)}\n`);
   return 0;
@@ -181,13 +172,18 @@ async function cmdSkillsList(args: string[]): Promise<number> {
  * terminal status. Exit 0 on 'applied'/'unchanged', 1 on any refused or
  * unverified outcome, 2 on bad usage.
  */
-function cmdSkillsTransition(verb: 'deprecate' | 'revoke', args: string[]): number {
+async function cmdSkillsTransition(verb: 'deprecate' | 'revoke', args: string[]): Promise<number> {
   const status: SkillLifecycleStatus = verb === 'deprecate' ? 'deprecated' : 'revoked';
+  if (args.includes('--help') || args.includes('-h')) {
+    help();
+    return 0;
+  }
   const json = args.includes('--json');
   const jsonCount = args.filter((arg) => arg === '--json').length;
   const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--json');
   const positional = args.filter((arg) => !arg.startsWith('-'));
   if (unknownFlags.length > 0 || jsonCount > 1 || positional.length !== 1) return invalidUsage(json);
+  const { formatSkillLifecycleReport, transitionSkillCard } = await import('../core/fleet/skill-lifecycle.js');
   const report = transitionSkillCard(positional[0]!, status);
   process.stdout.write(json
     ? `${JSON.stringify(report, null, 2)}\n`
@@ -197,7 +193,7 @@ function cmdSkillsTransition(verb: 'deprecate' | 'revoke', args: string[]): numb
 
 export async function cmdSkills(args: string[]): Promise<number> {
   if (args[0] === 'list') return cmdSkillsList(args.slice(1));
-  if (args[0] === 'deprecate' || args[0] === 'revoke') return cmdSkillsTransition(args[0], args.slice(1));
+  if (args[0] === 'deprecate' || args[0] === 'revoke') return await cmdSkillsTransition(args[0], args.slice(1));
   const json = args.includes('--json');
   const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--json');
   const positional = args.filter((arg) => !arg.startsWith('-'));
@@ -211,6 +207,7 @@ export async function cmdSkills(args: string[]): Promise<number> {
     return invalidUsage(json);
   }
 
+  const { formatExternalSkillAudit } = await import('../core/fleet/external-skill-audit.js');
   const report = await runAuditProcess(resolve(positional[1]!));
   if (json) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else process.stdout.write(`${formatExternalSkillAudit(report)}\n`);

@@ -18,12 +18,21 @@ export async function cmdFleetDiskForecast(args: string[]): Promise<number> {
       if (arg === '--storage') storage = args[++i]!; else jobs = args[++i]!;
     } else { console.error(usage); return 2; }
   }
-  const read = async (path: string, tail: boolean): Promise<string | null> => {
-    const source = await readSource(path, 5 * 1024 * 1024, tail);
+  const read = async (path: string): Promise<string | null> => {
+    const source = await readSource(path, 5 * 1024 * 1024, false);
     return source.state === 'healthy' ? source.text : null;
   };
-  const [history, ledger] = await Promise.all([read(storage, false), read(jobs, false)]);
+  const [history, ledger] = await Promise.all([read(storage), read(jobs)]);
   const report = diskForecast(history, ledger);
-  console.log(json ? JSON.stringify(report) : `150 GB free: ${report.status === 'projected' ? `projected at ${report.crossingAt}` : report.status === 'reached' ? 'already reached' : report.status === 'not-falling' ? 'not at the observed rate' : 'unknown'}`);
+  if (json) console.log(JSON.stringify(report));
+  else {
+    const hours = report.hoursUntilThreshold;
+    const timing = hours === null ? 'unknown' : hours < 1 ? `${Math.ceil(hours * 60)} min` : `${hours.toPrecision(2)} h`;
+    const crossing = report.status === 'projected' ? `${timing} from the last sample (${report.crossingAt})`
+      : report.status === 'reached' ? 'reached at the last sample'
+        : report.status === 'not-falling' ? 'free space held steady or rose' : 'unknown';
+    const growth = report.growthByCategory?.map(row => `${row.category} +${row.gbPerHour.toPrecision(2)} GB/h`).join(', ');
+    console.log(`150 GB free: ${crossing} · confidence: ${report.confidence}\nMeasured growth: ${growth || (report.growthByCategory ? 'none observed' : 'unknown')}`);
+  }
   return 0;
 }

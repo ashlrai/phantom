@@ -26,9 +26,11 @@ instant with a timezone before adding readings:
 
 ```sh
 phm fleet usage add grok-ultra-weekly 49 --at 2026-10-26T01:30:00Z
-phm fleet usage add grok-ultra-weekly 63 --at 2026-10-26T13:15:00Z
+phm fleet usage add grok-ultra-weekly 63 --at 2026-10-26T13:15:00Z --json
 phm fleet usage --json
 ```
+
+`usage add --json` prints a one-line receipt (`recorded`, `pct`, `at`) instead of the plain confirmation.
 
 The latest two observations give 14 / 11.75 = 1.1915 percentage points per
 hour. The 12h rate uses the earliest and latest observed endpoints within the

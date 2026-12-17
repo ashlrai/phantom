@@ -122,11 +122,6 @@ export function parseReplayJson(json: string): ReplayResult {
   } catch { return { ok: false, error: INVALID }; }
 }
 
-/** Freeze the latest finished turn; never include a subsequent running turn. */
-export function replayFromEvents(events: readonly { type: string; turnId: string | null; seq: number }[], title?: string): ReplayResult {
-  return latestReplay(events, title, { title, events });
-}
-
 function latestReplay(events: readonly { type: string; turnId: string | null; seq: number }[], title: string | undefined, redactionContext: unknown): ReplayResult {
   const seqs = new Set<number>();
   if (events.length > MAX_EVENTS || events.some((e) => {

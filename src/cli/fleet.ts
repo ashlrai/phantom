@@ -38,6 +38,7 @@
  * provenance. The nested shadow canary command owns its separate metadata-only
  * controller store. `queue` owns the separate untrusted router handoff and its
  * read audit; status remains read-only.
+ * `fleet loop` refreshes the loop.v1 snapshot in fleet.json and optional aggregate telemetry.
  */
 
 import { once } from 'node:events';
@@ -2638,6 +2639,7 @@ const FLEET_VERB_OPTIONS: Record<string, { allowed: AllowedOptions; usage: strin
   doctor:         { allowed: { flags: ['--json'] }, usage: 'ashlr fleet doctor [--json]' },
   scorecard:      { allowed: { flags: ['--json', '--by-engine', '--by-repo'], values: ['--window'] }, usage: 'ashlr fleet scorecard [--window 7d|30d|all] [--by-engine] [--by-repo] [--json]' },
   oversight:      { allowed: { flags: ['--json'] }, usage: 'ashlr fleet oversight [--json]' },
+  loop:           { allowed: { flags: ['--json'] }, usage: 'phm fleet loop [--json]' },
   'judge-traces': { allowed: { flags: ['--json', '--outcome-only'], values: ['--limit', '--proposal'] }, usage: 'ashlr fleet judge-traces [--limit N] [--proposal <id>] [--outcome-only] [--json]' },
   'judge-health': { allowed: { flags: ['--json', '--degradation'] }, usage: 'ashlr fleet judge-health [--degradation] [--json]' },
   backlog:        { allowed: { flags: ['--json'], values: ['--repo', '--limit', '--pr', '--exclude-pr', '--merges', '--recuts', '--recut-job'] }, usage: 'ashlr fleet backlog [--repo <owner/name>] [--limit <n>] [--pr <n>]... (up to 20 distinct) [--exclude-pr <n>]... [--merges <n>] [--recuts <n>] [--json] [--recut-job <n>]' },
@@ -2740,6 +2742,10 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
     case 'usage': {
       const { cmdFleetUsage } = await import('./fleet-usage.js');
       return cmdFleetUsage(rest);
+    }
+    case 'loop': {
+      const { cmdFleetLoop } = await import('./fleet-loop.js');
+      return cmdFleetLoop(rest);
     }
     case 'status':
       // This baseline's status handler already produces the legacy control-plane
@@ -2873,6 +2879,7 @@ function printFleetHelp(): void {
   console.log('    phm fleet usage [--json] | usage add <pool> <pct> --at <timestamp>');
   console.log(`    phm fleet spend [--json]   ${cyan('# same as phm spend: on-pace, behind, exhausted or unknown per pool')}`);
   console.log(`    phm fleet pulse [--json]   ${cyan('# is the fleet doing well: five numbers with a 24 hour trend each')}`);
+  console.log(`    phm fleet loop [--json]      ${cyan('# refresh development-loop metrics in fleet.json (loop.v1)')}`);
   console.log(`    ashlr fleet watch  [--json]   ${cyan('# glanceable monitoring summary (actions + errors)')}`);
   console.log(`    ashlr fleet session <job> --json [--follow] [--queue-dir <abs>]`);
   console.log(`    phantom fleet graph [--json] [--queue-dir <abs>]`);
@@ -2895,7 +2902,7 @@ function printFleetHelp(): void {
   console.log(`    phm fleet profile [--json] [--host <alias>]  ${cyan('# report setup drift; repeat --host for a matrix')}`);
   console.log(`    phm fleet supply [--json]        ${cyan('# batch activity report, last 24 h')}`);
   console.log(`    phm fleet supply --lane <lane> --n <N> [--json]  ${cyan('# suggest queue work from open sources')}`);
-  console.log(`    phm fleet supply --contributor [--n <N>] [--skip <n>] [--json]  ${cyan('# list open starter work for an outside contributor')}`);
+  console.log(`    phm fleet supply --contributor [--n <N>] [--skip <n>] [--good-first] [--json]  ${cyan('# list open starter work for an outside contributor')}`);
   console.log(`    phm fleet board --leader [--json]      ${cyan('# last Leader tick board: lanes, tier depth, merges, conflicts, owner requests')}`);
   console.log(`    phm fleet parked [--json]     ${cyan('# ready/parked host work; unmetDeps lists PARKED-DEP gates')}`);
   console.log(`    ashlr fleet direction [--json] ${cyan('# read-only autonomous direction report')}`);

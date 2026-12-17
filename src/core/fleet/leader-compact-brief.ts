@@ -25,6 +25,7 @@ import { whyIdle } from './why-idle.js';
 import { fleetGhosts } from './ghosts.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
 import { summarizeAdmission } from './admission-summary.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 type BriefAdmissionObservation = Pick<NonNullable<ReturnType<typeof observedAdmission>>,
   'startsPerHour' | 'ticksWithLaunch' | 'ticks' | 'windowSeconds'>;
@@ -47,7 +48,7 @@ export function briefFamilyYield(text: string, now: number): BriefFamily[] {
     const key = `${metric}:${metric === 'launches' || metric === 'empty' ? `${id}:${at}` : ledgerPrUrl(row) ?? id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const counts = groups.get(family) ?? { family, pattern: collapsed?.pattern ?? `^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, guarded: false, launches: 0, prs: 0, merges: 0, empty: 0 };
+    const counts = groups.get(family) ?? { family, pattern: collapsed?.pattern ?? `^${escapeRegExp(id)}$`, guarded: false, launches: 0, prs: 0, merges: 0, empty: 0 };
     counts.guarded ||= /Q8|FIXUP-|GUARDIAN|RELEASE/i.test(id) || /guardian/i.test(`${row.src ?? ''} ${row.source ?? ''}`);
     counts[metric]++; groups.set(family, counts);
   }

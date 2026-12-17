@@ -16,6 +16,4 @@ export {
 } from '../core/comms/work-board-mcp.js';
 export type {
   CommsWorkBoardArgs as FleetWorkBoardArgs,
-  CommsWorkBoardDeps as FleetWorkBoardDeps,
-  CommsWorkBoardResult as FleetWorkBoardResult,
 } from '../core/comms/work-board-mcp.js';

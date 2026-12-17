@@ -11,9 +11,10 @@ import {
   realpathSync,
   type BigIntStats,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fsyncDirectory } from '../util/durability.js';
+import { toPosixPath } from '../util/posix-path.js';
 import {
   RUNTIME_SHA256_RE as SHA256_RE,
   domainBytesSha256 as domainBytesDigest,
@@ -432,7 +433,7 @@ function snapshotDependencyBinLink(
   if (!contained(dependencyRoot, targetRealPath) || targetRealPath !== targetPath) {
     throw new Error('runtime release dependency bin link escapes dependency root');
   }
-  const targetLogicalPath = relative(dependencyRoot, targetPath).split(sep).join('/');
+  const targetLogicalPath = toPosixPath(relative(dependencyRoot, targetPath));
   const ownership = runtimeDependencyBinLinkOwnership(logicalPath, targetLogicalPath);
   if (!ownership) {
     throw new Error('runtime release dependency root contains an unexpected symlink');

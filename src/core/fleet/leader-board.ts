@@ -26,9 +26,9 @@
  */
 import { constants } from 'node:fs';
 import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { defaultRunsDir } from './landed-closes-read.js';
 
 import { isQueueTier } from '../drive/queue-tier.js';
 import { KNOWN_STATUSES, parseReadyTsv, readyTsvHeader } from './lane-console.js';
@@ -46,6 +46,7 @@ import {
 } from './outside-pr-outcome-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import type { FleetBoardOutside, FleetBoardV1 } from './leader-journal.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const LEADER_BOARD_SCHEMA = 'fleet.leader-board.v1' as const;
 const LEADER_BOARD_FILE = 'leader-board.json';
@@ -89,7 +90,6 @@ const RETRY_SUFFIX_RE = /-retry\d+$/i;
 const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
 const KEYED_STATUS = /^(?:status|state)=\s*/i;
 const KEYED_REPO = /^(?:repo|repository|project)=\s*/i;
-const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Queued conflict rows. In-flight and historical statuses stay out; a row
  * with no status cell is still a queued export. Parked rows always count. */
 const QUEUED_CONFLICT_STATUSES = new Set(['READY', 'QUEUED', 'WAITING', 'BLOCKED', 'HOLD', 'HELD']);
@@ -178,10 +178,6 @@ export function leaderBoardStale(ageSeconds: number | null): boolean {
   return ageSeconds === null || ageSeconds > LEADER_BOARD_STALE_SECONDS;
 }
 
-function defaultRunsDir(): string {
-  return process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-}
-
 // ---------------------------------------------------------------------------
 // Inputs
 // ---------------------------------------------------------------------------
@@ -246,7 +242,7 @@ function rebaseBatchMembers(jobId: string, repoHints: readonly (string | null | 
   for (const hint of repoHints) {
     const repo = hint?.split('/').pop()?.trim();
     if (!repo) continue;
-    const anchored = new RegExp(`^RQ-REBASE-BATCH-${escapeRe(repo)}-(\\d{1,7}(?:-\\d{1,7})*)-[0-9a-f]{6}$`, 'i').exec(jobId);
+    const anchored = new RegExp(`^RQ-REBASE-BATCH-${escapeRegExp(repo)}-(\\d{1,7}(?:-\\d{1,7})*)-[0-9a-f]{6}$`, 'i').exec(jobId);
     if (anchored !== null) return { repo: repo.toUpperCase(), members: anchored[1]!.split('-') };
   }
   const batch = REBASE_BATCH_RE.exec(jobId) ?? REBASE_BATCH_ONE_RE.exec(jobId);

@@ -9,6 +9,7 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { isProxy } from 'node:util/types';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 export const AGENT_OS_EPOCH_MAX_V1 = 999_999_999_999;
 export const AGENT_OS_EPOCH_MAX_POLICY_GENERATION_V1 = 1_000_000;
@@ -372,18 +373,15 @@ export function matchesEpochAuthority(
   return Object.entries(expected).every(([key, want]) => value[key] === want);
 }
 
-function ownedByCurrentUser(stat: Pick<EpochFileStatLike, 'uid'>): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 export function isPrivateEpochDirectory(stat: EpochFileStatLike): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' ||
       (stat.mode & 0o777n) === BigInt(AGENT_OS_EPOCH_PRIVATE_DIRECTORY_MODE));
 }
 
 export function isPrivateEpochFile(stat: EpochFileStatLike): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' ||
       (stat.mode & 0o777n) === BigInt(AGENT_OS_EPOCH_PRIVATE_FILE_MODE));
 }

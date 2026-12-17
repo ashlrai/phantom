@@ -6,6 +6,7 @@ import type { FleetOrgMap } from '../../../../core/fleet/org-map.js';
 import { providerFor, type Provider } from '../../../../core/fleet/provider.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
 import { AGENT_COLORS, buildScene, makeFrame, pickAgent, project, UNKNOWN_COLOR } from './scene3d-model.js';
+import { SkeletonLine } from '../../../components/primitives/Skeleton.js';
 import styles from './compute.module.css';
 
 interface Props {
@@ -23,11 +24,12 @@ function drawBadge(ctx: CanvasRenderingContext2D, provider: Provider, x: number,
 }
 
 /** Message connections from the shared org map, each with its sender's provider badge. Shown under both the 2D and 3D maps. */
-export function OrgMessages({ orgMap }: { orgMap: FleetOrgMap | null }) {
+export function OrgMessages({ orgMap, loading = false }: { orgMap: FleetOrgMap | null; loading?: boolean }) {
   const labels = new Map(orgMap?.nodes.map(n => [n.id, n.label]));
   const messages = orgMap?.edges.filter(edge => edge.kind === 'message') ?? [];
   return <section aria-label="Org map messages"><h3>Agent messages</h3>
-    {orgMap?.sources.messages !== 'available' ? <p>Agent messages unknown.</p> : <>
+    {loading && !orgMap ? <div className={styles.loadingLine} aria-busy="true"><span className={styles.visuallyHidden}>Reading agent messages…</span><SkeletonLine width="50%" /></div>
+      : orgMap?.sources.messages !== 'available' ? <p className={styles.empty}>Agent messages unknown.</p> : <>
       <p>Last {orgMap.messageWindowMinutes} minutes · retained live messages</p>
       {messages.length ? <ul>{messages.map(edge => <li key={edge.id}><ProviderBadge of={edge.provider} iconOnly /> {labels.get(edge.from) ?? 'unknown'} → {labels.get(edge.to) ?? 'unknown'} · {edge.count ?? 'unknown'} messages</li>)}</ul> : <p>No mapped messages in this window.</p>}
       {orgMap.unmappedMessages !== 0 && <p>Messages without a mapped endpoint: {orgMap.unmappedMessages ?? 'unknown'}</p>}

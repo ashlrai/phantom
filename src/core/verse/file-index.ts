@@ -25,9 +25,10 @@
  */
 import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, relative } from 'node:path';
 
 import type { VerseFileMatch } from './workbench-types.js';
+import { toPosixPath } from '../util/posix-path.js';
 
 export const FILE_INDEX_TTL_MS = 30_000;
 export const FILE_INDEX_MAX_FILES = 20_000;
@@ -108,7 +109,7 @@ export async function walkFiles(root: string, opts: WalkOptions = {}): Promise<s
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name)) queue.push(abs);
       } else if (entry.isFile()) {
-        out.push(relative(root, abs).split(sep).join('/'));
+        out.push(toPosixPath(relative(root, abs)));
         if (out.length >= limit) break;
       }
     }

@@ -4,7 +4,6 @@ import { stuckJobLine } from '../core/fleet/stuck-jobs.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export { readDispatchStuckJobs as readStuckJobs } from '../core/fleet/dispatch-stuck.js';
-export type { DispatchStuckPaths as StuckJobsPaths, DispatchStuckRead as StuckJobsRead } from '../core/fleet/dispatch-stuck.js';
 
 const USAGE = 'Usage: phm fleet stuck [--runs-dir <directory>] [--events <file>] [--ready <file>] [--json]\nList queued jobs that keep being refused or keep failing and have not launched since: lane, cause, how long, and what to do next. Reads the end of the dispatch event log and the ready list; changes nothing. Exit 1 when the event log cannot be read.';
 

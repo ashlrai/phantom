@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_STATE_BYTES = 16 * 1024;
 const SHA1_RE = /^[a-f0-9]{40}$/;
@@ -314,17 +315,14 @@ function lockPath(): string {
   return `${monitoringCursorPath()}.lock`;
 }
 
-function privateOwner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && privateOwner(stat.uid) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && privateOwner(stat.uid) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 

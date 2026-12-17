@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 const send = vi.hoisted(() => vi.fn());
-vi.mock('../src/core/web/api.js', () => ({ sendJson: send }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
 import { createFleetTeammateTasksApi } from '../src/core/verse/fleet-teammate-tasks-api.js';
 
 type Report = Awaited<ReturnType<NonNullable<Parameters<typeof createFleetTeammateTasksApi>[0]>>>;

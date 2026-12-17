@@ -13,6 +13,7 @@ import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { isRecord } from '../core/util/is-record.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
   parseFleetBusHopsArgs, type FleetBusHopsArgs } from './fleet.js';
@@ -426,13 +427,208 @@ export interface FleetReaders {
   bridgeCheck?: () => Promise<unknown>;
 }
 
+type FleetRead = () => unknown;
+type FleetRoute = (
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+) => FleetRead | null | Promise<FleetRead | null>;
+
+// Prepare the read after parsing, so validation failures use the protocol's
+// InvalidParams path while reader and serialization failures stay redacted.
+function fleetRoute<T>(
+  parse: (args: Record<string, unknown>) => T | null,
+  read: (input: T, signal: AbortSignal) => unknown,
+): FleetRoute {
+  return (args, signal) => {
+    const input = parse(args);
+    return input === null ? null : () => read(input, signal);
+  };
+}
+
+function parseFleetNoArgs(args: Record<string, unknown>): true | null {
+  return Object.keys(args).length === 0 ? true : null;
+}
+
+function parseFleetLoopLimit(args: Record<string, unknown>): number | null {
+  const limit = args['limit'] === undefined ? 20 : args['limit'];
+  if (Object.keys(args).some(key => key !== 'limit') || typeof limit !== 'number' ||
+      !Number.isInteger(limit) || limit < 1 || limit > MAX_FLEET_TICKS) return null;
+  return limit;
+}
+
+function parseFleetEmptiesHours(args: Record<string, unknown>): number | null {
+  const hours = args['hours'] === undefined ? 24 : args['hours'];
+  if (Object.keys(args).some(key => key !== 'hours') || typeof hours !== 'number' ||
+      !Number.isFinite(hours) || hours <= 0 || hours > 2160) return null;
+  return hours;
+}
+
+function fleetToolRoutes(readers: FleetReaders): Map<string, FleetRoute> {
+  return new Map(Object.entries<FleetRoute>({
+    fleet_staging_inventory: fleetRoute(parseFleetStagingInventoryArgs, input => (readers.stagingInventory ?? readFleetStagingInventory)(input)),
+    fleet_staging_inventory_retry: async args => {
+      const result = await retryStagingInventory(args, readers.stagingScanner);
+      return result === null ? null : () => result;
+    },
+    fleet_staging_inventory_batch: fleetRoute(parseStagingBatchArgs, (input, signal) => readStagingBatch(input, readers.stagingScanner, signal)),
+    fleet_status: fleetRoute(parseFleetNoArgs, () => readers.status()),
+    fleet_empties: fleetRoute(parseFleetEmptiesHours, hours => (readers.empties ?? readFleetEmpties)(hours)),
+    fleet_loop: fleetRoute(parseFleetLoopLimit, limit => readers.loop(limit)),
+    fleet_bus_hops: fleetRoute(parseFleetBusHopsArgs, input => (readers.bus ?? readFleetBusHops)(input)),
+    fleet_host_runs: fleetRoute(parseFleetNoArgs, () => (readers.hostRuns ?? readFleetRunsDirState)()),
+    fleet_bus_inbox: fleetRoute(parseFleetBusInboxArgs, input => (readers.busInbox ?? readFleetBusInbox)(input)),
+    fleet_bus_stream: fleetRoute(parseFleetBusStreamArgs, (input, signal) => (readers.busStream ?? readFleetBusStream)(input, signal)),
+    fleet_agent_inbox: fleetRoute(parseFleetAgentInboxArgs, input => (readers.agentInbox ?? readFleetAgentInbox)(input)),
+    fleet_agent_follow: fleetRoute(parseFleetAgentFollowArgs, (input, signal) => (readers.agentFollow ?? readFleetAgentFollow)(input, signal)),
+    fleet_peer_inbox: fleetRoute(parseAgentBusPeerInboxArgs, input => (readers.peerInbox ?? readAgentBusPeerInbox)(input)),
+    fleet_agent_work: fleetRoute(parseFleetAgentWorkArgs, input => (readers.agentWork ?? readFleetAgentWork)(input)),
+    fleet_agent_wakes: fleetRoute(parseFleetAgentWakesArgs, input => (readers.agentWakes ?? readFleetAgentWakes)(input)),
+    fleet_agent_messages: fleetRoute(parseFleetAgentMessagesArgs, input => (readers.agentMessages ?? readFleetAgentMessages)(input)),
+    fleet_agent_channels: fleetRoute(parseFleetAgentChannelsArgs, input => (readers.agentChannels ?? readFleetAgentChannels)(input)),
+    fleet_agent_identity: fleetRoute(parseFleetAgentIdentityArgs, input => (readers.agentIdentity ?? readFleetAgentIdentity)(input)),
+    fleet_agent_identities: fleetRoute(parseFleetAgentIdentitiesArgs, input => (readers.agentIdentities ?? readFleetAgentIdentities)(input)),
+    fleet_agent_conversations: fleetRoute(parseFleetAgentConversationsArgs, input => (readers.agentConversations ?? readFleetAgentConversations)(input)),
+    fleet_agent_edges: fleetRoute(parseFleetAgentEdgesArgs, input => (readers.agentEdges ?? readFleetAgentEdges)(input)),
+    fleet_message_graph: fleetRoute(parseFleetMessageGraphArgs, input => (readers.messageGraph ?? readFleetMessageGraph)(input)),
+    fleet_agent_roster: fleetRoute(parseFleetAgentRosterArgs,
+      async input => selectFleetAgentRoster(await (readers.agentRoster ?? readFleetAgentRoster)(), input)),
+    fleet_agent_mesh: fleetRoute(parseFleetAgentMeshArgs, input => (readers.agentMesh ?? readFleetAgentMesh)(input)),
+    fleet_agent_chat: fleetRoute(parseFleetAgentChatArgs, input => (readers.agentChat ?? readFleetAgentChat)(input)),
+    fleet_bus_channel: fleetRoute(parseFleetBusChannelArgs, input => (readers.busChannel ?? readFleetBusChannel)(input)),
+    fleet_bus_group: fleetRoute(parseFleetBusGroupArgs, input => (readers.busGroup ?? readFleetBusGroup)(input)),
+    fleet_bus_presence: fleetRoute(parseFleetBusPresenceArgs, input => (readers.busPresence ?? readFleetBusPresence)(input)),
+    fleet_bus_show: fleetRoute(parseFleetBusShowArgs, input => (readers.busShow ?? readFleetBusShow)(input)),
+    fleet_bus_thread: fleetRoute(parseFleetBusThreadArgs, input => (readers.busThread ?? readFleetBusThread)(input)),
+    fleet_bus_status: fleetRoute(parseFleetBusStatusArgs, () => (readers.busStatus ?? readFleetBusStatus)()),
+    fleet_bus_claims: fleetRoute(parseFleetBusClaimsArgs, input => (readers.busClaims ?? readFleetBusClaims)(input)),
+    fleet_bus_board: fleetRoute(parseFleetBusBoardArgs, input => (readers.busBoard ?? readFleetBusBoard)(input)),
+    fleet_bus_board_read: fleetRoute(parseFleetBusBoardReadArgs, input => (readers.busBoardRead ?? readFleetBusBoardRead)(input)),
+    fleet_bus_dead_letters: fleetRoute(parseFleetBusDeadLettersArgs, input => (readers.busDeadLetters ?? readFleetBusDeadLetters)(input)),
+    fleet_seat_handoffs: fleetRoute(parseFleetSeatHandoffsArgs, input => (readers.seatHandoffs ?? readFleetSeatHandoffs)(input)),
+    fleet_bot_seats: fleetRoute(parseFleetBotSeatsArgs, input => (readers.botSeats ?? readFleetBotSeats)(input)),
+    fleet_bots: fleetRoute(parseFleetBotsArgs, input => (readers.bots ?? readFleetBots)(input)),
+    fleet_bot: fleetRoute(parseFleetBotArgs, input => (readers.bot ?? readFleetBot)(input)),
+    fleet_work_feed: fleetRoute(parseFleetWorkFeedArgs, input => (readers.workFeed ?? readFleetWorkFeed)(input)),
+    fleet_work_board: fleetRoute(parseFleetWorkBoardArgs, input => (readers.workBoard ?? readFleetWorkBoard)(input)),
+    fleet_work_trace: fleetRoute(parseFleetWorkTraceArgs, input => (readers.workTrace ?? readFleetWorkTrace)(input)),
+    fleet_work_state: fleetRoute(parseFleetWorkStateArgs, input => (readers.workState ?? readFleetWorkState)(input)),
+    fleet_work_claims: fleetRoute(parseFleetWorkClaimsArgs, input => (readers.workClaims ?? readFleetWorkClaims)(input)),
+    fleet_work_statuses: fleetRoute(parseFleetWorkStatusesArgs, input => (readers.workStatuses ?? readFleetWorkStatuses)(input)),
+    fleet_coordination_claims: fleetRoute(args => {
+      const now = Date.now();
+      const filters = parseFleetCoordinationClaimsArgs(args, now);
+      return filters === null ? null : { filters, now };
+    }, ({ filters, now }) => (readers.coordinationClaims ?? readFleetCoordinationClaims)(filters, now)),
+    fleet_coordination_returns: fleetRoute(parseFleetCoordinationReturnsArgs, input => (readers.coordinationReturns ?? readFleetCoordinationReturns)(input)),
+    fleet_coordination_inbox: fleetRoute(parseFleetCoordinationInboxArgs, input => (readers.coordinationInbox ?? readFleetCoordinationInbox)(input)),
+    fleet_coordination_board: fleetRoute(parseFleetCoordinationBoardArgs, input => (readers.coordinationBoard ?? readFleetCoordinationBoard)(input)),
+    fleet_runtime_identity: fleetRoute(parseFleetNoArgs, () => (readers.runtimeIdentity ?? readFleetRuntimeIdentity)()),
+    fleet_runtime: fleetRoute(parseFleetRuntimeArgs, () => (readers.runtime ?? readFleetRuntime)()),
+    fleet_surface_owner: fleetRoute(parseFleetSurfaceOwnerArgs, input => (readers.surfaceOwner ?? readFleetSurfaceOwner)(input.surface)),
+    fleet_peer_ledger: fleetRoute(parseFleetPeerLedgerArgs, input => (readers.peerLedger ?? readFleetPeerLedger)(input)),
+    fleet_session_handoff: fleetRoute(parseFleetSessionHandoffArgs, input => (readers.sessionHandoff ?? readFleetSessionHandoff)(input)),
+    fleet_session_handoffs: fleetRoute(parseFleetSessionHandoffsArgs, input => (readers.sessionHandoffs ?? readFleetSessionHandoffs)(input)),
+    fleet_claim_execution: fleetRoute(parseFleetClaimExecutionArgs, () => (readers.claimExecution ?? readFleetClaimExecution)()),
+    fleet_channel_health: fleetRoute(parseFleetChannelHealthArgs, () => readFleetChannelHealth(readers.channelHealth)),
+    fleet_channels_overview: fleetRoute(parseFleetChannelsOverviewArgs, () => (readers.channelsOverview ?? readFleetChannelsOverview)()),
+    fleet_channels_status: fleetRoute(parseFleetChannelsStatusArgs, () => (readers.channelsStatus ?? readFleetChannelsStatus)()),
+    fleet_tailnet_peers: fleetRoute(parseFleetNoArgs, () => readFleetTailnetPeers(readers.tailnetPeers)),
+    fleet_pool_reach: fleetRoute(parseFleetNoArgs, () => readFleetPoolReach(readers.poolReach)),
+    fleet_review_pick: fleetRoute(parseFleetReviewPickArgs, input => (readers.reviewPick ?? readFleetReviewPick)(input)),
+    fleet_order_state: fleetRoute(parseFleetOrderStateArgs, input => (readers.orderState ?? readFleetOrderState)(input)),
+    fleet_claim_notices: fleetRoute(parseFleetClaimNoticesArgs, () => readFleetClaimNotices(readers.claimNotices)),
+    fleet_slack_replies: fleetRoute(parseFleetNoArgs, () => readFleetSlackReplies(readers.slackReplies)),
+    fleet_slack_evidence: fleetRoute(parseFleetSlackEvidenceArgs, input => (readers.slackEvidence ?? readFleetSlackEvidence)(input)),
+    fleet_slack_status: fleetRoute(parseFleetNoArgs, () => readFleetSlackStatus(readers.slackStatus)),
+    fleet_slack_map: fleetRoute(parseFleetSlackMapArgs, input => readFleetSlackMap(input, readers.slackMap)),
+    fleet_slack_trace: fleetRoute(parseFleetSlackTraceArgs, input => (readers.slackTrace ?? readFleetSlackTrace)(input)),
+    fleet_lanes: fleetRoute(parseFleetNoArgs, () => (readers.lanes ?? readFleetLanes)()),
+    fleet_unfed: fleetRoute(parseFleetUnfedArgs, input => (readers.unfed ?? readFleetUnfed)(input)),
+    fleet_usage_resets: fleetRoute(parseFleetNoArgs, () => (readers.usageResets ?? readFleetUsageResets)()),
+    fleet_reset_await: fleetRoute(parseFleetResetAwaitArgs, input => (readers.resetAwait ?? readFleetResetAwait)(input)),
+    fleet_reset_group_await: fleetRoute(parseFleetResetGroupAwaitArgs, input => (readers.resetGroupAwait ?? readFleetResetGroupAwait)(input)),
+    fleet_reset_release_await: fleetRoute(parseFleetResetReleaseAwaitArgs, input => (readers.resetReleaseAwait ?? readFleetResetReleaseAwait)(input)),
+    fleet_reset_history: fleetRoute(parseFleetResetHistoryArgs, input => (readers.resetHistory ?? readFleetResetHistory)(input)),
+    fleet_reset_follow: fleetRoute(parseFleetResetFollowArgs, input => (readers.resetFollow ?? readFleetResetFollow)(input)),
+    fleet_job_history: fleetRoute(parseFleetJobHistoryArgs, input => (readers.jobHistory ?? readFleetJobHistory)(input)),
+    fleet_job_history_batch: fleetRoute(parseFleetJobHistoryBatchArgs, input => (readers.jobHistoryBatch ?? readFleetJobHistoryBatch)(input)),
+    fleet_job_overlap: fleetRoute(parseFleetJobOverlapArgs, input => (readers.jobOverlap ?? readFleetJobOverlap)(input)),
+    fleet_job_current_batch: fleetRoute(parseFleetJobCurrentBatchArgs, input => (readers.jobCurrentBatch ?? readFleetJobCurrentBatch)(input)),
+    fleet_job_current: fleetRoute(parseFleetJobCurrentArgs, input => (readers.jobCurrent ?? readFleetJobCurrent)(input)),
+    fleet_intent_read: fleetRoute(parseFleetIntentReadArgs, input => (readers.intentRead ?? readFleetIntent)(input)),
+    fleet_orchestration_read: fleetRoute(parseFleetOrchestrationReadArgs, input => (readers.orchestrationRead ?? readFleetOrchestration)(input)),
+    fleet_job_current_snapshot: fleetRoute(parseFleetJobCurrentSnapshotArgs, input => (readers.jobCurrentSnapshot ?? readFleetJobCurrentSnapshot)(input)),
+    fleet_job_patch: fleetRoute(parseFleetJobPatchArgs, input => (readers.jobPatch ?? readFleetJobPatch)(input)),
+    fleet_path_history: fleetRoute(parseFleetPathHistoryArgs, input => (readers.pathHistory ?? readFleetPathHistory)(input)),
+    fleet_path_cochanges: fleetRoute(parseFleetPathCochangesArgs, input => (readers.pathCochanges ?? readFleetPathCochanges)(input)),
+    fleet_job_precheck: fleetRoute(parseFleetJobPrecheckArgs, input => (readers.jobPrecheck ?? readFleetJobPrecheck)(input)),
+    fleet_job_precheck_batch: fleetRoute(parseFleetJobPrecheckBatchArgs, input => (readers.jobPrecheckBatch ?? readFleetJobPrecheckBatch)(input)),
+    fleet_main_health: fleetRoute(parseFleetNoArgs, () => (readers.mainHealth ?? readFleetMainHealthTool)()),
+    fleet_waste_risk: fleetRoute(parseFleetNoArgs, () => (readers.wasteRisk ?? readFleetWasteRiskTool)()),
+    fleet_kept: fleetRoute(parseFleetNoArgs, () => (readers.kept ?? readFleetKeptTool)()),
+    fleet_trim: fleetRoute(parseFleetNoArgs, () => (readers.trim ?? readFleetTrimTool)()),
+    fleet_email_outbox: fleetRoute(parseFleetEmailOutboxArgs, input => (readers.emailOutbox ?? readFleetEmailOutbox)(input)),
+    fleet_email_outbox_await: fleetRoute(parseFleetEmailOutboxAwaitArgs,
+      (input, signal) => (readers.emailOutboxAwait ?? readFleetEmailOutboxAwait)(input, signal)),
+    fleet_comms_readiness: fleetRoute(parseFleetCommsReadinessArgs, () => (readers.commsReadiness ?? readFleetCommsReadiness)()),
+    fleet_email_outbox_batch_await: fleetRoute(parseFleetEmailOutboxBatchAwaitArgs,
+      (input, signal) => (readers.emailOutboxBatchAwait ?? readFleetEmailOutboxBatchAwait)(input, signal)),
+    fleet_comms_inbox: fleetRoute(parseFleetCommsInboxArgs, input => (readers.commsInbox ?? readFleetCommsInbox)(input)),
+    fleet_comms_requests: fleetRoute(parseFleetCommsRequestsArgs, input => (readers.commsRequests ?? readFleetCommsRequests)(input)),
+    fleet_mason_inbox: fleetRoute(parseFleetMasonInboxArgs, input => (readers.masonInbox ?? readFleetMasonInbox)(input)),
+    fleet_comms_status: fleetRoute(parseFleetCommsStatusArgs, () => (readers.commsStatus ?? readFleetCommsStatus)()),
+    fleet_comms_thread: fleetRoute(parseFleetCommsThreadArgs, input => (readers.commsThread ?? readFleetCommsThread)(input)),
+    fleet_owner_history: fleetRoute(parseFleetOwnerHistoryArgs, input => (readers.ownerHistory ?? readFleetOwnerHistory)(input)),
+    fleet_owner_pair: fleetRoute(parseFleetOwnerPairArgs, () => (readers.ownerPair ?? readFleetOwnerPair)()),
+    fleet_mason_thread: fleetRoute(parseFleetMasonThreadArgs, input => (readers.masonThread ?? readFleetMasonThread)(input)),
+    fleet_leader_thread: fleetRoute(parseFleetLeaderThreadArgs, input => (readers.leaderThread ?? readFleetLeaderThread)(input)),
+    fleet_leader_replies: fleetRoute(parseFleetLeaderRepliesArgs, input => (readers.leaderReplies ?? readFleetLeaderReplies)(input)),
+    fleet_leader_network: fleetRoute(parseFleetLeaderNetworkArgs, input => (readers.leaderNetwork ?? readFleetLeaderNetwork)(input)),
+    fleet_subagent: fleetRoute(parseFleetSubagentArgs, input => (readers.subagent ?? readFleetSubagent)(input)),
+    fleet_comms_health: fleetRoute(parseFleetCommsHealthArgs, () => (readers.commsHealth ?? readFleetCommsHealth)()),
+    fleet_comms_agent_status: fleetRoute(parseFleetCommsAgentStatusArgs, () => (readers.commsAgentStatus ?? readFleetCommsAgentStatus)()),
+    fleet_comms_agent_inbox: fleetRoute(parseFleetCommsAgentInboxArgs, input => (readers.commsAgentInbox ?? readFleetCommsAgentInbox)(input)),
+    fleet_comms_agent_archive: fleetRoute(parseFleetCommsAgentArchiveArgs, input => (readers.commsAgentArchive ?? readFleetCommsAgentArchive)(input)),
+    fleet_comms_agent_runs: fleetRoute(parseFleetCommsAgentRunsArgs, input => (readers.commsAgentRuns ?? readFleetCommsAgentRuns)(input)),
+    fleet_comms_agent_drafts: fleetRoute(parseFleetCommsAgentDraftsArgs, input => (readers.commsAgentDrafts ?? readFleetCommsAgentDrafts)(input)),
+    fleet_comms_agent_sends: fleetRoute(parseFleetCommsAgentSendsArgs, input => (readers.commsAgentSends ?? readFleetCommsAgentSends)(input)),
+    fleet_drafts: fleetRoute(parseFleetDraftsArgs, input => (readers.drafts ?? readFleetDrafts)(input)),
+    fleet_comms_diagnose: fleetRoute(parseFleetCommsDiagnoseArgs, () => (readers.commsDiagnose ?? readFleetCommsDiagnose)()),
+    fleet_forum: fleetRoute(parseFleetForumArgs, input => (readers.forum ?? readFleetForum)(input)),
+    fleet_notify_rules: fleetRoute(parseFleetNotifyRulesArgs, () => (readers.notifyRules ?? readFleetNotifyRules)()),
+    fleet_notify_route: fleetRoute(parseFleetNotifyRouteArgs, input => (readers.notifyRoute ?? readFleetNotifyRoute)(input)),
+    fleet_email_diagnosis: fleetRoute(parseFleetEmailDiagnosisArgs, () => (readers.emailDiagnosis ?? readFleetEmailDiagnosis)()),
+    fleet_imessage_path: fleetRoute(parseFleetImessagePathArgs, () => (readers.imessagePath ?? readFleetImessagePath)()),
+    fleet_imessage_acks: fleetRoute(parseFleetImessageAcksArgs, input => (readers.imessageAcks ?? readFleetImessageAcks)(input)),
+    fleet_imessage_tasks: fleetRoute(parseFleetImessageTasksArgs, input => (readers.imessageTasks ?? readFleetImessageTasks)(input)),
+    fleet_imessage_doctor: fleetRoute(parseFleetImessageDoctorArgs, () => (readers.imessageDoctor ?? readFleetImessageDoctor)()),
+    fleet_teammate_latency: fleetRoute(parseFleetTeammateLatencyArgs, input => (readers.teammateLatency ?? readFleetTeammateLatency)(input)),
+    fleet_ci_resume_inputs: fleetRoute(parseFleetCiResumeInputsArgs, input => (readers.ciResumeInputs ?? readFleetCiResumeInputs)(input)),
+    fleet_ci_receipt_await: fleetRoute(parseFleetCiReceiptAwaitArgs, (input, signal) => (readers.ciReceiptAwait ?? readFleetCiReceiptAwait)(input, signal)),
+    fleet_ci_receipt_await_batch: fleetRoute(parseFleetCiReceiptAwaitBatchArgs,
+      (input, signal) => (readers.ciReceiptAwaitBatch ?? readFleetCiReceiptAwaitBatch)(input, signal)),
+    fleet_release_candidate: fleetRoute(parseFleetReleaseCandidateArgs, input => (readers.releaseCandidate ?? readFleetReleaseCandidate)(input)),
+    fleet_gmail_triage_latest: fleetRoute(parseFleetGmailTriageLatestArgs, () => (readers.gmailTriageLatest ?? readFleetGmailTriageLatest)()),
+    fleet_disk_forecast: fleetRoute(parseFleetDiskForecastArgs, () => (readers.diskForecast ?? readFleetDiskForecast)()),
+    fleet_gmail_archive_plan_latest: fleetRoute(parseFleetGmailArchivePlanLatestArgs,
+      input => (readers.gmailArchivePlanLatest ?? readFleetGmailArchivePlanLatest)(input)),
+    fleet_self_tick_last: fleetRoute(parseFleetSelfTickLastArgs, () => (readers.selfTickLast ?? readFleetSelfTickLast)()),
+    fleet_recheck: fleetRoute(parseFleetRecheckArgs, () => (readers.recheck ?? readFleetRecheckTool)()),
+    fleet_recheck_history: fleetRoute(parseFleetRecheckHistoryArgs, input => (readers.recheckHistory ?? readFleetRecheckHistoryTool)(input)),
+    fleet_bridge_check: fleetRoute(parseFleetBridgeCheckArgs, () => (readers.bridgeCheck ?? readFleetBridgeCheck)()),
+  }));
+}
+
 /** SDK transport injection permits a real protocol round trip without a child. */
 export function createFleetServer(readers: FleetReaders = { status: readFleetStatus, loop: readFleetLoop, bus: readFleetBusHops, busInbox: readFleetBusInbox }): Server {
   // The standalone binary embeds the version; npm/source installs have a
   // package.json. Do not import the mutation-capable gateway just for metadata.
   let version = process.env.ASHLR_VERSION;
   if (!version) {
-    try { version = (createRequire(import.meta.url)('../../package.json') as { version: string }).version; }
+    try {
+      const metadata: unknown = createRequire(import.meta.url)('../../package.json');
+      if (isRecord(metadata) && typeof metadata.version === 'string') version = metadata.version;
+    }
     catch { /* standalone distributions may not contain a package.json */ }
   }
   const server = new Server({ name: 'phantom-fleet', version: version || '0.0.0-unknown' }, {
@@ -2569,6 +2765,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
   ] }));
+  const routes = fleetToolRoutes(readers);
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args = {} } = request.params;
     // Low-level SDK servers do not validate arguments against tools/list schemas.
@@ -2579,409 +2776,19 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       const { readNativeUpdateStatus } = await import('../core/desktop/native-update-status.js');
       return { content: [{ type: 'text', text: JSON.stringify(readNativeUpdateStatus()) }] };
     }
-    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_bus_stream' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_message_graph' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_agent_chat' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_group' && name !== 'fleet_bus_presence' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_board_read' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_bots' && name !== 'fleet_bot' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_work_state' && name !== 'fleet_work_claims' && name !== 'fleet_work_statuses' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_peer_inbox' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_channels_status' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_slack_map' && name !== 'fleet_slack_trace' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_requests' && name !== 'fleet_mason_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_owner_pair' && name !== 'fleet_mason_thread' && name !== 'fleet_leader_thread' && name !== 'fleet_leader_replies' && name !== 'fleet_leader_network' && name !== 'fleet_subagent' && name !== 'fleet_comms_health' && name !== 'fleet_comms_agent_status' && name !== 'fleet_comms_agent_inbox' && name !== 'fleet_comms_agent_archive' && name !== 'fleet_comms_agent_runs' && name !== 'fleet_comms_agent_drafts' && name !== 'fleet_comms_agent_sends' && name !== 'fleet_drafts' && name !== 'fleet_comms_diagnose' && name !== 'fleet_forum' && name !== 'fleet_notify_rules' && name !== 'fleet_notify_route' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_imessage_doctor' && name !== 'fleet_teammate_latency' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
+    const route = routes.get(name);
+    if (!route) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown fleet tool.');
     }
-    if (args == null || typeof args !== 'object' || Array.isArray(args)) {
+    if (!isRecord(args)) {
       throw new McpError(ErrorCode.InvalidParams, 'Invalid fleet tool arguments.');
     }
-    const surfaceOwner = name === 'fleet_surface_owner' ? parseFleetSurfaceOwnerArgs(args) : null;
-    const claimExecution = name === 'fleet_claim_execution' ? parseFleetClaimExecutionArgs(args) : null;
-    const retry = name === 'fleet_staging_inventory_retry' ? await retryStagingInventory(args, readers.stagingScanner) : null;
-    const stagingRoots = name === 'fleet_staging_inventory_batch' ? parseStagingBatchArgs(args) : null;
-    const fleetStagingInventory = name === 'fleet_staging_inventory' ? parseFleetStagingInventoryArgs(args) : null;
-    const limited = name === 'fleet_loop';
-    const maxLimit = MAX_FLEET_TICKS;
-    const limit = args['limit'] ?? 20;
-    const emptyHours = args['hours'] === undefined ? 24 : args['hours'];
-    const busHopsArgs = name === 'fleet_bus_hops' ? parseFleetBusHopsArgs(args) : null;
-    const inbox = name === 'fleet_bus_inbox' ? parseFleetBusInboxArgs(args) : null;
-    const busStreamArgs = name === 'fleet_bus_stream' ? parseFleetBusStreamArgs(args) : null;
-    const agentInboxArgs = name === 'fleet_agent_inbox' ? parseFleetAgentInboxArgs(args) : null;
-    const agentWorkArgs = name === 'fleet_agent_work' ? parseFleetAgentWorkArgs(args) : null;
-    const agentWakesArgs = name === 'fleet_agent_wakes' ? parseFleetAgentWakesArgs(args) : null;
-    const agentFollowArgs = name === 'fleet_agent_follow' ? parseFleetAgentFollowArgs(args) : null;
-    const agentMessagesArgs = name === 'fleet_agent_messages' ? parseFleetAgentMessagesArgs(args) : null;
-    const agentChannelsArgs = name === 'fleet_agent_channels' ? parseFleetAgentChannelsArgs(args) : null;
-    const agentIdentityArgs = name === 'fleet_agent_identity' ? parseFleetAgentIdentityArgs(args) : null;
-    const agentIdentitiesArgs = name === 'fleet_agent_identities' ? parseFleetAgentIdentitiesArgs(args) : null;
-    const agentConversationsArgs = name === 'fleet_agent_conversations' ? parseFleetAgentConversationsArgs(args) : null;
-    const agentEdgesArgs = name === 'fleet_agent_edges' ? parseFleetAgentEdgesArgs(args) : null;
-    const messageGraphArgs = name === 'fleet_message_graph' ? parseFleetMessageGraphArgs(args) : null;
-    const agentRosterArgs = name === 'fleet_agent_roster' ? parseFleetAgentRosterArgs(args) : null;
-    const agentMeshArgs = name === 'fleet_agent_mesh' ? parseFleetAgentMeshArgs(args) : null;
-    const agentChatArgs = name === 'fleet_agent_chat' ? parseFleetAgentChatArgs(args) : null;
-    const busChannelArgs = name === 'fleet_bus_channel' ? parseFleetBusChannelArgs(args) : null;
-    const busGroupArgs = name === 'fleet_bus_group' ? parseFleetBusGroupArgs(args) : null;
-    const busPresenceArgs = name === 'fleet_bus_presence' ? parseFleetBusPresenceArgs(args) : null;
-    const busShowArgs = name === 'fleet_bus_show' ? parseFleetBusShowArgs(args) : null;
-    const busThreadArgs = name === 'fleet_bus_thread' ? parseFleetBusThreadArgs(args) : null;
-    const busStatusArgs = name === 'fleet_bus_status' ? parseFleetBusStatusArgs(args) : null;
-    const busClaimsArgs = name === 'fleet_bus_claims' ? parseFleetBusClaimsArgs(args) : null;
-    const busBoardArgs = name === 'fleet_bus_board' ? parseFleetBusBoardArgs(args) : null;
-    const busBoardReadArgs = name === 'fleet_bus_board_read' ? parseFleetBusBoardReadArgs(args) : null;
-    const busDeadLettersArgs = name === 'fleet_bus_dead_letters' ? parseFleetBusDeadLettersArgs(args) : null;
-    const seatHandoffsArgs = name === 'fleet_seat_handoffs' ? parseFleetSeatHandoffsArgs(args) : null;
-    const botSeatsArgs = name === 'fleet_bot_seats' ? parseFleetBotSeatsArgs(args) : null;
-    const botsArgs = name === 'fleet_bots' ? parseFleetBotsArgs(args) : null;
-    const botArgs = name === 'fleet_bot' ? parseFleetBotArgs(args) : null;
-    const workFeedArgs = name === 'fleet_work_feed' ? parseFleetWorkFeedArgs(args) : null;
-    const workBoard = name === 'fleet_work_board' ? parseFleetWorkBoardArgs(args) : null;
-    const workTraceArgs = name === 'fleet_work_trace' ? parseFleetWorkTraceArgs(args) : null;
-    const workStateArgs = name === 'fleet_work_state' ? parseFleetWorkStateArgs(args) : null;
-    const workClaimsArgs = name === 'fleet_work_claims' ? parseFleetWorkClaimsArgs(args) : null;
-    const workStatusesArgs = name === 'fleet_work_statuses' ? parseFleetWorkStatusesArgs(args) : null;
-    const coordinationClaimsNow = name === 'fleet_coordination_claims' ? Date.now() : 0;
-    const coordinationClaimsArgs = name === 'fleet_coordination_claims' ? parseFleetCoordinationClaimsArgs(args, coordinationClaimsNow) : null;
-    const coordinationReturnsArgs = name === 'fleet_coordination_returns' ? parseFleetCoordinationReturnsArgs(args) : null;
-    const coordinationInboxArgs = name === 'fleet_coordination_inbox' ? parseFleetCoordinationInboxArgs(args) : null;
-    const coordinationBoardArgs = name === 'fleet_coordination_board' ? parseFleetCoordinationBoardArgs(args) : null;
-    const reviewPick = name === 'fleet_review_pick' ? parseFleetReviewPickArgs(args) : null;
-    const orderState = name === 'fleet_order_state' ? parseFleetOrderStateArgs(args) : null;
-    const history = name === 'fleet_reset_history' ? parseFleetResetHistoryArgs(args) : null;
-    const resetGroupAwait = name === 'fleet_reset_group_await' ? parseFleetResetGroupAwaitArgs(args) : null;
-    const resetAwait = name === 'fleet_reset_await' ? parseFleetResetAwaitArgs(args) : null;
-    const resetReleaseAwait = name === 'fleet_reset_release_await' ? parseFleetResetReleaseAwaitArgs(args) : null;
-    const resetFollow = name === 'fleet_reset_follow' ? parseFleetResetFollowArgs(args) : null;
-    const jobHistory = name === 'fleet_job_history' ? parseFleetJobHistoryArgs(args) : null;
-    const jobHistoryBatch = name === 'fleet_job_history_batch' ? parseFleetJobHistoryBatchArgs(args) : null;
-    const jobOverlap = name === 'fleet_job_overlap' ? parseFleetJobOverlapArgs(args) : null;
-    const jobCurrentBatch = name === 'fleet_job_current_batch' ? parseFleetJobCurrentBatchArgs(args) : null;
-    const jobCurrent = name === 'fleet_job_current' ? parseFleetJobCurrentArgs(args) : null;
-    const jobCurrentSnapshot = name === 'fleet_job_current_snapshot' ? parseFleetJobCurrentSnapshotArgs(args) : null;
-    const jobPatchArgs = name === 'fleet_job_patch' ? parseFleetJobPatchArgs(args) : null;
-    const pathHistory = name === 'fleet_path_history' ? parseFleetPathHistoryArgs(args) : null;
-    const pathCochanges = name === 'fleet_path_cochanges' ? parseFleetPathCochangesArgs(args) : null;
-    const jobPrecheck = name === 'fleet_job_precheck' ? parseFleetJobPrecheckArgs(args) : null;
-    const jobPrecheckBatch = name === 'fleet_job_precheck_batch' ? parseFleetJobPrecheckBatchArgs(args) : null;
-    const emailOutbox = name === 'fleet_email_outbox' ? parseFleetEmailOutboxArgs(args) : null;
-    const emailOutboxAwait = name === 'fleet_email_outbox_await' ? parseFleetEmailOutboxAwaitArgs(args) : null;
-    const emailOutboxBatchAwait = name === 'fleet_email_outbox_batch_await' ? parseFleetEmailOutboxBatchAwaitArgs(args) : null;
-    const commsReadinessArgs = name === 'fleet_comms_readiness' ? parseFleetCommsReadinessArgs(args) : null;
-    const channelsOverviewArgs = name === 'fleet_channels_overview' ? parseFleetChannelsOverviewArgs(args) : null;
-    const channelsStatusArgs = name === 'fleet_channels_status' ? parseFleetChannelsStatusArgs(args) : null;
-    const channelHealthArgs = name === 'fleet_channel_health' ? parseFleetChannelHealthArgs(args) : null;
-    const commsInboxArgs = name === 'fleet_comms_inbox' ? parseFleetCommsInboxArgs(args) : null;
-    const commsRequestsArgs = name === 'fleet_comms_requests' ? parseFleetCommsRequestsArgs(args) : null;
-    const masonInboxArgs = name === 'fleet_mason_inbox' ? parseFleetMasonInboxArgs(args) : null;
-    const commsStatusArgs = name === 'fleet_comms_status' ? parseFleetCommsStatusArgs(args) : null;
-    const commsThreadArgs = name === 'fleet_comms_thread' ? parseFleetCommsThreadArgs(args) : null;
-    const ownerHistoryArgs = name === 'fleet_owner_history' ? parseFleetOwnerHistoryArgs(args) : null;
-    const ownerPairArgs = name === 'fleet_owner_pair' ? parseFleetOwnerPairArgs(args) : null;
-    const masonThreadArgs = name === 'fleet_mason_thread' ? parseFleetMasonThreadArgs(args) : null;
-    const leaderThreadArgs = name === 'fleet_leader_thread' ? parseFleetLeaderThreadArgs(args) : null;
-    const leaderRepliesArgs = name === 'fleet_leader_replies' ? parseFleetLeaderRepliesArgs(args) : null;
-    const leaderNetworkArgs = name === 'fleet_leader_network' ? parseFleetLeaderNetworkArgs(args) : null;
-    const subagentArgs = name === 'fleet_subagent' ? parseFleetSubagentArgs(args) : null;
-    const commsHealthArgs = name === 'fleet_comms_health' ? parseFleetCommsHealthArgs(args) : null;
-    const commsAgentStatusArgs = name === 'fleet_comms_agent_status' ? parseFleetCommsAgentStatusArgs(args) : null;
-    const commsAgentInboxArgs = name === 'fleet_comms_agent_inbox' ? parseFleetCommsAgentInboxArgs(args) : null;
-    const commsAgentArchiveArgs = name === 'fleet_comms_agent_archive' ? parseFleetCommsAgentArchiveArgs(args) : null;
-    const commsAgentRunsArgs = name === 'fleet_comms_agent_runs' ? parseFleetCommsAgentRunsArgs(args) : null;
-    const commsAgentDraftsArgs = name === 'fleet_comms_agent_drafts' ? parseFleetCommsAgentDraftsArgs(args) : null;
-    const commsAgentSendsArgs = name === 'fleet_comms_agent_sends' ? parseFleetCommsAgentSendsArgs(args) : null;
-    const draftsArgs = name === 'fleet_drafts' ? parseFleetDraftsArgs(args) : null;
-    const commsDiagnoseArgs = name === 'fleet_comms_diagnose' ? parseFleetCommsDiagnoseArgs(args) : null;
-    const forumArgs = name === 'fleet_forum' ? parseFleetForumArgs(args) : null;
-    const notifyRulesArgs = name === 'fleet_notify_rules' ? parseFleetNotifyRulesArgs(args) : null;
-    const notifyRouteArgs = name === 'fleet_notify_route' ? parseFleetNotifyRouteArgs(args) : null;
-    const emailDiagnosisArgs = name === 'fleet_email_diagnosis' ? parseFleetEmailDiagnosisArgs(args) : null;
-    const gmailTriageLatestArgs = name === 'fleet_gmail_triage_latest' ? parseFleetGmailTriageLatestArgs(args) : null;
-    const diskForecastArgs = name === 'fleet_disk_forecast' ? parseFleetDiskForecastArgs(args) : null;
-    const gmailArchivePlanLatestArgs = name === 'fleet_gmail_archive_plan_latest' ? parseFleetGmailArchivePlanLatestArgs(args) : null;
-    const imessagePathArgs = name === 'fleet_imessage_path' ? parseFleetImessagePathArgs(args) : null;
-    const imessageAcks = name === 'fleet_imessage_acks' ? parseFleetImessageAcksArgs(args) : null;
-    const imessageTasks = name === 'fleet_imessage_tasks' ? parseFleetImessageTasksArgs(args) : null;
-    const imessageDoctorArgs = name === 'fleet_imessage_doctor' ? parseFleetImessageDoctorArgs(args) : null;
-    const teammateLatencyArgs = name === 'fleet_teammate_latency' ? parseFleetTeammateLatencyArgs(args) : null;
-    const slackEvidenceArgs = name === 'fleet_slack_evidence' ? parseFleetSlackEvidenceArgs(args) : null;
-    const slackMapArgs = name === 'fleet_slack_map' ? parseFleetSlackMapArgs(args) : null;
-    const slackTraceArgs = name === 'fleet_slack_trace' ? parseFleetSlackTraceArgs(args) : null;
-    const claimNoticesArgs = name === 'fleet_claim_notices' ? parseFleetClaimNoticesArgs(args) : null;
-    const ciResumeInputs = name === 'fleet_ci_resume_inputs' ? parseFleetCiResumeInputsArgs(args) : null;
-    const ciReceiptAwait = name === 'fleet_ci_receipt_await' ? parseFleetCiReceiptAwaitArgs(args) : null;
-    const ciReceiptAwaitBatch = name === 'fleet_ci_receipt_await_batch' ? parseFleetCiReceiptAwaitBatchArgs(args) : null;
-    const orchestrationRead = name === 'fleet_orchestration_read' ? parseFleetOrchestrationReadArgs(args) : null;
-    const intentRead = name === 'fleet_intent_read' ? parseFleetIntentReadArgs(args) : null;
-    const selfTickLastArgs = name === 'fleet_self_tick_last' ? parseFleetSelfTickLastArgs(args) : null;
-    const unfedArgs = name === 'fleet_unfed' ? parseFleetUnfedArgs(args) : null;
-    const sessionHandoffArgs = name === 'fleet_session_handoff' ? parseFleetSessionHandoffArgs(args) : null;
-    const sessionHandoffsArgs = name === 'fleet_session_handoffs' ? parseFleetSessionHandoffsArgs(args) : null;
-    const peerLedgerArgs = name === 'fleet_peer_ledger' ? parseFleetPeerLedgerArgs(args) : null;
-    const peerInboxArgs = name === 'fleet_peer_inbox' ? parseAgentBusPeerInboxArgs(args) : null;
-    const recheckArgs = name === 'fleet_recheck' ? parseFleetRecheckArgs(args) : null;
-    const recheckHistory = name === 'fleet_recheck_history' ? parseFleetRecheckHistoryArgs(args) : null;
-    const releaseCandidate = name === 'fleet_release_candidate' ? parseFleetReleaseCandidateArgs(args) : null;
-    if (name === 'fleet_empties' ? Object.keys(args).some(key => key !== 'hours') || typeof emptyHours !== 'number' || !Number.isFinite(emptyHours) || emptyHours <= 0 || emptyHours > 2160 :
-        name === 'fleet_review_pick' ? reviewPick === null :
-        name === 'fleet_order_state' ? orderState === null :
-        name === 'fleet_work_board' ? workBoard === null :
-        name === 'fleet_work_trace' ? workTraceArgs === null :
-        name === 'fleet_work_state' ? workStateArgs === null :
-        name === 'fleet_work_claims' ? workClaimsArgs === null :
-        name === 'fleet_work_statuses' ? workStatusesArgs === null :
-        name === 'fleet_orchestration_read' ? orchestrationRead === null :
-        name === 'fleet_intent_read' ? intentRead === null :
-        name === 'fleet_self_tick_last' ? selfTickLastArgs === null :
-        name === 'fleet_unfed' ? unfedArgs === null :
-        name === 'fleet_runtime' ? parseFleetRuntimeArgs(args) === null :
-        name === 'fleet_peer_ledger' ? peerLedgerArgs === null :
-        name === 'fleet_peer_inbox' ? peerInboxArgs === null :
-        name === 'fleet_session_handoff' ? sessionHandoffArgs === null :
-        name === 'fleet_session_handoffs' ? sessionHandoffsArgs === null :
-        name === 'fleet_surface_owner' ? surfaceOwner === null :
-        name === 'fleet_claim_execution' ? claimExecution === null :
-        name === 'fleet_recheck' ? recheckArgs === null :
-        name === 'fleet_recheck_history' ? recheckHistory === null :
-        name === 'fleet_bridge_check' ? parseFleetBridgeCheckArgs(args) === null :
-        name === 'fleet_release_candidate' ? releaseCandidate === null :
-        name === 'fleet_staging_inventory' ? fleetStagingInventory === null :
-        name === 'fleet_staging_inventory_retry' ? retry === null :
-        name === 'fleet_staging_inventory_batch' ? stagingRoots === null :
-        name === 'fleet_ci_receipt_await_batch' ? ciReceiptAwaitBatch === null :
-        name === 'fleet_ci_receipt_await' ? ciReceiptAwait === null :
-        name === 'fleet_ci_resume_inputs' ? ciResumeInputs === null :
-        name === 'fleet_comms_readiness' ? commsReadinessArgs === null :
-        name === 'fleet_channels_overview' ? channelsOverviewArgs === null :
-        name === 'fleet_channels_status' ? channelsStatusArgs === null :
-        name === 'fleet_channel_health' ? channelHealthArgs === null :
-        name === 'fleet_imessage_path' ? imessagePathArgs === null :
-        name === 'fleet_imessage_acks' ? imessageAcks === null :
-        name === 'fleet_imessage_tasks' ? imessageTasks === null :
-        name === 'fleet_imessage_doctor' ? imessageDoctorArgs === null :
-        name === 'fleet_teammate_latency' ? teammateLatencyArgs === null :
-        name === 'fleet_slack_evidence' ? slackEvidenceArgs === null :
-        name === 'fleet_slack_map' ? slackMapArgs === null :
-        name === 'fleet_slack_trace' ? slackTraceArgs === null :
-        name === 'fleet_claim_notices' ? claimNoticesArgs === null :
-        name === 'fleet_email_diagnosis' ? emailDiagnosisArgs === null :
-        name === 'fleet_gmail_triage_latest' ? gmailTriageLatestArgs === null :
-        name === 'fleet_disk_forecast' ? diskForecastArgs === null :
-        name === 'fleet_gmail_archive_plan_latest' ? gmailArchivePlanLatestArgs === null :
-        name === 'fleet_comms_inbox' ? commsInboxArgs === null :
-        name === 'fleet_comms_requests' ? commsRequestsArgs === null :
-        name === 'fleet_mason_inbox' ? masonInboxArgs === null :
-        name === 'fleet_comms_status' ? commsStatusArgs === null :
-        name === 'fleet_comms_thread' ? commsThreadArgs === null :
-        name === 'fleet_owner_history' ? ownerHistoryArgs === null :
-        name === 'fleet_owner_pair' ? ownerPairArgs === null :
-        name === 'fleet_mason_thread' ? masonThreadArgs === null :
-        name === 'fleet_leader_thread' ? leaderThreadArgs === null :
-        name === 'fleet_leader_replies' ? leaderRepliesArgs === null :
-        name === 'fleet_leader_network' ? leaderNetworkArgs === null :
-        name === 'fleet_subagent' ? subagentArgs === null :
-        name === 'fleet_comms_health' ? commsHealthArgs === null :
-        name === 'fleet_comms_agent_status' ? commsAgentStatusArgs === null :
-        name === 'fleet_comms_agent_inbox' ? commsAgentInboxArgs === null :
-        name === 'fleet_comms_agent_archive' ? commsAgentArchiveArgs === null :
-        name === 'fleet_comms_agent_runs' ? commsAgentRunsArgs === null :
-        name === 'fleet_comms_agent_drafts' ? commsAgentDraftsArgs === null :
-        name === 'fleet_comms_agent_sends' ? commsAgentSendsArgs === null :
-        name === 'fleet_drafts' ? draftsArgs === null :
-        name === 'fleet_comms_diagnose' ? commsDiagnoseArgs === null :
-        name === 'fleet_forum' ? forumArgs === null :
-        name === 'fleet_notify_rules' ? notifyRulesArgs === null :
-        name === 'fleet_notify_route' ? notifyRouteArgs === null :
-        name === 'fleet_email_outbox_batch_await' ? emailOutboxBatchAwait === null :
-        name === 'fleet_email_outbox_await' ? emailOutboxAwait === null :
-        name === 'fleet_email_outbox' ? emailOutbox === null :
-        name === 'fleet_job_precheck_batch' ? jobPrecheckBatch === null :
-        name === 'fleet_job_precheck' ? jobPrecheck === null :
-        name === 'fleet_path_cochanges' ? pathCochanges === null :
-        name === 'fleet_path_history' ? pathHistory === null :
-        name === 'fleet_job_history_batch' ? jobHistoryBatch === null :
-        name === 'fleet_job_overlap' ? jobOverlap === null :
-        name === 'fleet_job_current_batch' ? jobCurrentBatch === null :
-        name === 'fleet_job_current' ? jobCurrent === null :
-        name === 'fleet_job_current_snapshot' ? jobCurrentSnapshot === null :
-        name === 'fleet_job_patch' ? jobPatchArgs === null :
-        name === 'fleet_job_history' ? jobHistory === null :
-        name === 'fleet_reset_group_await' ? resetGroupAwait === null :
-        name === 'fleet_reset_await' ? resetAwait === null :
-        name === 'fleet_reset_release_await' ? resetReleaseAwait === null :
-        name === 'fleet_reset_follow' ? resetFollow === null :
-        name === 'fleet_bus_inbox' ? inbox === null :
-        name === 'fleet_bus_stream' ? busStreamArgs === null :
-        name === 'fleet_agent_inbox' ? agentInboxArgs === null :
-        name === 'fleet_agent_work' ? agentWorkArgs === null :
-        name === 'fleet_agent_wakes' ? agentWakesArgs === null :
-        name === 'fleet_agent_follow' ? agentFollowArgs === null :
-        name === 'fleet_agent_messages' ? agentMessagesArgs === null :
-        name === 'fleet_agent_channels' ? agentChannelsArgs === null :
-        name === 'fleet_agent_identity' ? agentIdentityArgs === null :
-        name === 'fleet_agent_identities' ? agentIdentitiesArgs === null :
-        name === 'fleet_agent_conversations' ? agentConversationsArgs === null :
-        name === 'fleet_agent_edges' ? agentEdgesArgs === null :
-        name === 'fleet_message_graph' ? messageGraphArgs === null :
-        name === 'fleet_agent_roster' ? agentRosterArgs === null :
-        name === 'fleet_agent_mesh' ? agentMeshArgs === null :
-        name === 'fleet_agent_chat' ? agentChatArgs === null :
-        name === 'fleet_bus_channel' ? busChannelArgs === null :
-        name === 'fleet_bus_group' ? busGroupArgs === null :
-        name === 'fleet_bus_presence' ? busPresenceArgs === null :
-        name === 'fleet_bus_show' ? busShowArgs === null :
-        name === 'fleet_bus_thread' ? busThreadArgs === null :
-        name === 'fleet_bus_status' ? busStatusArgs === null :
-        name === 'fleet_bus_claims' ? busClaimsArgs === null :
-        name === 'fleet_bus_board' ? busBoardArgs === null :
-        name === 'fleet_bus_board_read' ? busBoardReadArgs === null :
-        name === 'fleet_bus_dead_letters' ? busDeadLettersArgs === null :
-        name === 'fleet_seat_handoffs' ? seatHandoffsArgs === null :
-        name === 'fleet_bot_seats' ? botSeatsArgs === null :
-        name === 'fleet_bots' ? botsArgs === null :
-        name === 'fleet_bot' ? botArgs === null :
-        name === 'fleet_work_feed' ? workFeedArgs === null :
-        name === 'fleet_coordination_claims' ? coordinationClaimsArgs === null :
-        name === 'fleet_coordination_returns' ? coordinationReturnsArgs === null :
-        name === 'fleet_coordination_inbox' ? coordinationInboxArgs === null :
-        name === 'fleet_coordination_board' ? coordinationBoardArgs === null :
-        name === 'fleet_reset_history' ? history === null :
-        name === 'fleet_bus_hops' ? busHopsArgs === null :
-        Object.keys(args).some(key => !limited || key !== 'limit') ||
-        (limited && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > maxLimit)) ||
-        args['limit'] === null) {
+    const read = await route(args, extra.signal);
+    if (read === null) {
       throw new McpError(ErrorCode.InvalidParams, 'Invalid fleet tool arguments.');
     }
     try {
-      const value = name === 'fleet_staging_inventory' ? await (readers.stagingInventory ?? readFleetStagingInventory)(fleetStagingInventory as FleetStagingInventoryArgs)
-        : name === 'fleet_staging_inventory_retry' ? retry :
-        name === 'fleet_staging_inventory_batch' ? await readStagingBatch(stagingRoots as string[], readers.stagingScanner, extra.signal)
-        : name === 'fleet_status' ? await readers.status()
-        : name === 'fleet_empties' ? await (readers.empties ?? readFleetEmpties)(emptyHours as number)
-        : name === 'fleet_loop' ? await readers.loop(limit as number)
-        : name === 'fleet_bus_hops' ? await (readers.bus ?? readFleetBusHops)(busHopsArgs as FleetBusHopsArgs)
-        : name === 'fleet_host_runs' ? await (readers.hostRuns ?? readFleetRunsDirState)()
-        : name === 'fleet_coordination_claims' ? await (readers.coordinationClaims ?? readFleetCoordinationClaims)(coordinationClaimsArgs as CoordinationClaimsFilters, coordinationClaimsNow)
-        : name === 'fleet_coordination_returns' ? await (readers.coordinationReturns ?? readFleetCoordinationReturns)(coordinationReturnsArgs as FleetCoordinationReturnsArgs)
-        : name === 'fleet_coordination_inbox' ? await (readers.coordinationInbox ?? readFleetCoordinationInbox)(coordinationInboxArgs as FleetCoordinationInboxArgs)
-        : name === 'fleet_coordination_board' ? await (readers.coordinationBoard ?? readFleetCoordinationBoard)(coordinationBoardArgs as FleetCoordinationBoardArgs)
-        : name === 'fleet_runtime' ? await (readers.runtime ?? readFleetRuntime)()
-        : name === 'fleet_peer_ledger' ? (readers.peerLedger ?? readFleetPeerLedger)(peerLedgerArgs as FleetPeerLedgerArgs)
-        : name === 'fleet_peer_inbox' ? await (readers.peerInbox ?? readAgentBusPeerInbox)(peerInboxArgs!)
-        : name === 'fleet_session_handoff' ? (readers.sessionHandoff ?? readFleetSessionHandoff)(sessionHandoffArgs!)
-        : name === 'fleet_session_handoffs' ? (readers.sessionHandoffs ?? readFleetSessionHandoffs)(sessionHandoffsArgs!)
-        : name === 'fleet_surface_owner' ? await (readers.surfaceOwner ?? readFleetSurfaceOwner)(surfaceOwner!.surface)
-        : name === 'fleet_claim_execution' ? await (readers.claimExecution ?? readFleetClaimExecution)()
-        : name === 'fleet_runtime_identity' ? await (readers.runtimeIdentity ?? readFleetRuntimeIdentity)()
-        : name === 'fleet_channel_health' ? await readFleetChannelHealth(readers.channelHealth)
-        : name === 'fleet_channels_overview' ? await (readers.channelsOverview ?? readFleetChannelsOverview)()
-        : name === 'fleet_channels_status' ? await (readers.channelsStatus ?? readFleetChannelsStatus)()
-        : name === 'fleet_tailnet_peers' ? await readFleetTailnetPeers(readers.tailnetPeers)
-        : name === 'fleet_pool_reach' ? await readFleetPoolReach(readers.poolReach)
-        : name === 'fleet_review_pick' ? await (readers.reviewPick ?? readFleetReviewPick)(reviewPick as FleetReviewPickArgs)
-        : name === 'fleet_order_state' ? await (readers.orderState ?? readFleetOrderState)(orderState as FleetOrderStateArgs)
-        : name === 'fleet_claim_notices' ? await readFleetClaimNotices(readers.claimNotices)
-        : name === 'fleet_slack_replies' ? await readFleetSlackReplies(readers.slackReplies)
-        : name === 'fleet_lanes' ? await (readers.lanes ?? readFleetLanes)()
-        : name === 'fleet_unfed' ? await (readers.unfed ?? readFleetUnfed)(unfedArgs as FleetUnfedArgs)
-        : name === 'fleet_self_tick_last' ? await (readers.selfTickLast ?? (() => readFleetSelfTickLast()))()
-        : name === 'fleet_recheck' ? await (readers.recheck ?? (() => readFleetRecheckTool()))()
-        : name === 'fleet_recheck_history' ? await (readers.recheckHistory ?? readFleetRecheckHistoryTool)(recheckHistory as FleetRecheckHistoryArgs)
-        : name === 'fleet_bridge_check' ? await (readers.bridgeCheck ?? readFleetBridgeCheck)()
-        : name === 'fleet_usage_resets' ? await (readers.usageResets ?? readFleetUsageResets)()
-        : name === 'fleet_reset_group_await' ? await (readers.resetGroupAwait ?? readFleetResetGroupAwait)(resetGroupAwait as FleetResetGroupAwaitArgs)
-        : name === 'fleet_reset_await' ? await (readers.resetAwait ?? readFleetResetAwait)(resetAwait as FleetResetAwaitArgs)
-        : name === 'fleet_reset_release_await' ? await (readers.resetReleaseAwait ?? readFleetResetReleaseAwait)(resetReleaseAwait as FleetResetReleaseAwaitArgs)
-        : name === 'fleet_reset_follow' ? await (readers.resetFollow ?? readFleetResetFollow)(resetFollow as FleetResetFollowArgs)
-        : name === 'fleet_reset_history' ? await (readers.resetHistory ?? readFleetResetHistory)(history as FleetResetHistoryArgs)
-        : name === 'fleet_path_cochanges' ? await (readers.pathCochanges ?? readFleetPathCochanges)(pathCochanges as FleetPathCochangesArgs)
-        : name === 'fleet_path_history' ? await (readers.pathHistory ?? readFleetPathHistory)(pathHistory as FleetPathHistoryArgs)
-        : name === 'fleet_job_history' ? await (readers.jobHistory ?? readFleetJobHistory)(jobHistory as FleetJobHistoryArgs)
-        : name === 'fleet_job_history_batch' ? await (readers.jobHistoryBatch ?? readFleetJobHistoryBatch)(jobHistoryBatch as FleetJobHistoryBatchArgs)
-        : name === 'fleet_job_overlap' ? await (readers.jobOverlap ?? readFleetJobOverlap)(jobOverlap as FleetJobOverlapArgs)
-        : name === 'fleet_job_current_batch' ? await (readers.jobCurrentBatch ?? readFleetJobCurrentBatch)(jobCurrentBatch as FleetJobCurrentBatchArgs)
-        : name === 'fleet_job_current' ? await (readers.jobCurrent ?? readFleetJobCurrent)(jobCurrent as FleetJobCurrentArgs)
-        : name === 'fleet_job_current_snapshot' ? await (readers.jobCurrentSnapshot ?? readFleetJobCurrentSnapshot)(jobCurrentSnapshot as FleetJobCurrentSnapshotArgs)
-        : name === 'fleet_job_patch' ? await (readers.jobPatch ?? readFleetJobPatch)(jobPatchArgs as FleetJobPatchArgs)
-        : name === 'fleet_job_precheck_batch' ? await (readers.jobPrecheckBatch ?? readFleetJobPrecheckBatch)(jobPrecheckBatch as FleetJobPrecheckBatchArgs)
-        : name === 'fleet_job_precheck' ? await (readers.jobPrecheck ?? readFleetJobPrecheck)(jobPrecheck as FleetJobPrecheckArgs)
-        : name === 'fleet_main_health' ? await (readers.mainHealth ?? readFleetMainHealthTool)()
-        : name === 'fleet_waste_risk' ? await (readers.wasteRisk ?? readFleetWasteRiskTool)()
-        : name === 'fleet_kept' ? await (readers.kept ?? readFleetKeptTool)()
-        : name === 'fleet_trim' ? await (readers.trim ?? readFleetTrimTool)()
-        : name === 'fleet_email_outbox_batch_await' ? await (readers.emailOutboxBatchAwait ?? readFleetEmailOutboxBatchAwait)(emailOutboxBatchAwait as FleetEmailOutboxBatchAwaitArgs, extra.signal)
-        : name === 'fleet_email_outbox_await' ? await (readers.emailOutboxAwait ?? readFleetEmailOutboxAwait)(emailOutboxAwait as FleetEmailOutboxAwaitArgs, extra.signal)
-        : name === 'fleet_email_outbox' ? await (readers.emailOutbox ?? readFleetEmailOutbox)(emailOutbox as FleetEmailOutboxArgs)
-        : name === 'fleet_comms_readiness' ? await (readers.commsReadiness ?? readFleetCommsReadiness)()
-        : name === 'fleet_email_diagnosis' ? await (readers.emailDiagnosis ?? readFleetEmailDiagnosis)()
-        : name === 'fleet_gmail_triage_latest' ? await (readers.gmailTriageLatest ?? (async () => readFleetGmailTriageLatest()))()
-        : name === 'fleet_disk_forecast' ? await (readers.diskForecast ?? readFleetDiskForecast)()
-        : name === 'fleet_gmail_archive_plan_latest' ? await (readers.gmailArchivePlanLatest ?? (async (a: FleetGmailArchivePlanLatestArgs) => readFleetGmailArchivePlanLatest(a)))(gmailArchivePlanLatestArgs as FleetGmailArchivePlanLatestArgs)
-        : name === 'fleet_comms_inbox' ? await (readers.commsInbox ?? readFleetCommsInbox)(commsInboxArgs as FleetCommsInboxArgs)
-        : name === 'fleet_comms_requests' ? await (readers.commsRequests ?? readFleetCommsRequests)(commsRequestsArgs as FleetCommsRequestsArgs)
-        : name === 'fleet_mason_inbox' ? await (readers.masonInbox ?? readFleetMasonInbox)(masonInboxArgs as FleetMasonInboxArgs)
-        : name === 'fleet_comms_status' ? await (readers.commsStatus ?? readFleetCommsStatus)()
-        : name === 'fleet_comms_thread' ? await (readers.commsThread ?? readFleetCommsThread)(commsThreadArgs as FleetCommsThreadArgs)
-        : name === 'fleet_owner_history' ? await (readers.ownerHistory ?? readFleetOwnerHistory)(ownerHistoryArgs as FleetOwnerHistoryArgs)
-        : name === 'fleet_owner_pair' ? await (readers.ownerPair ?? readFleetOwnerPair)()
-        : name === 'fleet_mason_thread' ? await (readers.masonThread ?? readFleetMasonThread)(masonThreadArgs as FleetMasonThreadArgs)
-        : name === 'fleet_leader_thread' ? await (readers.leaderThread ?? readFleetLeaderThread)(leaderThreadArgs as FleetLeaderThreadArgs)
-        : name === 'fleet_leader_replies' ? await (readers.leaderReplies ?? readFleetLeaderReplies)(leaderRepliesArgs as FleetLeaderRepliesArgs)
-        : name === 'fleet_leader_network' ? await (readers.leaderNetwork ?? readFleetLeaderNetwork)(leaderNetworkArgs as FleetLeaderNetworkArgs)
-        : name === 'fleet_subagent' ? await (readers.subagent ?? readFleetSubagent)(subagentArgs as FleetSubagentArgs)
-        : name === 'fleet_comms_health' ? await (readers.commsHealth ?? readFleetCommsHealth)()
-        : name === 'fleet_comms_agent_status' ? await (readers.commsAgentStatus ?? readFleetCommsAgentStatus)()
-        : name === 'fleet_comms_agent_inbox' ? await (readers.commsAgentInbox ?? readFleetCommsAgentInbox)(commsAgentInboxArgs as FleetCommsAgentInboxArgs)
-        : name === 'fleet_comms_agent_archive' ? await (readers.commsAgentArchive ?? readFleetCommsAgentArchive)(commsAgentArchiveArgs as FleetCommsAgentArchiveArgs)
-        : name === 'fleet_comms_agent_runs' ? await (readers.commsAgentRuns ?? readFleetCommsAgentRuns)(commsAgentRunsArgs as FleetCommsAgentRunsArgs)
-        : name === 'fleet_comms_agent_drafts' ? await (readers.commsAgentDrafts ?? readFleetCommsAgentDrafts)(commsAgentDraftsArgs as FleetCommsAgentDraftsArgs)
-        : name === 'fleet_comms_agent_sends' ? await (readers.commsAgentSends ?? readFleetCommsAgentSends)(commsAgentSendsArgs as FleetCommsAgentSendsArgs)
-        : name === 'fleet_drafts' ? await (readers.drafts ?? readFleetDrafts)(draftsArgs as FleetDraftsArgs)
-        : name === 'fleet_comms_diagnose' ? await (readers.commsDiagnose ?? readFleetCommsDiagnose)()
-        : name === 'fleet_forum' ? await (readers.forum ?? readFleetForum)(forumArgs as FleetForumArgs)
-        : name === 'fleet_notify_rules' ? await (readers.notifyRules ?? readFleetNotifyRules)()
-        : name === 'fleet_notify_route' ? await (readers.notifyRoute ?? readFleetNotifyRoute)(notifyRouteArgs as FleetNotifyRouteArgs)
-        : name === 'fleet_imessage_path' ? await (readers.imessagePath ?? readFleetImessagePath)()
-        : name === 'fleet_imessage_acks' ? await (readers.imessageAcks ?? readFleetImessageAcks)(imessageAcks as FleetImessageAcksArgs)
-        : name === 'fleet_imessage_tasks' ? await (readers.imessageTasks ?? readFleetImessageTasks)(imessageTasks as FleetImessageTasksArgs)
-        : name === 'fleet_imessage_doctor' ? await (readers.imessageDoctor ?? readFleetImessageDoctor)()
-        : name === 'fleet_teammate_latency' ? await (readers.teammateLatency ?? readFleetTeammateLatency)(teammateLatencyArgs as FleetTeammateLatencyArgs)
-        : name === 'fleet_slack_evidence' ? await (readers.slackEvidence ?? readFleetSlackEvidence)(slackEvidenceArgs as FleetSlackEvidenceArgs)
-        : name === 'fleet_slack_status' ? await readFleetSlackStatus(readers.slackStatus)
-        : name === 'fleet_slack_map' ? await readFleetSlackMap(slackMapArgs as FleetSlackMapArgs, readers.slackMap)
-        : name === 'fleet_slack_trace' ? await (readers.slackTrace ?? readFleetSlackTrace)(slackTraceArgs as FleetSlackTraceArgs)
-        : name === 'fleet_ci_resume_inputs' ? await (readers.ciResumeInputs ?? readFleetCiResumeInputs)(ciResumeInputs as FleetCiResumeInputsArgs)
-        : name === 'fleet_ci_receipt_await' ? await (readers.ciReceiptAwait ?? readFleetCiReceiptAwait)(ciReceiptAwait as FleetCiReceiptAwaitArgs, extra.signal)
-        : name === 'fleet_ci_receipt_await_batch' ? await (readers.ciReceiptAwaitBatch ?? readFleetCiReceiptAwaitBatch)(ciReceiptAwaitBatch as FleetCiReceiptAwaitBatchArgs, extra.signal)
-        : name === 'fleet_orchestration_read' ? await (readers.orchestrationRead ?? readFleetOrchestration)(orchestrationRead as FleetOrchestrationReadArgs)
-        : name === 'fleet_intent_read' ? await (readers.intentRead ?? readFleetIntent)(intentRead as FleetIntentReadArgs)
-        : name === 'fleet_release_candidate' ? await (readers.releaseCandidate ?? readFleetReleaseCandidate)(releaseCandidate as FleetReleaseCandidateArgs)
-        : name === 'fleet_work_board' ? await (readers.workBoard ?? readFleetWorkBoard)(workBoard as FleetWorkBoardArgs)
-        : name === 'fleet_work_trace' ? await (readers.workTrace ?? readFleetWorkTrace)(workTraceArgs as FleetWorkTraceArgs)
-        : name === 'fleet_work_state' ? await (readers.workState ?? readFleetWorkState)(workStateArgs as FleetWorkStateArgs)
-        : name === 'fleet_work_claims' ? await (readers.workClaims ?? readFleetWorkClaims)(workClaimsArgs as FleetWorkClaimsArgs)
-        : name === 'fleet_work_statuses' ? await (readers.workStatuses ?? readFleetWorkStatuses)(workStatusesArgs as FleetWorkStatusesArgs)
-        : name === 'fleet_work_feed' ? await (readers.workFeed ?? readFleetWorkFeed)(workFeedArgs as FleetWorkFeedArgs)
-        : name === 'fleet_agent_inbox' ? await (readers.agentInbox ?? readFleetAgentInbox)(agentInboxArgs as FleetAgentInboxArgs)
-        : name === 'fleet_agent_work' ? await (readers.agentWork ?? readFleetAgentWork)(agentWorkArgs as FleetAgentWorkArgs)
-        : name === 'fleet_agent_wakes' ? await (readers.agentWakes ?? readFleetAgentWakes)(agentWakesArgs as FleetAgentWakesArgs)
-        : name === 'fleet_agent_follow' ? await (readers.agentFollow ?? readFleetAgentFollow)(agentFollowArgs as FleetAgentFollowArgs, extra.signal)
-        : name === 'fleet_agent_messages' ? await (readers.agentMessages ?? readFleetAgentMessages)(agentMessagesArgs as FleetAgentMessagesArgs)
-        : name === 'fleet_agent_channels' ? await (readers.agentChannels ?? readFleetAgentChannels)(agentChannelsArgs as FleetAgentChannelsArgs)
-        : name === 'fleet_agent_identity' ? await (readers.agentIdentity ?? readFleetAgentIdentity)(agentIdentityArgs as FleetAgentIdentityArgs)
-        : name === 'fleet_agent_identities' ? await (readers.agentIdentities ?? readFleetAgentIdentities)(agentIdentitiesArgs as FleetAgentIdentitiesArgs)
-        : name === 'fleet_agent_conversations' ? await (readers.agentConversations ?? readFleetAgentConversations)(agentConversationsArgs as FleetAgentConversationsArgs)
-        : name === 'fleet_agent_edges' ? await (readers.agentEdges ?? readFleetAgentEdges)(agentEdgesArgs as FleetAgentEdgesArgs)
-        : name === 'fleet_message_graph' ? await (readers.messageGraph ?? readFleetMessageGraph)(messageGraphArgs as FleetMessageGraphArgs)
-        : name === 'fleet_agent_roster' ? selectFleetAgentRoster(await (readers.agentRoster ?? readFleetAgentRoster)(), agentRosterArgs ?? {})
-        : name === 'fleet_agent_mesh' ? await (readers.agentMesh ?? readFleetAgentMesh)(agentMeshArgs as MeshFilters)
-        : name === 'fleet_agent_chat' ? await (readers.agentChat ?? readFleetAgentChat)(agentChatArgs as FleetAgentChatArgs)
-        : name === 'fleet_bus_channel' ? await (readers.busChannel ?? readFleetBusChannel)(busChannelArgs as FleetBusChannelArgs)
-        : name === 'fleet_bus_group' ? await (readers.busGroup ?? readFleetBusGroup)(busGroupArgs as FleetBusGroupArgs)
-        : name === 'fleet_bus_presence' ? await (readers.busPresence ?? readFleetBusPresence)(busPresenceArgs as FleetBusPresenceArgs)
-        : name === 'fleet_bus_show' ? await (readers.busShow ?? readFleetBusShow)(busShowArgs as FleetBusShowArgs)
-        : name === 'fleet_bus_thread' ? await (readers.busThread ?? readFleetBusThread)(busThreadArgs as FleetBusThreadArgs)
-        : name === 'fleet_bus_status' ? await (readers.busStatus ?? readFleetBusStatus)()
-        : name === 'fleet_bus_claims' ? await (readers.busClaims ?? readFleetBusClaims)(busClaimsArgs as FleetBusClaimsArgs)
-        : name === 'fleet_bus_board' ? await (readers.busBoard ?? readFleetBusBoard)(busBoardArgs as FleetBusBoardArgs)
-        : name === 'fleet_bus_board_read' ? await (readers.busBoardRead ?? readFleetBusBoardRead)(busBoardReadArgs as FleetBusBoardReadArgs)
-        : name === 'fleet_bus_dead_letters' ? await (readers.busDeadLetters ?? readFleetBusDeadLetters)(busDeadLettersArgs as FleetBusDeadLettersArgs)
-        : name === 'fleet_seat_handoffs' ? await (readers.seatHandoffs ?? readFleetSeatHandoffs)(seatHandoffsArgs as FleetSeatHandoffsArgs)
-        : name === 'fleet_bot_seats' ? await (readers.botSeats ?? readFleetBotSeats)(botSeatsArgs as FleetBotSeatsArgs)
-        : name === 'fleet_bots' ? await (readers.bots ?? readFleetBots)(botsArgs as FleetBotsArgs)
-        : name === 'fleet_bot' ? await (readers.bot ?? readFleetBot)(botArgs as FleetBotArgs)
-        : name === 'fleet_bus_stream' ? await (readers.busStream ?? readFleetBusStream)(busStreamArgs as FleetBusStreamArgs, extra.signal)
-        : await (readers.busInbox ?? readFleetBusInbox)(inbox as FleetBusInboxArgs);
+      const value = await read();
       // Scrub values before serialization: redaction regexes operate on prose
       // and may consume JSON quotes if applied to already serialized bytes.
       const text = JSON.stringify(value, (_key, item: unknown) =>

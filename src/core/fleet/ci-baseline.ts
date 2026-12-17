@@ -765,7 +765,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // authority-surface walks the compiled authority closure, so the dist
   // graph has no enumerable source closure and the toolchain manifests
   // seed the provable inputs; copy-assets copies the web public assets
-  // and the toolgraph manifest verbatim; build-preparation-builtin reads
+  // verbatim; build-preparation-builtin reads
   // the evaluator entries, the trusted preparation workflow source and
   // the verify wrappers it bundles (the esbuild transitive graph stays
   // unattributed); build-identity reads package.json. The
@@ -773,7 +773,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // so its closure cannot resolve at all -- its closed input list lives
   // in BUILD_STEP_INPUTS instead.
   'scripts/authority-surface.mjs': ['package.json', 'package-lock.json', 'tsconfig.json'],
-  'scripts/copy-assets.mjs': ['src/core/toolgraph/graph.json', 'src/core/web/public/app.js', 'src/core/web/public/index.html', 'src/core/web/public/styles.css'],
+  'scripts/copy-assets.mjs': ['src/core/web/public/app.js', 'src/core/web/public/index.html', 'src/core/web/public/styles.css'],
   'scripts/build-preparation-builtin.mjs': [
     'scripts/evaluators/preparation-verification-workflow.ts',
     'scripts/evaluators/preparation-verification.mjs',

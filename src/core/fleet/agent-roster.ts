@@ -15,7 +15,6 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DevinSession, DevinSessionPage } from '../devin/client.js';
-import { connectedClient } from '../devin/service.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { listCoordination } from '../agents/claim-store.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from './bus-work-claims.js';
@@ -295,6 +294,9 @@ async function defaultFetchLoopback(url: string, timeoutMs: number): Promise<{ s
 
 async function defaultListDevinCloud(): Promise<DevinSessionPage | { unavailable: string }> {
   try {
+    // Loaded per probe: the Devin service graph (cloud tracker, host merge) is
+    // ~90 modules the MCP gateway would otherwise import at startup.
+    const { connectedClient } = await import('../devin/service.js');
     const connected = await connectedClient();
     if ('error' in connected) return { unavailable: connected.error };
     return await connected.client.listSessions(connected.orgId, { first: 50 });

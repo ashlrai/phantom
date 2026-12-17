@@ -9,6 +9,7 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { openDockPane } from '../dock/dock-store.js';
 import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { usePollWhileVisible, useSectionVisible, useDocumentVisible } from '../shell/section-visibility.js';
+import { summarizeRequestStates } from './request-state-summary.js';
 import { JobRefs } from './JobRefs.js';
 import { busFeedMissing, busFeedQuery } from './bus-feed-queries.js';
 import { busTimeline, eventTone, relativeAt } from './bus-feed-model.js';
@@ -39,6 +40,9 @@ export function BusFeed({ now }: { now: number }) {
   const data = query.data;
   const traced = new Map((traceQuery.data?.items ?? []).map(item => [item.id, item]));
   const traceFailed = traceQuery.data == null;
+  const requestRows = rows.flatMap(row => row.kind === 'inbox' ? [row] : []);
+  const summary = summarizeRequestStates(requestRows.map(row => { const id = requestMessageId(row.text); return chipFor(id, traced.get(id ?? ''), traceFailed); }));
+  const capped = new Set(requestRows.flatMap(row => requestMessageId(row.text) ?? [])).size > WORK_TRACE_MAX_IDS;
   return <div className={styles.feed}>
     {query.error && query.updatedAt !== null ? <p role="status">Agent bus could not refresh · showing the reading from {new Date(query.updatedAt).toLocaleTimeString('en-GB')}</p> : null}
     <div className={styles.header}>
@@ -47,6 +51,7 @@ export function BusFeed({ now }: { now: number }) {
       {(['hops', 'events'] as const).map(source => data.sources[source] !== 'healthy'
         ? <StatusBadge key={source} status={data.sources[source]} tone="warning">{source === 'hops' ? 'hop log' : 'events'} {data.sources[source]}</StatusBadge> : null)}
     </div>
+    {summary ? <p role="status" data-request-summary data-tone={summary.tone} className={styles.summary}>{summary.text}{capped ? ` · first ${WORK_TRACE_MAX_IDS} shown` : ''}</p> : null}
     {data.hopsDropped > 0 ? <p>{data.hopsDropped} older hops omitted.</p> : null}
     {rows.length === 0 ? <EmptyState compact title="The bus is quiet. Hops appear when agents message each other." /> : null}
     <ul aria-label="Agent bus" className={styles.list}>
@@ -59,9 +64,15 @@ export function BusFeed({ now }: { now: number }) {
   </div>;
 }
 
-/** Never silently absent: loading, failure and an unreadable id all read "state unknown". */
-function WorkChip({ id, item, failed }: { id: string | null; item: Parameters<typeof workStateChip>[0]; failed: boolean }) {
-  const chip = id === null ? unknownWorkChip('This row does not name a message id.')
+type TraceItem = Parameters<typeof workStateChip>[0];
+
+/** Never silently absent: loading, failure and an unreadable id all read "state unknown". Shared by the chips and the summary line. */
+function chipFor(id: string | null, item: TraceItem, failed: boolean) {
+  return id === null ? unknownWorkChip('This row does not name a message id.')
     : failed ? unknownWorkChip('Work state could not be read yet.') : workStateChip(item);
+}
+
+function WorkChip({ id, item, failed }: { id: string | null; item: TraceItem; failed: boolean }) {
+  const chip = chipFor(id, item, failed);
   return <span data-work-state={chip.label} data-work-tone={chip.tone} className={styles.kind}><Tag size="sm" title={chip.title}>{chip.label}</Tag></span>;
 }
