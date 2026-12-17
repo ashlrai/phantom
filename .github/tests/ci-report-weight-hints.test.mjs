@@ -101,12 +101,12 @@ test('original artifact identity, expiry, attempt pins and stable raw bytes rema
   }
   f.snapshot.responses[endpoint] = baseline; f.saveSnapshot();
   assert.throws(() => convertOriginalReportHints({ ...f.request, run: { id: 100, attempt: 2 } }));
-  const raw = join(f.out, 'coverage/mac-general-1/reports/general-1-of-4.json'); chmodSync(raw, 0o600); writeFileSync(raw, '{}');
+  const raw = join(f.out, 'coverage/mac-general-1/reports/darwin-1-of-4.json'); chmodSync(raw, 0o600); writeFileSync(raw, '{}');
   assert.throws(() => convertOriginalReportHints(f.request));
 });
 
 test('raw reporter spans are checked after valid complete case closure, without inferring case duration', t => {
-  const f = original(t), originalRaw = JSON.parse(readFileSync(join(f.out, 'coverage/mac-general-1/reports/general-1-of-4.json')));
+  const f = original(t), originalRaw = JSON.parse(readFileSync(join(f.out, 'coverage/mac-general-1/reports/darwin-1-of-4.json')));
   for (const mutate of [m => { delete m.startTime; }, m => { m.endTime = null; }, m => { m.endTime = m.startTime - 1; },
     m => { m.startTime = Date.parse('2026-10-05T23:59:59.000Z'); }, m => { m.endTime = Date.parse('2026-10-06T00:00:02.000Z'); }]) {
     f.changeReport(raw => { raw.testResults = structuredClone(originalRaw.testResults); mutate(raw.testResults[0]); });

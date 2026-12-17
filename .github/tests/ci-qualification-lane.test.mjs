@@ -395,7 +395,7 @@ fs.writeFileSync(join(dirname(reports), 'npm-context.json'), JSON.stringify({
   node: fs.realpathSync(process.execPath), npmNode: fs.realpathSync(process.env.npm_node_execpath),
   lifecycle: process.env.npm_lifecycle_event, reports
 }), { mode: 0o600 });
-fs.writeFileSync(join(reports, 'general-3-of-4.json'), ${JSON.stringify(JSON.stringify(report(f.root)))}, { mode: 0o600 });
+fs.writeFileSync(join(reports, 'darwin-3-of-4.json'), ${JSON.stringify(JSON.stringify(report(f.root)))}, { mode: 0o600 });
 `);
   f.git(['add', '.']); f.commit('inert npm fixture');
   const revision = f.git(['rev-parse', 'HEAD']), tree = f.git(['rev-parse', 'HEAD^{tree}']);
@@ -418,7 +418,7 @@ fs.writeFileSync(join(reports, 'general-3-of-4.json'), ${JSON.stringify(JSON.str
   assert.notEqual(context.reports, f.env.ASHLR_TEST_CI_REPORT_DIRECTORY);
   const lane = JSON.parse(fs.readFileSync(join(directory, 'lane.json')));
   assert.deepEqual(lane.source, { revision, tree, eventSha: revision });
-  assert.deepEqual(lane.reports.map((item) => item.file), ['general-3-of-4.json']);
+  assert.deepEqual(lane.reports.map((item) => item.file), ['darwin-3-of-4.json']);
   assert.equal(f.git(['status', '--porcelain']), '');
   assert.equal(f.git(['rev-parse', 'HEAD']), revision);
 });

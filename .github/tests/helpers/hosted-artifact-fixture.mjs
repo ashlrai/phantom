@@ -43,9 +43,12 @@ export function fixture(t, complete = false, repository = hub.legacyName, packag
       fs.mkdirSync(join(root, p, '..'), { recursive: true }); fs.copyFileSync(new URL(`../../../${p}`, import.meta.url), join(root, p));
     }
     const { suites, marker } = isolatedScope(root);
-    for (const p of [...suites, marker, 'src/web-ui/example.test.tsx', ...[1, 2, 3, 4].map((n) => `test/general-${n}.test.ts`)]) {
+    for (const p of [...suites, marker, 'src/web-ui/example.test.tsx', ...Array.from({ length: 12 }, (_, i) => `test/general-${i + 1}.test.ts`)]) {
       fs.mkdirSync(join(root, p, '..'), { recursive: true }); fs.writeFileSync(join(root, p), '// synthetic fixture; never executed\n');
     }
+    // The first four general files stand in for the macOS-specific list.
+    fs.mkdirSync(join(root, 'test/config'), { recursive: true });
+    fs.writeFileSync(join(root, 'test/config/darwin-lane-membership.mjs'), `export const DARWIN_TEST_FILES = Object.freeze([\n${[1, 2, 3, 4].map((n) => `  'test/general-${n}.test.ts',\n`).join('')}]);\n`);
   }
   for (const [path, bytes] of Object.entries(sourceFiles)) {
     assert.ok(!path.startsWith('/') && path.split('/').every(part => part && part !== '..' && part !== '.'));
@@ -79,7 +82,8 @@ function laneFiles(f, role, directory, timings = false, tree = f.git('rev-parse'
   const scope = isolatedScope(f.root);
   const files = role === 'web' ? [{ file: 'web.json', module: 'src/web-ui/example.test.tsx' }] : role === 'mac-isolated' ?
     [...scope.suites, scope.marker, scope.marker].map((module, i) => ({ file: `isolated-${String(i + 1).padStart(2, '0')}.json`, module })) :
-    [{ file: `general-${role.at(-1)}-of-4.json`, module: `test/general-${role.at(-1)}.test.ts` }];
+    role.startsWith('linux-general-') ? [{ file: `general-${role.slice(14)}-of-12.json`, module: `test/general-${role.slice(14)}.test.ts` }] :
+    [{ file: `darwin-${role.at(-1)}-of-4.json`, module: `test/general-${role.at(-1)}.test.ts` }];
   const reports = files.map(({ file, module }, index) => {
     const rows = module === scope.marker ? ['automatic seed measurement: false', 'automatic seed measurement: true'].map((fullName, j) =>
       ({ fullName, status: j === index - 12 ? 'passed' : 'skipped', failureMessages: [] })) :
@@ -109,7 +113,7 @@ export function qualifiedFixture(t, { repository = hub.legacyName, schemaVersion
     fs.chmodSync(path, 0o600); fs.writeFileSync(path, `${JSON.stringify(manifest)}\n`);
   }
   const tree = f.git('rev-parse', 'HEAD^{tree}'), attestorSha = 'c'.repeat(40);
-  const roles = ['mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
+  const roles = [...Array.from({ length: 12 }, (_, i) => `linux-general-${i + 1}`), 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
   const artifactMap = { producer: { id: 200, name: 'ashlr-build-100-1', digest: `sha256:${'d'.repeat(64)}` }, lanes: roles.map((role, i) =>
     ({ role, id: 201 + i, name: `ashlr-qualification-${role}-100-1`, digest: `sha256:${String(i + 1).repeat(64)}` })) };
   // These expected lane records describe one committed fixture tree. Reuse

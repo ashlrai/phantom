@@ -104,7 +104,7 @@ for (const kind of ['failed official job', 'raw report changed', 'qualification 
   test(`complete verification refuses ${kind}`, (t) => {
     const f = qualifiedFixture(t);
     if (kind === 'failed official job') f.jobs[0].conclusion = 'failure';
-    if (kind === 'raw report changed') fs.appendFileSync(join(f.out, 'coverage/mac-general-1/reports/general-1-of-4.json'), ' ');
+    if (kind === 'raw report changed') fs.appendFileSync(join(f.out, 'coverage/mac-general-1/reports/darwin-1-of-4.json'), ' ');
     if (kind === 'qualification changed') { const q = { ...f.qualification, subjects: { ...f.qualification.subjects, packageSha256: '0'.repeat(64) } }; fs.chmodSync(join(f.out, 'qualification.json'), 0o600); fs.writeFileSync(join(f.out, 'qualification.json'), JSON.stringify(q)); }
     if (kind === 'source changed') fs.writeFileSync(join(f.root, 'package-lock.json'), 'changed');
     if (kind === 'signature refused') f.options.attestRun = () => { throw new Error('signature unavailable'); };
