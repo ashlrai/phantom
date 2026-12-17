@@ -78,6 +78,8 @@ describe('issue template chooser config', () => {
     expect(bugReport).not.toContain('`phm enroll list`');
     expect(bugReport).toContain('install.sh');
     expect(bugReport).toContain('install.ps1');
+    expect(bugReport).toContain('npm install -g @ashlr/phantom');
+    expect(bugReport).toContain('source');
   });
 
   it('routes vulnerabilities to SECURITY.md across every issue template', () => {
@@ -92,7 +94,7 @@ describe('issue template chooser config', () => {
       name?: unknown;
       description?: unknown;
       labels?: unknown;
-      body?: Array<{ type?: unknown; id?: unknown }>;
+      body?: Array<{ type?: unknown; id?: unknown; attributes?: { description?: unknown } }>;
     };
     expect(typeof feedback.name).toBe('string');
     expect(typeof feedback.description).toBe('string');
@@ -100,6 +102,8 @@ describe('issue template chooser config', () => {
     expect(feedback.labels).toContain('needs-triage');
     expect(Array.isArray(feedback.body)).toBe(true);
     expect(feedback.body!.some(item => item.type === 'textarea' && item.id === 'feedback')).toBe(true);
+    const versionField = feedback.body!.find(item => item.id === 'version');
+    expect(String(versionField?.attributes?.description ?? '')).toContain('npm run dev -- --version');
   });
 
   it('applies needs-triage across bug, feature and feedback templates while leaving good_first_issue unlabelled', () => {

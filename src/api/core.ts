@@ -1,5 +1,5 @@
 /**
- * api/core.ts — the PUBLIC programmatic surface of @ashlr/hub (M33).
+ * api/core.ts — the PUBLIC programmatic surface of @ashlr/phantom (M33).
  *
  * Curated, read-heavy re-exports so other tools can build on ashlr's local
  * stores without shelling out to the CLI. Everything here follows the same

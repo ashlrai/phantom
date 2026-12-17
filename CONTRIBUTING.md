@@ -131,7 +131,7 @@ succeed for `Merge Gate` to pass:
 | Secret-shape scan, Secret scan (diff) | Fail closed on secret-shaped values in the diff |
 | Classify PR site lane | Sorts the change into the site, docs or full lane |
 | Check generated files | Checks canonical launcher digests and runs `node scripts/generate-docs-llms.mjs`; fails if the generated tree changes |
-| Fast gate (typecheck + affected tests) | Runs on Ubuntu and checks types and tests selected from the diff, including doc-reading tests for docs-only changes |
+| Fast gate (typecheck + affected tests) | Runs on Ubuntu and checks types, real-I/O lane membership (`npm run lint:realio-lane`), and tests selected from the diff, including doc-reading tests for docs-only changes |
 
 Quick typecheck and the authority-drift check are advisory on pull requests.
 Cross-platform installer changes also run Linux install smoke tests. Release
@@ -232,11 +232,13 @@ To install the CLI while developing:
 ./install.sh    # macOS/Linux: builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
 ```
 
+On Windows (PowerShell 5.1 or 7), run the counterpart script from the repository root:
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1    # Windows: builds dist/, writes phm/ashlr shims in ~/.local/bin, smoke-tests `help` on both
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Both `install.sh` and `install.ps1` are idempotent: re-run them after pulling changes. They create only absent links or shims they own and refuse to replace an unrelated file or link.
+Both `install.sh` and `install.ps1` are idempotent — re-run after pulling changes. They create only absent links or shims in `~/.local/bin` and refuse to replace an unrelated file or link.
 
 ---
 
@@ -260,8 +262,8 @@ Both `install.sh` and `install.ps1` are idempotent: re-run them after pulling ch
 | `npm run docs:sync` | Regenerate every generated docs surface (freshness blocks, site pages, CODEMAP inventory, llms indexes); `-- --check` reports drift without writing |
 | `node scripts/check-test-names.mjs` | Flag duplicate test names across `test/` that collide in name-keyed reports |
 | `node scripts/generate-cli-docs.mjs` | Regenerate `docs/cli.md` from `phm --help` output; `--check` compares without writing |
-| `npm run typecheck` | Strict backend, web and desktop type checks, without emitting files |
-| `npm run typecheck:fast` | The same projects through `tsgo`, the native compiler; what `npm run gate` phase A runs |
+| `npm run typecheck` | Strict backend, web and desktop type checks via `tsgo`, without emitting files |
+| `npm run typecheck:fast` | Single-command `tsgo` check over the same projects (`npx --no-install tsgo`); what `npm run gate` phase A runs |
 | `npm run gate` | Fast local gate: build, static checks, the tests related to your diff and the smoke set, against the merge-base with `origin/master`; `-- --base <ref>` picks another base and `-- --json` prints a machine-readable result. Local feedback only; it never pushes or contacts model providers |
 | `npm run gate:full` | The same static checks, then the complete backend and web suites |
 | `npm run test:fast` | Run the backend `unit` project through the `test:ci` runner and write per-file durations to `.ashlr-gate/test-fast-durations.json`, warning on files over 20 seconds |
@@ -396,7 +398,8 @@ pressure stay separate; diagnostic values never change admission or worker count
 
 Hosted CI includes exhaustive Ubuntu shards, named Windows portability contracts,
 four exhaustive Mac partitions, a separate Mac lane for all isolated suites
-(two at a time, each in its own home with one worker; locally they stay serial
+(split across two duration-balanced macOS shards plus a Linux POSIX shard, combined into `mac-isolated`, running
+two at a time, each in its own home with one worker; locally they stay serial
 unless `ASHLR_TEST_CI_ISOLATED_CONCURRENCY=2`), macOS queue coverage, native
 broker checks and the Windows service authority lane. None of these lanes runs
 on a pull request, in the merge queue or on a `master` push; there `Merge Gate`

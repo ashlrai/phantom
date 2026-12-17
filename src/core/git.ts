@@ -313,11 +313,23 @@ function originAuthorityFrom(fetchOut: string | null, pushOut: string | null): G
  *   https://github.com/<org>/<repo>.git
  *   git@github.com:<org>/<repo>.git
  */
-export function getRemoteOrg(repoPath: string): {
+export function getRemoteOrg(repoPath: string): RemoteOrg {
+  return remoteOrgFrom(git(repoPath, [...REMOTE_ARGS]));
+}
+
+/** {@link getRemoteOrg} without blocking the event loop. Never rejects. */
+export async function getRemoteOrgAsync(repoPath: string): Promise<RemoteOrg> {
+  return remoteOrgFrom(await gitAsync(repoPath, REMOTE_ARGS));
+}
+
+const REMOTE_ARGS: readonly string[] = ['remote', 'get-url', 'origin'];
+
+export interface RemoteOrg {
   remote: string | null;
   org: string | null;
-} {
-  const remote = git(repoPath, ['remote', 'get-url', 'origin']);
+}
+
+function remoteOrgFrom(remote: string | null): RemoteOrg {
   if (!remote) return { remote: null, org: null };
 
   // HTTPS: https://github.com/org/repo(.git)?

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetLaneYield, fleetLaneYield } from '../src/cli/fleet-lane-yield.js';
+import { ledgerRowOutcome } from '../src/core/fleet/jobs-ledger-dialect.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 const now = Date.parse('2026-11-03T12:00:00Z');
@@ -134,4 +135,53 @@ it('lane-yield answers --json usage refusals with the fleet.lane-yield.v1 envelo
 
 it('lane-yield is registered as a fleet verb', async () => {
   expect((await FLEET_SUBCOMMAND_LOADERS['lane-yield']!()).cmdFleetLaneYield).toBe(cmdFleetLaneYield);
+});
+
+it('counts merges from metrics-outcomes reconciler rows across the job-id dialects', async () => {
+  const iso = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  // The reconciler copies PUBLISHED rows into terminal rows with no
+  // event:"outcome" marker: jobId/prUrl dialects, or the publish row's own
+  // event/job/url fields, plus the reconciler source.
+  const report = await fleetLaneYield(read(
+    JSON.stringify({ event: 'launch', job: 'A1', lane: 'codex', ts: iso(1) }),
+    JSON.stringify({ event: 'launch', job: 'A2', lane: 'codex', ts: iso(1) }),
+    JSON.stringify({ outcome: 'MERGED', jobId: 'A1', prUrl: 'https://github.com/o/r/pull/1', source: 'metrics-outcomes-reconciler', ts: iso(0.5) }),
+    JSON.stringify({ event: 'publish', job: 'A2', url: 'https://github.com/o/r/pull/2', outcome: 'MERGED', source: 'metrics-outcomes-reconciler', ts: iso(0.5) }),
+    JSON.stringify({ outcome: 'CLOSED', jobId: 'A3', prUrl: 'https://github.com/o/r/pull/3', source: 'metrics-outcomes-reconciler', ts: iso(0.5) }),
+  ), 2, now);
+  expect(report.lanes).toEqual([
+    { lane: 'codex', launches: 2, skips_by_code: {}, skips: 0, empty_finishes: 0, merged: 2, rows: 4, yield: 1, red: false },
+    { lane: 'unknown', launches: 0, skips_by_code: {}, skips: 0, empty_finishes: 0, merged: 0, rows: 1, yield: null, red: false },
+  ]);
+});
+
+it('prefers reconciler terminal verdicts over copied publish state and ignores bare publish merge claims', async () => {
+  const iso = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  const report = await fleetLaneYield(read(
+    JSON.stringify({ event: 'launch', job: 'P1', lane: 'claude', ts: iso(1) }),
+    JSON.stringify({ event: 'launch', job: 'P2', lane: 'claude', ts: iso(1) }),
+    JSON.stringify({ event: 'launch', job: 'P3', lane: 'claude', ts: iso(1) }),
+    // Reconciler MERGED overrides copied state: PUBLISHED and resolves mergedAt.
+    JSON.stringify({ event: 'publish', jobId: 'P1', state: 'PUBLISHED', outcome: 'MERGED', source: 'metrics-outcomes-reconciler', mergedAt: iso(0.5) }),
+    // Reconciler CLOSED overrides copied state: MERGED.
+    JSON.stringify({ event: 'publish', jobId: 'P2', state: 'MERGED', status: 'CLOSED', source: 'metrics-outcomes-reconciler', ts: iso(0.5) }),
+    // Bare publish claim without reconciler source is not a merge.
+    JSON.stringify({ event: 'publish', job: 'P3', outcome: 'MERGED', ts: iso(0.5) }),
+  ), 2, now);
+  expect(report.lanes).toEqual([
+    { lane: 'claude', launches: 3, skips_by_code: {}, skips: 0, empty_finishes: 0, merged: 1, rows: 6, yield: 1 / 3, red: false },
+  ]);
+});
+
+it.each([
+  [{ event: 'publish', state: 'PUBLISHED', outcome: 'MERGED', source: 'metrics-outcomes-reconciler' }, 'MERGED'],
+  [{ event: 'publish', state: 'MERGED', status: 'CLOSED', source: 'metrics-outcomes-reconciler' }, 'CLOSED'],
+  [{ event: 'publish', merged: true, status: 'CLOSED', source: 'metrics-outcomes-reconciler' }, 'CLOSED'],
+  [{ event: 'publish', state: 'MERGED', outcome: 'OPEN', source: 'metrics-outcomes-reconciler' }, null],
+  [{ event: 'publish', outcome: 'MERGED' }, null],
+  [{ outcome: 'MERGED' }, 'MERGED'],
+  [{ type: 'outcome', result: 'merged' }, 'MERGED'],
+  [{ event: 'publish', outcome: 'PUBLISHED', source: 'metrics-outcomes-reconciler' }, null],
+] as const)('resolves outcome evidence for %j', (row, expected) => {
+  expect(ledgerRowOutcome(row)).toBe(expected);
 });

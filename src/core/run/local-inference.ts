@@ -81,11 +81,6 @@ function splitAuthority(authority: string): { host: string; port?: string } | nu
   return { host: authority.slice(0, idx), port: authority.slice(idx + 1) };
 }
 
-/** True for the loopback hosts this gate accepts: 127.0.0.1, [::1], localhost. */
-export function isLoopbackHost(host: string): boolean {
-  return LOOPBACK_HOSTS.has(host.toLowerCase());
-}
-
 /** Pin localhost to a loopback literal so local endpoints never need DNS. */
 export function pinLoopbackHost(host: string): string {
   return host.toLowerCase() === 'localhost' ? '127.0.0.1' : host;

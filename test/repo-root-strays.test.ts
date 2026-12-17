@@ -95,5 +95,12 @@ describe('repo root strays', () => {
     expect(ignoreLines).toContain('/RESULT.md');
     expect(ignoreLines).toContain('handoff/**/RESULT.md');
     expect(ignoreLines).toContain('/staging/mason-only/');
+    expect(ignoreLines).toContain('dist/');
+    expect(ignoreLines).toContain('*.tsbuildinfo');
+    expect(ignoreLines).toContain('desktop/src-tauri/target/');
+    expect(ignoreLines).toContain('*.bak');
+    expect(ignoreLines).toContain('*.orig');
+    expect(ignoreLines).toContain('*.rej');
+    expect(ignoreLines).toContain('*.swp');
   });
 });

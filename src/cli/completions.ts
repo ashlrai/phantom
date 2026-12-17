@@ -65,6 +65,8 @@ export const TOP_LEVEL_COMMANDS: string[] = [
   'trail',
   // Estate cards and daily CI metrics (RQ-ESTATES, RQ-CIMETRICS).
   'estates', 'ci', 'ci-metrics', 'daily-fix', 'main',
+  // Recurring failure library (RQ-PHX-FAILURE-LIBRARY).
+  'failures',
   // Read-only disk report for agent worktrees (RQ-DISKFLOW).
   'disk',
   // What is loading this computer, by group (RQ-HOSTLOADN18PQ8).
@@ -107,6 +109,9 @@ const SUBCOMMANDS: Record<string, string[]> = {
   org: ['show', 'join', 'plan', 'init', 'leave', '--file', '--json', '--text', '--minutes', '--member', '--machine', '--name', '--lane', '--agent', '--queue', '--help'],
   team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say', 'export', 'import',
     '--team', '--as', '--json', '--pools', '--lanes', '--seats', '--share', '--repos', '--slack', '--email', '--phone', '--verified', '--role', '--branch', '--path', '--reason', '--ttl-min', '--dry-run', '--apply', '--out', '--file', '--help'],
+  // Mirror the verb switch in src/cli/improve.ts (cmdImprove).
+  improve: ['propose', 'register', 'measure', 'outcomes', 'sync-backlog', 'discover', 'observe', 'promote', 'lessons', 'knowledge', 'nightly', 'learning', 'experiment', 'proposal-prs',
+    '--team', '--open-pr', '--repo', '--repeat', '--dry-run', '--queue-merge', '--limit', '--json', '--help'],
   onboard: ['--yes', '--json', '--rollback', '--kill', '--locus-firm', '--ecosystem', '--grant', '--plan', '--select', '--help'],
   map: ['edges', 'replay', '--json', '--help'],
   role: ['status', 'decide', 'claim', 'heartbeat', 'release', 'leader', 'planner', 'reviewer',
@@ -189,7 +194,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     // passes test/cli-help-no-side-effects; a registry verb whose --help still
     // misbehaves stays out until it is fixed.
     'activity', 'admission', 'agent-conversations', 'agent-follow', 'agent-inbox', 'agent-roster', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
-    'bin-diff', 'board', 'bot-seats', 'bots', 'brains', 'bridge-check', 'brief-send', 'bus-adapters', 'bus-claim', 'bus-claim-key', 'bus-claims', 'bus-dead-letters', 'bus-follow', 'bus-group', 'bus-hops', 'bus-mailbox', 'bus-read', 'bus-reply', 'bus-reply-stdin', 'bus-send', 'bus-show', 'bus-status', 'bus-thread', 'bus-transport', 'caps-route', 'channel-health', 'channel-list', 'channel-presence', 'channel-read', 'channels-status', 'chat', 'chief-of-staff', 'ci-nightly', 'ci-plan', 'ci-receipt-await', 'ci-receipt-await-batch', 'ci-resume-inputs',
+    'bin-diff', 'board', 'bot-seats', 'bots', 'brains', 'bridge-check', 'brief-send', 'bus-adapters', 'bus-claim', 'bus-claim-key', 'bus-claims', 'bus-dead-letters', 'bus-follow', 'bus-group', 'bus-hops', 'bus-mailbox', 'bus-read', 'bus-reply', 'bus-reply-stdin', 'bus-send', 'bus-show', 'bus-status', 'bus-thread', 'bus-transport', 'caps-route', 'channel-health', 'channel-list', 'channel-presence', 'channel-read', 'channels-overview', 'channels-status', 'chat', 'chief-of-staff', 'ci-nightly', 'ci-plan', 'ci-receipt-await', 'ci-receipt-await-batch', 'ci-resume-inputs',
     'claim-bind', 'claim-drift', 'claim-execution', 'claim-notices', 'comms-agent', 'comms-diagnose', 'comms-health', 'comms-inbox', 'comms-readiness', 'comms-requests', 'comms-status', 'config', 'conflict-risk', 'context-drain', 'coordination',
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',
     'disk-forecast', 'disk-sweep', 'dispatch-events', 'done-evaluate', 'done-plan', 'dot-handoff', 'drafts', 'drift', 'edges',
@@ -217,6 +222,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   estates: ['--repo', '--json', '--help'],
   'ci': ['baseline', 'reruns', 'risk-tier', '--repo', '--json', '--queue', '--queue-file', '--apply', '--help'],
   'ci-metrics': ['--json', '--help'],
+  failures: ['scan', 'library', 'verify', 'propose', '--runs-dir', '--ci-dir', '--ci-runs', '--repo', '--days', '--min-traces', '--write', '--json', '--help'],
   main: ['blame', '--repo', '--good', '--bad', '--check', '--timeout-ms', '--json', '--help'],
   'daily-fix': ['validate', 'filter', 'dispatch', 'parse-fixup', '--json', '--help'],
   recovery: ['list', 'inspect', 'attest', 'abandon'],

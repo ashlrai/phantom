@@ -12,11 +12,11 @@ import {
 
 export const FLEET_SPEND_RECORD_SCHEMA = 'fleet.spend-record.v1';
 
-const USAGE = `Usage: phm fleet spend-record --file <absolute-existing-jsonl-path> --row-file <absolute-json-file-path> [--apply] [--json]
+const USAGE = `Usage: phm fleet spend-record --file <absolute-existing-jsonl-path> (--row-file <absolute-json-file-path> | --row-stdin) [--apply] [--json]
 Append one recorded coding-pool spend decision (a single JSON object) to an existing local JSONL ledger.
 Preview is the default and writes nothing. --apply appends exactly the normalized row as one line.
 Refused without writing: relative paths, missing or non-regular or symlink targets, unterminated ledgers,
-ledgers at the read ceiling, row files over ${SPEND_ROW_MAX_BYTES} bytes, and any row the source parser rejects.
+ledgers at the read ceiling, row inputs over ${SPEND_ROW_MAX_BYTES} bytes, and any row the source parser rejects.
 Nothing is created, no parent directory is made and no home directory is scanned. Null quota and cost stay null.
 Recording is a measured assertion only: not provider verification, live balance evidence, dispatch authorization,
 or a VERIFIED work claim. No network call, no reweighting, no routing change.
@@ -53,6 +53,24 @@ function readRowFile(file: string): string {
   }
 }
 
+/** Read at most one bounded row from a noninteractive stream. */
+async function readRowStdin(input: NodeJS.ReadableStream): Promise<string> {
+  if ('isTTY' in input && input.isTTY) throw new SpendLedgerAppendError('standard input must not be interactive');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of input as AsyncIterable<Buffer | string>) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > SPEND_ROW_MAX_BYTES) throw new SpendLedgerAppendError('standard input exceeds the row ceiling');
+      chunks.push(bytes);
+    }
+  } catch {
+    throw new SpendLedgerAppendError('standard input could not be read');
+  }
+  return Buffer.concat(chunks, size).toString('utf8');
+}
+
 /** Parse the row file as one JSON object through the source parser; null means refused. */
 export function decodeSpendRow(text: string): SpendDecision {
   const row = parseSpendDecision(text.trim());
@@ -70,10 +88,11 @@ export function buildSpendRecordReceipt(status: 'preview' | 'applied', bytes: nu
   };
 }
 
-export async function cmdFleetSpendRecord(args: string[]): Promise<number> {
+export async function cmdFleetSpendRecord(args: string[], input: NodeJS.ReadableStream = process.stdin): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(USAGE); return 0; }
   let file: string | undefined;
   let rowFile: string | undefined;
+  let rowStdin = false;
   let apply = false;
   let seenJson = false;
   const json = args.includes('--json');
@@ -88,13 +107,15 @@ export async function cmdFleetSpendRecord(args: string[]): Promise<number> {
     else if (a === '--apply' && !apply) apply = true;
     else if (a === '--file' && file === undefined && args[i + 1] !== undefined) file = args[++i];
     else if (a.startsWith('--file=') && file === undefined) file = a.slice('--file='.length);
+    else if (a === '--row-stdin' && !rowStdin) rowStdin = true;
     else if (a === '--row-file' && rowFile === undefined && args[i + 1] !== undefined) rowFile = args[++i];
     else if (a.startsWith('--row-file=') && rowFile === undefined) rowFile = a.slice('--row-file='.length);
     else return refuseUsage();
   }
-  if (!file || !rowFile || !isAbsolute(file) || !isAbsolute(rowFile)) return refuseUsage();
+  if (!file || !isAbsolute(file) || (rowStdin === (rowFile !== undefined)) || (rowFile !== undefined && !isAbsolute(rowFile))) return refuseUsage();
   try {
-    const row = decodeSpendRow(readRowFile(rowFile));
+    if (rowStdin) checkSpendLedgerTarget(file, 0);
+    const row = decodeSpendRow(rowStdin ? await readRowStdin(input) : readRowFile(rowFile!));
     const lineBytes = Buffer.byteLength(canonicalSpendLine(row), 'utf8');
     let bytes = lineBytes;
     if (apply) bytes = appendSpendDecision(file, row).bytes;

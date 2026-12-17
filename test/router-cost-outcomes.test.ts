@@ -80,15 +80,16 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
   } as RouterOutcomeRead;
 }
 
-/** The four recorded cost figures on one outcome; pass only the ones under test. */
+/** Cost figures on one outcome, with omitted figures treated as unknown. */
 function figures(over: {
-  costUsd?: number | null; tokens?: number | null; acus?: number | null; poolPct?: number | null;
+  costUsd?: number | null; tokens?: number | null; acus?: number | null; poolPct?: number | null; modeled?: number | null;
 }): Partial<RouterOutcome> {
   return {
     cost_usd: over.costUsd === undefined ? null : over.costUsd,
     tokens_total: over.tokens === undefined ? null : over.tokens,
     acus: over.acus === undefined ? null : over.acus,
     pool_pct_used: over.poolPct === undefined ? null : over.poolPct,
+    modeled_cost_usd: over.modeled ?? null,
   };
 }
 
@@ -103,19 +104,19 @@ describe('foldCostOutcomes', () => {
 
   it('tallies jobs and the outcome block per recorded (signal, band)', () => {
     const cells = foldCostOutcomes([
-      // Cheap across every unit: sub-dollar, 100k tokens, 1 ACU, half a pool point — merged clean.
+      // Low cost across all five signals and a held merge.
       outcome('A', {
-        ...figures({ costUsd: 0.5, tokens: 100_000, acus: 1, poolPct: 0.5 }),
+        ...figures({ costUsd: 0.5, tokens: 100_000, acus: 1, poolPct: 0.5, modeled: 0.4 }),
         merged: true, ci_first_pass: true, wall_s: 300, empty: false,
       }),
       // Mid-priced, merged then reverted, CI failed, finished empty.
       outcome('B', {
-        ...figures({ costUsd: 20, tokens: 2_000_000, acus: 20, poolPct: 10 }),
+        ...figures({ costUsd: 20, tokens: 2_000_000, acus: 20, poolPct: 10, modeled: 30 }),
         merged: true, reverted: true, ci_first_pass: false, wall_s: 1200, empty: true,
       }),
       // Steep across every unit, closed unmerged with no CI/wall/empty verdicts.
       outcome('C', {
-        ...figures({ costUsd: 100, tokens: 20_000_000, acus: 200, poolPct: 80 }),
+        ...figures({ costUsd: 100, tokens: 20_000_000, acus: 200, poolPct: 80, modeled: 100 }),
         merged: false, ci_first_pass: null, wall_s: null, empty: null,
       }),
       // Only a dollar figure recorded — joins the one cost_usd cell its band earns.
@@ -123,7 +124,7 @@ describe('foldCostOutcomes', () => {
       // No recorded figure joins no cell.
       outcome('E', figures({})),
     ]);
-    // One outcome feeds up to four cells — one per recorded unit.
+    // A job contributes to one cell per recorded signal.
     expect(cells.map((c) => `${c.signal}:${c.band}`)).toEqual([
       'cost_usd:usd_0_1',
       'cost_usd:usd_16_64',
@@ -137,6 +138,9 @@ describe('foldCostOutcomes', () => {
       'pool_pct_used:pct_0_1',
       'pool_pct_used:pct_4_16',
       'pool_pct_used:pct_64_plus',
+      'modeled_cost_usd:mod_0_1',
+      'modeled_cost_usd:mod_16_64',
+      'modeled_cost_usd:mod_64_plus',
     ]);
     const cheapUsd = cells.find((c) => c.signal === 'cost_usd' && c.band === 'usd_0_1')!;
     expect(cheapUsd).toMatchObject({
@@ -166,6 +170,24 @@ describe('foldCostOutcomes', () => {
     });
     const steepPct = cells.find((c) => c.signal === 'pool_pct_used' && c.band === 'pct_64_plus')!;
     expect(steepPct).toMatchObject({ jobs: 1, held: 0, merge_rate: 0, figure_mean: 80 });
+    expect(cells.find((c) => c.band === 'mod_64_plus')).toMatchObject({
+      jobs: 1, resolved: 1, held: 0, reverted: 0, merge_rate: 0,
+      figure_known: 1, figure_mean: 100,
+    });
+  });
+
+  it('keeps modeled dollar memberships and means separate from recorded spend', () => {
+    const cells = foldCostOutcomes([
+      outcome('A', figures({ modeled: 7 })),
+      outcome('B', figures({ costUsd: 8, modeled: 9 })),
+      outcome('C', figures({ modeled: 0 })),
+    ]);
+    expect(cells).toMatchObject([
+      { signal: 'cost_usd', band: 'usd_4_16', jobs: 1, figure_mean: 8 },
+      { signal: 'modeled_cost_usd', band: 'mod_0_1', jobs: 1, figure_mean: 0, cost_known: 0, cost_usd_mean: null },
+      { signal: 'modeled_cost_usd', band: 'mod_4_16', jobs: 2, resolved: 2, held: 2, merge_rate: 1,
+        figure_known: 2, figure_mean: 8, cost_known: 1, cost_usd_mean: 8 },
+    ]);
   });
 
   it('keeps merge_rate, ci_first_pass_rate, every mean and empty_rate null when the cohort recorded none', () => {
@@ -204,12 +226,12 @@ describe('foldCostOutcomes', () => {
 
   it('presents cells signal by signal, each ladder cheap to steep', () => {
     const cells = foldCostOutcomes([
-      // One outcome per ladder rung across all four signals.
-      outcome('A', figures({ costUsd: 0.5, tokens: 50_000, acus: 1, poolPct: 0.5 })),
-      outcome('B', figures({ costUsd: 2, tokens: 300_000, acus: 3, poolPct: 2 })),
-      outcome('C', figures({ costUsd: 8, tokens: 2_000_000, acus: 10, poolPct: 8 })),
-      outcome('D', figures({ costUsd: 30, tokens: 8_000_000, acus: 50, poolPct: 30 })),
-      outcome('E', figures({ costUsd: 100, tokens: 20_000_000, acus: 200, poolPct: 80 })),
+      // Cover every band and place modeled values at each lower boundary.
+      outcome('A', figures({ costUsd: 0.5, tokens: 50_000, acus: 1, poolPct: 0.5, modeled: 0 })),
+      outcome('B', figures({ costUsd: 2, tokens: 300_000, acus: 3, poolPct: 2, modeled: 1 })),
+      outcome('C', figures({ costUsd: 8, tokens: 2_000_000, acus: 10, poolPct: 8, modeled: 4 })),
+      outcome('D', figures({ costUsd: 30, tokens: 8_000_000, acus: 50, poolPct: 30, modeled: 16 })),
+      outcome('E', figures({ costUsd: 100, tokens: 20_000_000, acus: 200, poolPct: 80, modeled: 64 })),
     ]);
     expect(cells.map((c) => `${c.signal}:${c.band}`)).toEqual([
       'cost_usd:usd_0_1',
@@ -232,10 +254,14 @@ describe('foldCostOutcomes', () => {
       'pool_pct_used:pct_4_16',
       'pool_pct_used:pct_16_64',
       'pool_pct_used:pct_64_plus',
+      'modeled_cost_usd:mod_0_1',
+      'modeled_cost_usd:mod_1_4',
+      'modeled_cost_usd:mod_4_16',
+      'modeled_cost_usd:mod_16_64',
+      'modeled_cost_usd:mod_64_plus',
     ]);
-    // The vocabulary is closed at four signals on five-band ladders —
-    // every honest fold stays under the cap.
-    expect(cells).toHaveLength(20);
+    expect(cells).toHaveLength(25);
+    expect(COST_OUTCOMES_MAX_CELLS).toBe(30);
     expect(cells.length).toBeLessThanOrEqual(COST_OUTCOMES_MAX_CELLS);
   });
 });
@@ -245,17 +271,19 @@ describe('router outcomes costs block', () => {
     const report = buildRouterOutcomesReport(read({
       outcomes: [
         outcome('A', { ...figures({ costUsd: 0.5, tokens: 100_000 }), merged: true }),
-        outcome('B', { ...figures({ costUsd: 100, tokens: 20_000_000 }), merged: false }),
+        outcome('B', { ...figures({ costUsd: 100, tokens: 20_000_000, modeled: 0.4 }), merged: false }),
         outcome('C', figures({})),
       ],
     }), 1);
     expect(report.returned).toBe(1);
-    // A joins two cells (cost_usd + tokens_total); B joins two; C joins none.
-    expect(report.costs).toHaveLength(4);
+    expect(report.costs).toHaveLength(5);
     const steep = report.costs.find((c) => c.signal === 'cost_usd' && c.band === 'usd_64_plus')!;
     expect(steep).toMatchObject({ jobs: 1, held: 0, merge_rate: 0, figure_mean: 100 });
     const cheap = report.costs.find((c) => c.signal === 'tokens_total' && c.band === 'tok_0_250k')!;
     expect(cheap).toMatchObject({ jobs: 1, held: 1, merge_rate: 1, figure_mean: 100_000 });
+    expect(report.costs.find((c) => c.signal === 'modeled_cost_usd')).toMatchObject({
+      band: 'mod_0_1', jobs: 1, held: 0, merge_rate: 0, figure_mean: 0.4,
+    });
   });
 
   it('renders one text line per (signal, band) before the outcome rows', () => {
@@ -266,7 +294,7 @@ describe('router outcomes costs block', () => {
           merged: true, ci_first_pass: false, wall_s: 300, empty: false,
         }),
         outcome('B', {
-          ...figures({ tokens: 500_000 }),
+          ...figures({ tokens: 500_000, modeled: 4 }),
           merged: null, ci_first_pass: true, wall_s: 600, empty: null,
         }),
         outcome('C', figures({})),
@@ -277,6 +305,7 @@ describe('router outcomes costs block', () => {
     expect(costLines).toEqual([
       'cost_signal=cost_usd cost_band=usd_1_4 jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known) figure_mean=2',
       'cost_signal=tokens_total cost_band=tok_250k_1m jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=600 empty=unknown figure_mean=500000',
+      'cost_signal=modeled_cost_usd cost_band=mod_4_16 jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=600 empty=unknown figure_mean=4',
     ]);
     // Cost lines precede the per-job outcome rows; the other tally
     // blocks may render between them and the rows.
@@ -284,6 +313,7 @@ describe('router outcomes costs block', () => {
     expect(afterCosts.some((l) => l.includes('merged='))).toBe(true);
     // The per-job line still carries the recorded cost labels.
     expect(lines.find((l) => l.startsWith('A '))).toContain('cost_usd=2');
+    expect(lines.find((l) => l.startsWith('B '))).toContain('modeled_cost_usd=4');
     expect(lines.find((l) => l.startsWith('C '))).toContain('cost_usd=unknown');
   });
 
@@ -308,15 +338,19 @@ describe('router outcomes costs block', () => {
       // J3 recorded no cost figures at all.
       '{"job":"J3","lane":"alpha","phase":"MERGED","ts":"2026-11-01T00:20:00Z","mergedAt":"2026-11-01T01:20:00Z"}',
     ].join('\n'));
+    writeFileSync(join(runs, 'metrics', 'job-cost-model.jsonl'), [
+      '{"schema":"ashlr.job-cost-model/v1","job":"J1","modeledValueUsd":0.1}',
+      '{"schema":"ashlr.job-cost-model/v1","job":"J1","modeledValueUsd":0.3}',
+      '{"schema":"ashlr.job-cost-model/v1","job":"J2","modeledValueUsd":30}',
+    ].join('\n'));
     const result = await readRouterOutcomes({ runsDir: runs, ashlarDir: join(root, 'ashlar'), authorityEvidence: null });
     const report = buildRouterOutcomesReport(result, 100);
     const byJob = new Map(result.outcomes.map((o) => [o.job_id, o]));
-    expect(byJob.get('J1')).toMatchObject({ cost_usd: 0.5, tokens_total: 100000, acus: 1 });
-    expect(byJob.get('J2')).toMatchObject({ cost_usd: 20, tokens_total: 2000000, acus: 20 });
-    expect(byJob.get('J3')).toMatchObject({ cost_usd: null, tokens_total: null, acus: null });
+    expect(byJob.get('J1')).toMatchObject({ cost_usd: 0.5, tokens_total: 100000, acus: 1, modeled_cost_usd: 0.4 });
+    expect(byJob.get('J2')).toMatchObject({ cost_usd: 20, tokens_total: 2000000, acus: 20, modeled_cost_usd: 30 });
+    expect(byJob.get('J3')).toMatchObject({ cost_usd: null, tokens_total: null, acus: null, modeled_cost_usd: null });
 
-    // J1 joins three cheap cells; J2 joins three steep cells; J3 joins none.
-    expect(report.costs).toHaveLength(6);
+    expect(report.costs).toHaveLength(8);
     const byCell = new Map(report.costs.map((c) => [`${c.signal}:${c.band}`, c]));
     expect(byCell.get('cost_usd:usd_0_1')).toMatchObject({
       jobs: 1, resolved: 1, held: 1, reverted: 0, merge_rate: 1,
@@ -334,7 +368,13 @@ describe('router outcomes costs block', () => {
     expect(byCell.get('acus:acu_8_32')).toMatchObject({
       jobs: 1, held: 0, figure_mean: 20,
     });
+    expect(byCell.get('modeled_cost_usd:mod_0_1')).toMatchObject({
+      jobs: 1, resolved: 1, held: 1, merge_rate: 1, figure_mean: 0.4,
+    });
+    expect(byCell.get('modeled_cost_usd:mod_16_64')).toMatchObject({
+      jobs: 1, resolved: 1, held: 0, merge_rate: 0, figure_mean: 30,
+    });
     // J3's unrecorded figures contribute to no cell.
-    expect(report.costs.reduce((n, c) => n + c.jobs, 0)).toBe(6);
+    expect(report.costs.reduce((n, c) => n + c.jobs, 0)).toBe(8);
   });
 });

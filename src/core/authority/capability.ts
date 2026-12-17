@@ -35,7 +35,7 @@ import {
 } from './effective-config.js';
 import { appendLedger, withLedgerTransaction } from './ledger.js';
 import { currentCapacityForBreachCheck, recordReserveBreachesUnderLock } from './reserve-breach.js';
-import { stepRolloutUnderLock, type RolloutStepResult } from './rollout.js';
+import { stepRolloutUnderLock } from './rollout.js';
 import type { EffectivePolicy } from './types.js';
 
 /** Handle for one resident run. Opaque to callers; B-U1 validates it on every mint. */
@@ -107,13 +107,6 @@ export function closeStandingSession(session: StandingSession): void {
   });
 }
 
-/** The last rollout step this process took (for tick records / diagnostics). */
-let lastRolloutStep: RolloutStepResult | null = null;
-
-export function lastStandingRolloutStep(): RolloutStepResult | null {
-  return lastRolloutStep;
-}
-
 /** Re-verify everything and mint this tick's single-use capability. */
 export function mintStandingTickCapability(session: StandingSession): MintStandingTickResult {
   if (typeof session !== 'object' || session === null || !openSessions.has(session)) {
@@ -144,7 +137,6 @@ export function mintStandingTickCapability(session: StandingSession): MintStandi
       return stepRolloutUnderLock(tx, grant, nowMs);
     });
     if (stepped.ok && stepped.value) {
-      lastRolloutStep = stepped.value;
       if (stepped.value.decision !== 'hold') {
         // The ladder moved: re-derive the policy so this tick already runs at
         // the new rung (a regression narrows immediately).

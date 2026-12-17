@@ -204,10 +204,10 @@ describe('local exhaustive prepublish shards', () => {
       shard?: string; file?: string; excludes: string[]; workers: string; unitWorkers?: string; parallelism: string[]; bail: string; home: string;
     });
     expect(rows).toHaveLength(1);
-    // Alone on its machine, the shard gets the two workers a full local run
-    // spreads over two concurrent single-worker shards.
+    // Alone on its machine, the shard may use up to three workers; the
+    // wrapper's memory policy lowers that to what the host can hold.
     expect(rows[0]).toMatchObject({
-      shard: `--shard=${shard}/4`, workers: '--maxWorkers=2', unitWorkers: '1', parallelism: [], bail: '--bail=0',
+      shard: `--shard=${shard}/4`, workers: '--maxWorkers=3', unitWorkers: '3', parallelism: [], bail: '--bail=0',
     });
     expect(rows[0]?.file).toBeUndefined();
     expect(rows[0]?.excludes.sort()).toEqual([...isolatedFiles, markerFile].map(file => `--exclude=${file}`).sort());

@@ -81,7 +81,6 @@ imports, individual files, semantics or contract coverage.
 - `src/core/amplify/`
 - `src/core/approvals/`
 - `src/core/ask/`
-- `src/core/ask-flow/`
 - `src/core/authority/`
 - `src/core/autofix/`
 - `src/core/automations/`
@@ -115,9 +114,9 @@ imports, individual files, semantics or contract coverage.
 - `src/core/eval/`
 - `src/core/events/`
 - `src/core/fabric/`
+- `src/core/failures/`
 - `src/core/fleet/`
 - `src/core/foundry/`
-- `src/core/ft/`
 - `src/core/generative/`
 - `src/core/genome/`
 - `src/core/github/`

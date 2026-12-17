@@ -47,6 +47,8 @@ describe('published author identity and license consistency', () => {
     expect(readFileSync('site/index.html', 'utf8')).toContain(
       '"license": "https://github.com/ashlrai/phantom/blob/master/LICENSE"',
     );
+    expect(readFileSync('docs/FAQ.md', 'utf8')).toContain('MIT. See [LICENSE](../LICENSE).');
+    expect(readFileSync('examples/universe-site/app/seo.ts', 'utf8')).toContain("'/blob/master/LICENSE'");
   });
 
   it('matches the desktop bundle and About menu copyright holder to LICENSE', () => {

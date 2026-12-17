@@ -1190,6 +1190,7 @@ describe('m141 judge-trace — outcomeStats', () => {
 
 describe('m141 runManager — records judge trace per proposal', () => {
   it('runManager records a trace with fullReasoning and scores for each judged proposal', async () => {
+    vi.resetModules();
     const verdictObj = { verdict: 'ship', value: 5, correctness: 4, scope: 1, alignment: 5, rationale: 'M141 trace test.' };
     const client = mockClientWithReasoning(verdictObj);
 
@@ -1272,10 +1273,12 @@ describe('m141 runManager — records judge trace per proposal', () => {
       vi.doUnmock('../src/core/run/provider-client.js');
       vi.doUnmock('../src/core/fleet/decisions-ledger.js');
       vi.doUnmock('../src/core/inbox/merge.js');
+      vi.resetModules();
     }
   });
 
   it('runManager records traces for multiple proposals', async () => {
+    vi.resetModules();
     const verdictObj = { verdict: 'review', value: 3, correctness: 3, scope: 3, alignment: 3, rationale: 'Needs inspection.' };
     const client = mockClientWithReasoning(verdictObj);
 
@@ -1337,6 +1340,7 @@ describe('m141 runManager — records judge trace per proposal', () => {
       vi.doUnmock('../src/core/inbox/store.js');
       vi.doUnmock('../src/core/run/provider-client.js');
       vi.doUnmock('../src/core/fleet/decisions-ledger.js');
+      vi.resetModules();
     }
   });
 });
@@ -1347,6 +1351,7 @@ describe('m141 runManager — records judge trace per proposal', () => {
 
 describe('m141 — reasoning-before-verdict: verdict JSON still parseable', () => {
   it('judgeProposal correctly parses verdict JSON when reasoning precedes it', async () => {
+    vi.resetModules();
     const rawResponse = [
       '<reasoning>',
       'VALUE: 4 — solid improvement with clear benefit.',
@@ -1383,6 +1388,7 @@ describe('m141 — reasoning-before-verdict: verdict JSON still parseable', () =
       expect(verdict.rationale).toContain('Clean change');
     } finally {
       vi.doUnmock('../src/core/inbox/merge.js');
+      vi.resetModules();
     }
   });
 

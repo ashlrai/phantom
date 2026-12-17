@@ -15,6 +15,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { sameWork } from '../fleet/job-gaps.js';
 import { extractJobPaths } from '../fleet/job-precheck.js';
 import { goalFromPrompt, readPanes, stem, words } from '../fleet/bets-check.js';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
@@ -28,10 +29,11 @@ const DUPCHECK_WINDOW_DAYS = 7;
 const CLI_REFERENCE = 'docs/CLI-REFERENCE.md';
 const MAX_GOAL = 12_000;
 const MAX_MERGED = 5_000;
+const MAX_QUEUED = 2_000;
 
-export type DupcheckVerdict = 'likely_done' | 'partial' | 'new' | 'unknown';
+export type DupcheckVerdict = 'duplicate' | 'likely_done' | 'partial' | 'new' | 'unknown';
 export type DupcheckNounKind = 'command' | 'flag' | 'file' | 'panel';
-export interface DupcheckEvidence { type: 'command' | 'docs' | 'file' | 'panel' | 'merged'; ref: string; detail: string }
+export interface DupcheckEvidence { type: 'command' | 'docs' | 'file' | 'panel' | 'merged' | 'queued'; ref: string; detail: string }
 export interface DupcheckNoun { kind: DupcheckNounKind; text: string; found: boolean; evidence: DupcheckEvidence[] }
 export interface DupcheckReport {
   schema: typeof DUPCHECK_SCHEMA;
@@ -48,11 +50,13 @@ export interface DupcheckReport {
 
 export interface DupcheckCommand { name: string; text: string; ref: string; type: 'command' | 'docs' }
 export interface DupcheckMerged { jobId: string | null; pr: number | null; title: string; mergedAt: string }
+export interface DupcheckQueued { jobId: string; title: string }
 export interface DupcheckSources {
   commands: DupcheckCommand[];
   panes: string[];
   fileExists: (path: string) => boolean;
   merged: DupcheckMerged[];
+  queued: DupcheckQueued[];
   gaps: string[];
 }
 
@@ -127,6 +131,8 @@ function matchPanel(noun: string, panes: readonly string[]): string | null {
 const mergedLabel = (m: DupcheckMerged): string => (m.pr === null ? m.jobId ?? 'a merged job' : `PR #${m.pr}`);
 const mergedEvidence = (m: DupcheckMerged, why: string): DupcheckEvidence =>
   ({ type: 'merged', ref: mergedLabel(m), detail: `${why}: "${m.title.slice(0, 120)}" (merged ${m.mergedAt.slice(0, 10)})` });
+const queuedEvidence = (q: DupcheckQueued, why: string): DupcheckEvidence =>
+  ({ type: 'queued', ref: q.jobId, detail: `${why}: "${q.title.slice(0, 120)}"` });
 
 /** Does a merged title talk about this command? Needs the whole phrase, e.g. "queue dupcheck". */
 function mergedForCommand(noun: string, merged: readonly DupcheckMerged[]): DupcheckMerged | null {
@@ -134,10 +140,29 @@ function mergedForCommand(noun: string, merged: readonly DupcheckMerged[]): Dupc
   return merged.find(m => phrase.test(m.title)) ?? null;
 }
 
+function queuedReason(goal: string, currentJobId: string | null, queued: readonly DupcheckQueued[]): { job: DupcheckQueued; reason: string } | null {
+  const current = goal.trim();
+  const currentCommands = commandNouns(current);
+  for (const row of queued) {
+    if (currentJobId !== null && row.jobId === currentJobId) continue;
+    if (row.title === current) return { job: row, reason: 'already queued with the same goal' };
+    const queuedCommands = commandNouns(row.title);
+    if (currentCommands.length && queuedCommands.length) {
+      if (currentCommands.length === queuedCommands.length && currentCommands.every((noun, index) => noun === queuedCommands[index])) {
+        return { job: row, reason: 'already queued as the same work' };
+      }
+      continue;
+    }
+    if (sameWork(row.title, current)) return { job: row, reason: 'already queued as the same work' };
+  }
+  return null;
+}
+
 /** Pure check of one goal against the given sources. */
 export function dupcheckGoalText(text: string, sources: DupcheckSources, opts: { jobId?: string | null; kind?: 'job' | 'file' | 'text' } = {}): DupcheckReport {
   const goal = dupcheckGoal(text);
   const jobId = opts.jobId ?? null;
+  const queued = queuedReason(goal, jobId, sources.queued);
   const nouns: DupcheckNoun[] = [];
 
   for (const noun of commandNouns(goal)) {
@@ -166,7 +191,11 @@ export function dupcheckGoalText(text: string, sources: DupcheckSources, opts: {
   }
 
   const sameJob = jobId ? sources.merged.find(m => m.jobId === jobId) : undefined;
-  const evidence = [...nouns.flatMap(n => n.evidence), ...(sameJob ? [mergedEvidence(sameJob, 'this job id already merged')] : [])];
+  const evidence = [
+    ...nouns.flatMap(n => n.evidence),
+    ...(sameJob ? [mergedEvidence(sameJob, 'this job id already merged')] : []),
+    ...(queued ? [queuedEvidence(queued.job, queued.reason)] : []),
+  ];
   const source = { kind: opts.kind ?? 'text', id: jobId };
   const base: Omit<DupcheckReport, 'verdict' | 'summary'> = { schema: DUPCHECK_SCHEMA, source, nouns, evidence, gaps: [...sources.gaps] };
 
@@ -175,6 +204,10 @@ export function dupcheckGoalText(text: string, sources: DupcheckSources, opts: {
   const missing = nouns.filter(n => !n.found), have = nouns.filter(n => n.found);
   if (sameJob) {
     return { ...base, verdict: 'likely_done', summary: `Already done: this job id merged as ${mergedLabel(sameJob)} in the last ${DUPCHECK_WINDOW_DAYS} days. Do not launch it again.` };
+  }
+  if (queued) {
+    const how = queued.reason === 'already queued with the same goal' ? 'the same goal' : 'the same work';
+    return { ...base, verdict: 'duplicate', summary: `Duplicate: ${queued.job.jobId} already asks for ${how}. Do not queue or launch this one too.` };
   }
   if (!nouns.length) {
     return { ...base, verdict: 'unknown', summary: 'Unknown: the goal names no command, file or panel, so there is nothing to look up. Read the goal and check by hand.' };
@@ -239,10 +272,28 @@ export async function readMergedJobs(runsDir: string, now: number, days = DUPCHE
   return ok ? [...rows.values()] : null;
 }
 
+export async function readQueuedJobs(runsDir: string): Promise<DupcheckQueued[] | null> {
+  let rows: ReturnType<typeof parseReadyRows>;
+  try { rows = parseReadyRows(await readReadyText(join(runsDir, 'queue', 'ready.tsv'))); }
+  catch { return null; }
+  const out: DupcheckQueued[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (out.length >= MAX_QUEUED) break;
+    if (!row.id || !row.promptPath || seen.has(row.id)) continue;
+    let text: string;
+    try { text = readFileSync(row.promptPath, 'utf8'); } catch { continue; }
+    out.push({ jobId: row.id, title: dupcheckGoal(text).trim() });
+    seen.add(row.id);
+  }
+  return out;
+}
+
 export interface DupcheckLoadDeps {
   root?: string;
   runsDir?: string;
   now?: number;
+  queued?: readonly DupcheckQueued[];
   /** The CLI command list (HELP_ENTRIES). Loaded from the CLI when not given. */
   help?: readonly { cmd: string; desc: string }[];
 }
@@ -253,11 +304,14 @@ async function loadDupcheckSources(deps: DupcheckLoadDeps = {}): Promise<Dupchec
   if (!help) { try { help = (await import('../../cli/help.js')).HELP_ENTRIES; } catch { gaps.push('The CLI command list could not be loaded.'); } }
   const commands: DupcheckCommand[] = (help ?? []).map(e => ({ name: `phm ${e.cmd}`, text: e.desc, ref: 'src/cli/help.ts', type: 'command' as const }));
   try { commands.push(...referenceCommands(readFileSync(join(root, CLI_REFERENCE), 'utf8'))); } catch { gaps.push(`${CLI_REFERENCE} could not be read.`); }
-  const merged = await readMergedJobs(deps.runsDir ?? defaultRunsDir(), deps.now ?? Date.now());
+  const runsDir = deps.runsDir ?? defaultRunsDir();
+  const merged = await readMergedJobs(runsDir, deps.now ?? Date.now());
   if (merged === null) gaps.push('Merged job records (metrics/jobs.jsonl) could not be read, so recent merges are unknown.');
+  const queued = deps.queued ? [...deps.queued] : await readQueuedJobs(runsDir);
+  if (queued === null) gaps.push('Queued job prompts (queue/ready.tsv) could not be read, so duplicate queued work is unknown.');
   const panes = readPanes(root).map(p => basename(p.name));
   if (!panes.length) gaps.push('No web-ui panel folders were found.');
-  return { commands, panes, fileExists: p => existsSync(join(root, p)), merged: merged ?? [], gaps };
+  return { commands, panes, fileExists: p => existsSync(join(root, p)), merged: merged ?? [], queued: queued ?? [], gaps };
 }
 
 export class DupcheckInputError extends Error {}

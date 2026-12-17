@@ -90,6 +90,22 @@ it('reconciles duplicate PR outcomes before applying both edges of the last hour
   ]);
 });
 
+it('deduplicates repeated job-only merged outcomes across the hour boundary and skips missing timestamps', async () => {
+  const before = new Date(NOW_MS - 3_600_001).toISOString();
+  await writeFile(join(queueDir, 'jobs.jsonl'), [
+    { event: 'outcome', state: 'MERGED', lane: 'devin', job: 'RQ-DUPE', ts: before },
+    { event: 'outcome', state: 'MERGED', lane: 'devin', job: 'RQ-DUPE', ts: minutesAgo(5) },
+    { event: 'outcome', state: 'MERGED', lane: 'codex', job: 'RQ-NO-TIME' },
+    { event: 'outcome', state: 'MERGED', lane: 'claude', job: 'RQ-IN', ts: minutesAgo(10) },
+  ].map(value => JSON.stringify(value)).join('\n'));
+
+  expect((await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS })).wrote).toBe(true);
+  const { board } = await readFleetBoard({ runsDir: root });
+  expect(board?.mergesLastHour).toBe(1);
+  expect(board?.lanes.filter(lane => (lane.mergesLastHour ?? 0) > 0)).toMatchObject([{ lane: 'claude', mergesLastHour: 1 }]);
+  expect(board?.lanes.some(lane => lane.lane === 'codex' && (lane.mergesLastHour ?? 0) > 0)).toBe(false);
+});
+
 it('distinguishes a missing merge ledger from receipts without usable merge evidence', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'RQ-WAITING', 'devin', 'work'));
   const count = async () => {

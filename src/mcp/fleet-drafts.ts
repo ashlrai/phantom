@@ -18,6 +18,5 @@ export {
 export type {
   CommsDraftsArgs as FleetDraftsArgs,
   CommsDraftsDeps as FleetDraftsDeps,
-  CommsDraftsResult as FleetDraftsResult,
   CommsDraftSummary as FleetDraftSummary,
 } from '../core/comms/drafts-mcp.js';

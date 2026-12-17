@@ -19,7 +19,7 @@ describe('fleet pools strict probes', () => {
     ['--json', '--json'], ['--runs-dir', '/first', '--runs-dir', '/second', '--json'],
     ['--runs-dir', '--json'], ['--json', '--runs-dir'],
     ['--json', '--runs-dir', 'private-relative-path'], ['--untrusted-option', '--json'],
-  ])('rejects ambiguous options %j with one fixed receipt and no read', async (...args) => {
+  ])('rejects ambiguous options %# %j with one fixed receipt and no read', async (...args) => {
     const read = vi.fn();
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -12,6 +12,4 @@ export {
 } from '../core/agents/bus-identities-mcp.js';
 export type {
   AgentBusIdentitiesArgs as FleetAgentIdentitiesArgs,
-  AgentBusIdentitiesDeps as FleetAgentIdentitiesDeps,
-  AgentBusIdentitiesResult as FleetAgentIdentitiesResult,
 } from '../core/agents/bus-identities-mcp.js';

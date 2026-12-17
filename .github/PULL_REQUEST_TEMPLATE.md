@@ -21,7 +21,7 @@
 - [ ] `npm run check:docs` passes if the changed files check skipped docs validation. Run `npm run test:ci -- test/doc-facts.test.ts` if the diff can affect documented commands and the changed files check skipped that suite.
 - [ ] `node scripts/generate-docs-llms.mjs --check` passes if a `docs/` page was added, renamed, deleted, or its title or opening line changed (Merge Gate checks this)
 - [ ] Any added `.skip`/`.todo` has a live row in `queue/quarantine.tsv` and `npm run check:quarantine -- --base origin/master` passes (Merge Gate does not run this)
-- [ ] `npm run build` succeeds if build, packaging or CLI wiring changed
+- [ ] `npm run build` succeeds if build, packaging or CLI wiring changed, or before running suites that require `dist/`
 - [ ] `npm run dev -- verify-safety` (or `phm verify-safety`) still passes if safety-relevant code changed
 
 ## Safety invariants (see CONTRIBUTING.md)

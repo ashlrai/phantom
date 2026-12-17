@@ -15,11 +15,12 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { plainQueueText as plain } from '../core/fleet/queue-status-read.js';
 import { GLOBAL_SLOT_KEYS } from '../core/fleet/runs-lane-targets.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { rejectUnknownOptions } from './args.js';
 
-const USAGE = 'Usage: ashlr fleet resources [--runs-dir <abs>] [--json]';
+const USAGE = 'Usage: ashlr fleet resources [--runs-dir <abs>] [--lane <name>] [--json]';
 export const FLEET_RESOURCES_SCHEMA = 'fleet.resources.v1';
 
 export type FleetResourceStatus = 'ok' | 'skipped' | 'unseen';
@@ -47,6 +48,7 @@ export interface FleetResourcesView {
   /** Lane names marked unseen (target above 0, no valid usage reading). */
   unseenLanes: string[];
   lanes: FleetResourceLane[];
+  selection?: { lane: string; matched: boolean };
 }
 
 export interface FleetResourcesDeps {
@@ -62,14 +64,6 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 const nonNegativeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
-
-/** Drop control characters so a file-held string stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
 
 /** Lane-keyed rows of a queue file: unwrap `lanes`, drop global keys and non-rows. */
 function laneRows(raw: unknown): Record<string, Record<string, unknown>> | null {
@@ -116,8 +110,10 @@ export function buildFleetResourcesView(
   slots: { state: FleetResourceSourceState; rows: Record<string, Record<string, unknown>> },
   resources: { state: FleetResourceSourceState; rows: Record<string, Record<string, unknown>> },
   generatedAt: string,
+  selectedLane?: string,
 ): FleetResourcesView {
-  const lanes: FleetResourceLane[] = Object.entries(slots.rows).map(([name, row]) => {
+  const entries = Object.entries(slots.rows).filter(([name]) => selectedLane === undefined || name === selectedLane);
+  const lanes: FleetResourceLane[] = entries.map(([name, row]) => {
     const target = nonNegativeInteger(row.target) ? row.target : null;
     const entry = resources.rows[name];
     const { usedFrac, resetAt } = entry ? reading(entry) : { usedFrac: null, resetAt: null };
@@ -134,6 +130,7 @@ export function buildFleetResourcesView(
     resources: resources.state,
     unseenLanes: lanes.filter(lane => lane.status === 'unseen').map(lane => lane.lane),
     lanes,
+    ...(selectedLane === undefined ? {} : { selection: { lane: selectedLane, matched: slots.state === 'healthy' && entries.length > 0 } }),
   };
 }
 
@@ -142,13 +139,14 @@ export async function readFleetResourcesView(
   read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
   runsDir: string = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
   now: Date = new Date(),
+  selectedLane?: string,
 ): Promise<FleetResourcesView> {
   const queue = join(runsDir, 'queue');
   const [slots, resources] = await Promise.all([
     readLaneRows(read, join(queue, 'slots.json')),
     readLaneRows(read, join(queue, 'resources.json')),
   ]);
-  return buildFleetResourcesView(slots, resources, now.toISOString());
+  return buildFleetResourcesView(slots, resources, now.toISOString(), selectedLane);
 }
 
 function formatFleetResources(view: FleetResourcesView): string {
@@ -156,6 +154,7 @@ function formatFleetResources(view: FleetResourcesView): string {
     `${lane.lane}: ${lane.status}; target=${lane.target ?? 'unknown'}; ` +
     `used_frac=${lane.usedFrac ?? 'unknown'}; reset=${lane.resetAt ?? 'unknown'}`);
   if (view.slots !== 'healthy') lines.push(`no lanes (slots.json ${view.slots})`);
+  else if (view.selection && !view.selection.matched) lines.push(`unknown lane: ${view.selection.lane} (no matching lane)`);
   else if (view.lanes.length === 0) lines.push('no lanes');
   if (view.slots === 'healthy' && view.resources === 'unreadable') lines.push('resources.json unreadable; every lane reads as unseen');
   return lines.join('\n');
@@ -166,7 +165,8 @@ export async function cmdFleetResources(args: string[], deps: FleetResourcesDeps
     console.log(`${USAGE}\n` +
       'One line per slots.json lane: target, used_frac (or "unknown") and reset time.\n' +
       '"skipped" marks a lane at used_frac 1 or more; "unseen"\n' +
-      'marks a lane with target above 0 the router has not reported. Exits 1 on any unseen lane.');
+      'marks a lane with target above 0 the router has not reported. Exits 1 on any unseen lane.\n' +
+      '--lane selects one exact lane; an unknown or unseen selected lane exits 1.');
     return 0;
   }
   // --json still answers with the report envelope — read off raw argv since
@@ -177,10 +177,11 @@ export async function cmdFleetResources(args: string[], deps: FleetResourcesDeps
     console.error(`error: fleet resources: ${reason}\n${USAGE}`);
     return 2;
   };
-  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
-  if (bad) return refuse(bad.kind === 'missing-value' ? '--runs-dir requires a value' : 'unknown option');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir', '--lane'] });
+  if (bad) return refuse(bad.kind === 'missing-value' ? `${bad.token} requires a value` : 'unknown option');
   let json = false;
   let runsDir = deps.runsDir;
+  let selectedLane: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') {
@@ -189,10 +190,15 @@ export async function cmdFleetResources(args: string[], deps: FleetResourcesDeps
     }
     if (arg === '--json') json = true;
     else if (arg === '--runs-dir') runsDir = args[++i];
+    else if (arg === '--lane') {
+      if (selectedLane !== undefined) return refuse('--lane may only be specified once');
+      selectedLane = args[++i];
+      if (selectedLane === undefined || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(selectedLane)) return refuse('--lane requires a valid lane name');
+    }
     else return refuse('unexpected positional argument');
   }
   if (runsDir !== undefined && !isAbsolute(runsDir)) return refuse('--runs-dir requires an absolute path');
-  const view = sanitizePublicJson(await readFleetResourcesView(deps.read, runsDir, (deps.now ?? (() => new Date()))())) as FleetResourcesView;
+  const view = sanitizePublicJson(await readFleetResourcesView(deps.read, runsDir, (deps.now ?? (() => new Date()))(), selectedLane)) as FleetResourcesView;
   console.log(json ? JSON.stringify(view) : formatFleetResources(view));
-  return view.unseenLanes.length > 0 ? 1 : 0;
+  return view.selection?.matched === false || view.unseenLanes.length > 0 ? 1 : 0;
 }

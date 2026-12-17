@@ -223,6 +223,11 @@ export async function cmdDoctor(args: string[]): Promise<number> {
   }
 
   // ── Normal path (no --fix) ─────────────────────────────────────────────────
+  // The self-supply line is a courtesy for the human report only; start it now
+  // so its module load and file reads overlap the doctor wave's subprocess waits.
+  const supplyVerdict = jsonMode
+    ? null
+    : import('../core/fleet/supply-doctor.js').then(async (m) => (await m.readSupplyDoctor()).verdict).catch(() => null);
   const report = await runDoctor(cfg);
 
   if (jsonMode) {
@@ -230,11 +235,11 @@ export async function cmdDoctor(args: string[]): Promise<number> {
   } else {
     printDoctorReport(report);
     // One plain line; never changes the exit code. Detail: phm doctor supply.
-    try {
-      const { readSupplyDoctor } = await import('../core/fleet/supply-doctor.js');
-      console.log(`  Self-supply: ${(await readSupplyDoctor()).verdict} (phm doctor supply)`);
+    const verdict = await supplyVerdict;
+    if (verdict !== null) {
+      console.log(`  Self-supply: ${verdict} (phm doctor supply)`);
       console.log('');
-    } catch { /* the line is a courtesy */ }
+    }
   }
 
   return report.summary.fail > 0 ? 1 : 0;

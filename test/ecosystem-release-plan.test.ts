@@ -25,7 +25,7 @@ describe('source-owned ecosystem release dependency planning', () => {
   it('retains the actual complete Phantom publisher chain without treating reported inputs as authority', () => {
     const result = buildEcosystemReleasePlan(snapshot(), NOW, registry); const plan = result.repositories.find(r => r.repository === 'ashlrai/phantom')!;
     expect(result).toMatchObject({ authority: false, releaseAdmission: false, effectsExecuted: false, evidenceBasis: 'reported-local-observations-not-attestation' });
-    expect(plan.requiredCiJobs).toHaveLength(15);
+    expect(plan.requiredCiJobs).toHaveLength(27);
     const get = (id: string) => plan.tasks.find(t => t.id === `ashlrai/phantom:${id}`)!;
     expect(get('attest').dependsOn).toEqual(['ashlrai/phantom:protected-source', 'ashlrai/phantom:audit']);
     expect(get('npm')).toMatchObject({ workflow: '.github/workflows/publish-canonical-npm.yml', dependsOn: ['ashlrai/phantom:attest'], status: 'pending-independent-verification' });
