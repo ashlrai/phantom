@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { escapeRegExp } from '../core/util/escape-regexp.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -68,10 +69,8 @@ export function parsePsRows(psOutput: string): ProcRow[] {
   return rows;
 }
 
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 const jobRe = (root: string): RegExp =>
-  new RegExp(`(?:^|[\\s'"(=;:])${escapeRe(root)}/([^/\\s'"\`:;&|<>()]+)`);
+  new RegExp(`(?:^|[\\s'"(=;:])${escapeRegExp(root)}/([^/\\s'"\`:;&|<>()]+)`);
 
 /** First job dir name directly under root that the command line names, else null. */
 export function jobInCommand(root: string, command: string): string | null {

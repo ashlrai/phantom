@@ -36,7 +36,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 // Load the real export during collection, outside individual test deadlines.
@@ -48,6 +48,40 @@ import {
   PROPOSAL_PERSISTENCE_MISMATCH_REASON,
   PROPOSAL_PERSISTENCE_MISMATCH_RESULT,
 } from '../src/core/inbox/persistence-mismatch.js';
+
+const DO_MOCKED_MODULES = [
+  'node:child_process',
+  '../src/core/fleet/agent-action-ledger.js',
+  '../src/core/foundry/provenance.js',
+  '../src/core/knowledge/index.js',
+  '../src/core/mcp-native-engineer.js',
+  '../src/core/run/agent-loop.js',
+  '../src/core/run/completeness-gate.js',
+  '../src/core/run/engines.js',
+  '../src/core/run/provider-client.js',
+  '../src/core/run/sandboxed-engine.js',
+  '../src/core/sandbox/mutation-fence.js',
+  '../src/core/sandbox/policy.js',
+  '../src/core/sandbox/worktree.js',
+  '../src/core/seams/inbox.js',
+  '../src/core/util/case-folded-ownership.js',
+  '../src/core/util/execution-lease.js',
+  '../src/core/util/private-file-write.js',
+] as const;
+
+// Every vi.doMock registration outlives the test that declared it unless
+// explicitly unmocked, and the top-level static import of sandboxed-engine.js
+// caches its real dependencies before any test runs. Reset modules before every
+// test (before describe-local beforeEach hooks install vi.doMock) and unmock
+// everything after every test so shuffled or single-test runs are isolated.
+beforeEach(() => {
+  vi.resetModules();
+});
+
+afterEach(() => {
+  for (const id of DO_MOCKED_MODULES) vi.doUnmock(id);
+  vi.resetModules();
+});
 
 function durableInboxStore(
   proposalId: string,
@@ -107,11 +141,6 @@ describe('M117 — KNOWN_ENGINE_IDS', () => {
 // 2. INSTALL PROBE — Node http child process, not curl
 // ---------------------------------------------------------------------------
 describe('M117 — engineInstalled Node-http probe', () => {
-  afterEach(() => {
-    vi.doUnmock('node:child_process');
-    vi.resetModules();
-  });
-
   it('uses a Node child process (process.execPath) not curl for api-model probe', async () => {
     const calls: Array<[string, string[]]> = [];
 
@@ -223,7 +252,6 @@ describe('M117 — runApiModelSandboxed sandbox failure', () => {
 
     expect(result.state.status).toBe('failed');
     expect(result.state.result).toMatch(/sandbox unavailable/);
-    vi.doUnmock('../src/core/sandbox/worktree.js');
   });
 });
 
@@ -258,9 +286,6 @@ describe('M117 — runApiModelSandboxed full round-trip (mocked)', () => {
   afterEach(() => {
     try { rmSync(tmpRepo, { recursive: true, force: true }); } catch { /* ok */ }
     vi.restoreAllMocks();
-    vi.resetModules();
-    vi.doUnmock('../src/core/sandbox/policy.js');
-    vi.doUnmock('../src/core/sandbox/mutation-fence.js');
   });
 
   it('builds ProviderClient with correct baseUrl/model, calls runTask with engineer tools, files proposal', async () => {
@@ -1078,6 +1103,7 @@ describe('M117 — orchestrator dispatch for api-model engine (mocked)', () => {
           apiModelSandboxedCalled = true;
           return { state: fakeRunState, proposalId: 'prop-mock-1' };
         },
+        captureSandboxedProposal: async () => ({ state: fakeRunState, proposalId: 'prop-mock-1' }),
       };
     });
 
@@ -1087,6 +1113,24 @@ describe('M117 — orchestrator dispatch for api-model engine (mocked)', () => {
       return {
         ...(actual as object),
         engineInstalled: (candidate: string) => candidate === engine,
+      };
+    });
+
+    const scratchWorktree = join(tmpdir(), `ashlr-m117-orch-${randomUUID()}`);
+    vi.doMock('../src/core/sandbox/worktree.js', () => {
+      const double = {
+        createSandbox: (repo: string) => ({
+          id: 'sb-orch', worktreePath: scratchWorktree, sourceRepo: repo, branch: 'orch-test',
+        }),
+        borrowSandboxCleanupAuthority: () => ({ outwardFence: {} }),
+        removeSandbox: () => {},
+        removeSandboxWithBorrowedAuthority: () => {},
+        sandboxDiff: () => ({ files: 0, patch: '', insertions: 0, deletions: 0 }),
+      };
+      return {
+        ...double,
+        createSandboxAsync: async (...args: Parameters<typeof double.createSandbox>) =>
+          double.createSandbox(...args),
       };
     });
 
@@ -1119,6 +1163,7 @@ describe('M117 — orchestrator dispatch for api-model engine (mocked)', () => {
         allowedBackends: [engine],
         models: { [engine]: 'fixture-model' },
         sandboxEngines: [engine],
+        realTestLoop: false,
         engines: {
           'custom-api': {
             id: 'custom-api', kind: 'api-model', tier: 'mid',
@@ -1147,10 +1192,6 @@ describe('M117 — orchestrator dispatch for api-model engine (mocked)', () => {
 describe('M117 — durable CLI-engine claim lifecycle', () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.resetModules();
-    vi.doUnmock('../src/core/sandbox/policy.js');
-    vi.doUnmock('../src/core/sandbox/worktree.js');
-    vi.doUnmock('../src/core/sandbox/mutation-fence.js');
   });
 
   it.each([
@@ -1236,9 +1277,11 @@ describe('M117 — durable CLI-engine claim lifecycle', () => {
 // ---------------------------------------------------------------------------
 describe('M117 — durable api-model output policy', () => {
   let tmpRepo: string;
+  let tmpHome: string;
 
   beforeEach(() => {
-    tmpRepo = mkdtempSync(join(tmpdir(), 'ashlr-m117-stream-'));
+    tmpRepo = realpathSync(mkdtempSync(join(tmpdir(), 'ashlr-m117-stream-')));
+    tmpHome = realpathSync(mkdtempSync(join(tmpdir(), 'ashlr-m117-stream-home-')));
     mkdirSync(join(tmpRepo, '.git'), { recursive: true });
     vi.doMock('../src/core/sandbox/policy.js', async (importOriginal) => ({
       ...await importOriginal<typeof import('../src/core/sandbox/policy.js')>(),
@@ -1307,13 +1350,13 @@ describe('M117 — durable api-model output policy', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.resetModules();
     rmSync(tmpRepo, { recursive: true, force: true });
+    rmSync(tmpHome, { recursive: true, force: true });
   });
 
   it('is byte-silent unless enabled exactly true and produces reader-compatible lifecycle output', async () => {
     const previousHome = process.env.HOME;
-    process.env.HOME = tmpRepo;
+    process.env.HOME = tmpHome;
     try {
       const { runApiModelSandboxed } = await import(
         '../src/core/run/sandboxed-engine.js?stream=' + randomUUID()
@@ -1361,7 +1404,7 @@ describe('M117 — durable api-model output policy', () => {
 
   it('redacts a split secret and finalizes the sink when the task fails', async () => {
     const previousHome = process.env.HOME;
-    process.env.HOME = tmpRepo;
+    process.env.HOME = tmpHome;
     try {
       const { runApiModelSandboxed } = await import(
         '../src/core/run/sandboxed-engine.js?failure-stream=' + randomUUID()

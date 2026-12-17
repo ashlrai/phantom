@@ -27,9 +27,9 @@ export interface DupcheckGate {
   job: string | null;
   action: DupcheckAction;
   confidence: DupcheckConfidence;
-  /** `already_done` when the work looks finished; null when the gate has nothing to say. */
-  reason: 'already_done' | null;
-  /** The matching file, command or merged job that backs the reason. */
+  /** Why launch should stop or warn: already finished on master, or already queued under another job. */
+  reason: 'already_done' | 'duplicate' | null;
+  /** The matching file, command or merged/queued job that backs the reason. */
   evidence: DupcheckEvidence[];
   /** The one line to add to the job prompt on warn; null otherwise. */
   line: string | null;
@@ -37,23 +37,31 @@ export interface DupcheckGate {
 }
 
 const sameJobMerged = (e: DupcheckEvidence): boolean => e.type === 'merged' && e.detail.startsWith('this job id already merged');
+const duplicateQueued = (e: DupcheckEvidence): boolean => e.type === 'queued';
 
 export function dupcheckGate(report: DupcheckReport): DupcheckGate {
   const found = report.nouns.filter(n => n.found), missing = report.nouns.filter(n => !n.found);
   const sameJob = report.evidence.some(sameJobMerged);
+  const duplicate = report.evidence.some(duplicateQueued) || report.verdict === 'duplicate';
   let confidence: DupcheckConfidence = 'none';
-  if (report.verdict === 'likely_done') {
+  let reason: DupcheckGate['reason'] = null;
+  if (duplicate) {
+    confidence = 'high';
+    reason = 'duplicate';
+  } else if (report.verdict === 'likely_done') {
     const flagged = !missing.length && found.some(n => n.kind === 'flag') && found.some(n => n.kind === 'command');
     confidence = sameJob || flagged ? 'high' : 'medium';
+    reason = 'already_done';
   } else if (report.verdict === 'partial' && found.length) confidence = 'low';
   const action: DupcheckAction = confidence === 'high' ? 'skip' : confidence === 'medium' ? 'warn' : 'launch';
   const evidence = report.evidence.slice(0, 5);
   const refs = [...new Set(found.map(n => `${n.text} (${n.evidence[0]?.ref ?? 'on master'})`))].join(', ');
+  const promptHint = reason === 'duplicate' ? 'may already be queued' : 'may already be on master';
   const line = action === 'warn'
-    ? `Check this first: ${(refs || report.summary).slice(0, MAX_LINE - 100)} may already be on master. If the work is done, stop and say so; otherwise build only what is missing.`
+    ? `Check this first: ${(refs || report.summary).slice(0, MAX_LINE - 100)} ${promptHint}. If the work is done, stop and say so; otherwise build only what is missing.`
     : null;
   return {
-    schema: DUPCHECK_GATE_SCHEMA, job: report.source.id, action, confidence, reason: action === 'launch' ? null : 'already_done',
+    schema: DUPCHECK_GATE_SCHEMA, job: report.source.id, action, confidence, reason: action === 'launch' ? null : reason,
     evidence, line, summary: action === 'skip' ? `Skipped: ${report.summary}` : report.summary,
   };
 }

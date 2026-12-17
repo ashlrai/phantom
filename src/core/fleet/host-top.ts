@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { defaultMacAppsProbe } from '../apps-known.js';
 import { parsePressureLevel, parseSwapUsage, parseVmStat } from '../run/host-headroom.js';
 import { readSource } from './runs-parked-queue.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import {
   HOST_DISK_FLOOR_GB, HOST_TOP_BUCKETS, HOST_TOP_SCHEMA, diskTrend, hostTopMemory,
   type HostDiskSample, type HostTopBucket, type HostTopBucketId, type HostTopReport,
@@ -224,6 +225,3 @@ export async function readHostTopReport(deps: HostTopDeps = {}): Promise<HostTop
 }
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention fleet-runs-api uses. */
-export function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}

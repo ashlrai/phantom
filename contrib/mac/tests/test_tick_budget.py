@@ -39,7 +39,9 @@ class TickBudget(unittest.TestCase):
             os.utime(runs/(job+'.base'), (1, 1)); os.utime(runs/(job+'.log'), (1, 1))
             # Substitute only the slow scan transport; run the actual complete tick.
             candidate = home/'dispatchd.py'
-            source = SCRIPT.read_text().replace('def _prio(bp):', 'def _prio(bp):\n    time.sleep(3)')
+            calls = home/'prio-calls'
+            source = SCRIPT.read_text().replace(
+                'def _prio(bp):', 'def _prio(bp):\n    open(%r, "a").write("x")\n    time.sleep(3)' % str(calls))
             candidate.write_text(source)
             env['WORKTREE_REAP_BUDGET_S'] = '0.1'
             result = tick(home, env, candidate)
@@ -56,10 +58,13 @@ class TickBudget(unittest.TestCase):
             measured = dict((k, float(v)) for k, v in re.findall(r'(\w+)_s=([\d.]+)', summary))
             self.assertLess(measured['worktree_reap'], .5)
             self.assertLess(measured['launch'], 3)
-            # A second tick must not enter the stalled scan within ten minutes.
+            self.assertEqual(calls.read_text(), 'x')
+            # A second tick must not re-enter the stalled sort within ten minutes. It still walks the cached
+            # candidates, and that walk may legitimately overrun the tiny budget on a slow host (real gh), so the
+            # sort itself is observed directly instead of inferring it from the budget message.
             again = tick(home, env, candidate)
             self.assertEqual(again.returncode, 0, again.stderr)
-            self.assertNotIn('worktree maintenance budget exhausted', again.stdout)
+            self.assertEqual(calls.read_text(), 'x', again.stdout)
             print(summary)
 
 

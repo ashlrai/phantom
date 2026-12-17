@@ -35,6 +35,7 @@
  *
  * Desktop only: under Node there is no PTY, and every tool here says so.
  */
+import { abortableSleep } from '../util/await-support.js';
 import { randomBytes } from 'node:crypto';
 import type { TerminalManager } from './terminal.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -53,6 +54,7 @@ import {
 } from './verse-mcp-grants.js';
 import { textContent, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
 import type { VerseTerminalBlock, VerseTerminalStreamFrame, VerseTerminalTab } from './workbench-types.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const TERMINAL_RUN_DEFAULT_TIMEOUT_MS = 120_000;
 export const TERMINAL_RUN_MAX_TIMEOUT_MS = 600_000;
@@ -78,19 +80,6 @@ export interface VerseMcpTerminalDeps {
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const timer = setTimeout(done, ms);
-    function done(): void {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    }
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-
 const defaultDeps: VerseMcpTerminalDeps = {
   manager: () => { throw new Error('terminal manager not loaded'); },
   sessionRoots: async (sessionId) => {
@@ -104,7 +93,7 @@ const defaultDeps: VerseMcpTerminalDeps = {
     return withFolderIo(() => physicalPathAsync(path));
   },
   now: () => Date.now(),
-  sleep: defaultSleep,
+  sleep: abortableSleep,
 };
 
 let deps: VerseMcpTerminalDeps = defaultDeps;
@@ -551,7 +540,7 @@ function compilePattern(raw: string): RegExp {
   try {
     return new RegExp(raw, 'm');
   } catch {
-    return new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'm');
+    return new RegExp(escapeRegExp(raw), 'm');
   }
 }
 

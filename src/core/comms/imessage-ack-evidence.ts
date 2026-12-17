@@ -108,3 +108,71 @@ export async function readImessageAckEvidence(limit: number, runsDir?: string, r
     return report;
   } catch { return empty('unreadable'); } finally { await file.close().catch(() => {}); }
 }
+
+/** Post-attempt send journal written alongside the intake acknowledgement journal. */
+export const IMESSAGE_ACK_SENDS_FILE = 'ack-sends.jsonl';
+/** Evidence window: seven days, the sibling fleet-evidence convention. */
+export const IMESSAGE_ACK_SENDS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
+export const IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS = 60_000;
+const RECEIPT_RE = /^[a-f0-9]{64}$/;
+
+/** One validated journal row. */
+export interface ImessageAckSendRow {
+  atMs: number;
+  utcDay: string;
+  /** chat.db ROWID of the receipted message — counted, never emitted. */
+  rowid: number;
+  /** The channel dedupeKey — counted, never emitted. */
+  receipt: string;
+  send: 'sent' | 'failed';
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Pure: validate one parsed journal line against the writer's record
+ * contract — recordAckSend emits exactly {at, rowid, receipt, send}: a
+ * parseable ISO `at`, a positive safe-integer `rowid`, a 64-hex receipt
+ * and the closed send vocabulary. Anything else is not a journal row;
+ * extra fields are ignored for forward compatibility.
+ */
+export function parseImessageAckSendJournalEntry(value: unknown): ImessageAckSendRow | null {
+  if (!isRecord(value)) return null;
+  const at = value['at'];
+  const atMs = typeof at === 'string' ? Date.parse(at) : NaN;
+  if (!Number.isFinite(atMs)) return null;
+  const rowid = value['rowid'];
+  if (typeof rowid !== 'number' || !Number.isSafeInteger(rowid) || rowid <= 0) return null;
+  const receipt = value['receipt'];
+  if (typeof receipt !== 'string' || !RECEIPT_RE.test(receipt)) return null;
+  const send = value['send'];
+  if (send !== 'sent' && send !== 'failed') return null;
+  return { atMs, utcDay: new Date(atMs).toISOString().slice(0, 10), rowid, receipt, send };
+}
+
+/**
+ * Pure: parse one journal file's text into validated rows plus the count
+ * of lines that were not on-contract records — malformed JSON and
+ * off-contract rows are counted, never guessed.
+ */
+export function parseImessageAckSendJournal(text: string): { rows: ImessageAckSendRow[]; invalidRows: number } {
+  const rows: ImessageAckSendRow[] = [];
+  let invalidRows = 0;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed === '') continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(trimmed);
+    } catch {
+      invalidRows += 1;
+      continue;
+    }
+    const row = parseImessageAckSendJournalEntry(value);
+    if (row === null) { invalidRows += 1; continue; }
+    rows.push(row);
+  }
+  return { rows, invalidRows };
+}

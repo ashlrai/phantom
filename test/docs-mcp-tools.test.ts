@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const root = process.cwd();
 const toolNames = extractToolNames(
@@ -20,7 +21,7 @@ describe('MCP tools documentation', () => {
       readFileSync(join(root, 'src/core/desktop/operator-mcp.ts'), 'utf8'),
       readFileSync(join(root, 'src/core/desktop/self-surface-mcp.ts'), 'utf8'),
     ].join('\n');
-    const pattern = new RegExp(`name:\\s*['"]${escapeRegex(toolName)}['"]|tool\\(\\s*['"]${escapeRegex(toolName)}['"]`);
+    const pattern = new RegExp(`name:\\s*['"]${escapeRegExp(toolName)}['"]|tool\\(\\s*['"]${escapeRegExp(toolName)}['"]`);
     expect(sources, `${toolName} missing from the native and desktop operator registries`).toMatch(pattern);
   });
 });
@@ -42,6 +43,3 @@ function extractToolNames(md: string): string[] {
   return [...new Set(tools)];
 }
 
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}

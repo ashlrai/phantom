@@ -130,7 +130,7 @@ export function createContextServer(deps: NodeBusNoticesDependencies = {}): Serv
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
     {
       name: 'node_context_pack',
-      description: 'Build a deterministic JSON Lines context pack from caller-supplied task/output records, led by unread P0/P1 bus notices this server reads best-effort from the local durable bus inbox (addressed to the node or to all nodes, newest first; a missing bus adds nothing). Each line cites its source — jobId for records, bus/<envelope-id> with sender, channel and time for notices — with kind, text and truncated flags; the whole reply fits byteBudget UTF-8 bytes. Record priority: notices, upstream outputs, upstream tasks, the node task, then lexical query matches.',
+      description: 'Pack the context one graph node needs into byteBudget UTF-8 bytes of cited JSON Lines. Pass your task/output records; unread P0/P1 bus notices for the node are added best-effort (none if the bus is absent). Each line has kind, text, truncated and a source: jobId for records, bus/<envelope-id> for notices. Priority: notices, upstream outputs, upstream tasks, the node task, then query matches.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -158,7 +158,7 @@ export function createContextServer(deps: NodeBusNoticesDependencies = {}): Serv
   ] }));
   server.setRequestHandler(CallToolRequestSchema, async request => {
     if (request.params.name !== 'node_context_pack') {
-      throw new McpError(ErrorCode.InvalidParams, 'Unknown context tool.');
+      throw new McpError(ErrorCode.InvalidParams, 'Unknown context tool. The only tool is node_context_pack.');
     }
     try {
       const input = parseContextPackArguments(request.params.arguments);
@@ -175,7 +175,7 @@ export function createContextServer(deps: NodeBusNoticesDependencies = {}): Serv
     } catch (error) {
       if (error instanceof McpError) throw error;
       // Source failures must not echo supplied records, config values or paths.
-      return { isError: true, content: [{ type: 'text', text: 'Context pack unavailable; check the supplied records and budget.' }] };
+      return { isError: true, content: [{ type: 'text', text: 'Context pack failed. Check that node.jobId, tasks, outputs and byteBudget (1..max) are well formed, then retry with fewer or shorter records.' }] };
     }
   });
   return server;

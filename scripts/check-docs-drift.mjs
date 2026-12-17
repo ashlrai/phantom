@@ -3,14 +3,22 @@ import { readFileSync, readdirSync, lstatSync, realpathSync, writeFileSync } fro
 import { resolve, relative, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { add, inventory, extractSource, extractSchema, extractHelp, references, KINDS } from './docs-drift/extract.mjs';
+import { add, inventory, extractSource, extractScriptEnv, extractSchema, extractHelp, references, KINDS } from './docs-drift/extract.mjs';
 import { publishFix } from './docs-drift/publish.mjs';
 
 export const PHANTOM_PROFILE = {
   sourceRoots: ['src', 'scripts'], dispatch: 'src/cli/index.ts', schema: 'schema/config.schema.json',
   binaries: ['phm', 'ashlr'], envPrefixes: ['ASHLR_', 'PHANTOM_'], toolPrefixes: ['ashlr_', 'phm_'],
   historicalPrefixes: ['docs/internal/'], helpSnapshots: [],
-  envSources: ['test/authority-tier1-closure-310b.test.ts'],
+  envSources: ['test/authority-tier1-closure-310b.test.ts', 'test/config/weighted-sequencer.mjs'],
+  envScriptSources: [
+    'scripts/install-release.sh',
+    'scripts/install.ps1',
+    'scripts/bridge/disk.py',
+    'scripts/mac-bridge/memory_admission.py',
+    'contrib/mac/concurrency.py',
+    'contrib/mac/dispatchd.py',
+  ],
   external: { tool: ['ashlr__'], env: ['ASHLR_ALLOW_PROJECT_PATHS', 'ASHLR_SESSION_LOG'] },
 };
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -66,6 +74,9 @@ export function checkDocsDrift({ root = process.cwd(), profile = PHANTOM_PROFILE
     const support = inventory();
     extractSource(read(root, file), file, support);
     for (const [name, evidence] of support.env) add(facts, 'env', name, evidence.file, evidence.line);
+  }
+  for (const file of profile.envScriptSources ?? []) {
+    extractScriptEnv(read(root, file), file, facts, profile.envPrefixes ?? []);
   }
   const openKeys = extractSchema(JSON.parse(read(root, profile.schema)), profile.schema, facts);
   for (const kind of KINDS) if (!facts[kind].size) throw new Error(`Empty ${kind} inventory; review extraction profile`);

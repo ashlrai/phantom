@@ -26,6 +26,7 @@ function world(fail: (line: string, n: number) => string | null) {
     if (line.includes('/pulls?')) return '[]';
     if (line.includes('/compare/')) return JSON.stringify({ ahead_by: 1, files: [{ filename: 'a.ts' }], commits: [{ commit: { message: 'Add it' } }] });
     if (line.endsWith('repos/ashlrai/phantom')) return JSON.stringify({ default_branch: 'master' });
+    if (line.endsWith('repos/mine/phantom')) return JSON.stringify({ full_name: 'mine/phantom', fork: true, owner: { login: 'mine' }, parent: { full_name: 'ashlrai/phantom' } });
     throw new Error(`unexpected call: ${line}`);
   };
   return { gh, calls };

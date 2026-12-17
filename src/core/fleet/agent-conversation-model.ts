@@ -352,7 +352,9 @@ export function groupConversations(messages: readonly ConversationMessage[], now
   const rootOf = (m: ConversationMessage): string => {
     let at = m;
     // A reply to a message not on the bus, or a loop, ends the walk: that message starts the thread.
-    for (let hops = 0; hops < 1000 && at.replyTo && at.replyTo !== at.id && byId.has(at.replyTo); hops++) at = byId.get(at.replyTo)!;
+    // So does a declared bucket: a reply joins the nearest labeled thread on its chain, the same
+    // thread the message it answers was bucketed into, never an unlabeled root further back.
+    for (let hops = 0; hops < 1000 && !at.thread && at.replyTo && at.replyTo !== at.id && byId.has(at.replyTo); hops++) at = byId.get(at.replyTo)!;
     return at.thread ?? at.id;
   };
   const threads = new Map<string, ConversationMessage[]>();

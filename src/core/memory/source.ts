@@ -7,6 +7,8 @@
  * Pure and deterministic. A heuristic: a value moved into a comment, or text after `#` in an unquoted shell word, can
  * still read as unchanged.
  */
+import { escapeRegExp } from '../util/escape-regexp.js';
+
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 // `--` counts as a comment marker only before a space and a non-dash, so CLI flags such as `-- --watch` stay code.
 const LINE_COMMENT = /(^|\s)(?:\/\/|#|--(?=\s+[^\s-]))(?![!{[]).*$/gm;
@@ -58,5 +60,5 @@ export function memoryQuoteRetiredBy(older: MemoryEvidenceRef, newer: MemoryEvid
   if ((older.quote.match(QUALIFIED_IDENTIFIER) ?? []).some(token => token.length >= 6 && named.has(token))) return 'message';
   // `Dockerfile: move uvicorn to port 8080` names the file the older quote came from.
   const file = /^file:(?:.*\/)?([^/:]{4,})(?::\d+)?$/i.exec(older.locator)?.[1];
-  return file && new RegExp(`(?<![\\w.-])${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(newer.quote) ? 'file-message' : null;
+  return file && new RegExp(`(?<![\\w.-])${escapeRegExp(file)}(?![\\w-])`).test(newer.quote) ? 'file-message' : null;
 }

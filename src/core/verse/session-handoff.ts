@@ -54,9 +54,10 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process';
-import { isAbsolute, relative, resolve as resolvePath, sep } from 'node:path';
+import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
+import { toPosixPath } from '../util/posix-path.js';
 
 import { estimateTokensFromChars } from './context-math.js';
 import { gitArgs } from './context-fit.js';
@@ -231,7 +232,7 @@ function quoteBlock(text: string): string {
 function displayPath(raw: string, primary: string): string {
   const absolute = isAbsolute(raw) ? resolvePath(raw) : resolvePath(primary, raw);
   const rel = relative(primary, absolute);
-  if (rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+  if (rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)) return toPosixPath(rel);
   return absolute;
 }
 

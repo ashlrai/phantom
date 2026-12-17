@@ -9,7 +9,7 @@ import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { RESOLVER, updateGraph } from '../scripts/ci-dep-graph.mjs';
 import {
-  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion,
+  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion, checkRealIoLane,
   SCRIPT_PARSE_TEST,
   TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS, SMOKE_SCHEMA,
 } from '../scripts/ci-fast-select.mjs';
@@ -169,7 +169,7 @@ test('the native gateway declares its build requirement and stays in the full la
   const config = readFileSync(join(root, 'vitest.config.ts'), 'utf8');
   assert.match(config, /include: \['test\/\*\*\/\*\.test\.ts'\]/);
   const workflow = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(workflow, /run: npm run build[\s\S]*run: npm run test:ci -- \$\{\{ matrix\.test_args \}\}/);
+  assert.match(workflow, /- name: Build[\s\S]*npm run build[\s\S]*run: npm run test:ci -- \$\{\{ matrix\.test_args \}\}/);
 });
 
 test('a code change with no graph falls back, and a fresh graph with no importers runs the smoke set', (t) => {
@@ -593,10 +593,11 @@ test('colocated and transitively reached web tests are selected for the web runn
   assert.ok(reached.tests.includes('test/util.test.ts'));
   const colocated = planned(dir, ['src/web-ui/Plain.tsx']);
   assert.equal(colocated.mode, 'related');
-  assert.deepEqual(colocated.web, ['src/web-ui/Plain.test.tsx']);
+  // Same-directory web siblings are pinned too (MAS-31).
+  assert.deepEqual(colocated.web, ['src/web-ui/Plain.test.tsx', 'src/web-ui/Widget.test.tsx']);
   const changed = plan({ cwd: dir, paths: ['src/web-ui/Widget.test.tsx'] });
   assert.equal(changed.mode, 'related');
-  assert.deepEqual(changed.web, ['src/web-ui/Widget.test.tsx']);
+  assert.deepEqual(changed.web, ['src/web-ui/Widget.test.tsx', 'src/web-ui/Plain.test.tsx']);
 });
 
 test('desktop component tests select into the web runner like src/web-ui suites', (t) => {
@@ -773,4 +774,56 @@ test('fallback does not oversubscribe a two-vCPU runner or drop any shard', () =
     ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=2', 'test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
     ['--test', '.github/tests/a.test.mjs'],
   ]);
+});
+
+test('checkRealIoLane reads git blobs directly on sparse checkouts and flags unclassified spawns', (t) => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+  const checkerFiles = {
+    'scripts/check-realio-lane-membership.mjs': readFileSync(join(root, 'scripts/check-realio-lane-membership.mjs'), 'utf8'),
+    'scripts/realio-lane-inventory.mjs': readFileSync(join(root, 'scripts/realio-lane-inventory.mjs'), 'utf8'),
+    'scripts/realio-lane-known-fast-spawns.mjs': 'export const KNOWN_FAST_SPAWN_FILES = [];\n',
+    'test/config/realio-lane-membership.mjs': 'export const REAL_IO_TEST_FILES = [];\nexport const REAL_IO_LANE_TIMEOUT_MS = 60000;\n',
+    'test/config/serial-cpu-lane-membership.mjs': 'export const SERIAL_CPU_TEST_FILES = [];\n',
+  };
+  const { dir, commit } = repo(t, {
+    ...checkerFiles,
+    'src/core/unit.ts': 'export const u = 1;\n',
+    'test/unit.test.ts': "import { u } from '../src/core/unit.js';\nexport const ok = u;\n",
+  });
+  const okHead = commit('clean');
+  // Clone sparsely (only .github-like subset: test/config) to prove checkRealIoLane never needs a materialized tree.
+  const sparse = mkdtempSync(join(tmpdir(), 'ci-realio-sparse-'));
+  t.after(() => rmSync(sparse, { recursive: true, force: true }));
+  sh(sparse, 'clone', '-q', '--sparse', `file://${dir}`, '.');
+  sh(sparse, 'sparse-checkout', 'set', '--no-cone', 'test/config');
+  sh(sparse, 'checkout', '-q');
+  const ok = checkRealIoLane({ cwd: sparse, head: okHead });
+  assert.equal(ok.ok, true, ok.output);
+  assert.match(ok.output, /\[check-realio-lane-membership\] ok/);
+
+  const badHead = commit('add unclassified spawn', {
+    'test/bad-spawn.test.ts': "import { execFileSync } from 'node:child_process';\nexecFileSync('echo', ['hi']);\n",
+  });
+  const bad = checkRealIoLane({ cwd: dir, head: badHead });
+  assert.equal(bad.ok, false);
+  assert.match(bad.output, /test\/bad-spawn\.test\.ts/);
+});
+
+test('pinned-file-digests selection works on sparse checkouts when a pinned source changes', (t) => {
+  const { dir, commit } = repo(t, {
+    'src/core/pinned.ts': 'export const p = 1;\n',
+    'test/pinned-file-digests.test.ts': 'export {};\n',
+    'test/m999.pin.test.ts': `const PINS = [['src/core/pinned.ts', '${'a'.repeat(64)}']];\nexport { PINS };\n`,
+    ...SMOKE_FILES,
+  });
+  commit('seed');
+  const graph = freshGraph(dir);
+  // Sparse checkout without test/m999.pin.test.ts materialized on disk
+  const sparse = mkdtempSync(join(tmpdir(), 'ci-pin-sparse-'));
+  t.after(() => rmSync(sparse, { recursive: true, force: true }));
+  sh(sparse, 'clone', '-q', '--sparse', `file://${dir}`, '.');
+  sh(sparse, 'sparse-checkout', 'set', '--no-cone', '.github');
+  sh(sparse, 'checkout', '-q');
+  const selected = plan({ cwd: sparse, paths: ['src/core/pinned.ts'], graph, base: sh(sparse, 'rev-parse', 'HEAD') });
+  assert.ok(selected.tests.includes('test/pinned-file-digests.test.ts'), `expected pinned-file-digests in ${JSON.stringify(selected.tests)}`);
 });

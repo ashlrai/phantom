@@ -30,7 +30,7 @@
  * and the registry's issues. The route is read-only — GET only.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   fleetInventoryPath,
   readFleetInventory,

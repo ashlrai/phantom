@@ -46,6 +46,7 @@ import {
   type AgentOsReadModelV1,
   type AgentOsReadModelVerifierV1,
 } from './agent-os-read-model.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const PROTOCOL = 'agent-os-snapshot-envelope-v1' as const;
 const CHECKPOINT_PROTOCOL = 'agent-os-snapshot-tip-v1' as const;
@@ -700,17 +701,14 @@ function readPrivateJson(path: string, anchorPath: string, maxBytes: number): un
   }
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function exactPrivateFile(stat: BigIntStats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === 0o600n);
 }
 
 function exactPrivateDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === 0o700n);
 }
 
@@ -749,7 +747,7 @@ function removeExactCheckpointTemporary(
 ): boolean {
   try {
     const anchorBefore = stablePrivateAnchor(anchorPath);
-    if (!anchorBefore || (!expected.isFile() && !expected.isSymbolicLink()) || !ownedByCurrentUser(expected)) {
+    if (!anchorBefore || (!expected.isFile() && !expected.isSymbolicLink()) || !ownedByCurrentUser(expected.uid)) {
       return false;
     }
     const current = lstatSync(temporaryPath, { bigint: true });

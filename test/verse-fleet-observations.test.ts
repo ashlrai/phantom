@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -24,7 +24,7 @@ function json(path: string, value: unknown) {
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'verse-fleet-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'verse-fleet-')));
   runs = join(root, 'fleet-runs');
   home = join(root, '.ashlr');
   vi.stubEnv('HOME', root);

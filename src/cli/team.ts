@@ -176,7 +176,7 @@ export async function cmdTeam(argv: string[], deps: TeamDeps = {}): Promise<numb
         for (const m of s.messages.slice(-5)) lines.push(`  # ${m.channel} ${m.from} (${m.ts}): ${m.text}`);
         lines.push('Local log only: matching team names on other machines do not sync state.');
         lines.push('Shared context: phm_team_context_add / phm_team_context_get (MCP), with an explicit owner scope (personal, company, or client:<name>). This overview does not print context entries.');
-        lines.push(`Setup: ${s.members.length - setup.agents} human${s.members.length - setup.agents === 1 ? '' : 's'}, ${setup.agents} agent${setup.agents === 1 ? '' : 's'}${setup.complete ? ' — complete' : ''}`);
+        lines.push(`Setup: ${setup.humans} human${setup.humans === 1 ? '' : 's'}, ${setup.agents} agent${setup.agents === 1 ? '' : 's'}${setup.complete ? ' — complete' : ''}`);
         for (const st of setup.steps) lines.push(`  ${st.done ? '✓' : '·'} ${st.done ? st.id : `${st.text} → ${st.command}`}`);
         lines.push(s.members.length === 0
           ? `Next: confirm this is the intended local log with the team owner, then join from a human terminal: ${setup.next}`

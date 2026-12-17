@@ -6,7 +6,7 @@
  * badge that is always there is a badge nobody reads, and the capacity rides
  * in the row's `title` where it costs no pixels.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { VerseSeat, VerseSession } from '../../data/api-types.js';
@@ -33,6 +33,15 @@ vi.mock('./verse-model.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./verse-model.js')>();
   return { ...actual, seatPillLabel: (...args: Parameters<typeof actual.seatPillLabel>) => { pillLabels.calls += 1; return actual.seatPillLabel(...args); } };
 });
+
+// Preload lazy Sidebar chunks once so cold Vite transforms under parallel
+// worker load do not combine with SEARCH_DEBOUNCE_MS to exceed findBy's 1 s timeout.
+beforeAll(async () => {
+  await Promise.all([
+    import('./context/SessionSearch.js'),
+    import('./agents/AgentChatRoster.js'),
+  ]);
+}, 30_000);
 
 beforeEach(() => {
   localStorage.removeItem(SIDEBAR_COLLAPSE_KEY);
