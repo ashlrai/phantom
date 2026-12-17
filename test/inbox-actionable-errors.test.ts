@@ -5,7 +5,8 @@
  * names, milestone numbers or stack frames reach the user.
  *
  * Hermetic: a temp HOME holds the proposal store, the config module is
- * mocked, and the missing-module cases mock the lazy import to throw.
+ * mocked, and the missing-module cases mock the lazy import to throw. The
+ * missing-store case lives in inbox-missing-store.test.ts (see why there).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
@@ -62,7 +63,7 @@ function makeProposal(title = 'Fixture proposal') {
 }
 
 /** A fresh copy of the CLI whose lazy import of `module` fails, as on a broken install. */
-async function cmdWithMissing(module: 'store' | 'apply' | 'merge'): Promise<Cmd> {
+async function cmdWithMissing(module: 'apply' | 'merge'): Promise<Cmd> {
   vi.resetModules();
   // doMock registrations outlive resetModules; drop earlier ones so only the named module is missing.
   for (const other of ['store', 'apply', 'merge'] as const) vi.doUnmock(`../src/core/inbox/${other}.js`);
@@ -180,22 +181,6 @@ describe('phm inbox: unreadable configuration', () => {
 });
 
 describe('phm inbox: incomplete install', () => {
-  it('every verb reports a missing proposal store the same way, as JSON under --json', async () => {
-    const cmd = await cmdWithMissing('store');
-    for (const args of [[], ['show', 'abc'], ['approve', 'abc', '--yes'], ['submit', 'abc', '--yes'], ['reject', 'abc'], ['automerge', 'abc']]) {
-      const human = await run(args, cmd);
-      expect(human.code).toBe(1);
-      expect(human.errs).toContain('could not load its proposal store');
-      expect(human.errs).toContain(REINSTALL);
-      expect(human.errs).not.toMatch(INTERNALS);
-
-      const machine = await run([...args, '--json'], cmd);
-      expect(machine.code).toBe(1);
-      expect(machine.errs).toBe('');
-      expect(json(machine.out)).toMatchObject({ ok: false, next: expect.stringContaining(REINSTALL) });
-    }
-  });
-
   it('a missing apply step applies nothing and leaves the proposal pending', async () => {
     const p = makeProposal();
     const cmd = await cmdWithMissing('apply');
