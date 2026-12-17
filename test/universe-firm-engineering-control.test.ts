@@ -471,9 +471,15 @@ plan:async()=>{throw new Error('Consumer must not run before the injected crash'
   });
 
   it('resuming an unhandled graph does not renew its original fixed deadline', async () => {
-    const f = await fixture({ graphDurationMs: 80 });
+    // The graph must enroll (record its fixed deadline) before its duration
+    // budget runs out. An 80 ms budget could expire before enrollment on a slow
+    // or loaded Mac runner, leaving deadlineAt null (seen on 2026-12-15 and in
+    // full run 49807673436). Enrollment itself does no handler work, so a
+    // longer budget keeps the property under test: resume never renews it.
+    const f = await fixture({ graphDurationMs: 10_000 });
     const initial = await runControlGraph(f.definition, { root: f.graphRoot, traceKeys, handlers: {} });
-    expect(initial.deadlineAt).not.toBeNull(); expect(initial.nodes[0]!.state).toBe('pending');
+    expect(initial.deadlineAt, JSON.stringify({ status: initial.status, reasons: initial.reasons })).not.toBeNull();
+    expect(initial.nodes[0]!.state).toBe('pending');
     await new Promise((resolve) => setTimeout(resolve, Math.max(1, Date.parse(initial.deadlineAt!) - Date.now() + 20)));
     const resumed = await f.run(); expect(resumed.deadlineAt).toBe(initial.deadlineAt); expect(resumed.status).toBe('stopped');
     expect(resumed.reasons).toContain('duration-exhausted'); expect(f.requests).toEqual([]); expect(existsSync(f.runtime.root)).toBe(false);

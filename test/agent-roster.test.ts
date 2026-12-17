@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runAgentsRosterCli } from '../src/cli/agents-roster.js';
 import {
   collectAgentRoster,
@@ -284,40 +284,54 @@ describe('agent roster probes', () => {
   });
 
   it('times out a hung probe without failing the roster', async () => {
-    const started = Date.now();
-    const roster = await collectAgentRoster(harness({
-      now: () => Date.now(),
-      timeoutMs: 40,
-      exec: (argv) => {
-        if (argv[0] === 'claude') return new Promise(() => {});
-        return harness().exec!(argv, 40);
-      },
-    }));
-    expect(Date.now() - started).toBeLessThan(500);
-    expect(roster.latencyMs).toBeLessThan(500);
-    expect(roster.sources.find((source) => source.source === 'claude')).toMatchObject({ availability: 'unknown', error: 'timed out' });
-    expect(roster.sources.find((source) => source.source === 'phantom')?.availability).toBe('known');
-    expect(roster.sources.find((source) => source.source === 'ollama')?.availability).toBe('known');
-    expect(validateAgentRoster(roster)).toBeNull();
+    vi.useFakeTimers();
+    try {
+      const pending = collectAgentRoster(harness({
+        now: () => Date.now(),
+        timeoutMs: 40,
+        exec: (argv) => {
+          if (argv[0] === 'claude') return new Promise(() => {});
+          return harness().exec!(argv, 40);
+        },
+      }));
+      await vi.advanceTimersByTimeAsync(40);
+      const roster = await pending;
+      expect(roster.latencyMs).toBe(40);
+      expect(roster.sources.find((source) => source.source === 'claude')).toMatchObject({ availability: 'unknown', error: 'timed out' });
+      expect(roster.sources.find((source) => source.source === 'phantom')?.availability).toBe('known');
+      expect(roster.sources.find((source) => source.source === 'ollama')?.availability).toBe('known');
+      expect(validateAgentRoster(roster)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('runs probes in parallel', async () => {
-    let inFlight = 0;
-    let maxInFlight = 0;
-    const roster = await collectAgentRoster(harness({
-      now: () => Date.now(),
-      timeoutMs: 1_000,
-      exec: async (argv) => {
-        inFlight += 1;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        inFlight -= 1;
-        return harness().exec!(argv, 1_000);
-      },
-    }));
-    expect(maxInFlight).toBeGreaterThan(1);
-    expect(roster.latencyMs).toBeLessThan(400);
-    expect(validateAgentRoster(roster)).toBeNull();
+    vi.useFakeTimers();
+    try {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      let execCalls = 0;
+      const pending = collectAgentRoster(harness({
+        now: () => Date.now(),
+        timeoutMs: 1_000,
+        exec: async (argv) => {
+          execCalls += 1;
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          inFlight -= 1;
+          return harness().exec!(argv, 1_000);
+        },
+      }));
+      await vi.runAllTimersAsync();
+      const roster = await pending;
+      expect(maxInFlight).toBeGreaterThan(1);
+      expect(roster.latencyMs).toBeLessThan(execCalls * 50);
+      expect(validateAgentRoster(roster)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects a roster that marks an unknown source as known', async () => {

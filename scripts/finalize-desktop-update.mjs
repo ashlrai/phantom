@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
+import * as os from 'node:os';
 import * as fs from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -157,10 +158,17 @@ export function desktopNativeBundleConfiguration(signer) {
   assert.match(signer, /^[A-F0-9]{40}$/);
   return {bundle: {createUpdaterArtifacts: false, macOS: {signingIdentity: signer, hardenedRuntime: false}}};
 }
+/** 30 min base, scaled by 1-minute load per CPU and clamped to 1x..3x (30..90 min). */
+export function nativeBuildTimeoutMs(loadAvg, cpus) {
+  const ratio = Number.isFinite(loadAvg) && cpus > 0 ? loadAvg / cpus : 1;
+  return 30 * 60_000 * Math.min(3, Math.max(1, ratio));
+}
 /** Compile only from unchanged source-owned icons; regeneration dirties the qualified tree. */
-export function buildTrackedDesktopBundle({root, tools, env}, execute = run) {
+export function buildTrackedDesktopBundle({root, tools, env}, execute = run, log = console.error, load = {avg: os.loadavg()[0], cpus: os.cpus().length}) {
   verifyExistingIcons(root);
-  execute(tools.tauri.path, ['build', '--bundles', 'app', '--ci', '--target', 'aarch64-apple-darwin', '--config', JSON.stringify(desktopNativeBundleConfiguration(tools.appleSigner))], join(root, 'desktop'), env, 30 * 60_000);
+  const timeout = nativeBuildTimeoutMs(load.avg, load.cpus);
+  log(`tauri build timeout ${Math.round(timeout / 60_000)} min (load ${load.avg.toFixed(1)} on ${load.cpus} cpus)`);
+  execute(tools.tauri.path, ['build', '--bundles', 'app', '--ci', '--target', 'aarch64-apple-darwin', '--config', JSON.stringify(desktopNativeBundleConfiguration(tools.appleSigner))], join(root, 'desktop'), env, timeout);
   verifyExistingIcons(root);
 }
 /** Restore only the fixed freshly built SEA before re-signing the private bundle. */

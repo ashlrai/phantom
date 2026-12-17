@@ -16,7 +16,4 @@ export {
 } from '../core/comms/work-trace-mcp.js';
 export type {
   CommsWorkTraceArgs as FleetWorkTraceArgs,
-  CommsWorkTraceDeps as FleetWorkTraceDeps,
-  CommsWorkTraceItem as FleetWorkTraceItem,
-  CommsWorkTraceResult as FleetWorkTraceResult,
 } from '../core/comms/work-trace-mcp.js';

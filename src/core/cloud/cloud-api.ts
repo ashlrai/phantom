@@ -44,7 +44,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { ApiModule } from '../verse/api-modules.js';
 import type { VerseApiContext } from '../verse/verse-api.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
   isNeedsYouItem,

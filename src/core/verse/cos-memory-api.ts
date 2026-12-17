@@ -1,6 +1,6 @@
 /** Desktop surface for the chief-of-staff memory: list, add and forget entries (the `phm memory` verbs). */
 import type { ApiModule } from './api-modules.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { MemoryError, addMemory, forgetMemory, isMemoryKind, listMemory, type MemoryEntry } from '../cos/memory.js';
 

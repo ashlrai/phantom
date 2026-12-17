@@ -22,9 +22,10 @@ source file and line that supplied each name.
   is outside this check's coverage; subcommand semantics still need CLI tests.
 - Configuration paths come from the JSON schema, including local references
   and composition. Open maps and recursive descendants are reported for review.
-- Environment names come from literal keys, environment property access and
-  subprocess environment objects. Names used only in the documented test
-  harness have an explicit source entry in the Phantom profile.
+- Environment names come from literal keys, environment property access,
+  subprocess environment objects, and explicitly declared shell, PowerShell,
+  Python and test-harness sources (`envSources` / `envScriptSources`) in the
+  Phantom profile. Comments and docstrings cannot supply an environment name.
 - MCP names come from objects declaring a name and input schema. Separately
   installed companions are not validated as Phantom native tools.
 - Current-source version sentences and literal `APP_VERSION` / `ABOUT_VERSION`

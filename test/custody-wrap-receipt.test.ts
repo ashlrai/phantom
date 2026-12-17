@@ -11,10 +11,13 @@ import type { AshlrConfig, EngineCommand } from '../src/core/types.js';
 import type { DispatchProductionEvent } from '../src/core/fleet/dispatch-production-ledger.js';
 import type { PhantomCustodyRecord } from '../src/core/run/phantom-custody.js';
 
-vi.mock('node:child_process', async (orig) => ({
+vi.mock('node:child_process', async (orig) => {
+  const origExec = (await orig<typeof import('node:child_process')>()).execFileSync;
+  return {
   ...(await orig<typeof import('node:child_process')>()),
-  execFileSync: vi.fn(() => Buffer.from('/usr/local/bin/phantom')),
-}));
+  execFileSync: vi.fn((...a: unknown[]) => { if (a[0] === 'which' || a[0] === 'where') return Buffer.from('/usr/local/bin/phantom'); return (origExec as (...x: unknown[]) => unknown)(...a); }),
+  };
+});
 
 const { spawnEngine } = await import('../src/core/run/engines.js');
 const cap = await import('../src/core/run/custody-capture.js');
@@ -107,12 +110,13 @@ describe('spawnEngine inside a capture scope', () => {
 
   it('records the spawn decision in the scope', async () => {
     quiet();
-    const records = await cap.runWithCustodyCapture({ requireWrap: false }, async (c) => {
-      await spawnEngine(touch(), cfg(false), { timeoutMs: 5_000 });
-      return c.records;
+    const { records, result } = await cap.runWithCustodyCapture({ requireWrap: false }, async (c) => {
+      const result = await spawnEngine(touch(), cfg(false), { timeoutMs: 5_000 });
+      return { records: c.records, result };
     });
     expect(records).toEqual([{ wrapped: false, reason: 'phantom-disabled', engine: 'touch', preflight_schema: 1, preflight_exit: null }]);
-    expect(existsSync(join(dir, 'ran'))).toBe(true);
+    // On failure, show why the child did not run (e.g. a macOS host-headroom hold).
+    expect(existsSync(join(dir, 'ran')), `spawn result: ${JSON.stringify({ ok: result.ok, error: result.error, terminationReason: result.terminationReason })}`).toBe(true);
   });
 
   it('needs-secrets + unwrapped: held before the child starts, reason named', async () => {

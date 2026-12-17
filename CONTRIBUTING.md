@@ -41,17 +41,21 @@ full walkthrough and recovery steps.
    checks have a merge base:
 
    ```sh
-   git clone https://github.com/ashlrai/phantom.git && cd phantom
-   git remote add fork https://github.com/<you>/phantom.git
-   git switch -c <topic-branch>
+   git clone https://github.com/ashlrai/phantom.git
+   cd phantom
+   git switch -c my-change
    ```
 
-2. **Install.** Node 22.15+, git 2.23+ (`git switch`; on older git
-   `git checkout -b` does the same), and the GitHub CLI (`gh`, installed from
-   [cli.github.com](https://cli.github.com)) signed in to your
-   account (`gh auth login`; the pull-request step runs `gh pr create`).
-   Use `npm ci`
-   for one checkout. For several trusted local worktrees, use
+2. **Install.** With Node.js 22.15 or newer, run these commands from the checkout
+   to install dependencies and confirm the source CLI works.
+
+   ```sh
+   npm ci
+   npm run dev -- --help
+   ```
+
+   For a compiled CLI or web console, see [Setup](#setup).
+   For several trusted local worktrees, use
    `npm run install:worktree` instead; it requires pnpm
    10.28.2 (see [Shared installs](#shared-installs-for-trusted-local-worktrees)).
 
@@ -67,19 +71,29 @@ full walkthrough and recovery steps.
 4. **Verify locally**, once, in the foreground:
 
    ```sh
-   node scripts/verify-changed.mjs                # changed-file lint, one typecheck, docs links
-   npm run test:ci -- test/<affected>.test.ts     # affected backend suites, isolated HOME
-   npm run test:web                               # when src/web-ui or desktop changed
-   npm run check:docs                             # if verify-changed skipped it
-   npx vitest run test/doc-facts.test.ts          # when docs name commands, flags or scripts
+   node scripts/verify-changed.mjs
+   HOME="$(mktemp -d)" npm run test:ci -- test/contributing-verify-changed.test.ts
    ```
+
+   Replace the example test path with the suites for your change
+   (`npm run test:ci -- test/<affected>.test.ts`). Run `npm run test:web` for
+   console or desktop component changes and `npm run check:docs` if the changed
+   files check skipped documentation validation. The changed files check also
+   runs the doc-facts suite when the diff can change a documented command, flag
+   or script.
+
+   The example uses a POSIX shell. The `test:ci` runner also creates isolated
+   test homes itself, so the `npm run test:ci` command works from PowerShell
+   without the `HOME` prefix.
 
    `npm run gate` runs build, static checks and related tests together if you
    prefer one command. Never weaken a test to make a check pass.
 
-5. **Commit and open the pull request.** Push the branch to `fork` and open
+5. **Commit and open the pull request.** Sign in to the [GitHub CLI](https://cli.github.com)
+   with `gh auth login`, then create and [configure your fork](#setup).
+   Push the branch to `fork` and open
    the pull request against `master`
-   (`gh pr create --repo ashlrai/phantom --base master --head <you>:<topic-branch>`).
+   (`gh pr create --repo ashlrai/phantom --base master --head <you>:my-change`).
    Pull requests land as squash commits, so the pull request title becomes the
    commit subject on `master`: give it a conventional prefix
    (`docs(readme): ...`, `fix(cli): ...`) so release-please files it under the
@@ -87,17 +101,11 @@ full walkthrough and recovery steps.
    asks for the commands you ran and includes the safety checklist for changes
    to the autonomous path.
 
-6. **What hosted CI requires.** Pull requests and merge-queue commits run
-   the Ubuntu fast gate. CI also selects targeted macOS and Windows fast checks
-   for OS-sensitive changes and install smoke tests for cross-platform install
-   changes. `Merge Gate` is the one required check, and it passes when the two
-   secret scans, lane classification, the generated-file check and the Ubuntu
-   fast gate (typecheck plus affected tests) succeed. Quick typecheck and the
-   authority-drift check also run but are advisory. Exhaustive suites run on
-   master's six-hour schedule after merge; a red full run opens a fix-forward
-   issue for the failing commit. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
-   for details. GitHub may hold workflow runs on a first-time contributor's
-   fork pull request until a maintainer approves them.
+6. **What hosted CI requires.** [Merge Gate](#what-merge-gate-requires) is the
+   required check on the pull request and in the merge queue. GitHub may
+   hold workflow runs on a first-time contributor's fork pull request until a
+   maintainer approves them. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
+   for test selection.
 
 7. **How it merges.** Pull requests land through GitHub's merge queue with
    auto-merge, and the queue reruns the fast gate on the combined commit. You
@@ -109,17 +117,6 @@ full walkthrough and recovery steps.
    surfaces) also need the owner's review. If authority drift fails, run
    `npm run authority:regen` and list each new Tier-1 root in the pull
    request body.
-
-### Agent-native merge standard
-
-Ordinary pull requests have no human merge gate. Every pull request enables
-auto-merge and lands through the merge queue. The queue stays under five
-minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and
-affected-only tests, including Windows. The full suite runs nightly and is
-required on release pull requests. A red push to master opens an auto-revert
-pull request on `revert/<sha>` that uses the same queue and the same required
-checks. Signing, notarization, the updater, the release workflow, and the ban
-on history rewrite are unchanged.
 
 Changes that weaken a [safety invariant](#safety-invariants-contributors-must-never-weaken)
 are refused regardless of who opens them.
@@ -134,13 +131,14 @@ succeed for `Merge Gate` to pass:
 | Secret-shape scan, Secret scan (diff) | Fail closed on secret-shaped values in the diff |
 | Classify PR site lane | Sorts the change into the site, docs or full lane |
 | Check generated files | Checks canonical launcher digests and runs `node scripts/generate-docs-llms.mjs`; fails if the generated tree changes |
-| Fast gate (typecheck + affected tests) | Type checks, then runs the tests selected from the diff, including doc-reading tests for docs-only changes |
+| Fast gate (typecheck + affected tests) | Runs on Ubuntu and checks types, real-I/O lane membership (`npm run lint:realio-lane`), and tests selected from the diff, including doc-reading tests for docs-only changes |
 
-Tests that require a built `dist/` stay in the full suites, which build first;
-the fast gate has no build step. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
-for the advisory checks and full-suite schedule. A passing local check does
-not replace these hosted results or the owner review for
-[CODEOWNERS](.github/CODEOWNERS) paths.
+Quick typecheck and the authority-drift check are advisory on pull requests.
+Cross-platform installer changes also run Linux install smoke tests. Release
+pull requests run additional macOS and Windows checks. Full suites run on
+scheduled `master` jobs. Tests that need a built `dist/` run in the full suites, which build first.
+Run ESLint and documentation checks locally and review the hosted
+results for your commit.
 
 ### Updating a pull request
 
@@ -173,7 +171,7 @@ checks and any remaining limitations in the pull request description current.
 ## Prerequisites
 
 - **Node.js 22.15+** for the package runtime. A release gate can require stricter, exact tool versions; use the [release policy](docs/RELEASING.md#qualified-ci-build-handoff) for release verification.
-- **git** on `PATH`
+- **Git 2.23+** for `git switch`. On older Git use `git checkout -b`.
 - `~/.local/bin` on your `PATH` if you want to install the CLI locally
 - Optional (only exercised at runtime by specific commands): `phantom`, `ollama`, LM Studio, `gh`, `vercel`, `claude`, `codex`. None are required to build or test.
 
@@ -186,17 +184,15 @@ list in a guide.
 
 ## Setup
 
-On a clean macOS or Linux checkout, one command installs dependencies, builds,
-and smokes the in-repo CLI (`node bin/ashlr --version` and `--help`). It does
-not write to your PATH; use `./install.sh` if you want `phm` and `ashlr` in
-`~/.local/bin`.
+From the checkout root on macOS or Linux, use the setup script for a clean
+install, a build and a smoke test of the compiled CLI.
 
 ```sh
-git clone https://github.com/ashlrai/phantom.git
-cd phantom
-npm run setup             # runs scripts/dev-setup.sh: npm ci, build, CLI smoke
+npm run setup
 ```
 
+If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
 
@@ -204,7 +200,13 @@ Keep the upstream repository as `origin`: `node scripts/verify-changed.mjs`
 diffs against `origin/master`. Fork the repository on GitHub if you have not
 (`gh repo fork ashlrai/phantom --clone=false`), sign in once with
 `gh auth login` and `gh auth setup-git` so `git push` uses the same
-credentials, then add your fork as a second remote to push to. The
+credentials, then add your fork as a second remote to push to.
+
+```sh
+git remote add fork https://github.com/YOUR-LOGIN/phantom.git
+```
+
+Replace `YOUR-LOGIN` with your GitHub username. The
 step-by-step version, including the SSH alternative:
 [Contribute with an agent](docs/CONTRIBUTE-WITH-AN-AGENT.md#2-clone-and-install).
 If you run several agents in trusted local worktrees on one machine, use
@@ -227,10 +229,16 @@ See [Dependency boundary](#dependency-boundary) below.
 To install the CLI while developing:
 
 ```sh
-./install.sh    # builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
+./install.sh    # macOS/Linux: builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
 ```
 
-`install.sh` is idempotent — re-run it after pulling changes. It creates only absent links and refuses to replace an unrelated file or link.
+On Windows (PowerShell 5.1 or 7), run the counterpart script from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Both `install.sh` and `install.ps1` are idempotent — re-run after pulling changes. They create only absent links or shims in `~/.local/bin` and refuse to replace an unrelated file or link.
 
 ---
 
@@ -248,14 +256,14 @@ To install the CLI while developing:
 | `npm run eval:routing` | Score the offline routing corpus: local share, escalation reasons, accuracy, and a labeled frontier dollar estimate. Not part of CI. |
 | `npm run dev:web` | Run the Vite development server; it does not commission providers or enable dispatch |
 | `npm run lint` | ESLint plus real-I/O membership and Phantom console synchronous-I/O guards |
-| `node scripts/verify-changed.mjs` | Lint only the files changed against origin/master, run the type checks the diff selects (the backend/web projects, plus the `contrib/` and `scripts/` file-list programs when their inputs change, and a file-scoped `tsc` run over the changed `test/` TypeScript files — diagnostics in unchanged files warn, never fail), run the changed vitest suites through `scripts/test-ci.mjs` when a `.test.ts` file under `test/` or a `.test.{ts,tsx}` file under `src/web-ui/`/`desktop/` changed — or when a changed `__snapshots__/*.snap` module names one of those suites — plus the suites that read a changed file as text rather than importing it, found by the same grep discovery, corpus guards and curated map `scripts/gate.mjs` applies for the fast gate, plus the suites Merge Gate's related-test selection names for a changed `src/`/`test/`/`desktop/` source (`ci-fast-select`'s no-graph path: stem-name matches and direct test-file importers — transitive reach stays with the gate) — real-I/O and serial-CPU lane members and deletions stay with Merge Gate, capped at 25 files per lane per run —, run the orphaned test suites a changed path selects from the frozen `ORPHANED_TEST_SUITES` table — the router supervisor/shell, Mac bridge, the `contrib/mac`, `scripts/` and `test/` Python unittest, release-autorun guard, cruise, fleet sync (`fleet/tests/test_sync.py`) suites no lane discovers —, run the documentation link check when the diff touches markdown or deletes files, check generated-file freshness (`docs/llms.txt`, the canonical launcher digests, the `docs-sync` surfaces and the `capabilities/generated/` adapter suite) when their inputs change, run the candidate-version sync check when the diff touches its tracked version-metadata files or the checker, run the quarantine-ledger check when test files or `queue/quarantine.tsv` change, and syntax-check changed `.py` files with `python3`, changed `.sh` files with `bash -n`, changed `.pl` files with `perl -c`, changed `.json`/`.webmanifest`/`.tsbuildinfo` files with `JSON.parse` (JSONC-tolerant for `tsconfig*`/`jsconfig`/`deno.json`, `.vscode/*.json` and `*.code-snippets`), and changed `.xml`/`.plist`/`.plist.in`/`.svg` files with `python3`'s ElementTree parser, changed `.rs` files with `rustfmt`, changed `.swift` files with `swiftc -parse`, compile-checks the whole `tools/custody/` SwiftPM package and its test bundle with `swift build --build-tests` when a package input changes (`Package.swift`, `Sources/` or `Tests/`, deletions included — macOS-only, `SKIP` without a working `swift` toolchain; `swift test` itself stays with custody.yml because the suite asserts live Keychain/Security behavior whose verdict differs by host OS and SDK), changed `.yaml`/`.yml`/`.cff` files with the bundled `yaml` package, changed `.toml` files and `Cargo.lock` manifests with `smol-toml`, and changed `.css` files with the `lightningcss` parser Vite bundles, and changed `.snap` files with node's script parser, and changed `.patch`/`.diff` files with `git apply --stat`, changed `.html`/`.htm` files' embedded script, JSON and style payloads with the bundled `jsdom` package, node's `vm` parser and the `lightningcss` parser, changed `.sb` Seatbelt profiles with an in-process s-expression parse, changed `.mdc` agent-rule files' `---`-fenced YAML frontmatter with the bundled `yaml` package, changed workflow and composite-action `run:` blocks under their resolved shell (`bash -n` or PowerShell's parser, indeterminate shells skipped) via `scripts/workflow-run-check.mjs`, changed binary assets (`.png`, `.jpg`/`.jpeg`, `.webp`, `.ico`/`.cur`, `.icns`, `.ttf`/`.otf`/`.ttc`/`.woff`/`.woff2`, `.gz`) with in-process container parsers, scripts under `src/raycast/` and `examples/universe-site/` with the bundled `typescript` parser, and every changed text file for leftover git merge-conflict markers, and refuses changed files whose names are editor or patch leftovers (`.orig`, `.rej`, `.bak`, `.backup`, `.save`, `.swp`/`.swo`/`.swn`, `.tmp`, `.temp`, `.old`, a trailing `~`, or a dotted `<ext>-<letter>` tag like `foo.test.ts-E`) since no check reads those names; the fast local gate before pushing. Repeats on an unchanged tree are skipped (`--force` reruns). Local checks do not replace `Merge Gate`, the one required hosted check ([What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)). |
+| `node scripts/verify-changed.mjs` | The fast local gate for files changed against origin/master: runs changed-file ESLint, selected typechecks, changed/related/orphaned test suites, docs/doc-facts/generated-file/version-sync/quarantine checks, and per-type syntax, conflict-marker and stray-backup checks (see [docs/verify-changed.md](docs/verify-changed.md)). Repeats on an unchanged tree are skipped (`--force` reruns). Local checks do not replace `Merge Gate`, the one required hosted check ([What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)). |
 | `npm run check:docs` | Validate operator documentation file links and anchors locally, without network requests |
 | `npm run check:perf` | Time the committed CLI cold-path budgets in `perf/budgets.json` (hyperfine when installed); advisory in CI, never a required check |
 | `npm run docs:sync` | Regenerate every generated docs surface (freshness blocks, site pages, CODEMAP inventory, llms indexes); `-- --check` reports drift without writing |
 | `node scripts/check-test-names.mjs` | Flag duplicate test names across `test/` that collide in name-keyed reports |
 | `node scripts/generate-cli-docs.mjs` | Regenerate `docs/cli.md` from `phm --help` output; `--check` compares without writing |
-| `npm run typecheck` | Strict backend, web and desktop type checks, without emitting files |
-| `npm run typecheck:fast` | The same projects through `tsgo`, the native compiler; what `npm run gate` phase A runs |
+| `npm run typecheck` | Strict backend, web and desktop type checks via `tsgo`, without emitting files |
+| `npm run typecheck:fast` | Single-command `tsgo` check over the same projects (`npx --no-install tsgo`); what `npm run gate` phase A runs |
 | `npm run gate` | Fast local gate: build, static checks, the tests related to your diff and the smoke set, against the merge-base with `origin/master`; `-- --base <ref>` picks another base and `-- --json` prints a machine-readable result. Local feedback only; it never pushes or contacts model providers |
 | `npm run gate:full` | The same static checks, then the complete backend and web suites |
 | `npm run test:fast` | Run the backend `unit` project through the `test:ci` runner and write per-file durations to `.ashlr-gate/test-fast-durations.json`, warning on files over 20 seconds |
@@ -269,7 +277,7 @@ For explicit Bun-compatible test inventories, see the standalone
 [Bun shard planner and timings recorder](docs/BUN-SHARDS.md). Workflow adoption
 is separate from these scripts.
 
-Use `node scripts/verify-changed.mjs` after editing a few files, before opening a pull request, or when the full lint takes too long. It operates only on the diff against `origin/master`; besides the changed vitest suites it runs through `scripts/test-ci.mjs` (the `test/` unit lane minus real-I/O and serial-CPU members, and the `src/web-ui/`/`desktop/` web lane under `vitest.config.web.ts`, capped at 25 files each — changed suites, the suites a changed `__snapshots__` module owns, plus the text-reader and corpus-guard suites `scripts/gate.mjs`'s discovery selects for the diff, plus the related-import picks `ci-fast-select`'s no-graph path names for changed sources — same lane exclusions, plus dist-bound suites that need the `dist/` build this step never runs —) and the orphaned test suites a changed path selects from the `ORPHANED_TEST_SUITES` table — suites no vitest, node:test or unittest lane discovers, so this step is their only automated verdict —, it does not run the rest of the affected test suites; run those separately. Transitive import reach, the versioned smoke set and the real-I/O/serial-CPU/dist-bound members stay with Merge Gate. It can run authority drift tests when master has moved. It does not replace `Merge Gate`, the one required hosted check: on a pull request that check runs the secret scans, the generated-files check and the fast gate, not ESLint or `check:docs`; run those locally before pushing. Full suites run on the scheduled `master` run. When the diff changes a markdown file or deletes any path, it also runs the same documentation link and anchor check as `npm run check:docs`; run `npm run check:docs` yourself when you want the report without the rest of the gate. When the diff touches a `docs/` page or the llms index inputs, or `bin/ashlr`/the launcher digest manifest, it runs the same generated-file freshness checks Merge Gate's "Check generated files" job applies — `scripts/generate-docs-llms.mjs --check` and `scripts/canonical-launcher-digests.mjs --check` — so a stale `docs/llms.txt` or unlisted launcher digest fails locally instead of at the gate. When the diff can stale any of the six `docs-sync` surfaces — the `fresh:` blocks in `README.md`, `CHANGELOG.md` and the `docs/`/`examples/` Markdown, the `site/` managed blocks and their validated command lines, the `docs/CODEMAP.md` directory inventory, the configuration reference from `schema/config.schema.json`, the docs llms index, or the `site/` llms indexes (Merge Gate's generated-files job covers the docs llms index) — it also runs `node scripts/docs-sync.mjs --check --local`, so that drift fails locally too; fix it with `npm run docs:sync`. When the diff can stale `capabilities/generated/` — `capabilities/registry.v1.json`, any file under `capabilities/generated/` or `src/core/caps/`, or the generator's outside imports (`src/core/connectors/profile.ts`, `src/core/run/engine-registry.ts`, `src/core/run/model-catalog.ts`) — it also runs `test/caps-registry.test.ts` through the hermetic test runner, so capability-adapter drift fails locally instead of in the backend suite; regenerate with `npm run dev -- caps generate` and commit the result. When the diff touches one of the eleven version-metadata files `check:version` tracks — `package.json`, `package-lock.json`, `desktop/package.json`, the Tauri and Cargo manifests and locks, `server.json`, `desktop/README.md`, `README.md` and `docs/QUICKSTART.md` — or `scripts/sync-candidate-version.mjs` itself, it runs the same read-only `sync-candidate-version.mjs --check` `npm run build` opens with, so a version bump that reached only some files fails locally instead of at the CI build step; sync them all with `node scripts/sync-candidate-version.mjs X.Y.Z` and commit the result. When the diff touches a test file or `queue/quarantine.tsv`, it runs the same quarantine-ledger verifier as `npm run check:quarantine`, so an added `.skip`/`.todo`/`.only` without a live ledger row fails locally instead of at the gate. When the diff touches `.py` files — the fleet's Python dispatcher and bridge tooling had no other local check — it compiles them with the system `python3` and skips with a notice when no interpreter is available. Changed `.sh` files get the same treatment through `bash -n`, the acceptance command queuegen already assigns to shell jobs, skipping with a notice when `bash` is unavailable. Changed `.pl` files — the secret-shape gate `scrub.pl` and its fixtures are Perl — are compile-checked with `perl -c`, which parses and compiles without running the script body, skipping with a notice when `perl` is unavailable. Changed `.json`, `.webmanifest` and `.tsbuildinfo` files are parsed with `JSON.parse` — strict for the files whose consumer enforces strict JSON (package.json, the fleet manifests, the Web App Manifest spec, TypeScript's incremental build-info records), while the files whose own tool reads JSON-with-comments — `tsconfig*.json`/`jsconfig.json`/`deno.json`, `.vscode/**/*.json` and `*.code-snippets` — are first normalized by stripping comments and trailing commas, the grammar `tsc`, VS Code and Deno themselves apply; a name that only resembles a member (e.g. `my-tsconfig.json`) stays strict — with no interpreter preflight, so the step never prints `SKIP` when a `.json`, `.webmanifest` or `.tsbuildinfo` file changed. Changed `.xml`, `.plist`, `.plist.in` and `.svg` files are well-formedness-parsed with `python3`'s `xml.etree.ElementTree` — the grammar `plutil`, sitemaps and SVG renderers enforce — skipping the binary and ASCII plist encodings (the `.plist.in` launchd templates are always XML text and parse unconditionally) and printing `SKIP` when no `python3` is available. Changed `.rs` files are parsed by `rustfmt --emit stdout` (no formatting enforced, nothing written) and changed `.swift` files by `swiftc -parse` (the parser stage only — no type check or module resolution); each skips with a notice when its toolchain is unavailable, matching the Python and shell checks. Changed `.yaml`/`.yml`/`.cff` files are parsed by the bundled `yaml` package — every document of a multi-document file is checked and duplicate keys are errors, the same rejections GitHub's workflow parser and pnpm apply — and changed `.toml` files and `Cargo.lock` manifests — TOML at any depth, e.g. `desktop/src-tauri/Cargo.lock` — by `smol-toml`; each prints `SKIP` when its package is not installed under `node_modules`. Changed `.github/workflows/*.yml`/`.yaml` and `.github/actions/**/action.yml`/`action.yaml` files additionally run `scripts/workflow-run-check.mjs`, which parses every `run:` step's script under the shell the runner resolves — step `shell:`, then job and workflow `defaults.run.shell`, then the runner default (pwsh on Windows legs, bash elsewhere) with `${{ … }}` expressions masked — via `bash -n` or PowerShell's `Language.Parser.ParseFile`; steps whose shell cannot be determined (mixed-OS matrices, unresolvable `runs-on`, python/node/custom interpreters) and bash-4-only constructs on pre-4 local bash print `SKIP` rather than false-fail. Changed `.css` files are parsed by `lightningcss` — the CSS parser Vite bundles for the web-ui build — resolved through vite's installed dependency closure so pnpm's transitive layout works without a new dependency; it prints `SKIP` when vite or the parser cannot be resolved. Changed scripts under `src/raycast/` and `examples/universe-site/` — authored trees `eslint.config.js` ignores and no root `tsconfig` covers, each owning its toolchain — are parsed by the bundled `typescript` package's `createSourceFile` diagnostics, the parse `tsc` itself applies; the step prints `SKIP` when the package is not installed under `node_modules`. Changed contrib TypeScript inputs — a `.ts`-family file under `contrib/` at any depth (the router keeps its documented top-level `contrib/router/*.ts` boundary; every other contrib `.ts` joins the same run as a satellite root), the program's only source-tree import `src/core/authority/protected-paths.ts`, or `package.json`/`package-lock.json` — additionally run the `tsc --noEmit` file-list type check `contrib/router/SUPERVISOR.md` documents inside a typecheck slot: contrib machinery executes under `tsx`/node, which transpiles without checking types, and no `tsconfig` project covers the tree; the step prints `SKIP` when the `typescript` package is not installed under `node_modules`. Changed scripts/ TypeScript inputs — a `.ts`-family file under `scripts/` at any depth, a backend `src/` path outside `src/web-ui/` and `src/raycast/` (the program's src import closure is most of `src/core`, so the whole backend boundary is the trigger), or `package.json`/`package-lock.json` — run the same `tsc --noEmit` file-list type check inside a typecheck slot: scripts tooling executes under `tsx`/node, which transpiles without checking types, and no `tsconfig` project covers the tree; the step prints `SKIP` when the `typescript` package is not installed under `node_modules`. Changed `test/` TypeScript inputs — a `.ts`-family file under `test/` — run the same `tsc --noEmit` file-list type check inside a typecheck slot with the changed files themselves as roots: the ~6 000-file suite tree is too large for one program verdict, so only diagnostics located in the changed files fail the run and pre-existing errors in unchanged files they import print as a bounded `WARN` count — they fail when their own file changes. `test/untyped-js-imports.d.ts` always rides as a root, declaring the untyped `.mjs`/`.cjs` modules suites import as `any`; the step prints `SKIP` when the `typescript` package is not installed under `node_modules`. Changed `.snap` files — vitest snapshot modules that eslint and tsc never read — are compiled in-process with node's script parser, so the step has no preflight and never prints `SKIP`; a changed module under `__snapshots__/` also selects the suite it snapshots for the changed-suite run, since a parseable snapshot can still be semantically stale. Changed `.patch` and `.diff` files are parsed by `git apply --stat` — the unified-diff grammar every `git apply` consumer enforces, checked without requiring the patch to apply in this checkout so staged proposals against other revisions still verify — with no preflight, so the step never prints `SKIP`. Changed `.html`/`.htm` files — the public site, the web console shell, the Tauri launch window and benchmark pages embed `<script>`, JSON (`ld+json`, `importmap`) and `<style>` payloads that ESLint, the type check and the site's own DOM tests never parse — have each payload checked in a child process: script bodies with node's `vm` parser under the classic or module goal the `type` attribute selects, JSON script types with `JSON.parse`, and style rules with the same `lightningcss` parser as `.css` files; the bundled `jsdom` package enumerates the payloads, external `src` scripts, inert `type` values, empty bodies and `<noscript>` scripts are skipped, `<template>` content is checked, `test/fixtures/` markup is exempt, the step prints `SKIP` when `jsdom` is not installed, and `<style>` payloads warn-skip when `lightningcss` cannot be resolved through vite. Changed `.sb` files — macOS Seatbelt sandbox profiles, the GATES-v3 confinement boundary under `contrib/mac/` — are structurally parsed in-process as s-expressions: balanced parentheses, terminated string and `#"..."` regex literals, and every top-level form a list headed by an atom; operation names stay unchecked so new SBPL forms are never rejected, and the step has no preflight or `SKIP`. Changed `.mdc` files — agent rule files — have their `---`-fenced YAML frontmatter parsed with the bundled `yaml` package; a leading fence promises frontmatter, an unterminated fence or a rejected block fails, files without one are plain markdown, and the step prints `SKIP` when `yaml` is not installed. Changed binary assets — `.png`, `.jpg`/`.jpeg`, `.webp`, `.ico`/`.cur`, `.icns`, `.ttf`/`.otf`/`.ttc`, `.woff`/`.woff2` and `.gz`, the file types every text grammar above skips — are structurally parsed in-process per container format: PNG chunk walk with CRC32, JPEG marker walk through scan data to EOI, RIFF/WEBP chunk walk, ICO/CUR directories whose entries carry PNG or DIB payloads, ICNS element walk, sfnt/TTC table directory, WOFF/WOFF2 headers with the WOFF2 brotli stream decompressed to its declared size, and gzip via `gunzipSync`; `test/fixtures/` payloads are exempt and the step has no preflight or `SKIP`. Every changed text file is also scanned for leftover git merge-conflict markers — the column-0 `<<<<<<<`, `|||||||` and `>>>>>>>` lines a botched resolution leaves behind, which the per-type grammars cannot see inside strings, comments and template literals and which parser-less file types (markdown, TSV, HTML, extensionless data) never reject; binary files and `test/fixtures/` payloads — inputs that may legitimately embed marker text — are exempt, and the step has no preflight or `SKIP`. Changed files whose names are editor or patch leftovers are refused for the same silent-ship reason: `.orig`/`.rej` patch rejects, `.bak`/`.backup`/`.save` editor copies, vim `.swp`/`.swo`/`.swn` swaps, `.tmp`/`.temp`/`.old` scratch renames, a trailing `~`, or a dotted `<ext>-<letter>` tag like `foo.test.ts-E` — none of those names a grammar any check reads, `test/fixtures/` payloads are exempt, and deleting a stray passes. When an earlier check already failed the tree, the typecheck lane prints `SKIP typecheck` instead of compiling a run that cannot pass — the shared type-check slot stays free for a tree that can, and the rerun after the fix typechecks as usual. A working state that already passed exits early via a marker shared across worktrees; `--force` (or `PHANTOM_VERIFY_FORCE=1`) reruns it.
+Use `node scripts/verify-changed.mjs` after editing a few files, before opening a pull request, or when the full lint takes too long. It operates only on the diff against `origin/master`; besides the changed vitest suites it runs through `scripts/test-ci.mjs` (unit and web lanes, capped at 25 files each, plus direct text-reader, related-import and orphaned suites), it does not run the rest of the affected test suites; run those separately. Transitive import reach, the versioned smoke set and the real-I/O/serial-CPU/dist-bound members stay with Merge Gate. It can run authority drift tests when master has moved. It does not replace `Merge Gate`, the one required hosted check: on a pull request that check runs the secret scans, the generated-files check and the fast gate, not ESLint or `check:docs`; run those locally before pushing. Full suites run on the scheduled `master` run. When the diff changes a markdown file or deletes any path, it also runs the same documentation link and anchor check as `npm run check:docs`; it likewise runs generated-file freshness (`docs/llms.txt`, canonical launcher digests, `docs-sync`, `capabilities/generated/`), version-sync, lockfile consistency, quarantine-ledger, lane-lint, per-type syntax (including JSONC-tolerant config parsing, shell/Python/Perl/PowerShell/Rust/Swift/YAML/TOML/CSS/HTML/binary checks), conflict-marker and stray-backup checks when their inputs change. See [docs/verify-changed.md](docs/verify-changed.md) for the complete step-by-step reference and [Reading `verify-changed` output](docs/CONTRIBUTE-WITH-AN-AGENT.md#reading-verify-changed-output) for recovery steps. A working state that already passed exits early via a marker shared across worktrees; `--force` (or `PHANTOM_VERIFY_FORCE=1`) reruns it.
 
 `bin/ashlr` is a thin ESM shim that imports `dist/cli/index.js`, so the installed binary always runs the compiled output. For fast iteration, use `npm run dev` (runs `src/cli/index.ts` directly through `tsx`).
 
@@ -376,7 +384,9 @@ The Ubuntu authority 1/3 producer has a 60-minute outer job limit: it runs the
 complete web suite before the existing 30-minute backend wrapper, then verifies
 and uploads the original package. Measured setup/build took three minutes and
 web took eleven minutes; a 25-minute combined job cancelled healthy backend work.
-Other matrix roles retain their 25-minute limits. Test and worker bounds are unchanged.
+Ubuntu authority 2/3 and 3/3 use a 40-minute outer job limit to cover the
+30-minute wrapper plus their build, typecheck, lint and docs preamble; Windows
+portability roles retain their 25-minute limits. Test and worker bounds are unchanged.
 
 Hosted Mac general jobs use a 90-minute outer limit, matching their existing
 90-minute hermetic wrapper. Complete measured single-worker partitions took
@@ -388,7 +398,8 @@ pressure stay separate; diagnostic values never change admission or worker count
 
 Hosted CI includes exhaustive Ubuntu shards, named Windows portability contracts,
 four exhaustive Mac partitions, a separate Mac lane for all isolated suites
-(two at a time, each in its own home with one worker; locally they stay serial
+(split across two duration-balanced macOS shards plus a Linux POSIX shard, combined into `mac-isolated`, running
+two at a time, each in its own home with one worker; locally they stay serial
 unless `ASHLR_TEST_CI_ISOLATED_CONCURRENCY=2`), macOS queue coverage, native
 broker checks and the Windows service authority lane. None of these lanes runs
 on a pull request, in the merge queue or on a `master` push; there `Merge Gate`
@@ -604,3 +615,11 @@ snapshots resolve Vitest to the same shared package directory, and removes its
 temporary trees. The JSON separates per-checkout `du -sk` allocation from shared
 store allocation. It is a single-trial local measurement, not a physical APFS
 extent accounting or a general performance guarantee.
+
+---
+
+## License
+
+Phantom is licensed under the [MIT License](LICENSE). By contributing to this
+repository, you agree that your contributions will be licensed under the same
+license.

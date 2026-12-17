@@ -6,13 +6,16 @@ labels: enhancement, needs-triage
 assignees: ''
 ---
 
+<!-- Check open issues and pull requests for similar proposals. Link anything
+     related and keep examples free of credentials and private details. -->
+
 ## Problem
 
 What problem are you trying to solve? What's frustrating or missing today?
 
 ## Proposed solution
 
-A clear and concise description of what you want to happen.
+Describe the outcome you want and how a contributor could verify it.
 
 ## Alternatives considered
 

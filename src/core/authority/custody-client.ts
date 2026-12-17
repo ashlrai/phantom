@@ -260,11 +260,6 @@ export function _setCustodyRunnerForTest(next: CustodyRunner | null): void {
   resetCaches();
 }
 
-/** TEST SEAM: forget cached status / tokens. */
-export function _resetCustodyClientForTest(): void {
-  resetCaches();
-}
-
 function scrub(text: string): string {
   return scrubPrivateText(text).slice(0, 500);
 }

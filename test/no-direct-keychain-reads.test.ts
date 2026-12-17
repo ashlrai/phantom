@@ -1,5 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
 // Only the shared reader may run "security find-generic-password ... -w".
@@ -11,22 +10,17 @@ const ALLOWED = new Set([
   'src/core/fleet/cross-review.ts', // a detection pattern, not a call
 ]);
 
-function walk(dir: string, out: string[]): void {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) walk(path, out);
-    else if (/\.(ts|mjs|js|sh)$/.test(name)) out.push(path);
-  }
-}
-
 describe('keychain read guard', () => {
   it('no source file shells out to security find-generic-password except the shared reader', () => {
-    const files: string[] = [];
-    walk('src', files);
-    const offenders = files
-      .map(f => relative('.', f))
-      .filter(f => !ALLOWED.has(f))
-      .filter(f => /find-(generic|internet)-password/.test(readFileSync(f, 'utf8')));
+    // git grep (tracked plus untracked, not ignored) instead of reading the
+    // ~80 MB src tree file by file in JS, which overran the default test
+    // timeout on a loaded machine. Exit 1 means no match at all.
+    const r = spawnSync('git', [
+      'grep', '--untracked', '-l', '-E', 'find-(generic|internet)-password', '--',
+      ...['ts', 'mjs', 'js', 'sh'].map(ext => `:(glob)src/**/*.${ext}`),
+    ], { encoding: 'utf8' });
+    expect(r.status === 0 || r.status === 1, r.stderr).toBe(true);
+    const offenders = r.stdout.split('\n').filter(Boolean).filter(f => !ALLOWED.has(f));
     expect(offenders).toEqual([]);
   });
 });

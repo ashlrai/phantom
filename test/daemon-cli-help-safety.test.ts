@@ -604,6 +604,7 @@ describe('daemon valid flags remain supported', () => {
     expect(result.stderr).toContain(
       'daemon start refused: activation trust roots unavailable',
     );
+    expect(result.stderr).toMatch(/\nFix: \S/);
   });
 
   it('returns nonzero so the resident service restarts after a terminal persistence failure', async () => {
@@ -618,6 +619,7 @@ describe('daemon valid flags remain supported', () => {
     expect(result.stderr).toContain(
       'daemon stopped after terminal failure: daemon-state-persistence-failed',
     );
+    expect(result.stderr).toContain('`phm daemon doctor`');
   });
 
   it('keeps an ordinary operator-requested stop successful', async () => {
@@ -637,8 +639,30 @@ describe('daemon valid flags remain supported', () => {
     const result = await capture(['start', '--once']);
 
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('Failed to load config: config is not valid JSON');
+    expect(result.stderr).toContain('Failed to load config: config is not valid JSON. The daemon was not started.');
+    expect(result.stderr).toContain('check it loads with `phm config list`');
     expect(effects.runDaemon).not.toHaveBeenCalled();
+  });
+
+  it.each(['ASHLR_IN_DAEMON', 'ASHLR_IN_SWARM'])('explains a nested start under %s and names the unset fix', async (name) => {
+    process.env[name] = '1';
+
+    const result = await capture(['start', '--once']);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`daemon start refused: ${name} is set`);
+    expect(result.stderr).toContain(`run \`unset ${name}\` first`);
+    expect(effects.runDaemon).not.toHaveBeenCalled();
+  });
+
+  it('points a failed uninstall at service-status and the retry command', async () => {
+    effects.uninstall.mockRejectedValueOnce(new Error('launchctl bootout exited 5'));
+
+    const result = await capture(['uninstall']);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Service uninstall failed: launchctl bootout exited 5');
+    expect(result.stderr).toContain('`phm daemon service-status`, then retry `phm daemon uninstall`');
   });
 });
 

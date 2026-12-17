@@ -216,6 +216,22 @@ describe('cmdFleetSupply', () => {
     } finally { err.mockRestore(); log.mockRestore(); }
   });
 
+  it('routes an orphaned --good-first to the work mode that names its mode', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = logs();
+    try {
+      for (const args of [['--good-first'], ['--good-first=x']]) {
+        err.mockClear();
+        expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
+        expect(err.mock.calls[0]![0]).toContain('phm fleet supply --lane <lane>');
+        expect(err.mock.calls[0]![0]).not.toContain('invalid fleet supply arguments');
+      }
+      err.mockClear();
+      expect(await cmdFleetSupply(['--good-first'], reader([]), now)).toBe(2);
+      expect(err.mock.calls[0]![0]).toContain('--good-first limits the --contributor');
+    } finally { err.mockRestore(); log.mockRestore(); }
+  });
+
   it('answers --json argument failures with the typed usage envelope', async () => {
     // A --json consumer must never parse prose on stderr for the usage
     // verdict: the same {schemaVersion, command, readOnly, error:{code,

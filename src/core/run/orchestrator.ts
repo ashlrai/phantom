@@ -102,6 +102,7 @@ import {
   supportsGovernedModelCalls,
 } from './model-call-authority.js';
 import { withToolEnv } from '../env-bridge.js';
+import { isRecord } from '../util/is-record.js';
 import { buildEngineCommand, engineInstalled, spawnEngine, describeRunEventForStream, DEFAULT_ENGINE_BACKSTOP_MS } from './engines.js';
 import { resolveEngineSpec, configForGrokCliSeat, resolveGrokCliSeat, GROK_CLI_ENGINE_ID } from './engine-registry.js';
 import {
@@ -342,10 +343,6 @@ function runFilePath(id: string): string {
     throw new Error(`Invalid run id: ${JSON.stringify(id)}`);
   }
   return path.join(runsDir(), `${id}.json`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isRunTaskShape(value: unknown): value is PersistedRunTask {

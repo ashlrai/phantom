@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAgentsCli } from '../src/cli/agents-bus-contract.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
 import * as seats from '../src/core/bots/seats.js';
+// The router loads these on first use of `work mine`, `status` and `send`.
+// Loading them here keeps that one-time cost out of the first test's timer.
+import '../src/core/agents/bus-work-mine-seats.js';
+import '../src/core/agents/bus-status-channels.js';
+import '../src/core/agents/bus-provider-send.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { enqueueBusWake } from '../src/core/fleet/bus-wake-queue.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';

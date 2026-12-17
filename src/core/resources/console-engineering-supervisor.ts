@@ -13,7 +13,8 @@ import { validateResourceConsoleEngineeringSupervisionConfig, validateResourceCo
   ENGINEERING_SUPERVISION_STATE_MAX_BYTES, type ResourceConsoleEngineeringSupervisionState as DurableState } from './console-engineering-supervision-state.js';
 import { bindOwnDataMethod, captureStrictOwnDataOptions, cloneCanonicalEngineeringData,
   failResourceSupervisor as fail, hasExactEngineeringOwnKeys as exact, isCanonicalEngineeringCharPath,
-  isEngineeringHash, isEngineeringId, isEngineeringInteger as integer, pathExistsStrict as present } from './engineering-shared.js';
+  isEngineeringHash, isEngineeringId, isEngineeringInteger as integer } from './engineering-shared.js';
+import { pathExistsStrict as present } from '../util/fs-probes.js';
 export { validateResourceConsoleEngineeringSupervisionConfig } from './console-engineering-supervision-state.js';
 export type { ResourceConsoleEngineeringSupervisionConfig, ResourceConsoleEngineeringSupervisionSnapshot } from './console-engineering-supervisor-types.js';
 

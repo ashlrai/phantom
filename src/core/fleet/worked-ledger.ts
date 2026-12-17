@@ -46,6 +46,8 @@ import {
   type DispatchProductionParentIdentity,
 } from './dispatch-production-ledger.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -305,9 +307,6 @@ interface LoadedWorkedLedger {
   destination: WorkedDestinationSnapshot;
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function sameIdentity(
   left: Pick<BigIntStats, 'dev' | 'ino'>,
@@ -317,13 +316,13 @@ function sameIdentity(
 }
 
 function safeWorkedDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
 function safeWorkedFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
@@ -1163,7 +1162,7 @@ export function sweepJudgedProposals(
       const haystack = `${prop.title} ${prop.summary}`;
       let matched: WorkItem | undefined;
       for (const item of backlogItems) {
-        const escaped = item.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escaped = escapeRegExp(item.id);
         const re = new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`);
         if (re.test(haystack)) {
           matched = item;

@@ -8,7 +8,7 @@
  */
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../components/primitives/Toast.js';
 import { clearMutationToken, markCheckComplete } from '../../../data/auth-store.js';
 import { evictAll } from '../../../data/cache.js';
@@ -85,8 +85,11 @@ async function openPalette() {
 }
 
 describe('CommandPalette', () => {
-  it('includes the CI facts in Needs you', async () => {
+  beforeAll(async () => {
     await import('../panes/index.js');
+  }, 30_000);
+
+  it('includes the CI facts in Needs you', async () => {
     const originalFetch = net.fetch;
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       String(input) === '/api/verse/fleet/ci-runs?hours=24'

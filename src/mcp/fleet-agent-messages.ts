@@ -13,6 +13,4 @@ export {
 } from '../core/agents/bus-messages-mcp.js';
 export type {
   AgentBusMessagesArgs as FleetAgentMessagesArgs,
-  AgentBusMessagesDeps as FleetAgentMessagesDeps,
-  AgentBusMessagesResult as FleetAgentMessagesResult,
 } from '../core/agents/bus-messages-mcp.js';

@@ -1,5 +1,6 @@
 /** All included allowance is usable; pace projections are advisory. Pure and shared by the pace CLI and both Pools screens. */
-import { isFiniteNumber, roundTo } from './resource-usage-types.js';
+import { roundTo } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 import { poolLabel } from './runway.js';
 export interface ReserveInput { id: string; usedPct: number | null; hoursLeft: number | null; burnPctPerHour: number | null }
 export function reservePace(p: ReserveInput) {

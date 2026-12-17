@@ -17,13 +17,11 @@ import {
 import {
   readImmutablePrivateRecordPoint,
   readImmutablePrivateRecords,
-  recoverImmutablePrivateRecordStore,
   writeImmutablePrivateRecord,
   type ImmutablePrivateRecordCodec,
   type ImmutablePrivateRecordPointReadResult,
   type ImmutablePrivateRecordReadOptions,
   type ImmutablePrivateRecordReadResult,
-  type ImmutablePrivateRecordRecoveryDisposition,
   type ImmutablePrivateRecordStoreConfig,
 } from '../util/immutable-private-record-store.js';
 
@@ -924,9 +922,4 @@ export function readMissionObservationReceiptPoint(
     receiptId,
     `${receiptId}.json`,
   );
-}
-
-/** Conservative cleanup/finalization for authenticated interrupted publications. */
-export function recoverMissionObservationReceiptStore(): ImmutablePrivateRecordRecoveryDisposition {
-  return recoverImmutablePrivateRecordStore(storeConfig('write'));
 }

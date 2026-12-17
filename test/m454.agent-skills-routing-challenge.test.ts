@@ -29,13 +29,13 @@ const CONSUMER_CANARIES = ['agent-skills-ff2df4c', 'CONTRACT-M454', UPSTREAM_COM
 const PINNED_SNAPSHOT_DIGEST = '2619a37d660c1d6f63936b7f56f47288d1082e0b9ae504c0d03ed81ea63d7178';
 const SELECTED_SOURCE_DIGEST = '150db656d5bac8ad076268d13d715e77c1b578b5f1b56bf4de95683c18eda13b';
 const SOURCE_CANONICAL_DIGEST = '06309cbea8afd81a24d882e91ff40f16cd8924fb93569388a9a06e5cb8c7260e';
-const IMPLEMENTATION_DIGEST = '152423a072c09a7cac0907a5e5877248121912a2f2e255f408d912562f8377ee';
-const EXTRACTOR_DIGEST = 'd8d807dc66a91b22636df64a35f66f67282bbbdeec6fd5740aedd9ed51c3011f';
+const IMPLEMENTATION_DIGEST = 'ea3eda604beafcf8d5a9ba77691ac1416832012aa368069cba0ff17861a98e88';
+const EXTRACTOR_DIGEST = '58499e4a846844dc33a0ac538b7c962204c0cd17e99f2963e436c2b567fa41aa';
 const OPAQUE_ID_RE = /^[a-f0-9]{64}$/;
 const IMPLEMENTATION_FILES = [
-  ['src/core/fleet/skill-routing-calibration.ts', '1c9c81bf135b691c404b98d83520f6e60cd113244533ebd286b00acdc7d7578c'],
+  ['src/core/fleet/skill-routing-calibration.ts', 'aaac8a34642e7227a68006a15d486f6601fbe16ea95d6ebf0eb500a379a7c468'],
   ['src/core/fleet/skill-routing-calibration-snapshot.ts', 'fd891a327b7cbc55f1d4c0e3efc09935e134ba6ed978c8444ef9bdfa697a95b2'],
-  ['dist/core/fleet/skill-routing-calibration.js', 'cccc98227e8ad95ec78c1ab848cfa0d3b919de03816f0148f9bff41c4b654192'],
+  ['dist/core/fleet/skill-routing-calibration.js', '0cc247358d95916a1ad7ca9d290bdb7313e64e6df82a0931a436ac1477f03012'],
   ['dist/core/fleet/skill-routing-calibration-snapshot.js', '093aea3bbaca6da4742a0a18e73e4c0ed9386c577cae91afebc620f383c6ea4f'],
 ] as const;
 

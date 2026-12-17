@@ -9,7 +9,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readUiSettings, writeUiSettings } from '../ui-settings.js';
-import { passesMutationGate, readBody, sendJson } from './api.js';
+import { passesMutationGate, readBody, sendJson } from './api-http-helpers.js';
 
 export const UI_SETTINGS_PATH = '/api/ui-settings';
 const MAX_BODY_BYTES = 16 * 1024;

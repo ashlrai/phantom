@@ -9,7 +9,7 @@
  */
 import { readWorklog, worklogHours, WORKLOG_DEFAULT_HOURS, type WorklogReport } from '../fleet/worklog.js';
 import { worklogPrs } from '../fleet/worklog-prs.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_WORKLOG_PATH = '/api/verse/fleet/worklog';

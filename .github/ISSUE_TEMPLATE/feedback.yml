@@ -36,4 +36,4 @@ body:
     id: version
     attributes:
       label: Phantom version (optional)
-      description: Output of `phm --version`
+      description: Output of `phm --version` (or `npm run dev -- --version` for a source checkout)

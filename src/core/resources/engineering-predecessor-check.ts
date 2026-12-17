@@ -22,7 +22,8 @@ import { validateResourcePool } from './pool-policy.js';
 import { validateResourceBindings } from './worker.js';
 import { hash, readEngineeringSuccessorJournal, parseResourceEngineeringSuccessorProposal,
   validateResourceEngineeringSuccessorCoordinatorConfig, type Intent, type Result, type Prepared, type Admitted } from './engineering-successor-store.js';
-import { isEngineeringHash, isEngineeringIsoTimestamp, pathExistsStrict } from './engineering-shared.js';
+import { pathExistsStrict } from '../util/fs-probes.js';
+import { isEngineeringHash, isEngineeringIsoTimestamp } from './engineering-shared.js';
 
 export interface ResourceEngineeringPredecessorCheckOptions {
   setup: ResourceEngineeringAutonomousSetupOptions;

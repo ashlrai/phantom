@@ -23,5 +23,4 @@ export {
 export type {
   CommsRequestsArgs as FleetCommsRequestsArgs,
   CommsRequestsDeps as FleetCommsRequestsDeps,
-  CommsRequestsResult as FleetCommsRequestsResult,
 } from '../core/comms/requests-mcp.js';

@@ -31,6 +31,23 @@ const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 // serial predecessor).
 export const RELEASE_RUN_IN_FLIGHT_MAX_AGE_MS = 3 * 60 * 60_000;
 
+// Full-suite dispatches (release_gate=false) and scheduled full runs share
+// ci.yml and the workflow_dispatch event with release-gate runs, but they
+// skip the release-gate jobs. A run whose job list shows Desktop release
+// smoke (and Release suites, when listed) completed as skipped is proven
+// non-release work and must not hold the owed version: a 2.5-hour full
+// suite otherwise blocks every release-gate dispatch behind it. Missing or
+// unreadable job evidence keeps the run counted as release work.
+export function releaseGateFromJobs(jobs) {
+  if (!Array.isArray(jobs)) return null;
+  const smoke = jobs.filter((job) => job?.name === SMOKE);
+  if (smoke.length === 0) return null;
+  const gated = [...smoke, ...jobs.filter((job) => job?.name === SUITES)];
+  const skipped = (job) => job.status === 'completed' && job.conclusion === 'skipped';
+  if (gated.every(skipped)) return false;
+  return true;
+}
+
 export function releasePrepDecision({ checks, runs, dispatchRuns = [], now = Date.now() }) {
   assert.ok(Array.isArray(checks) && Array.isArray(runs), 'missing release prep inventory');
   const named = (name) => checks.filter((row) => row?.name === name && row?.appId === ACTIONS_APP_ID);
@@ -45,10 +62,12 @@ export function releasePrepDecision({ checks, runs, dispatchRuns = [], now = Dat
   if (!push.some((row) => row.conclusion === 'success')) return { dispatch: false, reason: 'push-ci-red' };
   const inflight = runs.filter((row) => row?.path === '.github/workflows/ci.yml'
     && (row.event === 'workflow_dispatch' || row.event === 'schedule')
-    && row.status !== 'completed');
+    && row.status !== 'completed'
+    && row.releaseGate !== false);
   if (inflight.length > 0) return { dispatch: false, reason: 'release-run-in-flight' };
   const outstanding = dispatchRuns.filter((row) => {
     if (row?.path !== '.github/workflows/ci.yml' || row.event !== 'workflow_dispatch' || row.status === 'completed') return false;
+    if (row.releaseGate === false) return false;
     const age = now - row.createdAt;
     return Number.isFinite(row.createdAt) && age >= -60_000 && age <= RELEASE_RUN_IN_FLIGHT_MAX_AGE_MS;
   });
@@ -68,7 +87,7 @@ export function rateLimitDelay(status, headers, body, attempt, now = Date.now())
 // One shared budget covers all inventory requests in this invocation.
 let waited = 0;
 export function githubJson(path, invoke = execFileSync, sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)) {
-  assert.match(path, /^repos\/ashlrai\/phantom\/(?:commits\/[a-f0-9]{40}\/check-runs\?|actions\/workflows\/ci\.yml\/runs\?|commits\/master$|contents\/package\.json\?ref=[a-f0-9]{40}$|git\/ref\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$|releases\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$)/);
+  assert.match(path, /^repos\/ashlrai\/phantom\/(?:commits\/[a-f0-9]{40}\/check-runs\?|actions\/workflows\/ci\.yml\/runs\?|actions\/runs\/[0-9]+\/jobs\?filter=latest&per_page=100$|commits\/master$|contents\/package\.json\?ref=[a-f0-9]{40}$|git\/ref\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$|releases\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$)/);
   for (let attempt = 1; attempt <= 4; attempt++) {
     let response;
     try {
@@ -145,6 +164,19 @@ export function masterReleaseSettled(repo, sha, read = githubJson) {
   return release !== null && release !== undefined;
 }
 
+// Classify an unfinished ci.yml dispatch or schedule run by its job list.
+// Completed runs and foreign rows are left unclassified (they never block).
+export function classifyRun(repo, row, read = githubJson) {
+  if (row?.path !== '.github/workflows/ci.yml' || row.status === 'completed') return null;
+  if (row.event !== 'workflow_dispatch' && row.event !== 'schedule') return null;
+  if (!Number.isSafeInteger(row.id) || row.id <= 0) return null;
+  try {
+    return releaseGateFromJobs(read(`repos/${repo}/actions/runs/${row.id}/jobs?filter=latest&per_page=100`)?.jobs);
+  } catch {
+    return null;
+  }
+}
+
 export function readReleasePrep(repo, sha, read = githubJson, now = Date.now()) {
   assert.equal(repo, 'ashlrai/phantom');
   assert.match(sha, SHA);
@@ -162,9 +194,11 @@ export function readReleasePrep(repo, sha, read = githubJson, now = Date.now()) 
     })),
     runs: runs.workflow_runs.map((row) => ({
       path: row.path, event: row.event, status: row.status, conclusion: row.conclusion ?? null,
+      releaseGate: classifyRun(repo, row, read),
     })),
     dispatchRuns: dispatches.workflow_runs.map((row) => ({
       path: row.path, event: row.event, status: row.status, createdAt: Date.parse(row.created_at),
+      releaseGate: classifyRun(repo, row, read),
     })),
     now,
   });

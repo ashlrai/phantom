@@ -195,6 +195,8 @@ vi.mock('../src/core/integrations/locus.js', async (importOriginal) => {
     ...actual,
     locusAvailable: () => _locusAvailable,
     locusAgentReport: () => _locusProbe,
+    locusAvailableAsync: async () => _locusAvailable,
+    locusAgentReportAsync: async () => _locusProbe,
   };
 });
 

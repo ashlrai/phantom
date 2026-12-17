@@ -11,7 +11,7 @@ import { listLiveWorkers, type LiveWorkersSnapshot } from '../core/fleet/runs-li
 
 const usage = 'Usage: ashlr fleet order-jobs <MM-DD HH:MM> [--json]';
 /** The key order-state prints: `MM-DD HH:MM` with no year. */
-const KEY_RE = /^\d{2}-\d{2} [0-2]\d:[0-5]\d$/;
+const KEY_RE = /^\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export async function cmdFleetOrderJobs(
   args: string[],

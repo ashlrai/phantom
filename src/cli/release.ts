@@ -6,7 +6,7 @@ import { buildPrNotes, formatPrNotesMarkdown, ghPrSource, resolveRepo, type PrSo
 import { cadenceText, readReleaseCadence, CADENCE_REPOS, type CadenceV1 } from '../core/release/cadence.js';
 import { execFileSync } from 'node:child_process';
 
-const RELEASE_USAGE = 'phm release status [--json | --text] [--file <release-state.json>]\nphm release cadence [--repos <a,b>] [--json]\nphm release notes [--since <tag-or-date>] [--repo <name>] [--json] [--markdown] [--write]';
+const RELEASE_USAGE = 'phm release status [--json | --text] [--file <release-state.json>]\nphm release cadence [--repos <a,b>] [--json]\nphm release notes [--since <tag-or-date>] [--repo <name>] [--json] [--markdown] [--write]\nphm release autonomy [--json | --md] [--repo <name>]';
 
 async function notesCommand(args: string[], prs: PrSource): Promise<number> {
   const json = args.includes('--json');
@@ -95,6 +95,8 @@ async function cadenceCommand(args: string[], read: (repos?: string[]) => Promis
 }
 
 export async function cmdRelease(args: string[], deps: { prs?: PrSource; cadence?: (repos?: string[]) => Promise<CadenceV1> } = {}): Promise<number> {
+  // The audit reads GitHub through `gh api`; load it only when asked for.
+  if (args[0] === 'autonomy') return (await import('./release-autonomy.js')).cmdReleaseAutonomy(args);
   if (args[0] === 'cadence' && (args.includes('--help') || args.includes('-h'))) {
     process.stdout.write(`${CADENCE_HELP}\n`);
     return 0;
