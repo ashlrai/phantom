@@ -1,6 +1,6 @@
 import { addFleetUsage, fleetUsageReport, readFleetUsage } from '../core/fleet/usage-pacing.js';
 
-const usage = 'Usage: phm fleet usage [--json] | usage add <pool> <pct> --at <timestamp>';
+const usage = 'Usage: phm fleet usage [--json] | usage add <pool> <pct> --at <timestamp> [--json]';
 
 /** --json answers every failure with the standard command envelope on stdout —
  *  the same {schemaVersion, command, error:{code,message,fix}} shape the node,
@@ -19,6 +19,8 @@ function fleetUsageFail(json: boolean, code: 'usage' | 'error', message: string,
 export async function cmdFleetUsage(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   const json = args.includes('--json');
+  const addArgs = args.filter(arg => arg !== '--json');
+  const isAdd = addArgs[0] === 'add';
   try {
     if (args.length === 0 || (args.length === 1 && args[0] === '--json')) {
       const report = fleetUsageReport(readFleetUsage());
@@ -35,13 +37,15 @@ export async function cmdFleetUsage(args: string[]): Promise<number> {
       }
       return 0;
     }
-    if (args.length !== 5 || args[0] !== 'add' || args[3] !== '--at' || !args[2].trim()) {
+    if (args.length - addArgs.length > 1 || addArgs.length !== 5 || !isAdd || addArgs[3] !== '--at' || !addArgs[1] || addArgs[1].startsWith('-') || !addArgs[2].trim() || addArgs[2].startsWith('--') || !addArgs[4] || addArgs[4].startsWith('-')) {
       return fleetUsageFail(json, 'usage', usage, 'Run: phm fleet usage --help');
     }
-    addFleetUsage(args[1], Number(args[2]), args[4]);
+    const pct = Number(addArgs[2]);
+    addFleetUsage(addArgs[1], pct, addArgs[4]);
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'usage', action: 'add', recorded: true, pct, at: new Date(addArgs[4]).toISOString() }));
     return 0;
   } catch (error) {
-    return fleetUsageFail(json, 'error', error instanceof Error ? error.message : 'Fleet usage failed',
+    return fleetUsageFail(json, 'error', isAdd ? 'Failed to record fleet usage' : error instanceof Error ? error.message : 'Fleet usage failed',
       'Check the usage pools in ~/.ashlr/fleet.json — docs/FLEET-USAGE-PACING.md has the format.');
   }
 }
