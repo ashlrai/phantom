@@ -1,5 +1,4 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,21 +29,6 @@ vi.mock('../src/core/web/remote-admin.js', () => ({ startRemoteAdminSocket: asyn
 
 import { startRemoteRuntime } from '../src/core/web/remote-runtime.js';
 
-async function listenEphemeral(): Promise<number> {
-  const server = createServer();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
-    });
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
-    return address.port;
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-}
-
 describe('remote runtime Telegram fan-out', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
   it('delivers a watcher intent to both sinks even when Telegram rejects', async () => {
@@ -52,9 +36,9 @@ describe('remote runtime Telegram fan-out', () => {
     mocks.assets = root;
     mkdirSync(join(root, 'next'));
     writeFileSync(join(root, 'next', 'index.html'), 'phone');
-    const [hubPort, gatewayPort] = await Promise.all([listenEphemeral(), listenEphemeral()]);
     const path = join(root, 'remote.json');
-    writeFileSync(path, JSON.stringify({ gatewayPort, access: {
+    // Both listeners and fetch are mocked, so the fixture needs no free port.
+    writeFileSync(path, JSON.stringify({ gatewayPort: 3201, access: {
       publicOrigin: 'https://phone.example.com', teamDomain: 'https://team.cloudflareaccess.com',
       audience: 'a'.repeat(64), allowedSubjects: ['fake-user-123'],
     } }), { mode: 0o600 });
@@ -66,7 +50,7 @@ describe('remote runtime Telegram fan-out', () => {
     vi.useFakeTimers();
     let runtime: Awaited<ReturnType<typeof startRemoteRuntime>> | undefined;
     try {
-      runtime = await startRemoteRuntime(path, { port: hubPort, readToken: 'fake-read', token: 'fake-token' }, { root, gatewayPort: 0 });
+      runtime = await startRemoteRuntime(path, { port: 3200, readToken: 'fake-read', token: 'fake-token' }, { root });
       await vi.advanceTimersByTimeAsync(0);
       held = true;
       await vi.advanceTimersByTimeAsync(15_000);

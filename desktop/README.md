@@ -155,7 +155,7 @@ For routine drift detection, `node scripts/sync-candidate-version.mjs --check`
 uses the root package version as the expected value; writing still requires an
 explicit version.
 
-This source tree targets version 4.0.6; check canonical release availability and exact matching assets before installation.
+This source tree targets version 4.0.10; check canonical release availability and exact matching assets before installation.
 
 Canonical releases use `ashlrai/phantom` and `@ashlr/phantom`.
 Its fixed discovery endpoint is
@@ -836,8 +836,8 @@ The failure window is sized to its content — the port-conflict state carries n
 sidecar output and gets a short window, the states that do carry diagnostics get
 a taller one.
 
-**A lease held by `ashlr resource-console`.** The account collector takes a
-lease in `~/.ashlr` while it refreshes seat quotas. If `ashlr resource-console`
+**A lease held by `ashlr resources pool console`.** The account collector takes a
+lease in `~/.ashlr` while it refreshes seat quotas. If `ashlr resources pool console`
 already holds it, `ashlr verse` does *not* fail — the lease is declared
 read-only-safe, so the server still starts and the console shows the seats it
 can read. If the collector instead refuses to start, the sidecar exits and you

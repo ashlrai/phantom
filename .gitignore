@@ -79,18 +79,45 @@ site/docs/
 # Agent planning scratch files must never land at the repo root (test/repo-root-strays).
 /notes.md
 /task_plan.md
+/.pr3510/
+/BRIDGE_STAGED/
+/handoff/
+/review-patches/
+/staging/
+/pr-clear-*
+/RQ-DRAIN-*-RESULT.md
+/RESULT.md
+/BRIDGE-TRIAGE-*.md
+/*.notes.md
+/7573-unique-intent.patch
+/AUTHDRIFT-ROOT-1.notes.md
+/DESKTOP_UX_AUDIT.md
+/DRAIN_RESULTS.md
+/GROWTH-AUDIT.md
+/HANDOFF-README.md
+/OPENDOT-STATUS.md
+/ROLLOUT-40.md
+/SHOTS.md
+/SLACK_SYNC_MASON_ONLY.md
+/bus-reachability-result.json
+/keep-list.tsv
+/master-green-result.md
+/phmdev-phantom-secrets.patch
+/temp_patch.md
+/usage-reader-audit.md
 
 # Fleet job evidence and scratch (bridge publish stages with git add -A).
 # Evidence belongs in the PR body or ~/.ashlr-runs, never in the tree.
 .bridge-evidence/
 /BRIDGE_NOTES.md
-/RESULT.md
+/BRIDGE_STAGED/
+/INCIDENTS.md
 /*-RESULT.md
+handoff/**/RESULT.md
+/staging/mason-only/
 /ROLLOUT-*.md
 /*-result.md
 /*-result.json
-/temp_patch.md
-/keep-list.tsv
 /pr-clear-*.tsv
 /pr-clear-*-evidence/
 /[0-9]*-*.patch

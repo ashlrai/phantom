@@ -75,6 +75,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the bucket set is closed at four. */
 export const EVAL_GATE_BACKLOG_MAX_ITEMS = 4;
@@ -156,9 +157,6 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 const isoOrNull = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // Fold — one pass over the journal's rows

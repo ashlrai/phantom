@@ -23,14 +23,11 @@ export class PhoneGatewayKilledError extends Error {
 
 /** Must be called only from an explicit Mac operator command. */
 export async function startRemoteRuntime(configPath: string, hub: { port: number; readToken: string; token: string },
-  options: { killed?: () => boolean; root?: string; gatewayPort?: number } = {}) {
+  options: { killed?: () => boolean; root?: string } = {}) {
   const killed = options.killed ?? (() => killSwitchOn());
   if (killed()) throw new PhoneGatewayKilledError();
-  const { access, gatewayPort: configuredGatewayPort } = readRemoteGatewayConfig(configPath);
-  const gatewayPort = options.gatewayPort ?? configuredGatewayPort;
-  if (!Number.isInteger(gatewayPort) || gatewayPort < 0 || gatewayPort > 65535) {
-    throw new Error('Remote gateway test override port is invalid');
-  }
+  // readRemoteGatewayConfig admits only a port in 1..65535.
+  const { access, gatewayPort } = readRemoteGatewayConfig(configPath);
   if (gatewayPort === hub.port) throw new Error('Remote gateway must use a separate loopback port');
   const devices = createRemoteDeviceStore(options.root);
   // Bun's compiled sidecar can evaluate tsyringe before SimpleWebAuthn's
@@ -41,7 +38,7 @@ export async function startRemoteRuntime(configPath: string, hub: { port: number
   // Explicit remote startup creates a stable private VAPID identity once.
   // Only its public half is exposed by the authenticated gateway route.
   const push = createRemotePush(loadOrCreateRemoteVapid(access.publicOrigin), devices);
-  const root = options.root;
+  const { root } = options;
   let gateway: Awaited<ReturnType<typeof startRemoteReadGateway>>;
   try {
     gateway = await startRemoteReadGateway({ access, hub: { port: hub.port, readToken: hub.readToken,

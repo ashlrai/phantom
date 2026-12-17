@@ -4,7 +4,7 @@
 import { join } from 'node:path';
 import { fleetMergeLatency, readMergeEvents, type MergeEventReader, type MergeLatencyReport } from '../../cli/fleet-merge-latency.js';
 import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_MERGE_LATENCY_PATH = '/api/verse/fleet/merge-latency';

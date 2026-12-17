@@ -17,11 +17,9 @@
  */
 import { validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { parsePauseFile } from './pause-state.js';
+import { isRecord } from '../util/is-record.js';
 
 export type FleetStopCode = 'admission_stopped' | 'global_admission';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

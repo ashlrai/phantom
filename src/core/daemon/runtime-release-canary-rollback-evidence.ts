@@ -1,8 +1,8 @@
 import {
   RUNTIME_SHA256_RE as SHA256_RE,
   equalSha256Digest as equalDigest,
-  sha256Hex as sha256,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import {
   verifyRuntimeReleaseEvidenceEnvelope,
   type VerifyRuntimeReleaseEvidenceEnvelopeResult,

@@ -1,7 +1,7 @@
 /** Shared read-only Actions facts for console, phone and agents. */
 import { readCiRunFacts, summarizeCiRuns, type CiRunFactsV1 } from '../fleet/ci-run-facts.js';
 import { resolveGitHubOriginAuthorityAsync } from '../git.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_CI_RUNS_PATH = '/api/verse/fleet/ci-runs';

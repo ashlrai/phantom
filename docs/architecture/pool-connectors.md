@@ -121,7 +121,7 @@ back to the caller) and a `session` driver when the node holds the login.
   glm-lite, anthropic-org, openai-org, dot, instinct, local/ollama/lm-studio).
 - **User connectors** come from `~/.phantom/pools/*.json` (declarative, zod-validated,
   the existing custom.ts shape extended) and from plugins whose manifest declares the
-  `pool` capability (`definePlugin({ pools: [...] })` in @ashlr/hub/plugin). Declarative
+  `pool` capability (`definePlugin({ pools: [...] })` in @ashlr/phantom/plugin). Declarative
   entries can only use built-in reader kinds with parameters (an HTTP JSON path, a CLI
   command plus a parse rule, a page URL plus a visible-text pattern); code readers come
   only from installed, integrity-checked plugins.

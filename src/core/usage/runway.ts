@@ -12,16 +12,16 @@
  * with 59 h to reset reads as low waste risk even though it empties in hours
  * and idles for days. Runway asks both questions.
  *
- * Pure (imports only zero-dependency helpers from resource-usage-types.ts): the
+ * Pure (imports only zero-dependency helpers): the
  * router (routing/decision-candidates.ts, Tier-1 closure) uses it. The
  * dispatchd status reader lives in runway-read.ts.
  */
 import {
   formatDurationMinutes,
-  isFiniteNumber,
   isUsageRecord,
   roundTo,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 
 export const POOL_RUNWAY_SCHEMA = 'pool.runway.v1' as const;
 export type RunwayState = 'spend' | 'pace' | 'starve' | 'unknown';

@@ -91,6 +91,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { GRADE_WINDOWS, type GradeWindow } from '../fleet/pick-grader.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; two windows × two kinds bounds the set at four. */
 export const PICK_ACCURACY_BACKLOG_MAX_ITEMS = 4;
@@ -145,9 +146,6 @@ export interface PickAccuracyItemsOptions {
   /** Clock anchoring the evidence window (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 

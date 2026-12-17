@@ -101,7 +101,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { backpressureStatePath } from '../fleet/backpressure.js';
-import { routeKey } from '../fleet/dispatch-router.js';
+import { routeKey } from '../fleet/route-demotion.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is live demotions plus bounded mark cells plus one unreadable cell. */

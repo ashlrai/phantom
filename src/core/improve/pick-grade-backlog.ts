@@ -92,6 +92,7 @@ import {
   ROUTER_OUTCOME_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the bucket set is closed at two. */
 export const PICK_GRADE_BACKLOG_MAX_ITEMS = 4;
@@ -154,9 +155,6 @@ export interface PickGradeItemsOptions {
   /** Clock anchoring the due bars and window coverage (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Journal-recorded pick ids are unbounded text; scrub, flatten and cap before prompt use. */
 function fieldText(value: string, max = PICK_ID_MAX): string {

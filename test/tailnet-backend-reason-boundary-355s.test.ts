@@ -3,21 +3,17 @@
  * Verifies that backend state reasons are properly sanitized and don't leak
  * sensitive information like home paths, IPs, control characters, or unbounded content.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseTailnetStatus, readTailnetPeers, type TailnetPeersDeps } from '../src/core/fleet/tailnet-peers.js';
+import { describe, expect, it } from 'vitest';
+import { readTailnetPeers, type TailnetPeersDeps } from '../src/core/fleet/tailnet-peers.js';
 
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
 const HOME = '/Users/fakeuser';
 
 function statusBody(peers: Record<string, unknown>, self: unknown = 'fake-self-mac', backendState: string = 'Running'): string {
-  const peerMap: Record<string, unknown> = {};
-  for (const key of Object.keys(peers)) {
-    peerMap[key] = peers[key];
-  }
   return JSON.stringify({
     BackendState: backendState,
     Self: { HostName: self },
-    Peer: peerMap,
+    Peer: peers,
   });
 }
 
@@ -29,8 +25,6 @@ function deps(over: Partial<TailnetPeersDeps> = {}): TailnetPeersDeps {
     ...over,
   };
 }
-
-afterEach(() => vi.restoreAllMocks());
 
 describe('tailnet backend reason sanitization', () => {
   it('should sanitize home paths from backend state reasons', () => {
@@ -76,7 +70,7 @@ describe('tailnet backend reason sanitization', () => {
     // The reason should not contain newlines or control characters
     const reason = result.reasons.find(r => r.includes('tailscale backend not running'));
     expect(reason).toBeDefined();
-    expect(reason).toContain('tailscale backend not running: Stoppedwithcontrolchars');
+    expect(reason).toBe('tailscale backend not running: Stopped');
   });
 
   it('should handle very long backend state strings without overflow', () => {
@@ -94,7 +88,7 @@ describe('tailnet backend reason sanitization', () => {
     expect(reason).toBeDefined();
     expect(reason).toContain('tailscale backend not running:');
     // Should not be excessively long (bounded by TEXT_CAP or similar)
-    expect(reason.length).toBeLessThan(1000);
+    expect(reason?.length).toBeLessThan(1000);
   });
 
   it('should preserve normal functioning when backend is Running', () => {

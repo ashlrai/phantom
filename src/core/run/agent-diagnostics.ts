@@ -23,8 +23,9 @@ import { performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
 import type { EngineId } from '../types.js';
 import type { TerminationReason } from './run-monitor.js';
-import { isRecord } from './tool-calls.js';
+import { isRecord } from '../util/is-record.js';
 import { isSafeExecutionIdentity } from '../fleet/attempt-identity.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -265,9 +266,6 @@ function sanitizeRecord(input: AgentDiagnosticInput): AgentDiagnosticRecord | nu
   };
 }
 
-function ownedByCurrentUser(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function ensurePrivateDirectory(): void {
   if (process.platform === 'win32') throw new Error('private agent diagnostics unsupported on win32');

@@ -49,6 +49,8 @@ import {
   ownsLocalStoreLock,
   releaseLocalStoreLock,
 } from './local-store-lock.js';
+import { sha256Hex } from '../util/sha256.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_COMMIT_BYTES = 1024 * 1024;
 const MAX_TREE_BYTES = 1024 * 1024;
@@ -237,10 +239,6 @@ class CaptureFailure extends Error {
   constructor(readonly reason: ExternalSkillGitCaptureFailureReason) {
     super(reason);
   }
-}
-
-function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function asciiBytesCompare(left: string, right: string): number {
@@ -448,9 +446,6 @@ function sameFileIdentity(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function owned(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function securePosixHierarchy(
   path: string,
@@ -525,7 +520,7 @@ function fsyncPinnedDirectory(pin: DirectoryPin): void {
 function secureSourceRoot(path: string): Stats | null {
   try {
     const stat = lstatSync(path);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat) ||
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) ||
       (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) ||
       !securePosixHierarchy(path, 'directory', true)) return null;
     for (const relative of [
@@ -598,7 +593,7 @@ function secureSourceObjectStore(path: string, checkDeadline: () => void): boole
         const child = join(directory, name);
         let stat: Stats;
         try { stat = lstatSync(child); } catch { return false; }
-        if (stat.isSymbolicLink() || !owned(stat) || (stat.mode & 0o022) !== 0) return false;
+        if (stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) || (stat.mode & 0o022) !== 0) return false;
         if (stat.isDirectory()) {
           if (!visit(child, depth + 1)) return false;
         } else if (!stat.isFile()) return false;
@@ -632,12 +627,12 @@ function secureDirectory(path: string, anchor: string): boolean {
         if (!existsSync(cursor)) mkdirSync(cursor, { mode: 0o700 });
       }
       const ancestor = lstatSync(cursor);
-      if (!ancestor.isDirectory() || ancestor.isSymbolicLink() || !owned(ancestor) ||
+      if (!ancestor.isDirectory() || ancestor.isSymbolicLink() || !ownedByCurrentUser(ancestor.uid) ||
         (process.platform !== 'win32' && (ancestor.mode & 0o022) !== 0)) return false;
     }
     if (process.platform !== 'win32') chmodSync(absolutePath, 0o700);
     const stat = lstatSync(absolutePath);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat) ||
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) ||
       (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o700)) return false;
     return assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: anchor }).ok;
   } catch { return false; }
@@ -797,7 +792,7 @@ export function captureExternalSkillGitObject(
   try {
     requestedSourceStat = lstatSync(input.repoPath);
     if (!requestedSourceStat.isDirectory() || requestedSourceStat.isSymbolicLink() ||
-      !owned(requestedSourceStat)) return withheld('source-unsafe');
+      !ownedByCurrentUser(requestedSourceStat.uid)) return withheld('source-unsafe');
   } catch { return withheld('source-unavailable'); }
   let sourceRepoPath: string;
   try {
@@ -1016,7 +1011,7 @@ export function captureExternalSkillGitObject(
       if (node.kind === 'file') {
         const bytes = node.bytes!;
         const mode = '644';
-        node.portableDigest = sha256(Buffer.concat([
+        node.portableDigest = sha256Hex(Buffer.concat([
           Buffer.from(`file\0${mode}\0${bytes.length}\0`, 'utf8'), bytes,
         ]));
         return node.portableDigest;
@@ -1024,7 +1019,7 @@ export function captureExternalSkillGitObject(
       if (node.kind === 'symlink') {
         const bytes = node.bytes!;
         const resolved = Buffer.from(node.resolvedTarget!, 'utf8');
-        node.portableDigest = sha256(Buffer.concat([
+        node.portableDigest = sha256Hex(Buffer.concat([
           Buffer.from(`symlink\0${bytes.length}\0`, 'utf8'), bytes,
           Buffer.from(`\0${resolved.length}\0`, 'utf8'), resolved,
         ]));
@@ -1057,7 +1052,7 @@ export function captureExternalSkillGitObject(
           mode: node.mode,
           gitOid: node.gitOid,
           byteLength: node.bytes?.length ?? 0,
-          contentDigest: node.bytes ? sha256(node.bytes) : null,
+          contentDigest: node.bytes ? sha256Hex(node.bytes) : null,
           contentBase64: node.bytes ? node.bytes.toString('base64') : null,
         };
       });
@@ -1067,15 +1062,15 @@ export function captureExternalSkillGitObject(
       commitOid: input.commitOid,
       commitTreeOid,
       packTreeOid,
-      packSubdirHash: sha256(packSubdir),
+      packSubdirHash: sha256Hex(packSubdir),
       portablePackDigest,
       entries,
     };
     const bundleBytes = canonicalBundleBytes(bundle);
     if (bundleBytes.length > MAX_BUNDLE_BYTES) throw new CaptureFailure('capture-limit');
-    const bundleDigest = sha256(bundleBytes);
-    const captureDigest = sha256(`ashlr-external-skill-git-capture-v1\0${bundleDigest}`);
-    const sourceIdentity = sha256([
+    const bundleDigest = sha256Hex(bundleBytes);
+    const captureDigest = sha256Hex(`ashlr-external-skill-git-capture-v1\0${bundleDigest}`);
+    const sourceIdentity = sha256Hex([
       'ashlr-external-skill-source-v1', format, input.commitOid, commitTreeOid,
       packTreeOid, bundle.packSubdirHash,
     ].join('\0'));
@@ -1094,7 +1089,7 @@ export function captureExternalSkillGitObject(
       promotionEligible: false,
     };
     const markerBytes = canonicalMarkerBytes(marker);
-    const captureReceiptDigest = sha256(Buffer.concat([
+    const captureReceiptDigest = sha256Hex(Buffer.concat([
       CAPTURE_RECEIPT_DIGEST_DOMAIN,
       markerBytes,
     ]));

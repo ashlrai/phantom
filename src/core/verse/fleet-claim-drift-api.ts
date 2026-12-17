@@ -3,7 +3,7 @@
  * what. Never writes, locks or repairs; a throwing reader degrades to an
  * UNKNOWN verdict with no error text. Fencing tokens are never in a row. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   CLAIM_DRIFT_SCHEMA,
   readClaimStoreDrift,

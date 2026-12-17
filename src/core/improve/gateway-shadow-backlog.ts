@@ -100,6 +100,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { gatewayShadowDir } from '../fabric/gateway-shadow.js';
 import { readTail } from '../metrics/loop-collect.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; two evidence kinds exist, so the cap is belt-and-braces. */
 export const GATEWAY_SHADOW_MAX_ITEMS = 8;
@@ -180,10 +181,6 @@ interface ShadowRow {
   safetyRelevant: boolean;
   legacyBackend: string;
   gatewayBackend: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function backendOf(side: unknown): string | null {

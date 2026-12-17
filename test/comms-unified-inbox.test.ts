@@ -6,6 +6,7 @@
  * network, no model calls.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appendBoardNotifyAttempts, boardNotifyDir, type BoardNotifyAttemptRow, type BoardNotifyAttemptsRead } from '../src/core/fleet/work-board-notify.js';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -13354,5 +13355,74 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(byKind).map(i => i.id)).toEqual(['store-capacity:bus-inbox']);
     const otherKind = await read({ filter: { kind: 'work-claim-expired' } });
     expect(capacityItems(otherKind)).toHaveLength(0);
+  });
+});
+
+describe('board-notify attempt journal in the unified inbox', () => {
+  const row = (over: Partial<BoardNotifyAttemptRow> = {}): BoardNotifyAttemptRow => ({
+    v: 1, at: new Date(now - 3_600_000).toISOString(), itemId: 'env-1', state: 'BLOCKED', channel: 'slack',
+    thread: null, stage: 'send', outcome: 'refused', reason: 'unmapped-channel', ...over,
+  });
+  const journal = (entries: BoardNotifyAttemptRow[], over: Partial<BoardNotifyAttemptsRead> = {}) =>
+    read({ readBoardNotifyAttempts: async () => ({ state: 'ok', entries, ...over }) });
+  const only = (inbox: UnifiedInbox) => inbox.items.filter(i => i.source === 'board-notify');
+
+  it('folds send outcomes and plan drops into one warn item per cell, skipping deliberate dedupe', async () => {
+    const inbox = await journal([
+      row(), row({ itemId: 'env-1' }), row({ itemId: 'env-2', at: new Date(now - 7_200_000).toISOString() }),
+      row({ outcome: 'unavailable', reason: 'timeout' }),
+      row({ outcome: 'no-sender', channel: 'email', reason: '' }),
+      row({ stage: 'plan', outcome: 'drop', reason: 'BLOCKED dropped: no dependency named' }),
+      row({ stage: 'plan', outcome: 'drop', reason: 'BLOCKED dropped: already notified' }),
+      row({ at: new Date(now - 48 * 3_600_000).toISOString(), outcome: 'unavailable', channel: 'old' }),
+    ]);
+    expect(inbox.sources['board-notify']).toEqual({ state: 'healthy', pending: 4 });
+    const items = only(inbox);
+    expect(items.map(i => i.kind).sort()).toEqual([
+      'board-notify-plan-dropped', 'board-notify-send-no-sender', 'board-notify-send-refused', 'board-notify-send-unavailable']);
+    const refused = items.find(i => i.kind === 'board-notify-send-refused')!;
+    expect(refused).toMatchObject({
+      severity: 'warn', blocking: false, expiresAt: null, title: 'Board notices refused on slack',
+      act: ['phm fleet board-notify --dry-run --json', 'phm fleet board-notify --json'],
+    });
+    expect(refused.detail).toContain('3 send outcomes across 2 distinct items');
+    expect(refused.detail).toContain('channel slack · reason unmapped-channel');
+    expect(refused.channels).toBeUndefined();
+    expect(items.find(i => i.kind === 'board-notify-plan-dropped')!.title).toBe('Board BLOCKED notice missing dependency');
+    expect(items.some(i => /already notified/.test(`${i.title} ${i.detail}`))).toBe(false);
+  });
+
+  it('maps source state from the read and never passes unknown off as empty', async () => {
+    const seam = (r: Partial<BoardNotifyAttemptsRead>) => read({ readBoardNotifyAttempts: async () => ({ state: 'ok', entries: [], ...r }) });
+    expect((await seam({})).sources['board-notify']).toEqual({ state: 'healthy', pending: 0 });
+    expect((await seam({ state: 'missing' })).sources['board-notify'].state).toBe('missing');
+    expect((await seam({ state: 'degraded' })).sources['board-notify'].state).toBe('degraded');
+    for (const over of [{ truncated: true }, { projectionOmitted: true }, { skipped: 1 }]) {
+      expect((await seam(over)).sources['board-notify'].state).toBe('degraded');
+    }
+    const throwing = await read({ readBoardNotifyAttempts: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['board-notify']).toEqual({ state: 'unavailable', pending: null });
+    expect(only(throwing)).toHaveLength(0);
+  });
+
+  it('scrubs untrusted journal text and ignores rows outside the trailing day', async () => {
+    const inbox = await journal([
+      row({ reason: 'token sk-abcdefghijklmnop leaked' }),
+      row({ at: new Date(now + 3_600_000).toISOString(), channel: 'future' }),
+      row({ at: 'garbage', channel: 'bad-at' }),
+    ]);
+    const items = only(inbox);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.detail).toContain('[REDACTED]');
+    expect(items[0]!.detail).not.toContain('sk-abcdefghijklmnop');
+  });
+
+  it('reads the real attempts journal under runsDir and narrows by source', async () => {
+    const rows = [row({ stage: 'plan', outcome: 'drop', reason: 'VERIFIED dropped: no PR, head or test artifact' })];
+    expect(appendBoardNotifyAttempts(boardNotifyDir(runsDir), rows)).toEqual({ ok: true });
+    const inbox = await read({ filter: { source: 'board-notify' } });
+    expect(inbox.items).toHaveLength(1);
+    expect(inbox.items[0]).toMatchObject({ source: 'board-notify', title: 'Board VERIFIED notice missing evidence' });
+    expect(inbox.sources['board-notify']).toEqual({ state: 'healthy', pending: 1 });
   });
 });

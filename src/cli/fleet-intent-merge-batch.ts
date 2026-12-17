@@ -3,15 +3,12 @@ import { type MergedPullNote } from '../core/intent/evidence.js';
 import { linkMergedPulls, noteMergedPulls } from '../core/intent/merge.js';
 import { validRepo } from '../core/intent/schema.js';
 import { readLedger } from '../core/intent/store.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const usage = 'Usage: ashlr fleet intent-merge-batch --input file [--apply] [--json]';
 const MAX_INPUT = 1024 * 1024;
 const MAX_PULLS = 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function parseOptionalText(value: unknown): string | undefined {
   if (value === undefined) return undefined;

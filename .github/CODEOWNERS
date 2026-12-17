@@ -418,6 +418,7 @@
 /test/devin-lane-adapter-contracts.test.ts @masonwyatt23
 /test/devin-pr-review.test.ts @masonwyatt23
 /test/devin-review-signal-report.test.ts @masonwyatt23
+/test/devin-task-attention.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
 /test/disk-gate.test.ts @masonwyatt23
 /test/dispatch-funnel-backlog.test.ts @masonwyatt23
@@ -435,6 +436,7 @@
 /test/engines-stream-family-310b.test.ts @masonwyatt23
 /test/enroll-secrets-offer.test.ts @masonwyatt23
 /test/enrollment-read-directory-churn.test.ts @masonwyatt23
+/test/episodic-memory.test.ts @masonwyatt23
 /test/evidence-tail-boundary.test.ts @masonwyatt23
 /test/execution-feedback-case.test.ts @masonwyatt23
 /test/execution-leases-310b.test.ts @masonwyatt23
@@ -524,6 +526,7 @@
 /test/fleet-merge-state-class.test.ts @masonwyatt23
 /test/fleet-merge-status-preservation-754s.test.ts @masonwyatt23
 /test/fleet-merge-status.test.ts @masonwyatt23
+/test/fleet-pool-readings-age-budget-1216s51.test.ts @masonwyatt23
 /test/fleet-post-merge-verify-31.test.ts @masonwyatt23
 /test/fleet-release-gate-start-05srq2.test.ts @masonwyatt23
 /test/fleet-release-gate-start-original-243s.test.ts @masonwyatt23
@@ -1536,6 +1539,7 @@
 /test/merge-queue-loop.test.ts @masonwyatt23
 /test/merge-queue-resolve.test.ts @masonwyatt23
 /test/merge-temp-worktree-reaper.test.ts @masonwyatt23
+/test/merge-wait-diagnosis.test.ts @masonwyatt23
 /test/metrics-boundary.test.ts @masonwyatt23
 /test/metrics-loop-sync.test.ts @masonwyatt23
 /test/metrics-pillar.test.ts @masonwyatt23
@@ -1552,7 +1556,6 @@
 /test/node-router.test.ts @masonwyatt23
 /test/north-star-measured-leverage.test.ts @masonwyatt23
 /test/one-ask-best-of-n-winner.test.ts @masonwyatt23
-/test/one-ask-intake.test.ts @masonwyatt23
 /test/ops-release-pr-merge-api.test.ts @masonwyatt23
 /test/ops-release-pr-merge.test.ts @masonwyatt23
 /test/orchestrator-bash-standing-310b.test.ts @masonwyatt23
@@ -1619,6 +1622,7 @@
 /test/publish-fetch-retry.test.ts @masonwyatt23
 /test/publish-resume-sweep.test.ts @masonwyatt23
 /test/publish-resume.test.ts @masonwyatt23
+/test/publish-target-preflight.test.ts @masonwyatt23
 /test/quarantine-ledger.test.ts @masonwyatt23
 /test/queue-dupcheck-gate.test.ts @masonwyatt23
 /test/receipt-key.test.ts @masonwyatt23
@@ -1803,6 +1807,7 @@
 /test/routing-capacity-history.test.ts @masonwyatt23
 /test/routing-censored-reward.test.ts @masonwyatt23
 /test/routing-complexity-invariants.test.ts @masonwyatt23
+/test/routing-eval-main.test.ts @masonwyatt23
 /test/routing-interactive-scope.test.ts @masonwyatt23
 /test/routing-off-policy-research.test.ts @masonwyatt23
 /test/routing-outcome-learning.test.ts @masonwyatt23
@@ -1816,6 +1821,7 @@
 /test/runtime-probe-event-loop.test.ts @masonwyatt23
 /test/safe-git-310b.test.ts @masonwyatt23
 /test/sandbox-create-two-phase.test.ts @masonwyatt23
+/test/sandbox-enroll-actionable-errors.test.ts @masonwyatt23
 /test/sandbox-git-supervisor.test.ts @masonwyatt23
 /test/sandbox-kernel-evidence-310.test.ts @masonwyatt23
 /test/sandbox-reservation-recovery.test.ts @masonwyatt23
@@ -1854,6 +1860,7 @@
 /test/teammate-reply-age-router-s161.test.ts @masonwyatt23
 /test/telegram-readable-dates.test.ts @masonwyatt23
 /test/test-sleep-budget.test.ts @masonwyatt23
+/test/testgap-memory-scope-queue-replay-prompt-budget.test.ts @masonwyatt23
 /test/throughput-310b.test.ts @masonwyatt23
 /test/tick-hooks-defaults-310b.test.ts @masonwyatt23
 /test/tick-hooks-live-310b.test.ts @masonwyatt23

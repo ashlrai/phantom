@@ -178,3 +178,70 @@ describe('fleet health-age', () => {
     expect(problems.map((p: { problem: string }) => p.problem)).toEqual(['Last exit code was 78.', 'Guardian log is missing.']);
   });
 });
+
+describe('fleet health-age --recover', () => {
+  const now = () => new Date(2026, 10, 3, 12, 0, 0).getTime();
+  let home: string, runsDir: string;
+  const loaded = (lastExitCode: number | null) => async () => ({ state: 'loaded' as const, lastExitCode, diagnostic: '' });
+  const write = (stamp: string) => writeFileSync(join(runsDir, 'supervisor/status-main-guardian.md'), `# Main guardian status (${stamp})\n`);
+  const out = () => JSON.parse(vi.mocked(console.log).mock.calls[0]![0]);
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'recover-home-'));
+    runsDir = join(home, '.ashlr-runs');
+    for (const d of ['supervisor', 'guardian', 'queue']) mkdirSync(join(runsDir, d), { recursive: true });
+    writeFileSync(join(runsDir, 'guardian/guardian.log'), '');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => { vi.restoreAllMocks(); rmSync(home, { recursive: true, force: true }); });
+  const base = (launchctl: (a: string[]) => Promise<{ ok: boolean }>, service = loaded(0)) =>
+    ({ runsDir, home, now, uid: 501, platform: 'darwin' as const, service, launchctl });
+
+  it('does nothing when healthy', async () => {
+    write('2026-11-03 11:59:00');
+    const run = vi.fn(async () => ({ ok: true }));
+    expect(await cmdFleetHealthAge(['--recover', '--json'], base(run))).toBe(0);
+    expect(run).not.toHaveBeenCalled();
+    expect(out().recovery).toMatchObject({ attempted: false, action: 'none', ok: true });
+  });
+  it('kickstarts a stale loaded service', async () => {
+    write('2026-11-03 10:00:00');
+    const run = vi.fn(async () => ({ ok: true }));
+    expect(await cmdFleetHealthAge(['--recover', '--json'], base(run))).toBe(1);
+    expect(run).toHaveBeenCalledWith(['kickstart', '-k', 'gui/501/ai.ashlr.main-guardian']);
+    expect(out().recovery).toMatchObject({ attempted: true, action: 'kickstart', ok: true });
+  });
+  it('reports a failed recovery', async () => {
+    write('2026-11-03 10:00:00');
+    expect(await cmdFleetHealthAge(['--recover', '--json'], base(async () => ({ ok: false })))).toBe(1);
+    expect(out().recovery).toMatchObject({ attempted: true, action: 'kickstart', ok: false });
+  });
+  it('bootstraps an unloaded service only when the plist is installed', async () => {
+    write('2026-11-03 11:59:00');
+    const unloaded = async () => ({ state: 'not-loaded' as const, lastExitCode: null, diagnostic: '' });
+    const run = vi.fn(async () => ({ ok: true }));
+    await cmdFleetHealthAge(['--recover', '--json'], base(run, unloaded));
+    expect(run).not.toHaveBeenCalled();
+    expect(out().recovery).toMatchObject({ attempted: false, ok: false });
+    vi.mocked(console.log).mockClear();
+    const plist = join(home, 'Library/LaunchAgents/ai.ashlr.main-guardian.plist');
+    mkdirSync(join(home, 'Library/LaunchAgents'), { recursive: true });
+    writeFileSync(plist, '');
+    await cmdFleetHealthAge(['--recover', '--json'], base(run, unloaded));
+    expect(run).toHaveBeenCalledWith(['bootstrap', 'gui/501', plist]);
+    expect(out().recovery).toMatchObject({ attempted: true, action: 'bootstrap', ok: true });
+  });
+  it('respects the kill switch and unknown evidence', async () => {
+    write('2026-11-03 10:00:00');
+    writeFileSync(join(runsDir, 'queue/MAIN_GUARDIAN_OFF'), '');
+    const run = vi.fn(async () => ({ ok: true }));
+    await cmdFleetHealthAge(['--recover', '--json'], base(run));
+    expect(run).not.toHaveBeenCalled();
+    expect(out().recovery.reason).toContain('kill switch');
+    rmSync(join(runsDir, 'queue/MAIN_GUARDIAN_OFF'));
+    write('2026-11-03 11:59:00');
+    vi.mocked(console.log).mockClear();
+    await cmdFleetHealthAge(['--recover', '--json'], base(run, async () => ({ state: 'unknown' as const, lastExitCode: null, diagnostic: '' })));
+    expect(run).not.toHaveBeenCalled();
+    expect(out().recovery).toMatchObject({ attempted: false, action: 'none' });
+  });
+});

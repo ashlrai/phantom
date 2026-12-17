@@ -96,6 +96,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readKnowledge, readKnowledgeHits, type HitTotals } from '../learn/retro/store.js';
 import type { KnowledgeNoteV1, KnowledgeScope } from '../learn/retro/types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is the two consumption-gap kinds. */
 export const KNOWLEDGE_SERVE_MAX_ITEMS = 2;
@@ -149,9 +150,6 @@ function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 // ---------------------------------------------------------------------------
 // Fold — the approved corpus against the recorded hits

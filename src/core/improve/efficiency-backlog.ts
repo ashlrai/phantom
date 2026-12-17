@@ -81,6 +81,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the actionable cell set is small and closed. */
 export const EFFICIENCY_BACKLOG_MAX_ITEMS = 8;
@@ -125,9 +126,6 @@ export interface EfficiencyItemsOptions {
   /** Clock anchoring the window (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {

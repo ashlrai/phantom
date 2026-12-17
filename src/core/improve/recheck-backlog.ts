@@ -80,6 +80,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { RECHECK_RECORD_SCHEMA } from '../fleet/recheck-record.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are bounded by 2 verdicts + 8 section states + distinct reasons. */
 export const RECHECK_MAX_ITEMS = 8;
@@ -145,8 +146,6 @@ interface RecheckRow {
   reasons: Record<SectionName, string[]>;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** The reason lists a section bucket carries; absent or malformed reads as no reasons, never a failed row. */
 function reasonList(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
@@ -163,20 +162,20 @@ function reasonList(v: unknown): string[] {
 function parseRecheckLine(line: string): { atMs: number; row: Omit<RecheckRow, 'atMs'> } | null {
   let value: unknown;
   try { value = JSON.parse(line); } catch { return null; }
-  if (!isObj(value) || value['schema'] !== RECHECK_RECORD_SCHEMA) return null;
+  if (!isRecord(value) || value['schema'] !== RECHECK_RECORD_SCHEMA) return null;
   if (typeof value['asOf'] !== 'string') return null;
   const atMs = Date.parse(value['asOf']);
   if (!Number.isFinite(atMs)) return null;
   if (typeof value['overall'] !== 'string' || !VERDICT_STATES.has(value['overall'])) return null;
   const s = value['sections'];
-  if (!isObj(s)) return null;
+  if (!isRecord(s)) return null;
   const sections = {} as Record<SectionName, string>;
   for (const name of SECTION_NAMES) {
     const part = s[name];
-    if (!isObj(part) || typeof part['state'] !== 'string' || !VERDICT_STATES.has(part['state'])) return null;
+    if (!isRecord(part) || typeof part['state'] !== 'string' || !VERDICT_STATES.has(part['state'])) return null;
     sections[name] = part['state'];
   }
-  const missing = isObj(s['missing']) ? s['missing'] : {};
+  const missing = isRecord(s['missing']) ? s['missing'] : {};
   const reasons = {} as Record<SectionName, string[]>;
   for (const name of SECTION_NAMES) reasons[name] = reasonList(missing[name]);
   return { atMs, row: { overall: value['overall'], sections, reasons } };

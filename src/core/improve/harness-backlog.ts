@@ -91,6 +91,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { LedgerEntry, LedgerReadOptions, LedgerReadResult } from '../authority/types.js';
 import type { HarnessStateV1 } from '../learn/harness-registry.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; kind × target cells are bounded but unbounded in practice. */
 export const HARNESS_MAX_ITEMS = 8;
@@ -159,9 +160,6 @@ export interface HarnessLedgerRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const boundedId = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value.slice(0, 120) : null;

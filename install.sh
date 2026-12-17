@@ -35,7 +35,7 @@ fi
 
 NODE_SUPPORTED=$(node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.stdout.write(major > 22 || (major === 22 && minor >= 15) ? "1" : "0")')
 if [[ "$NODE_SUPPORTED" != "1" ]]; then
-  fail "Node v22.15+ required; found v$(node --version). Please upgrade."
+  fail "Node v22.15+ required; found $(node --version). Please upgrade."
 fi
 ok "Node $(node --version)"
 

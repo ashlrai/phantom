@@ -159,6 +159,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /**
  * Items one call may emit; the cell space is the scalar kinds plus one
@@ -270,10 +271,6 @@ function ashlrRoot(rootDir: string | undefined): string {
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A recorded counter: a finite non-negative number; anything else is absent evidence. */

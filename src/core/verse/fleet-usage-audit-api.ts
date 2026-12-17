@@ -1,6 +1,6 @@
 /** Read-only usage journal projection. No repair or dispatch authority. */
 import { auditUsageMotion, type UsageMotionAuditOptions, type UsageMotionAuditView } from '../fleet/usage-motion-audit.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_USAGE_AUDIT_PATH = '/api/verse/fleet/usage-audit';

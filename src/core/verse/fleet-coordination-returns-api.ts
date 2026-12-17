@@ -2,7 +2,7 @@
  * projection of the advisory coordination ledger. Takes no query, path or
  * root input, never writes, and never sends a thrown message. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readFleetBoard, type FleetBoard } from '../fleet/coordination.js';
 import { projectCoordinationReturns } from '../fleet/coordination-returns-view.js';
 

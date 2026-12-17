@@ -9,7 +9,8 @@ assignees: ''
 <!-- Propose a real task with a small, independently reviewable scope. A
      maintainer can apply the good first issue label after reviewing it.
      Do not include secret values, tokens, or personal absolute paths.
-     Report vulnerabilities privately using SECURITY.md. -->
+     Report vulnerabilities privately using
+     https://github.com/ashlrai/phantom/blob/master/SECURITY.md. -->
 
 ## Context
 

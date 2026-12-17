@@ -80,6 +80,7 @@ import { ledgerEventName, ledgerJobId } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { ROUTER_LAUNCH_COST_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE, readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are per-lane plus the silent file-level one. */
 export const LAUNCH_COST_BACKLOG_MAX_ITEMS = 8;
@@ -163,9 +164,6 @@ export interface LaunchCostItemsOptions {
   /** Clock anchoring the window (default: now). */
   now?: Date;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {

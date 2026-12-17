@@ -85,6 +85,7 @@ import {
   type LedgerReadOptions,
   type LedgerReadResult,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Paths and limits
@@ -408,10 +409,6 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
 // ---------------------------------------------------------------------------
 // Entry codec
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const actual = Object.keys(value);

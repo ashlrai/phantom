@@ -15,6 +15,4 @@ export {
 } from '../core/agents/bus-thread-mcp.js';
 export type {
   AgentBusThreadArgs as FleetBusThreadArgs,
-  AgentBusThreadDeps as FleetBusThreadDeps,
-  AgentBusThreadResult as FleetBusThreadResult,
 } from '../core/agents/bus-thread-mcp.js';

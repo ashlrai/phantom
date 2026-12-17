@@ -42,6 +42,8 @@
  * prose that merely looks like JSON is never executed.
  */
 
+import { isRecord } from '../util/is-record.js';
+
 // ---------------------------------------------------------------------------
 // Canonical shapes
 // ---------------------------------------------------------------------------
@@ -58,10 +60,6 @@ export interface EmbeddedToolCalls {
   toolCalls: NormalizedToolCall[];
   /** Response content with the matched call markup removed. */
   cleanedContent: string;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // ---------------------------------------------------------------------------

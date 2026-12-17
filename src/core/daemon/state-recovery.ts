@@ -51,6 +51,7 @@ import {
   loadOrCreateKey,
 } from '../foundry/provenance.js';
 import type { DaemonState } from '../types.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/u;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -559,22 +560,19 @@ function equalDigest(left: string, right: string): boolean {
   return timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
 }
 
-function owned(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function safePrivateFile(stat: BigIntStats, allowedLinks: readonly bigint[] = [1n]): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && allowedLinks.includes(stat.nlink) && owned(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && allowedLinks.includes(stat.nlink) && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077n) === 0n);
 }
 
 function safePrivateDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && owned(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077n) === 0n);
 }
 
 function safeHomeAnchor(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && owned(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 

@@ -30,7 +30,8 @@ import { createHash } from 'node:crypto';
 import { isQueueTier, queueTierProblem, type QueueTier } from '../drive/queue-tier.js';
 import { drivePoolAllowed } from '../drive/pool-routing.js';
 import { scrubSecrets } from '../util/scrub-secrets.js';
-import { isNonEmptyString, isPlainRecord, QUEUE_JOB_ID_PATTERN, type QueueDocument, type QueueJob } from './schema.js';
+import { isPlainRecord, QUEUE_JOB_ID_PATTERN, type QueueDocument, type QueueJob } from './schema.js';
+import { isNonEmptyString } from '../util/is-non-empty-string.js';
 
 const SPAWN_SCHEMA = 'spawn.v1';
 

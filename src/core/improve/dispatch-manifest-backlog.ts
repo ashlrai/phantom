@@ -85,6 +85,7 @@ import {
   readDispatchManifestEventsDetailed,
   type DispatchManifestEvent,
 } from '../fleet/dispatch-manifest.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Evidence window: one week of dated partitions, matching sibling feeds. */
 export const DISPATCH_MANIFEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -200,10 +201,6 @@ const inWindow = (atMs: number, windowStartMs: number, nowMs: number): boolean =
 /** Ledger-adjacent text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

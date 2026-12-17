@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { loadConfigReadOnlyStrict } from '../config.js';
 import { readManifest } from '../plugins/manifest.js';
 import { listSkills, SKILL_LIST_MAX_LIMIT, type SkillListReport } from './skill-list.js';
+import { isEnoent } from '../util/errors.js';
 
 export interface InstalledItem {
   name: string;
@@ -49,13 +50,11 @@ export const LEARNED_SKILLS_SOURCE = 'Learned from merged PRs';
 
 type Read<T> = { state: 'read'; value: T } | { state: 'none' | 'unknown' };
 
-const missing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'ENOENT';
-
 function readJson(path: string): Read<Record<string, unknown>> {
   try {
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
     return value && typeof value === 'object' && !Array.isArray(value) ? { state: 'read', value: value as Record<string, unknown> } : { state: 'unknown' };
-  } catch (err) { return { state: missing(err) ? 'none' : 'unknown' }; }
+  } catch (err) { return { state: isEnoent(err) ? 'none' : 'unknown' }; }
 }
 
 /** Visible subdirectories of `dir`, sorted. */
@@ -63,7 +62,7 @@ function readDirs(dir: string): Read<string[]> {
   try {
     const names = readdirSync(dir).filter(name => !name.startsWith('.')).sort();
     return { state: 'read', value: names.filter(name => { try { return statSync(join(dir, name)).isDirectory(); } catch { return false; } }) };
-  } catch (err) { return { state: missing(err) ? 'none' : 'unknown' }; }
+  } catch (err) { return { state: isEnoent(err) ? 'none' : 'unknown' }; }
 }
 
 function collect(schema: InstalledPanel['schema'], now: Date, parts: Array<{ source: string; read: Read<InstalledItem[]> }>): InstalledPanel {

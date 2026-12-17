@@ -309,14 +309,6 @@ export function devinPriceNote(model: Pick<DevinModel, 'pricing'>): string | nul
   return `${parts.join(' · ')} per 1M`;
 }
 
-/** "262K ctx" / "1M ctx" / null. */
-export function devinContextNote(model: Pick<DevinModel, 'contextTokens'>): string | null {
-  const n = model.contextTokens;
-  if (n === null || n <= 0) return null;
-  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M ctx`;
-  return `${Math.round(n / 1_000)}K ctx`;
-}
-
 /** A family is free when every verified model in it is; unverified rows are guesses, not catalog evidence. */
 function devinFamilyIsFree(family: DevinModelFamily): boolean {
   const verified = family.models.filter((m) => !m.unverified);
