@@ -161,6 +161,49 @@ describe('cliErrorMessage hints for git, provider and database failures', () => 
   });
 });
 
+describe('cliErrorMessage hints for common git, local-model and OS failures', () => {
+  it.each([
+    ['Author identity unknown\n*** Please tell me who you are.', 'git config --global user.email'],
+    ['remote: error: GH006: Protected branch update failed for refs/heads/master.', 'gh pr create'],
+    ['! [remote rejected] x -> x (pre-receive hook declined)', 'no-verify'],
+    ["remote: error: File big.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB", 'git rm --cached'],
+    ['fatal: The current branch feat has no upstream branch.', '--set-upstream origin'],
+    ['remote: Permission to a/b.git denied to someone.', 'gh repo fork'],
+    ['fatal: shallow update not allowed', 'git fetch --unshallow'],
+    ['a pull request for branch "x" into branch "master" already exists', 'gh pr view'],
+    ['error: gpg failed to sign the data', 'gpgconf --kill gpg-agent'],
+    ['SqliteError: unable to open database file', 'mkdir -p ~/.ashlr'],
+    ["model 'llama3.2:3b' not found, try pulling it first", 'ollama pull llama3.2:3b'],
+    ['npm warn EBADENGINE Unsupported engine { required: { node: ">=22.15.0" } }', 'nvm install 22'],
+  ])('message %j gets an actionable fix', (text, fix) => {
+    const out = cliErrorMessage(new Error(text));
+    expect(out).toContain('\nWhy: ');
+    expect(out).toContain(fix);
+  });
+
+  it('never tells anyone to switch commit signing off', () => {
+    const out = cliErrorMessage(new Error('error: gpg failed to sign the data'));
+    expect(out).not.toMatch(/gpgsign\s+false/);
+  });
+
+  it.each([
+    ['ENOMEM', 'max-old-space-size'],
+    ['EXDEV', 'TMPDIR'],
+  ])('%s gets why and fix lines', (code, fix) => {
+    const out = cliErrorMessage(errno(code));
+    expect(out).toContain('\nWhy: ');
+    expect(out).toContain(fix);
+  });
+
+  it('names the local model server that refused the connection', () => {
+    expect(cliErrorMessage(errno('ECONNREFUSED', { port: 11434 }))).toContain('ollama serve');
+    expect(cliErrorMessage(errno('ECONNREFUSED', { port: 1234 }))).toContain('LM Studio');
+    expect(cliErrorMessage(errno('ECONNREFUSED', { port: 80 }))).toContain('phm doctor');
+    const wrapped = new TypeError('fetch failed', { cause: errno('ECONNREFUSED', { port: 11434 }) });
+    expect(cliErrorMessage(wrapped)).toContain('ollama serve');
+  });
+});
+
 describe('hint fixes point at commands that do what they claim', () => {
   it('never suggests `phm daemon stop`, which sets the global kill switch', () => {
     const out = cliErrorMessage(new Error('SQLITE_BUSY: database is locked'));
