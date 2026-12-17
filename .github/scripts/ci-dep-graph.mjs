@@ -416,6 +416,7 @@ export function normalizeGraph(value) {
       imports: node.imports.filter((item) => typeof item === 'string'),
       ...(unresolved.length ? { unresolved } : {}),
       ...(node.dynamic === true ? { dynamic: true } : {}),
+      ...(validScan(node.scan) ? { scan: node.scan } : {}),
     };
   }
   const commit = commitOf(value.commit);
@@ -430,12 +431,30 @@ export function normalizeGraph(value) {
   };
 }
 
+function validScan(scan) {
+  const strings = (list) => Array.isArray(list) && list.every((item) => typeof item === 'string');
+  return Boolean(scan) && strings(scan.specs) && strings(scan.refs) && typeof scan.dynamic === 'boolean';
+}
+
 const ASSET = /\.(?:css|scss|sass|less|svg|png|gif|webp|jpe?g|woff2?|mp3|mp4)$/i;
 
+/** Content-only scan of one blob: relative specifiers, reference paths and
+ * whether a non-literal import() exists. Depends on the bytes alone, so a
+ * graph may carry it for any blob hash regardless of commit history. */
+function scanBlob(text) {
+  const scanned = scanSource(text);
+  const refs = [...String(text).matchAll(/\/\/\/\s*<reference\s+path="(\.[^"]+)"/g)].map((match) => match[1]);
+  return { specs: scanned.specs, refs, dynamic: scanned.dynamic };
+}
+
 function importEdges(text, from, files) {
+  return resolveScan(scanBlob(text), from, files);
+}
+
+/** Resolve a blob scan against the current file set (cheap: set lookups). */
+function resolveScan(scanned, from, files) {
   const imports = [];
   const unresolved = [];
-  const scanned = scanSource(text);
   for (const spec of scanned.specs) {
     if (!spec.startsWith('.')) continue;
     const bare = spec.split('?')[0].split('#')[0];
@@ -452,24 +471,46 @@ function importEdges(text, from, files) {
   // String-literal import() is already resolved above. Kept off `unresolved`
   // so one dynamic file does not mark the whole graph unknown for typecheck.
   const dynamic = scanned.dynamic;
-  for (const match of text.matchAll(/\/\/\/\s*<reference\s+path="(\.[^"]+)"/g)) {
-    if (!resolveSpecifier(from, match[1], files)) unresolved.push(match[1]);
+  for (const ref of scanned.refs) {
+    if (!resolveSpecifier(from, ref, files)) unresolved.push(ref);
   }
-  return { imports, unresolved, dynamic };
+  return { imports, unresolved, dynamic, scan: scanned };
 }
 
 /**
  * Rebuild edges for files whose blob hash changed. `listing` is the full
  * current file set. A changed file without text throws (fail closed).
  */
-export function updateGraph(previous, listing) {
+function nodeFor(entry, edges) {
+  // src/ and desktop/ feed test selection; an edge they cannot resolve must
+  // mark the graph unknown rather than silently drop a related suite.
+  const selectable = entry.path.startsWith('src/') || entry.path.startsWith('desktop/');
+  return {
+    hash: entry.hash,
+    imports: edges.imports,
+    ...(selectable && edges.unresolved.length ? { unresolved: edges.unresolved } : {}),
+    ...(selectable && edges.dynamic ? { dynamic: true } : {}),
+    scan: edges.scan,
+  };
+}
+
+/** A blob without a stored scan is reused as-is only within this history
+ * (reresolve false); otherwise it is reparsed. */
+export function updateGraph(previous, listing, { reresolve = false } = {}) {
   const prior = normalizeGraph(previous);
   const available = new Set(listing.map((entry) => entry.path));
   const files = {};
   let reparsed = 0;
   for (const entry of listing) {
     const old = prior.files[entry.path];
-    if (old && old.hash === entry.hash) {
+    if (old && old.hash === entry.hash && old.scan) {
+      // Same bytes: reuse the content scan, but resolve it against this
+      // listing, so the edges equal a fresh parse whatever commit the prior
+      // graph was built at.
+      files[entry.path] = nodeFor(entry, resolveScan(old.scan, entry.path, available));
+      continue;
+    }
+    if (old && old.hash === entry.hash && !reresolve) {
       files[entry.path] = {
         hash: entry.hash,
         imports: old.imports.filter((item) => available.has(item)),
@@ -480,16 +521,7 @@ export function updateGraph(previous, listing) {
     }
     if (typeof entry.text !== 'string') throw new Error(`missing text for changed graph file ${entry.path}`);
     reparsed += 1;
-    const edges = importEdges(entry.text, entry.path, available);
-    // src/ and desktop/ feed test selection; an edge they cannot resolve must
-    // mark the graph unknown rather than silently drop a related suite.
-    const selectable = entry.path.startsWith('src/') || entry.path.startsWith('desktop/');
-    files[entry.path] = {
-      hash: entry.hash,
-      imports: edges.imports,
-      ...(selectable && edges.unresolved.length ? { unresolved: edges.unresolved } : {}),
-      ...(selectable && edges.dynamic ? { dynamic: true } : {}),
-    };
+    files[entry.path] = nodeFor(entry, importEdges(entry.text, entry.path, available));
   }
   const unknown = Object.values(files).some((node) => node.unresolved?.length);
   return { graph: { schema: SCHEMA, files, ...(unknown ? { unknown: true } : {}) }, reparsed };
@@ -644,14 +676,19 @@ function updateFromGit(cwd, outPath) {
   }
   const priorCommit = previous.commit ?? '';
   const sameHistory = priorCommit === head || isAncestor(cwd, priorCommit, head);
-  if (previous.resolver !== RESOLVER || !sameHistory) previous = emptyGraph();
+  if (previous.resolver !== RESOLVER) previous = emptyGraph();
+  // A shallow CI checkout cannot prove the master-published graph's commit is
+  // an ancestor. Stored content scans are history-free, so those blobs are
+  // re-resolved against this listing; legacy nodes without a scan are reparsed.
+  const reresolve = !sameHistory;
   const entries = listing(cwd);
   const prior = previous.files;
-  const missing = entries.filter((entry) => prior[entry.path]?.hash !== entry.hash);
+  const missing = entries.filter((entry) => prior[entry.path]?.hash !== entry.hash ||
+    (reresolve && !prior[entry.path]?.scan));
   ensureLocalBlobs(cwd, missing.length);
   const texts = blobTexts(cwd, missing.map((entry) => entry.hash));
   for (const entry of missing) entry.text = texts.get(entry.hash) ?? '';
-  const { graph, reparsed } = updateGraph(previous, entries);
+  const { graph, reparsed } = updateGraph(previous, entries, { reresolve });
   const stamped = { ...graph, commit: head, resolver: RESOLVER };
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, JSON.stringify(stamped));

@@ -771,7 +771,9 @@ async function cmdDaemonStart(flags: StartFlags): Promise<number> {
   });
 
   if (finalState.startRefusal) {
-    console.error(col.red('error: ') + `daemon start refused: ${finalState.startRefusal}`);
+    const { explainDaemonRefusal } = await import('./errors.js');
+    const { why, fix } = explainDaemonRefusal(finalState.startRefusal);
+    console.error(col.red('error: ') + `daemon start refused: ${finalState.startRefusal}\nWhy: ${why}\nFix: ${fix}`);
     return 1;
   }
   if (finalState.terminalFailure) {

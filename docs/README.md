@@ -80,6 +80,7 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Check fleet health, starting with doctor | [Fleet health](https://github.com/ashlrai/phantom/blob/master/docs/fleet-health.md) |
 | Inspect fleet graphs, agent routes and advisory specialist assignments | [Fleet coordination](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-COORDINATION.md) |
 | Assign repository owner roles and preview orphan PRs and ready jobs | [Repository owners](REPO-OWNERS.md) |
+| Review branch cleanup candidates, tags and front-door gaps across public repositories | [Public repository hygiene](https://github.com/ashlrai/phantom/blob/master/docs/OSS-REPO-HYGIENE.md) |
 | Read fleet observations through a standalone MCP server | [Fleet MCP onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md) |
 | List the read-only tools the standalone fleet MCP server registers | [Fleet MCP tools](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-TOOLS.md) |
 | See where launch slots go with stuck, yield and coalesce reports | [Fleet throughput](https://github.com/ashlrai/phantom/blob/master/docs/fleet-throughput.md) |

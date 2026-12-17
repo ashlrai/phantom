@@ -89,7 +89,7 @@ describe('pool-reach identity certainty', () => {
     h.setConfig({ ...CONFIG, primary: 'mac-self' });
 
     const first = capture();
-    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(0);
+    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(1);
     const parsed = JSON.parse(first.out.join('\n')) as {
       hosts: { slot: string; alias: string; matched: string; online: unknown; isSelf: boolean }[];
       reasons: string[];
@@ -110,7 +110,7 @@ describe('pool-reach identity certainty', () => {
 
     // Human output must not label the ambiguous self slot online.
     const second = capture();
-    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(0);
+    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(1);
     const human = second.out.join('\n');
     expect(human).toContain('primary mac-self unknown last seen unknown (this computer)');
     expect(human).toContain('reason: primary: mac-self matches this computer and 2 tailnet peers');
@@ -152,7 +152,7 @@ describe('pool-reach identity certainty', () => {
     // Call 1 (JSON): 66 peers truncated to 64; both aliases have exactly one
     // retained match but uniqueness is unproven, so nothing reports online.
     const first = capture();
-    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(0);
+    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(1);
     const parsed = JSON.parse(first.out.join('\n')) as {
       asOf: string;
       hosts: { slot: string; alias: string; matched: string; online: unknown }[];
@@ -179,7 +179,7 @@ describe('pool-reach identity certainty', () => {
 
     // Call 2 (human): no slot may be labeled online while truncated.
     const second = capture();
-    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(0);
+    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(1);
     const human = second.out.join('\n');
     expect(human).toContain('primary mac-primary unknown last seen unknown');
     expect(human).toContain('backup mac-worker unknown last seen unknown');

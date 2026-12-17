@@ -676,12 +676,36 @@ describe('owner scope isolation', () => {
 
 describe('phm node CLI', () => {
   let dir: string;
-  afterEach(() => { vi.restoreAllMocks(); if (dir) rmSync(dir, { recursive: true, force: true }); });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+      dir = '';
+    }
+  });
+
+  // Pin every host-probe seam so bare joins/status/beats stay hermetic and
+  // never spawn real claude/codex/gh/vm_stat/sysctl subprocesses inside the
+  // unit lane's 5 s timeout.
+  const CLI_DEPS = {
+    beatSample: BEAT_SAMPLE,
+    providerLanes: () => [] as string[],
+    probeAuth: () => 'missing' as const,
+    installedClis: () => [] as string[],
+    diskFree: () => 100 * 1024 ** 3,
+    memoryHeadroom: () => ({ freePercent: 50, swapGb: 0, pressureLevel: 1 as const }),
+    joinCapacity: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+    localLanes: {
+      headroom: () => ({ freePercent: 50, swapGb: 0, pressureLevel: 1 as const }),
+      totalBytes: () => 16 * 1024 ** 3,
+    },
+  };
 
   async function cli(...args: string[]) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNode(args, { beatSample: BEAT_SAMPLE });
+    const code = await cmdNode(args, CLI_DEPS);
     const out = log.mock.calls.map(c => String(c[0])).join('\n');
     const err = error.mock.calls.map(c => String(c[0])).join('\n');
     log.mockRestore(); error.mockRestore();

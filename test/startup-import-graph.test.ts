@@ -208,4 +208,45 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     }
     expect(files.size).toBeLessThan(60);
   });
+
+  it('keeps single-verb readers off the unified bus router', () => {
+    // Every `phm agents bus <verb>` (dm, post, inbox, claim, ...) and the bare
+    // `phm agents` usage text load this router. Four verbs (status, work mine,
+    // send, id list) pulled the seam registry, the run router and the provider
+    // senders into all of them.
+    const { files, packages } = startupClosure(['src/cli/agents-bus-unified.ts']);
+    for (const lazy of [
+      'src/core/agents/bus-work-mine.ts', 'src/core/agents/bus-work-mine-seats.ts',
+      'src/core/agents/bus-status-channels.ts', 'src/core/agents/bus-status.ts',
+      'src/core/agents/bus-provider-send.ts', 'src/core/bots/seats.ts',
+    ]) {
+      expect(files, `phm agents bus loads ${lazy} up front again`).not.toContain(lazy);
+    }
+    expect([...packages]).not.toContain('tar');
+    expect([...packages]).not.toContain('jose');
+    // 846 source modules before, 151 after.
+    expect(files.size).toBeLessThan(190);
+  });
+
+  it('keeps the sub-CLIs off the phm comms dispatcher', () => {
+    // comms.ts dispatches to six sub-CLIs; importing them statically cost
+    // every `phm comms` verb the unified inbox and the diagnose graph.
+    const { files } = startupClosure(['src/cli/comms.ts']);
+    for (const lazy of [
+      'src/cli/comms-inbox.ts', 'src/cli/comms-diagnose.ts', 'src/cli/comms-bus.ts',
+      'src/cli/comms-owner-thread.ts', 'src/cli/comms-requests.ts', 'src/cli/comms-leader-network.ts',
+    ]) {
+      expect(files, `phm comms loads ${lazy} up front again`).not.toContain(lazy);
+    }
+    // 808 source modules before, 255 after (the rest is the comms cycle).
+    expect(files.size).toBeLessThan(320);
+  });
+
+  it('keeps the router gateway off phm run and phm runs', () => {
+    // Only a routed model flag needs it. 414 source modules before, 301 after.
+    const { files } = startupClosure(['src/cli/run.ts']);
+    expect(files, 'phm run loads the router gateway again').not.toContain('src/cli/router-gateway.ts');
+    expect(files).toContain('src/core/router-gateway/config.ts');
+    expect(files.size).toBeLessThan(360);
+  });
 });

@@ -20,13 +20,7 @@
  * Exit codes: 0 success, 1 error, 2 bad usage.
  */
 
-import { cmdCommsOwner, cmdCommsOwnerStatus } from './comms-owner-thread.js';
 import { commsHealthLines } from '../core/comms/health-mcp.js';
-import { cmdCommsDiagnose } from './comms-diagnose.js';
-import { cmdCommsBus } from './comms-bus.js';
-import { cmdCommsInbox } from './comms-inbox.js';
-import { cmdCommsLeaderNetwork } from './comms-leader-network.js';
-import { cmdCommsRequests } from './comms-requests.js';
 import { readEnvironmentCredential } from '../core/integrations/secrets.js';
 import { loadConfig, loadConfigReadOnly } from '../core/config.js';
 import { commsEnabled } from '../core/integrations/imessage.js';
@@ -650,13 +644,15 @@ const COMMS_OPTIONS: Record<string, { allowed: AllowedOptions; usage: string }> 
 
 export async function cmdComms(args: string[]): Promise<number> {
   if (args[0] === 'pair-telegram') return (await import('./comms-telegram-pair.js')).cmdPairTelegram(args.slice(1));
-  if (args[0] === 'bus') return cmdCommsBus(args.slice(1));
-  if (args[0] === 'inbox') return cmdCommsInbox(args.slice(1));
+  // Each sub-CLI loads on demand: importing all six up front made every
+  // `phm comms` verb (and its usage text) load about 800 modules.
+  if (args[0] === 'bus') return (await import('./comms-bus.js')).cmdCommsBus(args.slice(1));
+  if (args[0] === 'inbox') return (await import('./comms-inbox.js')).cmdCommsInbox(args.slice(1));
   if (args[0] === 'email-drop') return cmdCommsEmailDrop(args.slice(1));
-  if (args[0] === 'thread' || args[0] === 'send-owner') return cmdCommsOwner(args);
-  if (args[0] === 'owner') return cmdCommsOwner(args.slice(1));
-  if (args[0] === 'requests') return cmdCommsRequests(args.slice(1));
-  if (args[0] === 'leader-network') return cmdCommsLeaderNetwork(args.slice(1));
+  if (args[0] === 'thread' || args[0] === 'send-owner') return (await import('./comms-owner-thread.js')).cmdCommsOwner(args);
+  if (args[0] === 'owner') return (await import('./comms-owner-thread.js')).cmdCommsOwner(args.slice(1));
+  if (args[0] === 'requests') return (await import('./comms-requests.js')).cmdCommsRequests(args.slice(1));
+  if (args[0] === 'leader-network') return (await import('./comms-leader-network.js')).cmdCommsLeaderNetwork(args.slice(1));
   if (args.includes('--help') || args.includes('-h')) {
     printCommsHelp();
     return 0;
@@ -691,7 +687,7 @@ export async function cmdComms(args: string[]): Promise<number> {
 
   switch (sub) {
     case 'diagnose':
-      return cmdCommsDiagnose(args.includes('--json'));
+      return (await import('./comms-diagnose.js')).cmdCommsDiagnose(args.includes('--json'));
     case 'health': {
       // The health leg is a read: loadConfigReadOnly resolves the same
       // config without bootstrapping or rewriting it the way loadConfig
@@ -703,7 +699,7 @@ export async function cmdComms(args: string[]): Promise<number> {
       return 0;
     }
     case 'status':
-      return args.includes('--json') ? cmdCommsOwnerStatus(true) : cmdStatus();
+      return args.includes('--json') ? (await import('./comms-owner-thread.js')).cmdCommsOwnerStatus(true) : cmdStatus();
     case 'send-test':
       return cmdSendTest();
     case 'email-cycle':

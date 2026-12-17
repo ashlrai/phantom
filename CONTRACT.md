@@ -3841,6 +3841,7 @@ export function getGitStatus(repoPath: string): GitStatus | null;
 // its branch with lastCommit null.
 
 export function getRemoteOrg(repoPath: string): { remote: string | null; org: string | null };
+export function getRemoteOrgAsync(repoPath: string): Promise<{ remote: string | null; org: string | null }>;
 // Parse `origin` remote URL; extract org from ashlrai/*, masonwyatt23/*, evero-consulting/* style paths.
 ```
 
@@ -3880,6 +3881,8 @@ Must detect symlinks and NOT double-count symlink targets that point into `githu
 ```ts
 export function buildIndex(cfg: AshlrConfig, opts?: BuildIndexOptions): AshlrIndex;
 // Scan cfg.roots, classify each entry, attach GitStatus for repos, compute `active` from staleDays.
+export function buildIndexAsync(cfg: AshlrConfig, opts?: BuildIndexOptions): Promise<AshlrIndex>;
+// Same index, but repos' git reads run off the event loop, 8 repos at a time (CLI/onboard/doctor use this).
 
 export function loadIndex(): AshlrIndex | null;   // read INDEX_PATH; null if absent/invalid
 export function writeIndex(i: AshlrIndex): void;   // write INDEX_PATH (mkdir -p CONFIG_DIR)
