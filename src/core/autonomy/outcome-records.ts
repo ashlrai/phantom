@@ -17,6 +17,7 @@ import {
   listProposals,
   listProposalsDetailed,
   loadProposal,
+  type ProposalReadStopReason,
   type ProposalSourceQuality,
   type ProposalsReadResult,
 } from '../inbox/store.js';
@@ -30,6 +31,7 @@ import { racingStats } from '../fleet/model-racing.js';
 import {
   readDecisions,
   readDecisionsDetailed,
+  type DecisionReadStopReason,
   type DecisionSourceQuality,
   type DecisionsReadResult,
 } from '../fleet/decisions-ledger.js';
@@ -49,8 +51,106 @@ import {
   listAutonomyEvidencePacks,
   readAutonomyEvidencePacksDetailed,
 } from './evidence-pack.js';
+import { enumLookup } from './protected-pr-handoff.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 
 const MAX_JOINED_EVENTS_PER_RECORD = 20;
+
+const PROPOSAL_STOP_REASONS = enumLookup<ProposalReadStopReason>([
+  'file-limit', 'byte-limit', 'per-file-byte-limit', 'invalid-file', 'io-error',
+]);
+const DECISION_STOP_REASONS = enumLookup<DecisionReadStopReason>([
+  'file-limit', 'byte-limit', 'row-limit', 'io-error',
+]);
+
+export function isAutonomySourceState(
+  value: unknown,
+): value is 'missing' | 'healthy' | 'degraded' {
+  return value === 'missing' || value === 'healthy' || value === 'degraded';
+}
+
+export function readAttachedSourceQuality<Q>(
+  value: unknown,
+  parse: (candidate: unknown) => Q | undefined,
+): Q | undefined {
+  if (value === null || typeof value !== 'object' || !('sourceQuality' in value)) {
+    return undefined;
+  }
+  return parse(value.sourceQuality);
+}
+
+export function parseStopReasons<T extends string>(
+  value: unknown,
+  lookup: ReadonlyMap<unknown, T>,
+): T[] {
+  if (!Array.isArray(value)) return [];
+  const reasons: T[] = [];
+  for (const item of value) {
+    const matched = lookup.get(item);
+    if (matched !== undefined) reasons.push(matched);
+  }
+  return reasons;
+}
+
+function parseProposalSourceQuality(value: unknown): ProposalSourceQuality | undefined {
+  if (!isRecord(value) || !isAutonomySourceState(value['sourceState']) || typeof value['complete'] !== 'boolean') {
+    return undefined;
+  }
+  return {
+    sourceState: value['sourceState'],
+    sourcePresent: typeof value['sourcePresent'] === 'boolean'
+      ? value['sourcePresent']
+      : value['sourceState'] !== 'missing',
+    complete: value['complete'],
+    stopReasons: parseStopReasons(value['stopReasons'], PROPOSAL_STOP_REASONS),
+    filesDiscovered: isFiniteNumber(value['filesDiscovered']) ? value['filesDiscovered'] : 0,
+    filesRead: isFiniteNumber(value['filesRead']) ? value['filesRead'] : 0,
+    bytesRead: isFiniteNumber(value['bytesRead']) ? value['bytesRead'] : 0,
+    invalidFiles: isFiniteNumber(value['invalidFiles']) ? value['invalidFiles'] : 0,
+    unreadableFiles: isFiniteNumber(value['unreadableFiles']) ? value['unreadableFiles'] : 0,
+  };
+}
+
+export function parseDecisionSourceQuality(value: unknown): DecisionSourceQuality | undefined {
+  if (!isRecord(value) || !isAutonomySourceState(value['sourceState']) || typeof value['complete'] !== 'boolean') {
+    return undefined;
+  }
+  return {
+    sourceState: value['sourceState'],
+    sourcePresent: typeof value['sourcePresent'] === 'boolean'
+      ? value['sourcePresent']
+      : value['sourceState'] !== 'missing',
+    complete: value['complete'],
+    stopReasons: parseStopReasons(value['stopReasons'], DECISION_STOP_REASONS),
+    filesRead: isFiniteNumber(value['filesRead']) ? value['filesRead'] : 0,
+    bytesRead: isFiniteNumber(value['bytesRead']) ? value['bytesRead'] : 0,
+    rowsScanned: isFiniteNumber(value['rowsScanned']) ? value['rowsScanned'] : 0,
+    invalidRows: isFiniteNumber(value['invalidRows']) ? value['invalidRows'] : 0,
+    ...(isFiniteNumber(value['semanticRejectedRows'])
+      ? { semanticRejectedRows: value['semanticRejectedRows'] }
+      : {}),
+    unreadableFiles: isFiniteNumber(value['unreadableFiles']) ? value['unreadableFiles'] : 0,
+  };
+}
+
+function parseEvidenceSourceQuality(value: unknown): AutonomyEvidenceSourceQuality | undefined {
+  if (!isRecord(value) || !isAutonomySourceState(value['sourceState']) || typeof value['complete'] !== 'boolean') {
+    return undefined;
+  }
+  return {
+    sourceState: value['sourceState'],
+    sourcePresent: typeof value['sourcePresent'] === 'boolean'
+      ? value['sourcePresent']
+      : value['sourceState'] !== 'missing',
+    complete: value['complete'],
+    filesRead: isFiniteNumber(value['filesRead']) ? value['filesRead'] : 0,
+    bytesRead: isFiniteNumber(value['bytesRead']) ? value['bytesRead'] : 0,
+    invalidFiles: isFiniteNumber(value['invalidFiles']) ? value['invalidFiles'] : 0,
+    unreadableFiles: isFiniteNumber(value['unreadableFiles']) ? value['unreadableFiles'] : 0,
+    limitExceeded: typeof value['limitExceeded'] === 'boolean' ? value['limitExceeded'] : false,
+  };
+}
 
 export interface OutcomeRecordProposal {
   id: string;
@@ -257,7 +357,7 @@ export function pushToGroupMap<K, V>(map: Map<K, V[]>, key: K | undefined | null
 }
 
 export function attachSourceQuality<T, Q>(values: readonly T[], quality: Q): T[] & { sourceQuality?: Q } {
-  const copy = [...values] as T[] & { sourceQuality?: Q };
+  const copy: T[] & { sourceQuality?: Q } = [...values];
   Object.defineProperty(copy, 'sourceQuality', { value: quality, enumerable: false });
   return copy;
 }
@@ -396,9 +496,7 @@ export function listOutcomeRecords(
   try {
     const proposals = safeArray(() => (deps.listProposals ?? listProposals)());
     const decisions = safeArray(() => (deps.readDecisions ?? readDecisions)());
-    const decisionSourceQuality = (decisions as DecisionEntry[] & {
-      sourceQuality?: DecisionSourceQuality;
-    }).sourceQuality;
+    const decisionSourceQuality = readAttachedSourceQuality(decisions, parseDecisionSourceQuality);
     const decisionSemanticsHealthy = decisionSourceQuality === undefined || (
       decisionSourceQuality.sourceState === 'healthy' && decisionSourceQuality.complete &&
       (decisionSourceQuality.semanticRejectedRows ?? 0) === 0
@@ -409,7 +507,7 @@ export function listOutcomeRecords(
     const evidence = safeArray(() =>
       (deps.listAutonomyEvidencePacks ?? listAutonomyEvidencePacks)(Math.max(cap * 4, 200)),
     );
-    const evidenceSourceQuality = (evidence as AutonomyEvidencePackList).sourceQuality;
+    const evidenceSourceQuality = readAttachedSourceQuality(evidence, parseEvidenceSourceQuality);
     const workedEvents = safeValue(() => (deps.loadWorkedLedger ?? loadWorkedLedger)())?.events ?? [];
     const racing = safeValue(() => (deps.racingStats ?? racingStats)());
     const postMergeRead = safeValue(() =>
@@ -643,7 +741,7 @@ export function listOutcomeRecordsDetailed(
       proposalRead = deps.listProposalsDetailed();
     } else if (deps.listProposals) {
       const proposals = deps.listProposals();
-      const quality = (proposals as Proposal[] & { sourceQuality?: ProposalSourceQuality }).sourceQuality;
+      const quality = readAttachedSourceQuality(proposals, parseProposalSourceQuality);
       proposalRead = quality
         ? { proposals, ...quality }
         : healthyInjectedProposalSource(proposals);
@@ -660,7 +758,7 @@ export function listOutcomeRecordsDetailed(
       decisionRead = deps.readDecisionsDetailed();
     } else if (deps.readDecisions) {
       const decisions = deps.readDecisions();
-      const quality = (decisions as DecisionEntry[] & { sourceQuality?: DecisionSourceQuality }).sourceQuality;
+      const quality = readAttachedSourceQuality(decisions, parseDecisionSourceQuality);
       decisionRead = quality
         ? { decisions, ...quality }
         : healthyInjectedDecisionSource(decisions);
@@ -677,7 +775,7 @@ export function listOutcomeRecordsDetailed(
       evidenceRead = deps.readAutonomyEvidencePacksDetailed(Math.max(cap * 4, 200));
     } else if (deps.listAutonomyEvidencePacks) {
       const packs = deps.listAutonomyEvidencePacks(Math.max(cap * 4, 200));
-      const quality = (packs as AutonomyEvidencePackList).sourceQuality;
+      const quality = readAttachedSourceQuality(packs, parseEvidenceSourceQuality);
       evidenceRead = quality
         ? { packs, ...quality }
         : healthyInjectedEvidenceSource(packs);
@@ -701,10 +799,10 @@ export function listOutcomeRecordsDetailed(
     decisionRead.decisions,
     (({ decisions: _decisions, ...quality }) => quality)(decisionRead),
   );
-  const evidence = attachSourceQuality(
+  const evidence: AutonomyEvidencePackList = attachSourceQuality(
     evidenceRead.packs,
     (({ packs: _packs, ...quality }) => quality)(evidenceRead),
-  ) as AutonomyEvidencePackList;
+  );
 
   const rawRecords = listOutcomeRecords({
     limit: cap,
@@ -753,9 +851,9 @@ export function listReadyEvidenceOutcomeRecords(
   const readProposal = deps.loadProposal ?? loadProposal;
 
   try {
-    const evidence = safeArray(() => readEvidence(Math.max(cap * 4, 24)))
-      .sort(byNewestTs((pack) => pack.generatedAt));
-    const sourceQuality = (evidence as AutonomyEvidencePackList).sourceQuality;
+    const evidence = safeArray(() => readEvidence(Math.max(cap * 4, 24)));
+    evidence.sort(byNewestTs((pack) => pack.generatedAt));
+    const sourceQuality = readAttachedSourceQuality(evidence, parseEvidenceSourceQuality);
     if (sourceQuality && (sourceQuality.sourceState !== 'healthy' || sourceQuality.complete !== true)) {
       return [];
     }

@@ -25,7 +25,16 @@ import {
   opendirSync,
 } from 'node:fs';
 
-import type { SwarmRun, SwarmTaskRun } from '../types.js';
+import type {
+  OutputSignature,
+  RunBudget,
+  RunUsage,
+  SwarmPhaseName,
+  SwarmPlan,
+  SwarmRun,
+  SwarmTaskRun,
+  SwarmTaskSpec,
+} from '../types.js';
 import {
   assureStableRegularFiles,
   openStableDirectoryGuard,
@@ -49,6 +58,7 @@ import {
   type CaseOwnershipClaim,
 } from '../util/case-folded-ownership.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Bounded list cap — never read more than this many swarm files at once.
@@ -115,6 +125,14 @@ type PersistedSwarmTaskRun = Omit<SwarmTaskRun, 'status'> & {
 
 type PersistedSwarmRun = Omit<SwarmRun, 'tasks'> & {
   tasks: PersistedSwarmTaskRun[];
+};
+
+type StoredSwarmTaskRecord = SwarmTaskRun & {
+  [TASK_CANCELLED_MARKER]?: unknown;
+};
+
+type StoredSwarmRunRecord = Omit<SwarmRun, 'tasks'> & {
+  tasks: StoredSwarmTaskRecord[];
 };
 
 // ---------------------------------------------------------------------------
@@ -184,11 +202,128 @@ function stateRoot(): string {
   return join(homedir(), '.ashlr');
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function hasErrnoCode(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
 
-/** Minimal common read guard for both direct loads and directory listings. */
+function isSwarmPhase(value: unknown): value is SwarmPhaseName {
+  return (
+    value === 'scaffold' ||
+    value === 'build' ||
+    value === 'integrate' ||
+    value === 'verify' ||
+    value === 'review'
+  );
+}
+
+function isSwarmTaskStatus(value: unknown): value is SwarmTaskRun['status'] {
+  return (
+    value === 'pending' ||
+    value === 'running' ||
+    value === 'done' ||
+    value === 'failed' ||
+    value === 'skipped' ||
+    value === 'cancelled'
+  );
+}
+
+function isSwarmRunStatus(value: unknown): value is SwarmRun['status'] {
+  return (
+    value === 'planning' ||
+    value === 'running' ||
+    value === 'done' ||
+    value === 'aborted' ||
+    value === 'failed' ||
+    value === 'needs-approval'
+  );
+}
+
+function isRunBudgetShape(value: unknown): value is RunBudget {
+  return (
+    isRecord(value) &&
+    typeof value['maxTokens'] === 'number' &&
+    typeof value['maxSteps'] === 'number' &&
+    (value['allowCloud'] === undefined || typeof value['allowCloud'] === 'boolean')
+  );
+}
+
+function isRunUsageShape(value: unknown): value is RunUsage {
+  return (
+    isRecord(value) &&
+    typeof value['tokensIn'] === 'number' &&
+    typeof value['tokensOut'] === 'number' &&
+    typeof value['steps'] === 'number' &&
+    typeof value['estCostUsd'] === 'number'
+  );
+}
+
+function isOutputSignatureShape(value: unknown): value is OutputSignature {
+  return (
+    isRecord(value) &&
+    (value['alg'] === 'hmac-sha256' || value['alg'] === 'phantom') &&
+    typeof value['hash'] === 'string' &&
+    typeof value['sig'] === 'string' &&
+    typeof value['signer'] === 'string' &&
+    typeof value['ts'] === 'string'
+  );
+}
+
+function isSwarmTaskSpecShape(value: unknown): value is SwarmTaskSpec {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    isSwarmPhase(value['phase']) &&
+    (value['goal'] === undefined || typeof value['goal'] === 'string') &&
+    (value['deps'] === undefined ||
+      (Array.isArray(value['deps']) && value['deps'].every((dep) => typeof dep === 'string')))
+  );
+}
+
+function isSwarmPlanShape(value: unknown): value is SwarmPlan {
+  return (
+    isRecord(value) &&
+    (value['specId'] === null || typeof value['specId'] === 'string') &&
+    typeof value['goal'] === 'string' &&
+    Array.isArray(value['tasks']) &&
+    value['tasks'].every(isSwarmTaskSpecShape)
+  );
+}
+
+function isSwarmTaskRunShape(value: unknown): value is StoredSwarmTaskRecord {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    isSwarmPhase(value['phase']) &&
+    isSwarmTaskStatus(value['status']) &&
+    (value['result'] === undefined || typeof value['result'] === 'string') &&
+    (value['error'] === undefined || typeof value['error'] === 'string') &&
+    (value['approved'] === undefined || typeof value['approved'] === 'boolean') &&
+    (value['usage'] === undefined || isRunUsageShape(value['usage'])) &&
+    (value['signature'] === undefined || isOutputSignatureShape(value['signature']))
+  );
+}
+
+function isStoredSwarmRunShape(value: unknown): value is StoredSwarmRunRecord {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    typeof value['goal'] === 'string' &&
+    (value['specId'] === null || typeof value['specId'] === 'string') &&
+    (value['project'] === null || typeof value['project'] === 'string') &&
+    typeof value['createdAt'] === 'string' &&
+    typeof value['updatedAt'] === 'string' &&
+    isRunBudgetShape(value['budget']) &&
+    isRunUsageShape(value['usage']) &&
+    typeof value['parallel'] === 'number' &&
+    isSwarmRunStatus(value['status']) &&
+    isSwarmPlanShape(value['plan']) &&
+    Array.isArray(value['tasks']) &&
+    value['tasks'].every(isSwarmTaskRunShape)
+  );
+}
+
+/** Common read guard for both direct loads and directory listings. */
 function isValidPersistedSwarm(
   value: unknown,
   expectedId: string,
@@ -207,15 +342,15 @@ function isValidPersistedSwarm(
 function prepareForPersistence(swarm: SwarmRun): PersistedSwarmRun {
   return {
     ...swarm,
-    tasks: swarm.tasks.map((task) => {
-      const {
-        [TASK_CANCELLED_MARKER]: _persistedMarker,
-        ...semanticTask
-      } = task as SwarmTaskRun & { [TASK_CANCELLED_MARKER]?: unknown };
-
+    tasks: swarm.tasks.map((task): PersistedSwarmTaskRun => {
       if (task.status !== 'cancelled') {
-        return semanticTask as PersistedSwarmTaskRun;
+        const persistedTask: PersistedSwarmTaskRun = { ...task, status: task.status };
+        delete persistedTask[TASK_CANCELLED_MARKER];
+        return persistedTask;
       }
+
+      const semanticTask: StoredSwarmTaskRecord = { ...task };
+      delete semanticTask[TASK_CANCELLED_MARKER];
 
       const {
         result: _result,
@@ -239,28 +374,24 @@ function prepareForPersistence(swarm: SwarmRun): PersistedSwarmRun {
 
 function cancelledTaskFromSnapshot(
   value: unknown,
-  publicTask: Record<string, unknown>,
+  publicTask: SwarmTaskRun,
 ): SwarmTaskRun | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
 
-  const snapshot = value as Record<string, unknown>;
-  const task = snapshot['task'];
+  const task = value['task'];
   if (
-    snapshot['version'] !== TASK_CANCELLED_SNAPSHOT_VERSION ||
-    typeof task !== 'object' ||
-    task === null ||
-    Array.isArray(task)
+    value['version'] !== TASK_CANCELLED_SNAPSHOT_VERSION ||
+    !isSwarmTaskRunShape(task)
   ) {
     return null;
   }
 
-  const snapshotTask = task as Record<string, unknown>;
   if (
-    snapshotTask['status'] !== 'cancelled' ||
-    snapshotTask['id'] !== publicTask['id'] ||
-    snapshotTask['phase'] !== publicTask['phase']
+    task.status !== 'cancelled' ||
+    task.id !== publicTask.id ||
+    task.phase !== publicTask.phase
   ) {
     return null;
   }
@@ -268,30 +399,21 @@ function cancelledTaskFromSnapshot(
   const {
     [TASK_CANCELLED_MARKER]: _nestedMarker,
     ...semanticTask
-  } = snapshotTask;
-  return semanticTask as unknown as SwarmTaskRun;
+  } = task;
+  return semanticTask;
 }
 
 /** Restore the current semantic status and hide the persistence-only marker. */
-function rehydrateFromPersistence(parsed: Record<string, unknown>): SwarmRun {
-  if (!Array.isArray(parsed['tasks'])) {
-    return parsed as unknown as SwarmRun;
-  }
-
-  const tasks = parsed['tasks'].map((task: unknown) => {
-    if (typeof task !== 'object' || task === null || Array.isArray(task)) {
-      return task;
-    }
-
-    const record = task as Record<string, unknown>;
+function rehydrateFromPersistence(parsed: StoredSwarmRunRecord): SwarmRun {
+  const tasks: SwarmTaskRun[] = parsed.tasks.map((task): SwarmTaskRun => {
     const {
       [TASK_CANCELLED_MARKER]: persistedMarker,
       ...publicTask
-    } = record;
+    } = task;
 
     // A legacy reader that has started or completed this task is authoritative.
     // Never let a preserved private snapshot overwrite its newer public state.
-    if (publicTask['status'] !== 'pending') {
+    if (publicTask.status !== 'pending') {
       return publicTask;
     }
 
@@ -306,13 +428,14 @@ function rehydrateFromPersistence(parsed: Record<string, unknown>): SwarmRun {
       : publicTask;
   });
 
-  return { ...parsed, tasks } as unknown as SwarmRun;
+  return { ...parsed, tasks };
 }
 
 function parsePersistedSwarm(raw: string, expectedId: string): SwarmRun | null {
   const parsed: unknown = JSON.parse(raw);
   if (!isValidPersistedSwarm(parsed, expectedId)) return null;
   const persisted = stripPersistenceMarker(parsed);
+  if (!isStoredSwarmRunShape(persisted.record)) return null;
   const swarm = rehydrateFromPersistence(persisted.record);
   bindPersistenceSnapshot(swarm, raw, persisted.revision);
   return swarm;
@@ -380,7 +503,7 @@ export function saveSwarm(s: SwarmRun): SwarmSaveResult {
       if (!loaded.ok) return { ok: false, reason: 'unavailable' };
       currentRaw = loaded.text;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (!hasErrnoCode(error, 'ENOENT')) {
         return { ok: false, reason: 'unavailable' };
       }
     }
@@ -400,8 +523,9 @@ export function saveSwarm(s: SwarmRun): SwarmSaveResult {
       currentRevision = stripPersistenceMarker(parsed).revision;
     }
     const revision = currentRevision + 1;
+    const persistenceRecord: Record<string, unknown> = { ...semantic };
     const json = JSON.stringify(addPersistenceMarker(
-      semantic as unknown as Record<string, unknown>,
+      persistenceRecord,
       revision,
     ), null, 2) + '\n';
     if (Buffer.byteLength(json, 'utf8') > MAX_PERSISTED_SWARM_BYTES) {

@@ -29,6 +29,7 @@ import {
 } from '../src/core/sandbox/stale-git-locks.js';
 import { readGitLockHealth } from '../src/core/readiness.js';
 import { runDoctor } from '../src/core/doctor.js';
+import { enroll as enrollPath } from '../src/core/sandbox/policy.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
 let fx: H1Fixture | null = null;
@@ -116,6 +117,17 @@ describe('findStaleGitLocks', () => {
     expect(fs.existsSync(target)).toBe(true);
   });
 
+  it('asks git for a path with no .git of its own, so a nested checkout path still resolves', () => {
+    fx = makeFixture();
+    const repo = fx.makeRepo();
+    const lock = path.join(gitCommonDir(repo.dir)!, 'packed-refs.lock');
+    plantLock(lock, OLD);
+    const nested = path.join(repo.dir, 'pkg', 'sub');
+    fs.mkdirSync(nested, { recursive: true });
+    // The nested path and the checkout share one common dir: one scan, one report.
+    expect(findStaleGitLocks([nested, repo.dir]).map((l) => [l.path, l.repo])).toEqual([[lock, nested]]);
+  });
+
   it('summarises for doctor and audit rows', () => {
     expect(describeStaleGitLocks([])).toBe('no stale git lock files');
     const s = describeStaleGitLocks([
@@ -127,6 +139,31 @@ describe('findStaleGitLocks', () => {
 });
 
 describe('git-locks readiness facet and doctor probe', () => {
+  it('resolves a linked worktree and its main repo to one scan, without git processes', () => {
+    fx = makeFixture();
+    const repo = fx.makeRepo();
+    repo.enroll();
+    const wtDir = path.join(path.dirname(repo.dir), `${path.basename(repo.dir)}-wt2`);
+    git(repo.dir, ['worktree', 'add', '-q', '-b', 'side2', wtDir]);
+    try {
+      const lock = path.join(gitCommonDir(repo.dir)!, 'packed-refs.lock');
+      plantLock(lock, OLD);
+      enrollPath(wtDir);
+      // PATH without git: any fallback to `git rev-parse` would find no repo and report nothing.
+      const savedPath = process.env['PATH'];
+      process.env['PATH'] = '';
+      try {
+        const health = readGitLockHealth();
+        expect(health.repos).toBe(2);
+        expect(health.locks.map((l) => l.path)).toEqual([lock]);
+      } finally {
+        process.env['PATH'] = savedPath;
+      }
+    } finally {
+      spawnSync('git', ['worktree', 'remove', '--force', wtDir], { cwd: repo.dir });
+    }
+  });
+
   it('scans enrolled repos and warns in doctor with a check-first fix hint', async () => {
     fx = makeFixture();
     const repo = fx.makeRepo();

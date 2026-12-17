@@ -110,9 +110,11 @@ function toggle<T>(list: readonly T[], value: T, on: boolean): T[] {
   return on ? (list.includes(value) ? [...list] : [...list, value]) : list.filter((v) => v !== value);
 }
 
-function daysOf(draft: AuthorityGrantDraft): number {
+/** '' = the draft lasts until revoked (an empty field keeps it that way). */
+function daysOf(draft: AuthorityGrantDraft): string {
+  if (draft.payload.expiresAt === null) return '';
   const d = Math.round((Date.parse(draft.payload.expiresAt) - Date.parse(draft.payload.issuedAt)) / 86_400_000);
-  return Number.isFinite(d) && d > 0 ? d : 30;
+  return String(Number.isFinite(d) && d > 0 ? d : 30);
 }
 
 export interface GrantScopeEditorProps {
@@ -137,7 +139,7 @@ export function GrantScopeEditor({ draft, busy, onPreview, onReset, edited, onAc
   const [startingLeaderEdited, setStartingLeaderEdited] = useState(false);
   const [mode, setMode] = useState<BudgetMode>(g.spend.maxMode);
   const [metered, setMetered] = useState<string>(String(g.spend.meteredUsdPerDay));
-  const [days, setDays] = useState<string>(String(daysOf(draft)));
+  const [days, setDays] = useState<string>(daysOf(draft));
   const [files, setFiles] = useState(String(g.merge.maxFiles));
   const [lines, setLines] = useState(String(g.merge.maxLines));
   const [rates, setRates] = useState<Record<string, string>>(() => Object.fromEntries(g.repos.map((r) => [r.nameWithOwner, String(r.maxMergesPerDay)])));
@@ -154,6 +156,8 @@ export function GrantScopeEditor({ draft, busy, onPreview, onReset, edited, onAc
     return <p className={styles.scopeMeta}>This server cannot edit a draft yet — update Phantom to choose repos and engines here.</p>;
   }
   const meteredN = Number(metered);
+  // Empty keeps an until-revoked draft; a number makes it dated (a narrowing).
+  const untilRevoked = days.trim() === '' && draft.payload.expiresAt === null;
   const daysN = Number(days);
   const volumeValid = !volumeEdited || (Number.isSafeInteger(Number(files)) && Number(files) > 0 && Number.isSafeInteger(Number(lines)) && Number(lines) > 0 && repos.every((repo) => rates[repo] !== undefined && rates[repo] !== '' && Number.isSafeInteger(Number(rates[repo])) && Number(rates[repo]) >= 0));
   const seatValid = Object.keys(seatFields).every((id) => {
@@ -165,7 +169,7 @@ export function GrantScopeEditor({ draft, busy, onPreview, onReset, edited, onAc
   const startingStage = g.rollout.stages[0]!;
   const startingLeaderCurrent = !startingLeaderEdited || (startingLeader.stageId === startingStage.id && startingCapability?.stageId === startingLeader.stageId);
   const startingClasses = (startingLeaderEdited ? startingLeader.classes : startingStage.leaderClasses).filter((c) => classes.includes(c));
-  const valid = startingLeaderCurrent && seatValid && volumeValid && repos.length > 0 && engines.length > 0 && Number.isInteger(meteredN) && meteredN >= 0 && Number.isInteger(daysN) && daysN >= 1 && daysN <= base.maxDays;
+  const valid = startingLeaderCurrent && seatValid && volumeValid && repos.length > 0 && engines.length > 0 && Number.isInteger(meteredN) && meteredN >= 0 && (untilRevoked || (Number.isInteger(daysN) && daysN >= 1 && daysN <= base.maxDays));
 
   function preview(): void {
     onPreview({
@@ -175,7 +179,7 @@ export function GrantScopeEditor({ draft, busy, onPreview, onReset, edited, onAc
       ...(startingCapability && startingLeaderEdited ? { startingStageLeaderClasses: { stageId: startingLeader.stageId, classes: startingClasses } } : {}),
       maxMode: mode,
       meteredUsdPerDay: meteredN,
-      days: daysN,
+      ...(untilRevoked ? {} : { days: daysN }),
       ...(base?.seatPolicies && Object.keys(seatFields).length ? { seatPolicies: Object.fromEntries(Object.entries(seatFields).map(([id, fields]) => {
         const seat = seats[id]!;
         const policy: GrantSeatPolicyEdit = {};
@@ -265,8 +269,8 @@ export function GrantScopeEditor({ draft, busy, onPreview, onReset, edited, onAc
           <input id={ids.metered} type="number" min={0} step={1} inputMode="numeric" value={metered} onChange={(e) => setMetered(e.target.value)} />
         </label>
         <label className={styles.scopeField} htmlFor={ids.days}>
-          <span>Valid for (days, at most {base.maxDays})</span>
-          <input id={ids.days} type="number" min={1} max={base.maxDays} step={1} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
+          <span>Valid for (days, at most {base.maxDays}{draft.payload.expiresAt === null ? '; empty = until revoked' : ''})</span>
+          <input id={ids.days} type="number" min={1} max={base.maxDays} step={1} inputMode="numeric" value={days} placeholder={draft.payload.expiresAt === null ? 'until revoked' : undefined} onChange={(e) => setDays(e.target.value)} />
         </label>
       </fieldset>
       {base.seatPolicies ? <fieldset className={styles.scopeFieldset}>

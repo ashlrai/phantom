@@ -28,7 +28,7 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { WikiMarkdown } from './WikiMarkdown.js';
 import { WikiGraph } from './WikiGraph.js';
 import { WikiSystemMap } from './WikiSystemMap.js';
-import { getWikiFocus, isWikiFocusLive, subscribeWikiFocus, takeWikiFocus } from './wiki-focus.js';
+import { getWikiFocus, isWikiFocusLive, subscribeWikiFocus, takeWikiFocus } from '../section-focus.js';
 import { freshness, githubCitationUrl, initialRepo, jobLine, modelLabel, pageTree, repoForProject, shortSha, type WikiRepoRow, type WikiTreePage } from './wiki-model.js';
 import { askWikiQuestion, invalidateWikiRepo, openWikiCitation, startWikiBuild, wikiPageQuery, wikiRepoQuery, wikiReposQuery } from './wiki-queries.js';
 import styles from './Wiki.module.css';

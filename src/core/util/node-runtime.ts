@@ -9,6 +9,8 @@ const FLOOR = /^(\d+)\.(\d+)\.(\d+)$/.exec(NODE_RUNTIME_MIN)!;
 const FLOOR_MAJOR = Number(FLOOR[1]);
 const FLOOR_MINOR = Number(FLOOR[2]);
 
+export const NODE_RUNTIME_INSTALL = `Run \`nvm install ${FLOOR_MAJOR}\` if you use nvm, or use the installer at https://nodejs.org. Verify with \`node --version\`.`;
+
 /** True when a `process.version`-style 'vX.Y.Z' meets the engines floor.
  * Prerelease and unparseable spellings are unsupported — an unreadable
  * version is never assumed ready. Major-only checks miss early releases of

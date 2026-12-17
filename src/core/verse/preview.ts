@@ -50,6 +50,7 @@ import {
   type VersePreviewArtifactKind,
   type VersePreviewDevServer,
 } from './workbench-types.js';
+import { shellJoin, shellWord } from '../util/shell-quote.js';
 
 // ---------------------------------------------------------------------------
 // Roots
@@ -87,16 +88,6 @@ export interface ListenerRow {
   port: number;
   /** The process's working directory; null when lsof could not read it. */
   cwd: string | null;
-}
-
-/** POSIX single-quoting, only when needed (so `npm run dev` stays readable). */
-export function shellQuote(arg: string): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg)) return arg;
-  return `'${arg.replace(/'/g, `'\\''`)}'`;
-}
-
-export function shellJoin(argv: readonly string[]): string {
-  return argv.map(shellQuote).join(' ');
 }
 
 function isPort(value: unknown): value is number {
@@ -172,7 +163,7 @@ export function packageManagerFor(root: string): PackageManager {
 }
 
 export function runScriptCommand(pm: PackageManager, script: string): string {
-  const name = shellQuote(script);
+  const name = shellWord(script);
   return pm === 'yarn' ? `yarn ${name}` : `${pm} run ${name}`;
 }
 

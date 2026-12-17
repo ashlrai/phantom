@@ -37,7 +37,7 @@ phm authority status --json
 phm authority setup --dry-run --json
 ```
 
-`phm mcp doctor` exits 1 when a required server is down. That is a health result. `phm authority status --json` reports the grant. Autonomy ships dormant. Status does not turn it on. The per-user daemon is launchd on macOS, systemd --user on Linux, and a schtasks logon task on Windows. `phm authority setup --dry-run --json` prints the setup plan and does not sign a grant.
+`phm mcp doctor` exits 1 when a discovered required server fails its check. An empty report exits 0. `phm authority status --json` reports the grant. Autonomy ships dormant. Status does not turn it on. The per-user daemon is launchd on macOS, systemd --user on Linux, and a schtasks logon task on Windows. `phm authority setup --dry-run --json` prints the setup plan and does not sign a grant.
 
 ## 4. Open the console
 
@@ -112,7 +112,11 @@ phm wire status --json
 phm mcp doctor --json
 ```
 
-A row that says the file contains `ashlr-hub` only proves the config write. `phm mcp doctor` is the start check: it verifies the configured `ashlr-hub` launcher non-recursively without spawning a nested gateway, probes `phantom-fleet` and companion servers over MCP, and exits 1 if a required server (`ashlr-hub`, `ashlr`, `phantom-secrets`, `locus`) fails. Registration is not authorization.
+Check that `ashlr-hub` and each server you need appear with `"ok": true` in the
+doctor report. Doctor checks the configured `ashlr-hub` launcher without
+starting a nested gateway and probes discovered `phantom-fleet` and companion
+servers over MCP. A failed check for a discovered `ashlr-hub`, `ashlr`,
+`phantom-secrets`, or `locus` returns exit 1.
 
 ## 9. Read-only fleet server
 

@@ -1,4 +1,5 @@
 import { lintRestockDocument, type RestockCandidate, type RestockLintOptions, type RestockDrop } from './restock-lint.js';
+import { classifyRestockPrecheckReceipt, transientPrecheckFailure, type RestockPrecheckResult } from './restock-precheck.js';
 import { rqDigest } from './rq-backlog.js';
 
 export interface RestockPlan {
@@ -6,11 +7,11 @@ export interface RestockPlan {
   /** Generation only: the plan writes no queue, claims or launches — the same readOnly marker the sibling fleet reports carry. */
   readOnly: true;
   jobs: { jobId: string; repo: string; items: RestockCandidate[]; prompt: string }[];
-  excluded: { jobId: string; code: number | null; reason: string }[];
+  excluded: Array<{ jobId: string } & RestockPrecheckResult>;
   held: string[];
   invalid: RestockDrop[];
 }
-export type RestockPrecheck = (item: RestockCandidate) => Promise<{ code: number; reason: string }>;
+export type RestockPrecheck = (item: RestockCandidate) => Promise<{ code: number; output: string }>;
 
 /** Generation only: no claims, queue writes, provider calls or task execution. */
 export async function planRestock(text: string, check: RestockPrecheck, options: RestockLintOptions = {}): Promise<RestockPlan> {
@@ -20,12 +21,13 @@ export async function planRestock(text: string, check: RestockPrecheck, options:
   for (const item of lint.accepted) {
     try {
       const result = await check(item);
-      if (result.code !== 0) {
-        report.excluded.push({ jobId: item.jobId, ...result });
+      const classified = classifyRestockPrecheckReceipt(item, result.code, result.output);
+      if (result.code !== 0 || classified.reason !== 'ready') {
+        report.excluded.push({ jobId: item.jobId, ...classified });
         continue;
       }
     } catch {
-      report.excluded.push({ jobId: item.jobId, code: null, reason: 'precheck unavailable; retry planning' });
+      report.excluded.push({ jobId: item.jobId, ...transientPrecheckFailure('precheck_unavailable', 'The precheck did not run. Retry planning after restoring the local precheck tools.') });
       continue;
     }
     const items = repos.get(item.repo) ?? [];

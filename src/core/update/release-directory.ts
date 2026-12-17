@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { listSync, extractSync } from 'tar';
+import { compareVersions } from '../drive/nodes/phm-version.js';
 import { credentialSpawnSync as spawnSync } from '../integrations/secrets.js';
 import { probeNpmRegistry, registryBytes } from './registry.js';
 
@@ -80,6 +81,9 @@ export async function updateReleaseDirectory(root: string, options: Options = {}
     if (!latest || latest.name !== local.name || typeof latest.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(latest.version)) throw new Error('Registry metadata unavailable');
     result.to = latest.version;
     if (options.check) return result;
+    if (compareVersions(local.version, latest.version) > 0) {
+      throw new Error(`Release downgrade refused: installed ${local.version}, registry ${latest.version}`);
+    }
     fs.mkdirSync(lock, { mode: 0o700 }); locked = true;
     if (result.from === result.to) { log(); return result; }
     const previous = readPointer(current);

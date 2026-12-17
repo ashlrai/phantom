@@ -26,8 +26,8 @@
  *     frame carries
  *   - the flag grammar is the comms spelling's own: value flags
  *     serialize into URLSearchParams for parseInboxReadQuery, the
- *     watch-only flags refuse without --watch and --frame refuses with
- *     it
+ *     watch-only flags refuse without --watch and --frame decorates
+ *     every emitted snapshot
  *   - --watch streams one document per interval, --new-only emits only
  *     newly-appeared entries by record multiplicity with the
  *     bounded/selectionReduced/recovered observation fields, and a
@@ -148,7 +148,7 @@ describe('fleet mason-inbox', () => {
       ['--limit', '0'], ['--limit', '201'], ['--limit', 'abc'], ['--priority', 'P4'],
       ['--after', 'never'], ['--after', '2026-01-02T00:00:00Z', '--before', '2026-01-01T00:00:00Z'],
       ['--new-only'], ['--interval-ms', '500'], ['--max-samples', '0'], ['--frame', 'bogus'],
-      ['--watch', '--frame', 'claude'], ['--runs-dir'], ['--runs-dir', '--json']]) {
+      ['--runs-dir'], ['--runs-dir', '--json']]) {
       const { code, out, err } = await fleet([...args, '--json']);
       expect(code, args.join(' ')).toBe(2);
       expect(err.join('\n')).toContain('Usage: ashlr fleet mason-inbox');
@@ -300,6 +300,21 @@ describe('fleet mason-inbox', () => {
     expect(first.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
     expect(second.entries.map(entry => entry.text)).toEqual(['epsilon new note']);
     expect(second.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('decorates every watch snapshot with the same framed block the single read prints', async () => {
+    const { code, out } = await fleet(['--watch', '--max-samples', '2', '--frame', 'claude'], deps([readResult()]));
+    expect(code).toBe(0);
+    expect(out).toHaveLength(2);
+    for (const line of out) {
+      const sample = JSON.parse(line) as CommsMasonInboxResult & { framed?: string };
+      expect(sample.framed).toContain('BEGIN UNTRUSTED MASON INBOX');
+      expect(sample.framed).toContain('END UNTRUSTED MASON INBOX');
+      expect(sample.framed).toContain('[2026-01-01 09:00 ops P1] alpha legacy ops note');
+    }
+    // Byte-identical to the block the single --frame read prints.
+    const framed = await fleet(['--frame', 'claude'], deps([readResult()]));
+    expect(JSON.parse(out[0]!).framed).toBe(framed.out[0]);
   });
 
   it('exits 1 when a plain --watch sample reads degraded', async () => {

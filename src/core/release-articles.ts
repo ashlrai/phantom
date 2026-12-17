@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { evaluateStandingAuthority } from './authority/effective-config.js';
 import { HUB_REPOSITORY_IDENTITY } from './authority/repository-binding.js';
-import type { EffectivePolicy } from './authority/types.js';
+import { grantLiveAt, type EffectivePolicy } from './authority/types.js';
 import { listEnrolled, readKillSwitch } from './sandbox/policy.js';
 import { repoIdentityOfPath } from './fleet/repo-identity.js';
 import { killEpochDigest } from './fleet/host-merge.js';
@@ -233,7 +233,7 @@ function authorityBinding(deps: ReleaseArticlesDeps, signal?: AbortSignal, targe
   try {
     const policy = deps.policy();
     if (signal?.aborted || deps.stopped() || !policy || policy.switch !== 'autonomous' ||
-      Date.parse(policy.expiresAt) <= deps.now() || !Number.isFinite(Date.parse(policy.expiresAt)) ||
+      !grantLiveAt(policy.expiresAt, deps.now()) ||
       !policy.repos.some((repo) => repo.nameWithOwner === target && repo.stage === 'merge') || !deps.enrolled().includes(target)) return null;
     const { computedAt: _computedAt, ...stable } = policy; return digest({ policy: stable, stopEpoch: deps.stopEpoch() });
   } catch { return null; }

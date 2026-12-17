@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getFleetLaneSnapshot, type FleetLaneSnapshot } from './lane-console.js';
-import { defaultRunsDir } from './host-top.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import { SELF_TICK_LAST } from './self-tick-last.js';
 import { buildLaneSupply, type LaneSupplyReport } from './lane-supply.js';
 

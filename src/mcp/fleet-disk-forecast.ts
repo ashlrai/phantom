@@ -16,7 +16,7 @@ export async function readFleetDiskForecast(runsDir = process.env.ASHLR_RUNS_DIR
       readSource(join(runsDir, 'queue', 'disk-growth-history.json'), 5 * 1024 * 1024, false),
       readSource(join(runsDir, 'metrics', 'jobs.jsonl'), 5 * 1024 * 1024, false),
     ]);
-    forecast = diskForecast(history.state === 'healthy' && jobs.state === 'healthy' ? history.text : null, jobs.state === 'healthy' ? jobs.text : null);
+    forecast = diskForecast(history.state === 'healthy' ? history.text : null, jobs.state === 'healthy' ? jobs.text : null);
   } catch {
     forecast = diskForecast(null, null);
   }

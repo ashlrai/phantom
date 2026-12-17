@@ -21,6 +21,12 @@ describe('ProviderCards', () => {
     expect(screen.getByRole('article', { name: 'Local models capacity' })).toHaveTextContent('Local models: unknown');
     expect(screen.getByText('40.0% used')).toBeInTheDocument();
   });
+  it('clears the previous capacity reading when a new view has no readings', () => {
+    const { rerender } = render(<ProviderCards view={view} />);
+    rerender(<ProviderCards view={buildResourceView({ readings: {} }, NOW)} />);
+    expect(screen.queryByText('40.0% used')).not.toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Anthropic capacity' })).toHaveTextContent('Highest used unknown');
+  });
   it('only builds burn-down input from a complete reading', () => {
     const pools = Object.fromEntries(view.pools.map(p => [p.pool, p]));
     expect(burnDownInput(pools['terra']!, view.generatedAt)).toBeNull();

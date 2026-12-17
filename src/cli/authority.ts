@@ -527,7 +527,10 @@ async function cmdStatus(parsed: Parsed, deps: AuthorityCliDeps): Promise<number
   const g = status.grant;
   deps.out(`Autonomy: ${status.effectiveSwitch}${status.effectiveSwitch !== status.switch ? ` (switch set to ${status.switch})` : ''}${status.kill ? ' — STOPPED' : ''}`);
   if (status.effectiveReason) deps.out(`  why: ${status.effectiveReason}`);
-  deps.out(`Grant: ${g.state}${g.grantSeq !== null ? ` #${g.grantSeq}` : ''}${g.expiresAt ? `, expires ${g.expiresAt}` : ''}`);
+  const validity = g.grantSeq === null ? '' : g.expiresAt ? `, expires ${g.expiresAt}` : ', until revoked';
+  const releases = g.surfacePolicy === 'signed-release' ? ', carries signed releases' : '';
+  deps.out(`Grant: ${g.state}${g.grantSeq !== null ? ` #${g.grantSeq}` : ''}${validity}${releases}`);
+  if (g.carriedTo) deps.out(`  running signed release ${g.carriedTo.version} (${g.carriedTo.revision.slice(0, 12)})`);
   if (g.reason) deps.out(`  ${g.reason}`);
   if (status.rollout) {
     const r = status.rollout;
@@ -1864,21 +1867,26 @@ async function cmdRotateProvenance(parsed: Parsed, deps: AuthorityCliDeps): Prom
 // setup — the guided Phase-0 command (addendum §8)
 // ---------------------------------------------------------------------------
 
-/** PURE: trust-roots.ts with `root` added, or null when the file is not in its day-0 shape. */
+/**
+ * PURE: trust-roots.ts with "root" added, or null when the file is not in its
+ * canonical shape or already lists the key. A Mac joining the fleet appends its
+ * own custody key after the roots already compiled in; day 0 (an empty list) is
+ * the same rendering with nothing before it.
+ */
 export function renderTrustRootsWithKey(source: string, root: StandingGrantTrustRoot): string | null {
-  const empty = /export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>\[\] = Object\.freeze\(\[\]\);/u;
-  if (!empty.test(source)) return null;
+  const declaration = /(export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>\[\] = Object\.freeze\(\[)(\]\);|\n[\s\S]*?\n\]\);)/u;
+  const match = declaration.exec(source);
+  if (!match || match[2]!.includes("keyId: '" + root.keyId + "'")) return null;
   const pem = root.publicKeyPem.trim().split('\n').map((line) => line.trim()).join('\\n');
-  const literal = [
-    'export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>[] = Object.freeze([',
+  const entry = [
     '  Object.freeze({',
-    `    keyId: '${root.keyId}',`,
+    "    keyId: '" + root.keyId + "',",
     "    alg: 'ES256' as const,",
-    `    publicKeyPem: '${pem}\\n',`,
+    "    publicKeyPem: '" + pem + "\\n',",
     '  }),',
-    ']);',
   ].join('\n');
-  return source.replace(empty, literal);
+  const existing = match[2] === ']);' ? '' : match[2]!.slice(0, -'\n]);'.length);
+  return source.replace(declaration, () => match[1] + (existing || '') + '\n' + entry + '\n]);');
 }
 
 /**
@@ -2594,7 +2602,7 @@ async function residentSetupRow(deps: AuthorityCliDeps, service: DaemonServiceSt
   if (observed.plist !== 'current') {
     return { status: 'waiting-on-you', detail: `the running service's plist could not be matched (${observed.plist}) — run ${start} to regenerate it` };
   }
-  return { status: 'already', detail: `the resident daemon is running under grant #${admission.grantSeq ?? '?'} (until ${admission.expiresAt ?? '?'}), from clean release ${admission.revision?.slice(0, 12) ?? '?'}` };
+  return { status: 'already', detail: `the resident daemon is running under grant #${admission.grantSeq ?? '?'} (until ${admission.expiresAt ?? 'revoked'}), from clean release ${admission.revision?.slice(0, 12) ?? '?'}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -2673,7 +2681,7 @@ async function cmdResidentStart(parsed: Parsed, deps: AuthorityCliDeps): Promise
     return 0;
   }
   const action = observed.state === 'running' ? 'regenerate the plist from config and restart' : observed.plist === 'absent' ? 'install and start' : 'regenerate, load and start';
-  deps.out(`Resident daemon under grant #${admission.grantSeq ?? '?'} (expires ${admission.expiresAt ?? '?'}):`);
+  deps.out(`Resident daemon under grant #${admission.grantSeq ?? '?'} (${admission.expiresAt ? `expires ${admission.expiresAt}` : 'until revoked'}):`);
   deps.out(`  release   ${admission.revision ?? '?'} (${admission.packageRoot?.replace(homedir(), '~') ?? '?'})`);
   deps.out(`  service   ai.ashlr.daemon → ${observed.plistPath?.replace(homedir(), '~') ?? '?'} (${observed.state}, plist ${observed.plist})`);
   deps.out(`  budget    $${observed.expectedBudgetUsd ?? '?'}/day from config daemon.dailyBudgetUsd${observed.installedBudgetUsd !== null && observed.installedBudgetUsd !== observed.expectedBudgetUsd ? ` (installed: $${observed.installedBudgetUsd})` : ''}`);

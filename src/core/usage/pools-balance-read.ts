@@ -6,7 +6,6 @@
  * Credentials are env var names or same-named keychain items. Values are
  * never printed, logged, or written into the snapshot.
  */
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -15,6 +14,7 @@ import { anthropicVersionHeaders } from '../run/model-catalog.js';
 import { readLatestClaudeRateLimitEvent, type ClaudeRateLimitEvent } from '../fabric/claude-rate-limit-event.js';
 import { readCodexUsage, type CodexUsageReading } from '../fabric/readers/codex-usage.js';
 import { readDevinUsage, type DevinUsageResult } from '../fabric/readers/devin-usage.js';
+import { readKeychainSecret } from '../secrets/keychain-read.js';
 import { redactKnownValues, scrubSecrets } from '../util/scrub.js';
 import { codexPoolHomeAllowed } from './sensor-pull.js';
 import { isCodexHomePath } from './resource-usage-types.js';
@@ -85,17 +85,11 @@ function credentialNameOk(name: string): boolean {
   return /^[A-Z][A-Z0-9_]{0,64}$/.test(name);
 }
 
-export async function readKeychainPassword(service: string): Promise<string | null> {
+async function readKeychainPassword(service: string): Promise<string | null> {
   if (process.platform !== 'darwin' || !credentialNameOk(service)) return null;
-  return new Promise(resolvePassword => {
-    execFile('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], {
-      timeout: 5_000, maxBuffer: 8 * 1024, encoding: 'utf8',
-    }, (error, stdout) => {
-      if (error) { resolvePassword(null); return; }
-      const value = stdout.replace(/\n$/, '');
-      resolvePassword(value.length > 0 ? value : null);
-    });
-  });
+  // Shared prompt-guarded reader: a bad item backs off instead of raising a dialog every poll.
+  const result = await readKeychainSecret({ service });
+  return result.ok ? result.value : null;
 }
 
 async function defaultLoadCredential(name: string, env: NodeJS.ProcessEnv): Promise<string | null> {
@@ -320,7 +314,7 @@ export async function collectPoolBalances(io: PoolsBalanceIo): Promise<PoolBalan
 }
 
 /** Marker Core's interim promo writer watches. Created before pools-balance.json, and left in place after that. */
-export async function claimReaderOwnership(runsDir: string, nowMs: number): Promise<string> {
+async function claimReaderOwnership(runsDir: string, nowMs: number): Promise<string> {
   const dir = join(runsDir, 'state');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const marker = join(dir, READER_OWNS_FILE);
@@ -334,7 +328,7 @@ export async function claimReaderOwnership(runsDir: string, nowMs: number): Prom
   return marker;
 }
 
-export async function writePoolsBalance(path: string, doc: PoolsBalanceDocument): Promise<void> {
+async function writePoolsBalance(path: string, doc: PoolsBalanceDocument): Promise<void> {
   await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${randomUUID()}.tmp`;
   const text = `${JSON.stringify(doc, null, 2)}\n`;

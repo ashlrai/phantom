@@ -12,9 +12,10 @@
  *  - A sensible default 'ecosystem' spec is created on first access.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -102,10 +103,7 @@ function specPath(id: string): string {
 }
 
 function ensureDir(): void {
-  try {
-    const dir = visionDir();
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  } catch { /* best-effort */ }
+  tryEnsureDir(visionDir());
 }
 
 // ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { loadOrCreateKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const HARD_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const HARD_MAX_ROWS = 25_000;
@@ -350,21 +351,18 @@ function semanticFingerprint(observation: PostMergeObservation): string {
   return JSON.stringify(semantic);
 }
 
-function owner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function sameNode(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
 function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && owner(stat.uid)
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateLedger(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && owner(stat.uid) && stat.nlink === 1
+  return !stat.isSymbolicLink() && stat.isFile() && ownedByCurrentUser(stat.uid) && stat.nlink === 1
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 

@@ -46,6 +46,7 @@ describe('fleet self-loop pre-abort', () => {
   });
 
   it('pre-abort summary: elapsedMs is near-zero, no sleep seam invocation', async () => {
+    const clock = fakeClock();
     let sleepCalled = false;
     const ac = new AbortController();
     ac.abort();
@@ -54,10 +55,11 @@ describe('fleet self-loop pre-abort', () => {
       durationMs: 60_000,
       intervalMs: 1_000,
       signal: ac.signal,
-      sleep: async (ms: number) => { sleepCalled = true; },
+      now: clock.now,
+      sleep: async () => { sleepCalled = true; },
     });
     expect(sleepCalled).toBe(false);
-    expect(summary.elapsedMs).toBeLessThan(10);
+    expect(summary.elapsedMs).toBe(0);
     expect(summary.ticks).toBe(0);
     expect(summary.failures).toBe(0);
     expect(summary.busy).toBe(0);

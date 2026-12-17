@@ -232,11 +232,6 @@ export interface OpsLeadersV1 {
   canPost: boolean;
 }
 
-/** POST body for VERSE_OPS_LEADERS_MESSAGES_PATH. */
-export interface OpsLeaderPostBody {
-  text: string;
-}
-
 export interface OpsSelfUpdateV1 {
   v: 1; generatedAt: string; sourceState: 'healthy' | 'degraded' | 'unavailable';
   installedVersion: string | null; repoRoot: boolean;
@@ -252,5 +247,4 @@ export interface OpsSelfUpdateV1 {
   dirtyCount?: number | null;
   processStartedAt: string; uptimeSeconds: number; pid: number; canFastForward: boolean | null;
 }
-export interface OpsSelfUpdateActionBody { action: 'fetch' }
 export interface OpsSelfUpdateActionResult { ok: boolean; action: 'fetch'; fetchedAt: string | null; reason: string | null }

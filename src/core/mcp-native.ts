@@ -30,6 +30,7 @@ import { loadConfig } from './config.js';
 import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster, ROSTER_SOURCES } from './fleet/agent-roster.js';
 import { PROACTIVE_PROFILE_INPUT_SCHEMA, PROACTIVE_PROFILE_PATCH_SCHEMA } from './proactive/schema.js';
 import { listChannelRegistry } from './agents/channel-registry.js';
+import { AGENT_MESH_INPUT_SCHEMA } from './agents/mesh.js';
 import { coordinationSummary } from './agents/claim-store.js';
 import { killSwitchOn } from './sandbox/policy.js';
 import { audit } from './sandbox/audit.js';
@@ -45,14 +46,12 @@ import type { OversightSnapshot } from './fleet/oversight-export.js';
 import { readDecisions } from './fleet/decisions-ledger.js';
 import { DROP_JOB_LANES, DROP_JOB_TIERS, DropJobExistsError, DropJobValidationError, resolveDropJobRoot, writeDropJob } from './fleet/drop-job-writer.js';
 import { SURFACES } from './fleet/surface-owner.js';
-import { STRAY_ID_PATTERN } from './fleet/stray-slots.js';
 import { listProposals } from './inbox/store.js';
 import { FLEET_APPS } from './fleet/app-await.js';
 import { EVIDENCE_SCHEMAS, recordEvidence, validEvidenceArgs } from './intent/mcp-evidence.js';
 import { TEAM_TOOL_SCHEMAS } from './teams/tools.js';
 import { desktopOperatorTools } from './desktop/operator-mcp.js';
 import { selfSurfaceTools } from './desktop/self-surface-mcp.js';
-import { fixedOwnerConfigDir, fixedOwnerRunsDir, type OwnerThreadSettings } from './comms/owner-channel.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
 
 // Handler-only dependencies are imported lazily inside each handler so
@@ -74,15 +73,18 @@ const MAX_DIFF_CHARS = 4 * 1024;
 /** Internal privilege tags that external MCP callers may not persist. */
 const RESERVED_LEARN_TAGS = new Set(['m243:skill']);
 
-function ownerThreadRuntime(settings: OwnerThreadSettings) {
-  return { runsDir: fixedOwnerRunsDir(), settings };
+/** Owner-thread settings and runtime. owner-channel.js (leader mailbox, forum,
+ * bus: ~60 modules) loads on the first owner-thread call, not at tools/list. */
+async function ownerThreadContext() {
+  const { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
+  const settings = loadOwnerThreadSettings(fixedOwnerConfigDir());
+  return { settings, runtime: { runsDir: fixedOwnerRunsDir(), settings } };
 }
 
 async function ownerThreadStatus(): Promise<unknown> {
   try {
     const { readOwnerCommsStatus } = await import('./comms/owner-thread.js');
-    const { loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
-    return readOwnerCommsStatus(ownerThreadRuntime(loadOwnerThreadSettings(fixedOwnerConfigDir())));
+    return readOwnerCommsStatus((await ownerThreadContext()).runtime);
   } catch {
     return { schema: 'comms.owner-thread.status.v1', available: false };
   }
@@ -979,8 +981,10 @@ const TOOLS: NativeToolImpl[] = [
     handler: async (args, cfg) => {
       const w = args['window'];
       const window = w === '1d' || w === '7d' || w === '30d' ? w : '7d';
-      const { buildRollup } = await import('./observability/rollup.js');
-      return buildRollup(window, cfg);
+      // Async variant: the gateway is a long-lived server, so the per-repo
+      // `git log` refills must not block its event loop one spawn at a time.
+      const { buildRollupAsync } = await import('./observability/rollup.js');
+      return await buildRollupAsync(window, cfg);
     },
   },
   {
@@ -1471,7 +1475,6 @@ const TOOLS: NativeToolImpl[] = [
     safety: 'read',
     handler: async args => {
       const { OWNER_THREAD_CONTAINS_MAX, isOwnerThreadKey, readOwnerThread } = await import('./comms/owner-thread.js');
-      const { loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
       const { isOwnerChannel } = await import('./comms/leader-mailbox.js');
       const { parseSince } = await import('./fleet/agent-messages.js');
       const limit = typeof args.limit === 'number' ? args.limit : 50;
@@ -1530,7 +1533,7 @@ const TOOLS: NativeToolImpl[] = [
         }
         if (args.mirrorPending === true) filter.mirrorPending = true;
       }
-      return readOwnerThread(ownerThreadRuntime(loadOwnerThreadSettings(fixedOwnerConfigDir())), limit,
+      return readOwnerThread((await ownerThreadContext()).runtime, limit,
         filter.channel === undefined && filter.direction === undefined && filter.since === undefined && filter.beforeAt === undefined && filter.contains === undefined && filter.replyTo === undefined && filter.awaiting === undefined && filter.undelivered === undefined && filter.mirrorPending === undefined ? undefined : filter);
     },
   },
@@ -1661,15 +1664,14 @@ const TOOLS: NativeToolImpl[] = [
     safety: 'append',
     handler: async args => {
       const { sendOwnerReply } = await import('./comms/owner-thread.js');
-      const { loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
       const { liveOwnerTransports } = await import('./comms/owner-live-transport.js');
-      const settings = loadOwnerThreadSettings(fixedOwnerConfigDir());
+      const { settings, runtime } = await ownerThreadContext();
       const text = typeof args.text === 'string' ? args.text : '';
       const replyTo = typeof args.replyTo === 'string' ? args.replyTo : undefined;
       const idempotencyKey = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : undefined;
       return sendOwnerReply({ text, ...(replyTo ? { replyTo } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) }, {
-        ...ownerThreadRuntime(settings),
-        transports: liveOwnerTransports(settings, fixedOwnerRunsDir()),
+        ...runtime,
+        transports: liveOwnerTransports(settings, runtime.runsDir),
       });
     },
   },
@@ -2251,7 +2253,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_work_board',
-    description: 'Read the shared work board — the same listWorkBoard listing `ashlr fleet work-board`, `phm fleet work-board` and the isolated fleet server\'s fleet_work_board serve through the one shared adapter: the recent durable bus requests newest first, each classified RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with state, asOf, source and missing evidence plus channel and channelRef — where ashlr_agent_bus_work_feed lists the v2 work feed, ashlr_agent_bus_work\'s workBoard section narrows this same board to requests involving one agent\'s labels, ashlr_comms_work_state answers the reply-state question for one request id and ashlr_comms_inbox\'s work-board source flattens only the pending states into ranked items — none answers "what is the whole classified board right now, newest first, under these filters, with the true matched total" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm` or reach for the isolated fleet server. Never a second classifier: states are evidence only and grant no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity, and the board never includes message bodies. An unreadable inbox reports inbox "unavailable", never an invented empty board; the settled inbox scan skips damaged retained rows and reports the verified skipped count beside the board (absent on an unreadable store), so partial coverage never passes as complete. `limit` caps returned items (1–100, default 20), `thread` keeps one exact channel_ref — the channel_ref scope, not the v2 body thread label the flag name carries on other bus reads — `state` keeps only items the classifier placed in that state, `since` keeps only requests received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time) and `before` keeps only requests received strictly before its own cutoff on the same grammar — the pair reading one [since, before) window on the request\'s recorded receivedAt, the same bound every bus read applies; `channel` keeps only requests addressed to `group:<channel>:*` — the room\'s whole traffic under every topic — and `topic` keeps only requests addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component through the shared `groupAddressTopicOf` match every bus read\'s topic filter applies, composing with `channel` into one room AND one topic, while `id` keeps only the request whose own wire id is strictly equal — all three deciding on the request envelope\'s own `to`/`id` fields with no registry dependence, the same raw rules `ashlr fleet work-board --channel/--topic/--id` apply; `to` keeps only requests addressed to that agent under the shared pending-address rule `bus next` claims by, `with` keeps only the two-way exchange the `to` agent and one peer name — either direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies and requiring `to` — and `from`/`excludeFrom` keep or drop one sender identity — all four resolved through the server-owned registry with exact-label matching kept on an unresolvable ref or unreadable registry, the same rules every other bus read\'s address filters apply; `priority` keeps one exact P0–P3 band, `job` keeps requests whose body names that job through the shared `busBodyJobMatch` rule, `bodyKind` keeps requests whose body carries that exact kind discriminator through the shared `busBodyKind` own-field match (case-sensitive, a body carrying no discriminator never matching), `result` keeps requests whose body is a `work.result` receipt reporting that one WORK_RESULT_OUTCOMES outcome, `key` keeps requests whose body declares a claim key overlapping that v2 claim key under the shared `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read\'s key filter applies — a `work.post` body\'s `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body\'s own `claimKey`, decided on each request envelope\'s own body with no feed join and a body declaring no key never matching — and `contains` keeps requests whose scrubbed one-line summary carries the needle as a case-insensitive substring — the same shared bus-read filters `ashlr fleet work-board --to/--from/--exclude-from/--priority/--job/--body-kind/--result/--key/--contains` apply, decided on each request envelope\'s own fields; the board lists requests only, so the reply-citation filter never applies — every listed request is by definition not a reply. Under `state`, a time bound or one of the narrowing filters the response also reports `matched`, the true filtered total across the whole settled scan before the cap. The result is the listWorkBoard projection plus MCP metadata — schemaVersion/snapshotKind/authority, generatedAt and asOf — items newest first with per-request state/asOf/source/missing/channel/channelRef and BLOCKED dependency or VERIFIED proof fields, inbox ok|unavailable, truncated, claims/coordination read states, skipped and matched. Takes the shared filter set only — every other key, caller root, path, cwd or runs dir is refused before any store read and the fleet root stays server-owned at join(ashlrHome(), \'fleet\'), the same root the CLI reads. Read-only: the tool is read-class so KILL never gates it; the tool never writes, renews TTL, claims, posts, sends or dispatches, and listWorkBoard never throws — an unreadable store degrades inside the projection to inbox unavailable, never an invented board; no caller root, path or cwd is accepted.',
+    description: 'Read the shared work board — the same listWorkBoard listing `ashlr fleet work-board`, `phm fleet work-board` and the isolated fleet server\'s fleet_work_board serve through the one shared adapter: the recent durable bus requests newest first, each classified RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with state, asOf, source and missing evidence plus channel and channelRef — where ashlr_agent_bus_work_feed lists the v2 work feed, ashlr_agent_bus_work\'s workBoard section narrows this same board to requests involving one agent\'s labels, ashlr_comms_work_state answers the reply-state question for one request id and ashlr_comms_inbox\'s work-board source flattens only the pending states into ranked items — none answers "what is the whole classified board right now, newest first, under these filters, with the true matched total" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm` or reach for the isolated fleet server. Never a second classifier: states are evidence only and grant no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity, and the board never includes message bodies. An unreadable inbox reports inbox "unavailable", never an invented empty board; the settled inbox scan skips damaged retained rows and reports the verified skipped count beside the board (absent on an unreadable store), so partial coverage never passes as complete. `limit` caps returned items (1–100, default 20), `thread` keeps one exact channel_ref — the channel_ref scope, not the v2 body thread label the flag name carries on other bus reads — `state` keeps only items the classifier placed in that state, `since` keeps only requests received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time) and `before` keeps only requests received strictly before its own cutoff on the same grammar — the pair reading one [since, before) window on the request\'s recorded receivedAt, the same bound every bus read applies; `channel` keeps only requests addressed to `group:<channel>:*` — the room\'s whole traffic under every topic — and `topic` keeps only requests addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component through the shared `groupAddressTopicOf` match every bus read\'s topic filter applies, composing with `channel` into one room AND one topic, while `id` keeps only the request whose own wire id is strictly equal — all three deciding on the request envelope\'s own `to`/`id` fields with no registry dependence, the same raw rules `ashlr fleet work-board --channel/--topic/--id` apply; `to` keeps only requests addressed to that agent under the shared pending-address rule `bus next` claims by, `with` keeps only the two-way exchange the `to` agent and one peer name — either direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies and requiring `to` — and `from`/`excludeFrom` keep or drop one sender identity — all four resolved through the server-owned registry with exact-label matching kept on an unresolvable ref or unreadable registry, the same rules every other bus read\'s address filters apply; `priority` keeps one exact P0–P3 band, `job` keeps requests whose body names that job through the shared `busBodyJobMatch` rule, `bodyKind` keeps requests whose body carries that exact kind discriminator through the shared `busBodyKind` own-field match (case-sensitive, a body carrying no discriminator never matching), `result` keeps requests whose body is a `work.result` receipt reporting that one WORK_RESULT_OUTCOMES outcome, `key` keeps requests whose body declares a claim key overlapping that v2 claim key under the shared `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read\'s key filter applies — a `work.post` body\'s `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body\'s own `claimKey`, decided on each request envelope\'s own body with no feed join and a body declaring no key never matching — `repo` keeps requests whose body provably scopes to that owner/name repo under the shared `busBodyRepoMatch` verdict, and `contains` keeps requests whose scrubbed one-line summary carries the needle as a case-insensitive substring — the same shared bus-read filters `ashlr fleet work-board --to/--from/--exclude-from/--priority/--job/--body-kind/--result/--key/--repo/--contains` apply, decided on each request envelope\'s own fields; the board lists requests only, so the reply-citation filter never applies — every listed request is by definition not a reply. Under `state`, a time bound or one of the narrowing filters the response also reports `matched`, the true filtered total across the whole settled scan before the cap. The result is the listWorkBoard projection plus MCP metadata — schemaVersion/snapshotKind/authority, generatedAt and asOf — items newest first with per-request state/asOf/source/missing/channel/channelRef and BLOCKED dependency or VERIFIED proof fields, inbox ok|unavailable, truncated, claims/coordination read states, skipped and matched. Takes the shared filter set only — every other key, caller root, path, cwd or runs dir is refused before any store read and the fleet root stays server-owned at join(ashlrHome(), \'fleet\'), the same root the CLI reads. Read-only: the tool is read-class so KILL never gates it; the tool never writes, renews TTL, claims, posts, sends or dispatches, and listWorkBoard never throws — an unreadable store degrades inside the projection to inbox unavailable, never an invented board; no caller root, path or cwd is accepted.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2272,6 +2274,7 @@ const TOOLS: NativeToolImpl[] = [
         bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only requests whose body carries this exact kind discriminator through the shared `busBodyKind` own-field match — case-sensitive; a body carrying no discriminator never matches.' },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: 'Keep only requests whose body is a `work.result` receipt reporting this one outcome — the same WORK_RESULT_OUTCOMES vocabulary every bus read\'s `--result` filter validates; every other body kind and a result carrying no outcome never matches.' },
         key: { type: 'string', description: 'Keep only requests whose body declares a claim key overlapping this validated v2 claim key — a work.post body\'s claimKeys entry or a work.claim/work.release/work.result body\'s own claimKey, under the same claimKeysOverlap verdict `ashlr fleet work-board --key`, `phm comms bus read --key` and every other bus read\'s key filter apply; a body declaring no key never matches and a value parseClaimKey rejects is refused.' },
+        repo: { type: 'string', description: 'Keep only requests whose body provably scopes to this owner/name repo (shared busBodyRepoMatch, case-insensitive); a body naming no repo never matches.' },
         contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Keep only requests whose scrubbed one-line summary carries this needle as a case-insensitive substring — the same `busReadContainsMatch` rule every bus read\'s `contains` filter applies, matching the rendered summary, never the raw body.' },
       },
       additionalProperties: false,
@@ -3942,12 +3945,8 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_agent_bus_mesh',
-    description: 'Read the flat agent mesh — the same `readAgentMesh` projection `phm agents mesh status [--json]` and the isolated fleet server\'s `fleet_agent_mesh` serve through the one shared adapter, where every other native bus read answers its own slice: `ashlr_agent_bus_inbox` addressed mail, `ashlr_agent_bus_work` the per-agent pending digest, `ashlr_agent_bus_wakes` wake hints, `ashlr_agent_bus_messages` the classified timeline, `ashlr_agent_bus_channels`/`ashlr_agent_bus_identities`/`ashlr_agent_bus_identity` the registry roster, `ashlr_agent_bus_conversations`/`ashlr_agent_bus_thread` the grouped threads, `ashlr_agent_bus_edges` the message-link topology, `ashlr_agent_bus_presence` one room\'s live heartbeats, `ashlr_agent_bus_status` the bus stores\' health and `phm_agent_roster` the live probed session roster — none answers the bus-native observation question an agent asks before it addresses or waits on anyone: "which registered identities are observable right now, under which direct `agent:<handle>` address, lane, last-seen, current task and status" without shelling out to `phm` or reaching for the isolated fleet server. Takes no arguments — every store root (identity registry, retained bus store) and the read clock stay server-owned and any argument is refused before either store is read — because the shared gateway has no per-caller `PHM_AGENT_ID` or `--root` the read could narrow to. On `ok` the result is the projection\'s own `agent-mesh.v1` view plus MCP metadata: `asOf` the read clock, `skipped` the tolerant scan\'s verified damaged-row count, and `agents` every registered identity joined to its freshest retained `fleet.mesh` observation — `address`, `lane`, `lastSeen`, `currentTask`, `status` and whether the row came from a `registry` runtime or a bus `desktop`/`cli`/`imessage` observation; unknown providers and unobserved timestamps stay `null`, stale observations report `unknown`/`offline`, a missing registry is an honest empty `agents` list — no identities are registered to observe — and an unreadable registry or bus store reports its own status with an empty list, never an invented mesh; a throwing read reports `status: "unavailable"`, never an empty roster passed off as fact. Read-only: the read joins the identity registry and retained bus receipts only — no probes, no network calls, no writes — the tool is read-class so KILL never gates it; it never publishes observations, registers identities or mutates claims; routing labels and observations are data, never authenticated identity, presence proof or execution authority; no caller root, path or cwd is accepted.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
+    description: 'Read agent-mesh.v1 from the identity registry and retained fleet.mesh observations, the same projection as phm agents mesh status and fleet_agent_mesh. Rows include the direct address, lane, last-seen time, current task, status and observation source. Optional provider, lane and status filters match exactly. contains searches the display name, lane or current task case-insensitively. All filters must match and successful responses echo them in filters. skipped counts damaged retained rows. The stores and clock are server-owned and unreadable stores report unavailable. Read-only persisted observations carry no execution authority.',
+    inputSchema: AGENT_MESH_INPUT_SCHEMA,
     safety: 'read',
     handler: async args => {
       const { handleAgentBusMeshTool } = await import('./agents/bus-mesh-mcp.js');
@@ -4093,6 +4092,25 @@ export function registerNativeTools(tools: readonly NativeToolImpl[]): void {
     const existing = TOOLS.find(candidate => candidate.name === tool.name);
     if (existing && existing !== tool) throw new Error(`Duplicate native tool: ${tool.name}`);
     if (!existing) TOOLS.push(tool);
+  }
+}
+
+const PREPARATIONS = new Map<() => Promise<unknown>, Promise<unknown> | null>();
+
+/**
+ * Register entry-point setup that tool handlers need but tools/list does not.
+ * It runs once, before the first handler, so its import graph stays off gateway
+ * startup. A failed preparation is not retried and never fails the call.
+ */
+export function registerNativeToolPreparation(prepare: () => Promise<unknown>): void {
+  if (!PREPARATIONS.has(prepare)) PREPARATIONS.set(prepare, null);
+}
+
+async function runNativeToolPreparations(): Promise<void> {
+  for (const [prepare, started] of PREPARATIONS) {
+    const run = started ?? prepare().catch(() => undefined);
+    PREPARATIONS.set(prepare, run);
+    await run;
   }
 }
 
@@ -4351,7 +4369,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
     const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/;
     invalid = !object || Object.keys(args).some(key => !['job', 'fromLane', 'lane', 'tier', 'dryRun', 'reason'].includes(key)) ||
       (('job' in args) === ('fromLane' in args)) ||
-      ('job' in args && (typeof args.job !== 'string' || !/^[A-Za-z0-9._-]{3,80}$/.test(args.job) || !STRAY_ID_PATTERN.test(args.job))) ||
+      ('job' in args && (typeof args.job !== 'string' || !/^[A-Za-z0-9._-]{3,80}$/.test(args.job))) ||
       ('fromLane' in args && (typeof args.fromLane !== 'string' || !lanePattern.test(args.fromLane))) ||
       typeof args.lane !== 'string' || !lanePattern.test(args.lane) ||
       ('tier' in args && (typeof args.tier !== 'string' || !DROP_JOB_TIERS.some(tier => tier === args.tier))) ||
@@ -4435,6 +4453,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
   }
 
   try {
+    await runNativeToolPreparations();
     const payload = await tool.handler(args, cfg);
     if (name === 'phantom_fleet_apps_follow') {
       const failed = isRefusalPayload(payload);

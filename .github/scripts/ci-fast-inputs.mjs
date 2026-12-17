@@ -123,13 +123,26 @@ export function authorityHash(cwd) {
   ]);
 }
 
+const CLEAN_TREE_RUNTIME_INPUTS = Object.freeze([
+  'bin/ashlr',
+  'scripts/generate-docs-llms.mjs',
+  'scripts/lib/docs-pages.mjs',
+  'scripts/canonical-launcher-digests.mjs',
+  'scripts/canonical-launcher-digests.json',
+  '.github/tests/canonical-launcher-digests.test.mjs',
+]);
+
+function cleanTreeRecords(cwd) {
+  return [
+    `${blob(cwd, 'docs')} docs`,
+    ...CLEAN_TREE_RUNTIME_INPUTS.map((path) => `${blob(cwd, path)} ${path}`),
+  ].sort();
+}
+
 export function cleanTreeHash(cwd) {
   return hashParts([
     'clean-tree',
-    blob(cwd, 'docs'),
-    blob(cwd, 'bin'),
-    blob(cwd, 'scripts'),
-    blob(cwd, '.github/tests'),
+    ...cleanTreeRecords(cwd),
     ...policyRecords(cwd),
   ]);
 }

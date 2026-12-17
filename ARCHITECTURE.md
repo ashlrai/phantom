@@ -6,8 +6,9 @@ used `@ashlr/hub`); `phm` and the compatible `ashlr` command share one launcher,
 `bin/ashlr`. Existing `~/.ashlr` data and `/verse/` routes remain compatible. See
 [docs/PHANTOM-BRAND.md](./docs/PHANTOM-BRAND.md).
 
-This page is a short orientation map. The detailed module map, runtime
-boundaries, sandbox model and `~/.ashlr/` layout live in
+This page is a short orientation map. The detailed module map, the 4.0 surface,
+the path of a job from queue to merge, runtime boundaries, sandbox model and
+`~/.ashlr/` layout live in
 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 Stack: TypeScript (strict), ESM / NodeNext, Node >= 22.15. `tsc` compiles `src/`
@@ -62,7 +63,7 @@ npm run build       # version check, tsc, assets, web console, release inventory
 npm test            # Vitest
 npm run test:web    # web console tests
 npm run lint        # ESLint and lane checks
-npm run typecheck   # tsc --noEmit for backend and web
+npm run typecheck   # tsgo --noEmit for backend, web and desktop
 npm run check:docs  # operator documentation links and anchors
 npm run gate        # local release gate
 ```

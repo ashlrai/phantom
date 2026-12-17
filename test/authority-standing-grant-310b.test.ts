@@ -14,6 +14,7 @@ import { canonicalJson } from '../src/core/authority/canonical-json.js';
 import {
   buildDefaultGrantPayload,
   buildReapprovalGrantPayload,
+  compareReleaseVersions,
   describeGrantScope,
   DEFAULT_ROLLOUT_STAGES,
   LOCAL_SEAT_WILDCARD,
@@ -354,5 +355,100 @@ describe('signed operator volume policy compatibility', () => {
     for (const bad of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '9007199254740991', null]) {
       expect(parseStandingGrantPayload({ ...grant(), merge: { ...grant().merge, volumePolicy: 'operator-signed', maxFiles: bad } }).ok).toBe(false);
     }
+  });
+});
+
+describe('durable grants (expiresAt null) and signed-release carry-forward', () => {
+  const attestation = (over: Partial<{ surfaceDigest: string; version: string; revision: string }> = {}) => ({
+    surfaceDigest: OTHER_SURFACE,
+    version: '4.1.0',
+    revision: 'a'.repeat(40),
+    ...over,
+  });
+  const durable = (over: Partial<StandingGrantV1> = {}) => grant({ expiresAt: null, surfacePolicy: 'signed-release', ...over });
+
+  it('parses until-revoked and keeps the 30-day ceiling for dated grants', () => {
+    expect(parseStandingGrantPayload(durable()).ok).toBe(true);
+    expect(parseStandingGrantPayload(grant({ expiresAt: null })).ok).toBe(true);
+    const dated = parseStandingGrantPayload(grant({ expiresAt: new Date(NOW + 30 * DAY + 1).toISOString() }));
+    expect(dated.ok).toBe(false);
+    if (!dated.ok) expect(dated.reason).toMatch(/30 days/);
+  });
+
+  it('refuses any surface policy but signed-release, and a non-string expiry', () => {
+    for (const bad of ['any-release', '', null, 1]) {
+      expect(parseStandingGrantPayload({ ...durable(), surfacePolicy: bad }).ok, String(bad)).toBe(false);
+    }
+    expect(parseStandingGrantPayload({ ...grant(), expiresAt: 0 }).ok).toBe(false);
+    const { expiresAt: _dropped, ...missing } = grant();
+    expect(parseStandingGrantPayload(missing).ok).toBe(false);
+  });
+
+  it('a durable grant never expires, yet revocation, rollback and the host still bind it', () => {
+    const signed = signGrant(durable());
+    expect(rejectCode(signed, ctx({ nowMs: NOW + 3650 * DAY }))).toBe('ok');
+    expect(rejectCode(signed, ctx({ revokedGrantIds: new Set([durable().grantId]) }))).toBe('revoked');
+    expect(rejectCode(signed, ctx({ minGrantSeq: durable().grantSeq + 1 }))).toBe('sequence-rollback');
+    expect(rejectCode(signed, ctx({ hostBinding: 'b'.repeat(64) }))).toBe('host-mismatch');
+  });
+
+  it('a surface-bound grant ignores signed release records', () => {
+    const verdict = verifyStandingGrant(signGrant(grant({ expiresAt: null })), ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: attestation() }), [TEST_ROOT]);
+    expect(verdict).toMatchObject({ ok: false, code: 'surface-mismatch' });
+  });
+
+  it('a signed-release grant carries to a publisher-signed release of the running code', () => {
+    const verdict = verifyStandingGrant(signGrant(durable()), ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: attestation() }), [TEST_ROOT]);
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.carried).toEqual(attestation());
+    const same = verifyStandingGrant(signGrant(durable()), ctx({ releaseAttestation: attestation() }), [TEST_ROOT]);
+    expect(same.ok && same.carried).toBe(null);
+  });
+
+  it('never carries to a local/unsigned build, to other code, or below a version it already ran', () => {
+    const signed = signGrant(durable());
+    const mismatch = (context: StandingGrantVerifyContext) => verifyStandingGrant(signed, context, [TEST_ROOT]);
+    const unsigned = mismatch(ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: null }));
+    expect(unsigned).toMatchObject({ ok: false, code: 'surface-mismatch' });
+    if (!unsigned.ok) expect(unsigned.reason).toMatch(/no publisher-signed release record/);
+    expect(mismatch(ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: attestation({ surfaceDigest: 'e'.repeat(64) }) })))
+      .toMatchObject({ ok: false, code: 'surface-mismatch' });
+    const downgrade = mismatch(ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: attestation({ version: '4.0.9' }), carriedVersions: ['4.0.1', '4.1.0'] }));
+    expect(downgrade).toMatchObject({ ok: false, code: 'surface-mismatch' });
+    if (!downgrade.ok) expect(downgrade.reason).toMatch(/older than 4\.1\.0/);
+    expect(mismatch(ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: attestation(), carriedVersions: ['4.1.0'] })).ok).toBe(true);
+    expect(mismatch(ctx({ surfaceDigest: OTHER_SURFACE, releaseAttestation: attestation(), carriedVersions: ['not-a-version'] })).ok).toBe(false);
+  });
+
+  it('compares release versions strictly', () => {
+    expect(compareReleaseVersions('4.10.0', '4.9.9')).toBe(1);
+    expect(compareReleaseVersions('4.1.0', '4.1.0')).toBe(0);
+    expect(compareReleaseVersions('4.0.9', '4.1.0')).toBe(-1);
+    expect(compareReleaseVersions('4.1', '4.1.0')).toBeNull();
+    expect(compareReleaseVersions('4.1.0-rc.1', '4.1.0')).toBeNull();
+    expect(compareReleaseVersions('04.1.0', '4.1.0')).toBeNull();
+  });
+
+  it('drafts until-revoked, signed-release grants when asked, and re-approvals follow the drafter', () => {
+    const base = {
+      nowMs: NOW, grantId: 'f'.repeat(32), grantSeq: 7, keyId: TEST_KEY_ID, hostBinding: TEST_HOST, authoritySurfaceDigest: TEST_SURFACE,
+      repos: [{ nameWithOwner: 'ashlrai/fleet-canary', visibility: 'public' as const, hasVerify: true, serverEnforcement: 'enforced' as const }],
+      seats: [{ seatId: 'claude', engine: 'claude' as const }],
+    };
+    const first = buildDefaultGrantPayload({ ...base, lifetimeMs: null, surfacePolicy: 'signed-release' });
+    expect(first).toMatchObject({ expiresAt: null, surfacePolicy: 'signed-release' });
+    expect(parseStandingGrantPayload(first).ok).toBe(true);
+    const lines = describeGrantScope(first);
+    expect(lines[0]).toMatch(/→ until revoked$/);
+    expect(lines[1]).toMatch(/^Releases: carries to publisher-signed releases/);
+    // An older helper: dated and surface-bound, even when the old grant was signed-release.
+    const legacy = buildReapprovalGrantPayload(first, 0, { ...base, grantSeq: 8, grantId: 'e'.repeat(32), lifetimeMs: 30 * DAY });
+    expect(legacy.expiresAt).toBe(new Date(NOW + 30 * DAY).toISOString());
+    expect(legacy).not.toHaveProperty('surfacePolicy');
+    expect(describeGrantScope(legacy)[1]).toMatch(/^Releases: bound to this authority code/);
+    const renewed = buildReapprovalGrantPayload(legacy, 0, { ...base, grantSeq: 9, grantId: 'd'.repeat(32), lifetimeMs: null, surfacePolicy: 'signed-release' });
+    expect(renewed).toMatchObject({ expiresAt: null, surfacePolicy: 'signed-release' });
+    // A lifetime above the ceiling is capped, never signed as asked.
+    expect(buildDefaultGrantPayload({ ...base, lifetimeMs: 90 * DAY }).expiresAt).toBe(new Date(NOW + 30 * DAY).toISOString());
   });
 });
