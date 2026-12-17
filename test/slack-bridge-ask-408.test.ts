@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ownerStatusReply, OWNER_BRIDGE_FALLBACK } from '../src/core/agents/owner-status-reply.js';
-import { isBridgeAsk } from '../src/core/fleet/bridge-ask.js';
-import { isOwnersAsk } from '../src/core/fleet/owners-ask.js';
+import { isBridgeAsk, isOwnersAsk } from '../src/core/fleet/status-ask.js';
 import { formatBridgeCheckReply } from '../src/core/fleet/bridge-check-reply.js';
 import type { FleetBridgeCheck } from '../src/mcp/fleet-bridge-check.js';
 

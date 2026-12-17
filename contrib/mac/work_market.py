@@ -3,10 +3,13 @@ import datetime
 import json
 import math
 import os
+import random
 import re
 import stat
 from collections import defaultdict
 from pathlib import Path
+
+import work_market_bandit
 
 TIERS = {"fast": 0, "mid": 1, "work": 2, "frontier": 3}
 COSTS = {"local": 0, "included": 1, "metered": 2}
@@ -467,6 +470,18 @@ def executor_capabilities(lane, slot):
     return set(caps) if isinstance(caps, list) and all(isinstance(c, str) and CAP.fullmatch(c) for c in caps) else None
 
 
+def zai_credential_configured(home):
+    """Check only metadata of the launcher-owned GLM Lite credential store."""
+    directory = Path(home) / ".zai-lane"
+    try:
+        parent, key = directory.lstat(), (directory / "api_key").lstat()
+        return (parent.st_uid == key.st_uid == os.getuid()
+                and stat.S_ISDIR(parent.st_mode) and stat.S_IMODE(parent.st_mode) == 0o700
+                and stat.S_ISREG(key.st_mode) and stat.S_IMODE(key.st_mode) == 0o600 and key.st_size > 0)
+    except OSError:
+        return False
+
+
 def lane_view(lanes, slots, running, targets, holds, models, quota, outcomes, adaptive=None, now=None, allowance=None, tier=None):
     """Use configured executor capabilities; sensitive capabilities require explicit advertisement.
 
@@ -489,8 +504,11 @@ def lane_view(lanes, slots, running, targets, holds, models, quota, outcomes, ad
         family = "codex" if lane.startswith("codex") and lane != "codex-local" else lane
         local = lane in ("codex-local", "omlx")
         caps = executor_capabilities(lane, slot)
-        tiers = slot.get("tiers", ["fast", "mid"] if local else list(TIERS) if lane in BUILTIN else [])
+        default_tiers = ["fast", "work"] if lane == "zai" else ["fast", "mid"] if local else list(TIERS) if lane in BUILTIN else []
+        tiers = slot.get("tiers", default_tiers)
         if not isinstance(tiers, list) or any(not isinstance(t, str) or t not in TIERS for t in tiers): tiers = []
+        if lane == "zai":
+            tiers = [t for t in tiers if t in default_tiers]
         valid_caps = caps is not None
         if models and any(k == family or k.startswith(family + ".") for k in models):
             tiers = [t for t in tiers if family in models or family + "." + t in models]
@@ -516,7 +534,8 @@ def lane_view(lanes, slots, running, targets, holds, models, quota, outcomes, ad
         view[lane] = {
             "capabilities": set(caps) if valid_caps else set(),
             "tiers": tiers if isinstance(tiers, list) else [],
-            "cost_class": slot.get("cost_class", "local" if local else "metered" if lane in ("claude-api", "devin") else "included" if lane in BUILTIN else None),
+            "cost_class": slot.get("cost_class", "local" if local else "metered" if lane in ("claude-api", "devin")
+                                   else "included" if lane in BUILTIN or lane == "zai" else None),
             "target": targets[lane], "running": running[lane],
             "held": bool(slot.get("held") or lane in holds),
             "auth_failed": hard_down(slot, lane in holds),
@@ -575,7 +594,7 @@ def lane_view(lanes, slots, running, targets, holds, models, quota, outcomes, ad
     return view
 
 
-def choose(job, spec, tier, view, record, now, decide):
+def choose(job, spec, tier, view, record, now, decide, *, bandit=None, mode="off", size_lines=None):
     """Every return is an auditable decision; capacity is re-read for each job.
 
     A receipt binds an actual assignment, never an enqueue-time preference.
@@ -642,6 +661,25 @@ def choose(job, spec, tier, view, record, now, decide):
     proposed = eligible[0]
     old = view.get(prior["pool"], {}) if prior else {}
     hard = old.get("auth_failed", False)
+    if bandit is not None:
+        features = work_market_bandit.context(repo_key(spec["repo"]) if spec.get("repo") else "", tier, pref, size_lines)
+        launched = bool(prior and prior.get("launched"))
+        baseline, _ = decide(prior, proposed, now, hard, launched)
+        credit_safe = [lane for lane in eligible if view[lane].get("bandit_credit_safe")]
+        safe = [lane for lane in credit_safe if not decide(prior, lane, now, hard, launched)[1]]
+        sampled = bandit.select(features, safe, random.Random(f"7:{job}"))
+        result["lane_bandit"] = dict(mode=mode, size_lines=work_market_bandit.numeric(size_lines), pool=pref,
+                                     tier=tier, static_lane=baseline["pool"] if baseline["pool"] in eligible else None,
+                                     candidates=safe, sampled_lane=sampled)
+        if mode == "enforce":
+            rejected.extend({"lane": lane, "reason_codes": ["bandit_credit_floor"]} for lane in eligible
+                            if lane not in credit_safe)
+            rejected.extend({"lane": lane, "reason_codes": ["bandit_residency"]} for lane in credit_safe if lane not in safe)
+            if sampled is None:
+                result["reason_codes"] = ["bandit_no_admissible_lane"]
+                return result, record
+            proposed = sampled
+            result["reason_codes"].append("bandit_sampled")
     updated, held = decide(prior, proposed, now, hard, bool(prior and prior.get("launched")))
     if held:
         result["reason_codes"].append("hysteresis_" + held)
@@ -656,7 +694,10 @@ def choose(job, spec, tier, view, record, now, decide):
     if pref and proposed != pref:
         # resource_fit: the hinted lane could run it, but another resource suits the work better.
         code = "unknown_preference" if pref not in view else "resource_fit" if not held and pref in eligible else "preferred_lane_fallback"
-        result["reason_codes"].append(code)
+        if mode == "enforce" and bandit is not None and result["lane_bandit"]["static_lane"] != proposed:
+            code = "bandit_sampled"
+        if code not in result["reason_codes"]:
+            result["reason_codes"].append(code)
         result["override"] = {"from": pref, "to": proposed, "reason": code,
                               "preferred_lane_blocked_by": next((r["reason_codes"] for r in rejected if r["lane"] == pref), [])}
     if prior and prior["pool"] != proposed: result["reason_codes"].append("hard_down" if hard else "residency_elapsed")

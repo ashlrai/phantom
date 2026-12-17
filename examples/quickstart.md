@@ -1,7 +1,7 @@
 # Quickstart — end-to-end walk-through
 
 <!-- fresh:begin example-version-pin -->
-Source tree targets `4.0.0` (latest dated changelog entry: `4.0.0`, 2026-12-14). Run the latest promoted release, or pin a published version from `npm view @ashlr/phantom version`:
+Source tree targets `4.0.10` (latest dated changelog entry: `4.0.10`, 2026-12-17). Run the latest promoted release, or pin a published version from `npm view @ashlr/phantom version`:
 
 ```sh
 npx --package=@ashlr/phantom@latest phm --version
@@ -155,4 +155,4 @@ of each guarantee.
 - `CONTRIBUTING.md` — dev setup, conventions, safety invariants
 - `SECURITY.md` — responsible-disclosure + the safety model in detail
 - `docs/ARCHITECTURE.md` — module map and autonomous loop internals
-- `examples/plugins/` — examples for extending ashlr-hub with plugins
+- `examples/plugins/` — examples for extending Phantom with plugins

@@ -1,5 +1,6 @@
 /** Check registry IDs against the provider pages already recorded in the registry. */
 import { loadVerifiedRegistry } from './model-verify.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export type ModelDocsStatus = 'confirmed' | 'not-found' | 'unknown';
 export interface ModelDocsResult {
@@ -51,7 +52,7 @@ async function fetchDocPage(source: string, fetcher: typeof fetch, timeoutMs = 1
 }
 function docStatus(page: string | null, id: string): ModelDocsStatus {
   if (page === null) return 'unknown';
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(id);
   return new RegExp(`(^|[^a-z0-9._:/-])${escaped}($|[^a-z0-9._:/-])`, 'i').test(page) ? 'confirmed' : 'not-found';
 }
 /** Does this one page name this exact model id? The caller has already checked the page's host. */

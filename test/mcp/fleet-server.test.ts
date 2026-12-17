@@ -10,9 +10,13 @@ afterEach(async () => {
   await Promise.all(connections.splice(0).map(client => client.close()));
   vi.restoreAllMocks();
 });
-async function connect(readers: FleetReaders = { status: async () => ({ pending: 2 }), loop: async limit => ({ limit }) }) {
+async function connect(readers: Partial<FleetReaders> = {}) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = createFleetServer(readers);
+  const server = createFleetServer({
+    status: async () => ({ pending: 2 }),
+    loop: async limit => ({ limit }),
+    ...readers,
+  });
   const client = new Client({ name: 'fleet-test-model', version: '1.0.0' });
   connections.push(client);
   await server.connect(serverTransport);
@@ -33,8 +37,20 @@ describe('fleet MCP protocol', () => {
     }
   });
 
+  it('validates arguments for every advertised tool before reading', async () => {
+    const client = await connect();
+    const { tools } = await client.listTools();
+    for (const { name } of tools) {
+      const message = name === 'fleet_desktop_update_status'
+        ? 'Invalid desktop update status arguments.'
+        : 'Invalid fleet tool arguments.';
+      await expect(client.callTool({ name, arguments: { unexpectedField: true } }), name)
+        .rejects.toMatchObject({ code: -32602, message: expect.stringContaining(message) });
+    }
+  });
+
   it('validates batch job IDs and dispatches one bounded read', async () => {
-    const jobCurrentBatch = vi.fn(async input => ({ ids: input.jobIds }));
+    const jobCurrentBatch = vi.fn<NonNullable<FleetReaders['jobCurrentBatch']>>(async input => ({ ids: input.jobIds }));
     const client = await connect({ jobCurrentBatch });
     const result = await client.callTool({ name: 'fleet_job_current_batch', arguments: { jobIds: ['RQ-EXAMPLE-1'] } });
     expect(result).toMatchObject({ content: [{ text: '{"ids":["RQ-EXAMPLE-1"]}' }] });
@@ -52,7 +68,8 @@ describe('fleet MCP protocol', () => {
   });
 
   it.each([
-    ['fleet_pause', {}], ['ashlr_fleet_status', {}], ['fleet_status', { limit: 1 }],
+    ['fleet_pause', {}], ['ashlr_fleet_status', {}], ['constructor', {}], ['__proto__', {}],
+    ['fleet_status', { limit: 1 }],
     ['fleet_loop', { limit: 0 }], ['fleet_loop', { limit: 51 }], ['fleet_loop', { limit: 1.5 }],
     ['fleet_loop', { limit: '2' }], ['fleet_loop', { limit: null }], ['fleet_loop', { command: 'start' }],
     ['fleet_status', { path: '/private' }],

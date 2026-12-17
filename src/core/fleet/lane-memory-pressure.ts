@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readLaneTargets, LANE_ID_RE, type LaneTargetRow } from './runs-lane-targets.js';
 import { readHostMemory, REAL_PRESSURE_FREE_PCT, SWAP_GROWING_MB_PER_MIN, type HostMemoryDeps } from './host-memory.js';
-import { defaultRunsDir } from './host-top.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import { readPauseState, pauseLine, type PauseState, type PausePaths } from './pause-state.js';
 import { LOCAL_LANES } from './unfed-market.js';
 

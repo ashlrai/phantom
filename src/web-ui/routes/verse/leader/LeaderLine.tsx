@@ -15,7 +15,7 @@
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { formatRelative } from '../autonomy/format.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
-import { requestLeaderFocus } from './leader-focus.js';
+import { requestLeaderFocus } from '../section-focus.js';
 import { leaderThreadQuery } from './thread-data.js';
 import { CHANNEL_LABEL, displayThreadText, latestLeaderMessage, previewText } from './thread-model.js';
 import styles from './leader-line.module.css';

@@ -1,6 +1,7 @@
 import type { ComputeNode } from '../../../../core/fleet/compute-view.js';
 import type { FleetSessionMap } from '../../../../core/fleet/sessions-view.js';
 import { fresh } from './compute-model.js';
+import { SkeletonLine } from '../../../components/primitives/Skeleton.js';
 import styles from './compute.module.css';
 
 type Group = { y: number; label: string; count: number };
@@ -36,7 +37,7 @@ function DrawNode({ entry, x, label }: { entry: Group; x: number; label: string 
   </g>;
 }
 
-export function ComputeFlow({ nodes, snapshot, now }: { nodes: ComputeNode[]; snapshot?: FleetSessionMap; now: number }) {
+export function ComputeFlow({ nodes, snapshot, now, loading = false }: { nodes: ComputeNode[]; snapshot?: FleetSessionMap; now: number; loading?: boolean }) {
   const machines = new Map<string | null, Group>(), lanes = new Map<string | null, Group>();
   const machineLinks = new Map<Group, Map<Group, Link>>();
   const agentLinks: Link[] = [];
@@ -66,7 +67,9 @@ export function ComputeFlow({ nodes, snapshot, now }: { nodes: ComputeNode[]; sn
   const x = [12, (WIDTH - BOX) / 2, WIDTH - BOX - 12] as const;
   return <figure className={styles.flow}>
     <figcaption><strong>Compute → lanes → running agents</strong></figcaption>
-    {!agentLinks.length ? <p>{sessionsFresh && !snapshot.truncated ? 'No running agents recorded.' : 'Running agent placement is unavailable.'}</p> : <>
+    {!agentLinks.length ? loading && !snapshot
+      ? <div className={styles.loadingLine} aria-busy="true"><span className={styles.visuallyHidden}>Reading running agents…</span><SkeletonLine width="60%" /><SkeletonLine width="40%" /></div>
+      : <p className={styles.empty}>{sessionsFresh && !snapshot.truncated ? 'No running agents recorded.' : 'Running agent placement is unavailable.'}</p> : <>
       <div className={styles.flowViewport}>
         <svg viewBox={`0 0 ${WIDTH} ${44 + agentLinks.length * 32}`} role="img" aria-label="Running agent flow">
           <desc>Machines supply lanes, which connect to running agents. Wider links carry more agents. Dashed links have stale or unknown evidence.</desc>

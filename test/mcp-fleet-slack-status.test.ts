@@ -44,6 +44,12 @@ const status: SlackBridgeStatus = {
     ignoredReasons: [{ reason: 'unmapped-topic', count: 1, lastAt: '2026-01-01T00:00:00.000Z' }],
     ignoredReasonsOmitted: 0,
   },
+  outbound: {
+    state: 'ok', lastAt: '2026-01-01T00:05:00.000Z',
+    deliveries: { sent: 2, duplicate: 0, uncertain: 1, refused: 0 },
+    noticePasses: { completed: 2, degraded: 0, dryRun: 1, boardUnavailable: 1,
+      ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0 },
+  },
   replies: {
     state: 'ok', answered: 1, unanswered: 1, oldestUnansweredAt: '2026-01-01T00:00:00.000Z',
     uncertainSends: 0, unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0,
@@ -72,6 +78,7 @@ describe('fleet_slack_status MCP tool', () => {
     const parsed = JSON.parse(text(result));
     expect(parsed.config.state).toBe('ok');
     expect(parsed.journal.ingested).toBe(3);
+    expect(parsed.outbound).toEqual(status.outbound);
     expect(parsed.replies.answered).toBe(1);
     expect(parsed.work.inbox).toBe('ok');
     expect(parsed.transport.health).toBe('unknown');

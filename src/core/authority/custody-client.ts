@@ -38,6 +38,7 @@ import { scrubPrivateText } from '../util/scrub.js';
 import { GRANT_ENGINES, type GrantEngine } from '../fleet/fleet-types.js';
 import { canonicalJson } from './canonical-json.js';
 import {
+  grantExpiryMs,
   STANDING_GRANT_PATTERNS,
   STANDING_GRANT_SIGNING_DOMAIN,
   type SignedStandingGrantV1,
@@ -75,6 +76,12 @@ export interface CustodyStatus {
    * fleet lanes and refuse `devin`). Optional so older fakes stay valid.
    */
   grantEngines?: readonly GrantEngine[] | null;
+  /**
+   * The grant features this helper signs (helpers since 1.4.0 report
+   * `durable` — expiresAt null — and `signed-release` — surfacePolicy); null
+   * when it does not report them. Optional so older fakes stay valid.
+   */
+  grantFeatures?: readonly CustodyGrantFeature[] | null;
   checkedAt: string;
   /** Specific sentences for whatever is missing. */
   reasons: string[];
@@ -253,11 +260,6 @@ export function _setCustodyRunnerForTest(next: CustodyRunner | null): void {
   resetCaches();
 }
 
-/** TEST SEAM: forget cached status / tokens. */
-export function _resetCustodyClientForTest(): void {
-  resetCaches();
-}
-
 function scrub(text: string): string {
   return scrubPrivateText(text).slice(0, 500);
 }
@@ -334,6 +336,31 @@ function reportedGrantEngines(value: unknown): GrantEngine[] | null {
     if ((GRANT_ENGINES as readonly string[]).includes(entry) && !out.includes(entry as GrantEngine)) out.push(entry as GrantEngine);
   }
   return out;
+}
+
+export type CustodyGrantFeature = 'durable' | 'signed-release';
+const CUSTODY_GRANT_FEATURES: readonly CustodyGrantFeature[] = ['durable', 'signed-release'];
+
+/** Known features the helper reported (`status.grantFeatures`); null when absent or malformed. */
+function reportedGrantFeatures(value: unknown): CustodyGrantFeature[] | null {
+  if (!Array.isArray(value) || value.length > 16) return null;
+  const out: CustodyGrantFeature[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') return null;
+    if ((CUSTODY_GRANT_FEATURES as readonly string[]).includes(entry) && !out.includes(entry as CustodyGrantFeature)) out.push(entry as CustodyGrantFeature);
+  }
+  return out;
+}
+
+/**
+ * May a durable (until-revoked), signed-release grant be sent to this helper?
+ * Only when it reported both features; an older helper refuses expiresAt null
+ * and the surfacePolicy key, so the drafter falls back to a dated,
+ * surface-bound grant it can sign (the helper reinstall is Mason's to do).
+ */
+export function custodySignsDurableGrants(status: Pick<CustodyStatus, 'grantFeatures'> | null | undefined): boolean {
+  const features = status?.grantFeatures;
+  return Array.isArray(features) && features.includes('durable') && features.includes('signed-release');
 }
 
 /**
@@ -421,7 +448,7 @@ export async function custodyStatus(): Promise<CustodyStatus> {
     const out = await runHelper(['status'], TIMEOUT_MS.quick);
     // `grantEngines` is optional: helpers since 1.1.0 report it (3.15), older
     // ones do not — both must keep working (the reinstall is Mason's to do).
-    exactKeys(out, ['v', 'version', 'secureEnclave', 'keyInitialized', 'keyId', 'githubApp', 'claudeToken'], 'status', ['grantEngines']);
+    exactKeys(out, ['v', 'version', 'secureEnclave', 'keyInitialized', 'keyId', 'githubApp', 'claudeToken'], 'status', ['grantEngines', 'grantFeatures']);
     const version = typeof out['version'] === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(out['version']) ? out['version'] : null;
     const flag = (key: string): boolean | null => (typeof out[key] === 'boolean' ? (out[key] as boolean) : null);
     const keyId = typeof out['keyId'] === 'string' && STANDING_GRANT_PATTERNS.keyId.test(out['keyId']) ? out['keyId'] : null;
@@ -435,7 +462,8 @@ export async function custodyStatus(): Promise<CustodyStatus> {
     const claudeToken = flag('claudeToken');
     if (claudeToken === false) reasons.push('No Claude token stored — run `claude setup-token`, then `ashlr-custody store-claude-token`.');
     const grantEngines = reportedGrantEngines(out['grantEngines']);
-    value = { installed: true, version, keyInitialized, keyId, githubApp, claudeToken, grantEngines, checkedAt, reasons };
+    const grantFeatures = reportedGrantFeatures(out['grantFeatures']);
+    value = { installed: true, version, keyInitialized, keyId, githubApp, claudeToken, grantEngines, grantFeatures, checkedAt, reasons };
   } catch (error) {
     const custody = error instanceof CustodyError ? error : new CustodyError('helper-failed', 'ashlr-custody status failed');
     const installed = custody.code === 'not-installed' || custody.code === 'not-root-owned' ? false : true;
@@ -447,6 +475,7 @@ export async function custodyStatus(): Promise<CustodyStatus> {
       githubApp: null,
       claudeToken: null,
       grantEngines: null,
+      grantFeatures: null,
       checkedAt,
       reasons: [custody.message],
     };
@@ -540,7 +569,7 @@ function desktopUpdateApprovalRequest(binding: DesktopUpdateApprovalBinding, gra
   if (!/^[a-f0-9]{32}$/.test(binding.transaction) || !STANDING_GRANT_PATTERNS.sha256Hex.test(binding.releaseDigest)
     || !STANDING_GRANT_PATTERNS.sha256Hex.test(binding.surfaceDigest) || binding.surfaceDigest !== grant.authoritySurfaceDigest
     || !Number.isSafeInteger(nowMs) || !Number.isSafeInteger(binding.expiresAtMs) || binding.expiresAtMs <= nowMs
-    || !(binding.expiresAtMs <= Date.parse(grant.expiresAt))) {
+    || !(binding.expiresAtMs <= grantExpiryMs(grant.expiresAt))) {
     throw new CustodyError('refused', 'the desktop update approval is invalid, expired, or not bound to the grant surface');
   }
   const {transaction, releaseDigest, surfaceDigest, expiresAtMs} = binding;

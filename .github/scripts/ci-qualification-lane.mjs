@@ -1,4 +1,4 @@
-/* global process, console */
+/* global process, console, URL */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
@@ -8,10 +8,34 @@ import { fileURLToPath } from 'node:url';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export function reportNames(role) {
   if (role === 'web') return ['web.json'];
-  const general = /^mac-general-([1-4])$/.exec(role);
-  if (general) return [`general-${general[1]}-of-4.json`];
+  const linux = /^linux-general-([1-9]|1[0-2])$/.exec(role);
+  if (linux) return [`general-${linux[1]}-of-12.json`];
+  const darwin = /^mac-general-([1-4])$/.exec(role);
+  if (darwin) return [`darwin-${darwin[1]}-of-4.json`];
+  const part = /^mac-isolated-([123])$/.exec(role);
+  if (part) return isolatedShardReports(Number(part[1]));
   if (role === 'mac-isolated') return Array.from({ length: 14 }, (_, i) => `isolated-${String(i + 1).padStart(2, '0')}.json`);
   throw new Error('Unknown qualification lane');
+}
+
+// MAC-ISO-SPLIT: report names of one isolated shard, by full-set index. The
+// shard membership comes from scripts/test-ci-sharded.mjs so both agree.
+const isolatedName = (index) => 'isolated-' + String(index + 1).padStart(2, '0') + '.json';
+function isolatedShardMembersOf(shard) {
+  const source = readFileSync(new URL('../../scripts/test-ci-sharded.mjs', import.meta.url), 'utf8');
+  const table = /const isolatedShardOf = \{([\s\S]*?)\n\};/.exec(source);
+  if (!table) throw new Error('Isolated shard table missing');
+  const assigned = new Map([...table[1].matchAll(/^\s*'([^']+)':\s*([123]),$/gm)].map((m) => [m[1], Number(m[2])]));
+  const suites = /^const isolatedSuites = \[([\s\S]*?)\n\];$/m.exec(source)?.[1] ?? '';
+  const labels = [...suites.matchAll(/^\s*'(test\/[^']+)',$/gm)].map((m) => m[1]);
+  labels.push('campaign false', 'campaign true');
+  if (labels.length !== 14) throw new Error('Isolated case list differs from 14');
+  const members = [];
+  labels.forEach((label, index) => { if ((assigned.get(label) ?? 1) === shard) members.push(index); });
+  return members;
+}
+function isolatedShardReports(shard) {
+  return isolatedShardMembersOf(shard).map(isolatedName).sort();
 }
 
 // Preserve skipped/todo cases: they are evidence, never promoted to a pass.
@@ -61,7 +85,7 @@ export function collectLane({ role, root, parent, env = process.env, run = spawn
     ? ['run', 'test:web', '--', '--reporter=default', '--reporter=json', `--outputFile.json=${join(reports, names[0])}`]
     // npm supplies its actual active-toolchain metadata. Native launch
     // contracts depend on that metadata; keep the existing script boundary.
-    : ['run', 'test:ci:sharded', '--', role === 'mac-isolated' ? '--isolated-only' : `--general-shard=${role.slice(-1)}/4`];
+    : ['run', 'test:ci:sharded', '--', role === 'mac-isolated' ? '--isolated-only' : role.startsWith('mac-isolated-') ? (role === 'mac-isolated-3' ? '--isolated-shard=3/3' : `--isolated-shard=${role.slice(-1)}/2`) : role.startsWith('linux-general-') ? `--linux-shard=${role.slice('linux-general-'.length)}/12` : `--darwin-shard=${role.slice(-1)}/4`];
   const childEnv = { ...env };
   delete childEnv.ASHLR_TEST_CI_REPORT_DIRECTORY;
   if (role !== 'web') childEnv.ASHLR_TEST_CI_REPORT_DIRECTORY = reports;
@@ -83,7 +107,7 @@ export function collectLane({ role, root, parent, env = process.env, run = spawn
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv.length !== 3) throw new Error('Usage: ci-qualification-lane.mjs web|mac-general-N|mac-isolated');
+    if (process.argv.length !== 3) throw new Error('Usage: ci-qualification-lane.mjs web|linux-general-N|mac-general-N|mac-isolated|mac-isolated-N');
     const directory = collectLane({ role: process.argv[2], root: realpathSync(process.cwd()), parent: realpathSync(process.env.RUNNER_TEMP) });
     if (!process.env.GITHUB_OUTPUT) throw new Error('Missing GitHub step output');
     appendFileSync(process.env.GITHUB_OUTPUT, `lane_dir=${directory}\n`);

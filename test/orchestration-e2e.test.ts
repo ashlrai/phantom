@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readPeerInbox, type PeerBusOptions } from '../src/core/agentnet/peer-bus.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { consumePeerWork } from '../src/core/agentnet/work-dispatch.js';
 import { workPostBodySchema, workResultBodySchema } from '../src/core/agents/bus-v2-schema.js';
 import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
@@ -102,6 +103,9 @@ beforeEach(() => {
       throw new Error('Unexpected transport call');
     },
   };
+  // The sender's registered runtime is the provider hint the shared feed resolves;
+  // without it a providerless work.post is refused at send (work-provider-required).
+  registerAgentIdentity({ handle: 'agent0', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, { root, now: () => now });
   store = new QueueStore(join(root, 'queue'));
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
@@ -124,7 +128,8 @@ describe('orchestration integration with an explicit supervisor fixture', () => 
     expect(inbox.messages).toHaveLength(1);
     expect(inbox.messages[0]!.envelope.id).toBe(receipt!.peerMessages![0]);
     expect(inbox.messages[0]!.envelope.body).toEqual(work());
-    expect(readBusWorkFeed({ root, now: () => now })).toMatchObject({ status: 'refused', reason: 'missing-provider' });
+    // The registered sender runtime attributes the providerless post, so the feed reads ok.
+    expect(readBusWorkFeed({ root, now: () => now })).toMatchObject({ status: 'ok', jobs: [{ id: work().jobId, provider: 'codex-personal' }] });
     expect(await consumePeerWork(session(1), {}, options)).toMatchObject({ dryRun: true, results: [{ status: 'proposed' }] });
     expect((await store.read()).jobs).toHaveLength(1);
     const admitted = await consumePeerWork(session(1), { apply: true }, options);

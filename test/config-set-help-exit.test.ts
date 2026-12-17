@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -49,20 +49,27 @@ const ENTRY_ARGS: string[] = USE_DIST
       join(ROOT, 'src', 'cli', 'index.ts'),
     ];
 
-function run(argv: string[]): ReturnType<typeof spawnSync> {
+function run(argv: string[], setup?: (home: string) => void): ReturnType<typeof spawnSync> {
   const home = mkdtempSync(join(tmpdir(), 'config-set-help-'));
-  return spawnSync(process.execPath, [...ENTRY_ARGS, ...argv], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    timeout: 30_000,
-    env: {
-      PATH: process.env['PATH'] ?? '',
-      HOME: home,
-      ASHLR_HOME: join(home, '.ashlr'),
-      NO_COLOR: '1',
-      NODE_NO_WARNINGS: '1',
-    },
-  });
+  try {
+    setup?.(home);
+    return spawnSync(process.execPath, [...ENTRY_ARGS, ...argv], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: {
+        PATH: process.env['PATH'] ?? '',
+        HOME: home,
+        USERPROFILE: home,
+        ASHLR_HOME: join(home, '.ashlr'),
+        ASHLR_TELEMETRY: '0',
+        NO_COLOR: '1',
+        NODE_NO_WARNINGS: '1',
+      },
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 describe('config set --help exit code', () => {
@@ -84,5 +91,35 @@ describe('config set --help exit code', () => {
     const out = run(['config', 'set', 'editor', '--help']);
     expect(out.status).toBe(2);
     expect(out.stderr).toContain('Usage: ashlr config set <key> <value>');
+  });
+});
+
+describe('config error guidance', () => {
+  it.each([
+    [['get', 'unknownSetting'], 1, 'not found in config', 'phm config list'],
+    [['set', '__proto__.field', 'value'], 2, 'reserves it for JavaScript internals', 'phm config set --help'],
+    [['set', 'models', 'scalar'], 2, 'holds an object and requires --json', 'phm config --help'],
+    [['set', 'editor', '--json', 'malformed-demo-value'], 2, 'received invalid JSON', 'phm config --help'],
+    [['set', 'models', '--json', 'malformed-demo-value'], 2, 'received invalid JSON', 'phm config --help'],
+    [['set', 'editor', '--json'], 2, '--json has no value', 'phm config --help'],
+  ] as const)('explains %j without echoing values', (args, status, reason, command) => {
+    const result = run(['config', ...args], home => {
+      const dir = join(home, '.ashlr');
+      mkdirSync(dir, { mode: 0o700 });
+      writeFileSync(join(dir, 'config.json'), '{"models":{"private":"stored-demo-value"}}', { mode: 0o600 });
+    });
+    expect(result.status).toBe(status);
+    expect(result.stderr).toContain(reason);
+    expect(result.stderr).toContain(command);
+    expect(result.stderr).not.toMatch(/stored-demo-value|malformed-demo-value|^\s+at /m);
+  });
+
+  it.each([false, true])('only includes stack frames with the global --debug flag (%j)', debug => {
+    const flags = debug ? ['--debug'] : [];
+    const result = run([...flags, 'config', 'list'], home => writeFileSync(join(home, '.ashlr'), 'file blocks config directory'));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('error:');
+    expect(result.stderr).toContain('.ashlr');
+    expect(/^\s+at .*config/m.test(String(result.stderr))).toBe(debug);
   });
 });

@@ -345,7 +345,12 @@ describe('fleet_imessage_doctor over MCP', () => {
   it('keeps the fleet unavailable verdict identical to the native read', async () => {
     const fleet = await readFleetImessageDoctor({ build: async () => { throw new Error('boom'); } });
     const native = await readCommsImessageDoctor({ build: async () => { throw new Error('boom'); } });
-    expect(fleet).toEqual(native);
+    // Each read stamps its own generatedAt, so compare everything else.
+    const { generatedAt: _fleetAt, ...fleetRest } = fleet as Record<string, unknown>;
+    const { generatedAt: _nativeAt, ...nativeRest } = native as Record<string, unknown>;
+    expect(typeof _fleetAt).toBe('string');
+    expect(typeof _nativeAt).toBe('string');
+    expect(fleetRest).toEqual(nativeRest);
     expect(fleet).toMatchObject({ sourceState: 'unavailable', doctor: null });
   });
 });

@@ -10,7 +10,7 @@ const invoke = (...args: string[]) => spawnSync(process.execPath, [runner, ...ar
 describe('agent tool registry', () => {
   it('discovers and invokes the three examples', () => {
     const tools = JSON.parse(execFileSync(process.execPath, [runner, 'list'], { encoding: 'utf8' }));
-    expect(tools.map((item: { name: string }) => item.name)).toEqual(['line-count', 'sort-lines', 'word-count']);
+    expect(tools.map((item: { name: string }) => item.name)).toEqual(['guardian-health-check', 'line-count', 'sort-lines', 'word-count']);
     expect(JSON.parse(invoke('run', 'line-count', '{"text":"a\\nb"}').stdout)).toEqual({ lines: 2 });
     expect(JSON.parse(invoke('run', 'sort-lines', '{"text":"b\\na"}').stdout)).toEqual({ text: 'a\nb' });
     expect(JSON.parse(invoke('run', 'word-count', '{"text":"one two"}').stdout)).toEqual({ words: 2 });

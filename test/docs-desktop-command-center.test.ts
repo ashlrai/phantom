@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const doc = readFileSync(resolve('docs/DESKTOP-COMMAND-CENTER.md'), 'utf8');
 const lines = doc.trimEnd().split('\n');
@@ -33,7 +34,7 @@ describe('desktop command center architecture', () => {
     expect(routes.length).toBeGreaterThan(0);
     for (const route of routes) {
       const files = execFileSync('git', ['grep', '-l', '-F', '--', route, 'src/core'], { encoding: 'utf8' }).trim().split('\n');
-      const literal = new RegExp(`['"\\x60]${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\\x60]`);
+      const literal = new RegExp(`['"\\x60]${escapeRegExp(route)}['"\\x60]`);
       expect(files.some((file) => literal.test(readFileSync(file, 'utf8'))), route).toBe(true);
     }
   });

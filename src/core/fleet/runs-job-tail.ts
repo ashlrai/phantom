@@ -11,6 +11,7 @@
  * snapshot cursor, through no-follow regular-file descriptors, bounded per tick.
  */
 
+import { abortableSleep } from '../util/await-support.js';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -251,12 +252,6 @@ export async function readFleetJobLog(job: string, options: { runsDir?: string; 
   return { lines: all.slice(0, max).map(redact), cursor: window.from + cut + 1, truncated: false, more: true };
 }
 
-const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
-  const timer = setTimeout(done, ms);
-  function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); }
-  signal?.addEventListener('abort', done, { once: true });
-});
-
 /**
  * Stream new log lines and ledger events after `cursor` until the job
  * finishes (emits one final status event and resolves 'finished') or the
@@ -267,7 +262,7 @@ export async function followFleetJobTail(job: string, cursor: FleetJobTailV1['cu
   const runsDir = resolveRunsDir(options.runsDir);
   const redact = options.redact ?? scrubJobLogLine;
   const clock = () => (options.now?.() ?? new Date());
-  const wait = options.wait ?? sleep;
+  const wait = options.wait ?? abortableSleep;
   const intervalMs = options.intervalMs ?? 2000;
   let log = cursor.log ?? 0;
   let ledger = cursor.ledger ?? 0;

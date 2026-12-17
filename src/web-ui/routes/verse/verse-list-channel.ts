@@ -25,7 +25,7 @@ export function onVerseAccountReadingsChanged(listener: () => void): () => void 
 
 /**
  * The sidebar channel's URL. `topics` narrows the server to the metadata groups
- * this console listens to; `client` stays last, as in eventsUrl(). Without
+ * this console listens to; `client` stays last, as on /api/events. Without
  * `topics` the server sends every group — the historical request, which is
  * also what the refusal fallback below falls back to.
  */

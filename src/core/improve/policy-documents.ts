@@ -92,6 +92,7 @@ import {
   type ExperimentStatusEntry,
   type ExperimentStatusReport,
 } from './experiments.js';
+import { isRecord } from '../util/is-record.js';
 
 export const POLICY_DOCUMENT_SCHEMA = 'improve.policy-document.v1' as const;
 
@@ -104,9 +105,6 @@ const POLICY_CONTENT_MAX_DEPTH = 64;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
-
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Printable bounded text: 1-256 chars, no control characters (the record rule). */
 const boundedText = (v: unknown): v is string =>
@@ -179,7 +177,7 @@ const POLICY_DOCUMENT_KEYS = ['schema', 'kind', 'surface', 'revision', 'content'
  * canonical serialization of the WHOLE document is what the digest pins.
  */
 export function canonicalPolicyDocument(raw: unknown): PolicyDocument | null {
-  if (!isObj(raw)) return null;
+  if (!isRecord(raw)) return null;
   const keys = Object.keys(raw);
   if (keys.length !== POLICY_DOCUMENT_KEYS.length || !POLICY_DOCUMENT_KEYS.every((k) => keys.includes(k))) {
     return null;
@@ -260,7 +258,7 @@ function readFileBounded(path: string, limit: number): { state: 'read'; text: st
 function parseStoreRow(line: string): StoreRow | null {
   let raw: unknown;
   try { raw = JSON.parse(line); } catch { return null; }
-  if (!isObj(raw)) return null;
+  if (!isRecord(raw)) return null;
   const r = raw as Record<string, unknown>;
   if (r['v'] !== 1) return null;
   if (typeof r['at'] !== 'string' || Number.isNaN(Date.parse(r['at']))) return null;

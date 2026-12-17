@@ -53,7 +53,7 @@ import { sanitizePublicJson } from '../util/public-json.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ownerDisplayName } from '../owner-display.js';
 import { clearStop, revokeStandingAndDrain, stopAutonomyAndDrain } from '../authority/clamp.js';
-import { custodyStatus, signGrant, type CustodyStatus } from '../authority/custody-client.js';
+import { custodySignsDurableGrants, custodyStatus, signGrant, type CustodyStatus } from '../authority/custody-client.js';
 import { grantHasEliteDirect } from '../authority/elite-models.js';
 import {
   displaySurfaceTarget,
@@ -94,6 +94,7 @@ import {
   STANDING_GRANT_CEILINGS,
   VERSE_AUTHORITY_PATH,
   VERSE_AUTHORITY_SETUP_PATH,
+  grantExpiryMs,
   type AuthoritySetupReportV1,
   type AuthorityCustodyView,
   type AuthorityGrantDraft,
@@ -102,6 +103,7 @@ import {
   type AutonomySwitch,
   type LedgerEventKind,
   type LeaderGrantClass,
+  type StandingGrantTrustRoot,
   type StandingGrantV1,
 } from '../authority/types.js';
 
@@ -222,6 +224,8 @@ function grantView(ev: StandingEvaluation): AuthorityGrantView {
     keyId: grant?.keyId ?? null,
     issuedAt: grant?.issuedAt ?? null,
     expiresAt: grant?.expiresAt ?? null,
+    surfacePolicy: grant?.surfacePolicy ?? null,
+    carriedTo: ev.carried ? { version: ev.carried.version, revision: ev.carried.revision } : null,
     repos: grant ? grant.repos.map((repo) => ({ ...repo })) : [],
     engines: grant ? [...grant.engines] : [],
     maxMode: grant?.spend.maxMode ?? null,
@@ -612,17 +616,39 @@ export class AuthorityDraftError extends Error {
   }
 }
 
-/** Which compiled key a new grant must name. */
-async function signingKeyId(): Promise<string> {
-  const roots = STANDING_GRANT_TRUST_ROOTS;
+/**
+ * PURE: the compiled trust root a grant drafted on THIS Mac must name.
+ *
+ * Every Mac signs with its own Secure Enclave key, so the root is chosen by the
+ * local custody helper's key id, never by position. A helper whose key is not
+ * compiled in is refused by name (the Mac needs its trust-root PR). When the
+ * helper's key cannot be read (not installed yet) the draft is only a preview:
+ * it names the first root, and sign-grant refuses any grant whose key is not the
+ * helper's own (custody-client keyid-mismatch), so nothing wrong can be signed.
+ */
+export function signingRootFor(
+  roots: readonly Pick<StandingGrantTrustRoot, 'keyId'>[],
+  helperKeyId: string | null,
+): string {
   if (roots.length === 0) {
     throw new AuthorityDraftError('no-trust-roots', 'No custody key is compiled into this build yet — run `ashlr authority setup` and merge the trust-root PR it opens.');
   }
-  if (roots.length === 1) return roots[0]!.keyId;
-  const custody = await custodySnapshot(true);
-  const match = roots.find((root) => root.keyId === custody.keyId);
-  if (!match) throw new AuthorityDraftError('custody-key-unknown', 'The custody helper\'s key is not one of the compiled trust roots.');
+  if (helperKeyId === null) return roots[0]!.keyId;
+  const match = roots.find((root) => root.keyId === helperKeyId);
+  if (!match) {
+    throw new AuthorityDraftError(
+      'custody-key-unknown',
+      "This Mac's custody helper key (" + helperKeyId + ") is not one of the compiled trust roots. Run 'ashlr authority setup' here and merge the trust-root PR it opens.",
+    );
+  }
   return match.keyId;
+}
+
+/** Which compiled key a new grant must name: the one matching this Mac's custody helper. */
+async function signingKeyId(): Promise<string> {
+  const roots = STANDING_GRANT_TRUST_ROOTS;
+  if (roots.length === 0) return signingRootFor(roots, null);
+  return signingRootFor(roots, (await custodySnapshot(true)).keyId);
 }
 
 /** Enrolled checkouts → GitHub repos, plus the fleet canary. */
@@ -734,6 +760,8 @@ export async function buildStandingGrantDraft(
     eliteDirect?: boolean;
     /** Test and caller seam. Absent reads the daemon plist and this process. */
     signerDaemon?: () => SignerDaemonJudgement | Promise<SignerDaemonJudgement>;
+    /** Test seam for the helper's reported grant features. Absent runs `ashlr-custody status`. */
+    custody?: () => Promise<Pick<CustodyStatus, 'grantFeatures'>>;
   } = {},
 ): Promise<AuthorityDraftResponse> {
   const binding = await (opts.signerDaemon ?? defaultSignerDaemonBinding)();
@@ -762,7 +790,7 @@ export async function buildStandingGrantDraft(
     keyId,
     hostBinding,
     authoritySurfaceDigest: binding.digest,
-    lifetimeMs: draftLifetimeMs(),
+    ...(await draftDurability(opts.custody)),
     localEnforcementMaxRisk: draftLocalRisk(),
   };
   let payload: StandingGrantV1;
@@ -844,8 +872,24 @@ function draftConfig(): ReturnType<typeof loadConfigReadOnly> | null {
   }
 }
 
-function draftLifetimeMs(): number {
-  return configuredGrantLifetimeMs(draftConfig());
+/**
+ * Lifetime and surface policy for a draft. With a custody helper that signs
+ * them: until revoked (unless config sets a lifetime) and `signed-release`,
+ * so publisher-signed updates keep the grant. With an older helper: a dated,
+ * surface-bound grant it can sign. Unreadable status is the older helper.
+ */
+async function draftDurability(
+  custody?: () => Promise<Pick<CustodyStatus, 'grantFeatures'>>,
+): Promise<{ lifetimeMs: number | null; surfacePolicy?: 'signed-release' }> {
+  const configured = configuredGrantLifetimeMs(draftConfig());
+  let durable = false;
+  try {
+    durable = custodySignsDurableGrants(await (custody ?? custodyStatus)());
+  } catch {
+    durable = false;
+  }
+  if (!durable) return { lifetimeMs: configured ?? STANDING_GRANT_CEILINGS.maxTtlMs };
+  return { lifetimeMs: configured, surfacePolicy: 'signed-release' };
 }
 
 function draftLocalRisk(): ReturnType<typeof configuredLocalEnforcementMaxRisk> {
@@ -884,14 +928,14 @@ export async function draftDesktopUpdateGrant(candidateSurface: string, nowMs: n
   if (installed.state === 'ok' && snapshot.chain === 'ok') {
     const prior = installed.envelope.payload;
     const proof = verifyStandingGrant(installed.envelope, {
-      nowMs: Math.min(nowMs, Date.parse(prior.expiresAt) - 1), hostBinding,
+      nowMs: Math.min(nowMs, grantExpiryMs(prior.expiresAt) - 1), hostBinding,
       surfaceDigest: prior.authoritySurfaceDigest, minGrantSeq: Math.max(snapshot.index.maxAcceptedGrantSeq, snapshot.index.minGrantSeq),
       revokedGrantIds: snapshot.index.revokedGrantIds,
     }, STANDING_GRANT_TRUST_ROOTS);
     if (proof.ok && snapshot.index.lastAccepted?.envelopeDigest === proof.envelopeDigest) {
       const draft = buildReapprovalGrantPayload(prior, ledgerPositionIndex(prior), {
         nowMs, grantSeq: nextGrantSeq(), grantId: randomBytes(16).toString('hex'), keyId, hostBinding,
-        authoritySurfaceDigest: candidateSurface,
+        authoritySurfaceDigest: candidateSurface, ...(await draftDurability()),
       });
       return {...draft, repos:prior.repos, rollout: {...draft.rollout, autoAdvance: prior.rollout.autoAdvance}};
     }

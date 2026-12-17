@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { canonicalJson } from '../authority/canonical-json.js';
+import { grantLiveAt } from '../authority/types.js';
 import { authorityDir, ensureAuthorityDir, readPrivateText, writePrivateAtomically } from '../authority/ledger.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { acquireOutwardMutationFence, releaseOutwardMutationFence } from '../sandbox/mutation-fence.js';
@@ -55,7 +56,7 @@ function authorityBinding(deps: WebsiteReleaseMetadataDeps, signal?: AbortSignal
   try {
     const publication = deps.publicationBinding(); const policy = deps.policy();
     if (!publication || signal?.aborted || deps.stopped() || !policy || policy.switch !== 'autonomous' ||
-        !Number.isFinite(Date.parse(policy.expiresAt)) || Date.parse(policy.expiresAt) <= deps.now() ||
+        !grantLiveAt(policy.expiresAt, deps.now()) ||
         !policy.repos.some((r) => r.nameWithOwner === REPOSITORY && r.stage === 'merge') || !deps.enrolled().includes(REPOSITORY)) return null;
     const { computedAt: _computedAt, ...stable } = policy;
     return createHash('sha256').update(canonicalJson({ publication, policy: stable, stopEpoch: deps.stopEpoch() })).digest('hex');

@@ -16,6 +16,7 @@ import { hasSecretLikeArgv, redactedCommand } from './mcp-argv-safety.js';
 import { nativeToolDefs } from './mcp-native.js';
 import { scrubSecrets } from './util/scrub.js';
 import { getLocusJobEnv, withLocusJobChildEnv } from './integrations/locus-job-env.js';
+import { NODE_RUNTIME_INSTALL } from './util/node-runtime.js';
 
 const DEFAULT_DOCTOR_TIMEOUT_MS = 8_000;
 const VERSION_MAX_BUFFER = 64 * 1024;
@@ -104,10 +105,16 @@ function buildSafeLauncherEnv(spec: McpServerSpec): Record<string, string> {
 type ExecErr = NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
 
 function formatLauncherFailure(command: string, err: ExecErr, stderr: string, timeoutMs: number): string {
-  if (err.code === 'ENOENT') return `gateway launcher "${command}" not found on PATH (install @ashlr/phantom or run ./install.sh)`;
+  if (err.code === 'ENOENT') {
+    const runtime = executableName(command);
+    if (runtime === 'node') return `The MCP gateway could not start because Node.js was not found at the configured launcher. ${NODE_RUNTIME_INSTALL} Then retry \`phm mcp doctor\`.`;
+    if (runtime === 'bun') return 'The MCP gateway could not start because Bun was not found at the configured launcher. Run `npm install -g bun`, then retry `phm mcp doctor`.';
+    const packageName = runtime === 'tsx' ? 'tsx' : '@ashlr/phantom';
+    return `The MCP gateway launcher "${command}" was not found. Run \`npm install -g ${packageName}\` and make sure your MCP client points to the installed launcher.`;
+  }
   const cleanStderr = scrubSecrets(stderr);
-  if (cleanStderr.includes('ERR_MODULE_NOT_FOUND') && /dist[\\/]cli[\\/]index\.js/.test(cleanStderr)) {
-    return `gateway launcher "${command}" cannot load dist/cli/index.js (run npm run build)`;
+  if (/\b(?:ERR_)?MODULE_NOT_FOUND\b/.test(cleanStderr) && /dist[\\/]cli[\\/]index\.js/.test(cleanStderr)) {
+    return `The MCP gateway launcher "${command}" cannot find the compiled Phantom CLI. Run \`npm ci && npm run build\` from the Phantom checkout, then retry \`phm mcp doctor\`.`;
   }
   if (err.killed || err.signal === 'SIGKILL' || err.signal === 'SIGTERM') {
     return `gateway launcher "${command}" timed out after ${timeoutMs}ms`;

@@ -297,6 +297,57 @@ describe('phm improve experiment observe <id>', () => {
     expect(merge.control_n).toBe(0);
   });
 
+  it('reports joined review evidence by arm in JSON and text', async () => {
+    journalCanary();
+    const repo = 'ashlrai/phantom';
+    const prUrl = (pr: number) => `https://github.com/${repo}/pull/${pr}`;
+    const reviewAt = '2026-01-01T00:00:00Z';
+    const mergedAt = '2026-01-01T01:00:00Z';
+    const headSha = H('a');
+    writeJobs([
+      doneRow('RQ-C1', 'candidate', { pr_url: prUrl(42), ts: mergedAt, mergedAt }),
+      doneRow('RQ-T1', 'control', { pr_url: prUrl(43), ts: mergedAt, mergedAt }),
+      doneRow('RQ-C2', 'candidate', { pr_url: prUrl(44), ts: mergedAt, mergedAt }),
+    ]);
+    const fleet = join(root, '.ashlr', 'fleet');
+    const devin = join(root, '.ashlr', 'devin');
+    mkdirSync(fleet, { recursive: true });
+    mkdirSync(devin, { recursive: true });
+    const crossReview = (pr: number, outcome: string, reason: string) => JSON.stringify({
+      schemaVersion: 1, kind: 'review', at: reviewAt, repo, pr, prUrl: prUrl(pr),
+      reviewedHeadSha: headSha, diffSha256: D('b'), producerPool: 'mac-a', producerFamily: 'openai',
+      reviewerPool: 'mac-b', reviewerFamily: 'claude', outcome, reasons: [reason], failure: null, skippedFor: [],
+    });
+    const reviewLoad = (number: number, state: string, findingsCount: number | null, findingsSampled: number) => JSON.stringify({
+      v: 1, at: reviewAt, repo, number, headSha, key: `${repo}#${number}@${headSha}`,
+      state, findingsCount, findingsSampled, engine: 'devin', model: null, family: null, seatId: null,
+    });
+    writeFileSync(join(fleet, 'cross-review.jsonl'), [
+      crossReview(42, 'approve', 'correct-and-scoped'), crossReview(43, 'reject', 'missing-tests'),
+    ].join('\n'));
+    writeFileSync(join(devin, 'review-signals.jsonl'), [
+      reviewLoad(42, 'triggered', 4, 2), reviewLoad(43, 'refused', null, 0),
+    ].join('\n'));
+
+    const args = ['experiment', 'observe', ID, '--runs-dir', runsDir];
+    expect(await cmdImprove([...args, '--json'])).toBe(0);
+    expect(lastJson().arms).toMatchObject({
+      candidate: {
+        jobs: 2, completed: 2, cross_review_known: 1, review_load_known: 1,
+        cross_review: { approve: 1, reject: 0, failed: 0, skipped: 0 },
+        review_load: { triggered: 1, refused: 0, findings_mean: 4 },
+      },
+      control: {
+        jobs: 1, completed: 1, cross_review_known: 1, review_load_known: 1,
+        cross_review: { approve: 0, reject: 1, failed: 0, skipped: 0 },
+        review_load: { triggered: 0, refused: 1, findings_mean: null },
+      },
+    });
+    expect(await cmdImprove(args)).toBe(0);
+    expect(logs.find((line) => line.startsWith('  candidate:'))).toContain('review_load=1(triggered:1,refused:0,findings_mean:4)');
+    expect(logs.find((line) => line.startsWith('  control:'))).toContain('cross_review=1(approve:0,reject:1,failed:0,skipped:0)');
+  });
+
   it('reports jobSurface:false for a kind with no per-job dispatch surface', async () => {
     // A 'skill' experiment in live exposure authorizes candidatePermille but
     // the stamp writer never allocates its labels — the report must say so

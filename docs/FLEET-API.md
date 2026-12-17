@@ -418,8 +418,8 @@ that agents can use (code-first, agent-native).
 
 ### Fleet status snapshot
 
-`phm fleet status-api --json` exposes the typed `FleetStatusApi` contract from
-`src/core/fleet/status-api.ts`. Its `snapshot` shares the Leader collector:
+`phm fleet status-api --json` exposes the JSON contract returned by
+`fleetStatusApi` in `src/core/fleet/status-api.ts`. Its `snapshot` shares the Leader collector:
 per-lane running and queued counts, fleet totals, 24-hour merge counts and
 guardian health. Queue observations expire after 60 seconds; guardian tables
 expire after 30 minutes. Unknown counts are `null`, measured zero stays `0`, and
@@ -687,11 +687,13 @@ these frames, with a "Back to live" button.
 
 #### Recent bus messages
 
-`phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--frame <cli>] [--json]` lists
+`phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--limit <n>] [--frame <cli>] [--json]` lists
 agent-to-agent messages, newest
 first, as `bus.recent.v1`: `{schema, as_of, messages:[{at, from, to, kind,
 summary}], matched, omitted, skipped}`. `--before` keeps only messages received strictly before its
 cutoff, so `--since` and `--before` read one closed `[since, before)` window.
+`--limit` caps the shown page at 1–1024 (the default is the whole bounded
+window) while `matched` and `omitted` keep the true filtered totals.
 Every other flag is the `phm messages` filter vocabulary `phm agents messages`
 forwards — the matching rules `phm messages --help` describes — so one
 filtered question reads the same on this digest. `from` and `to` are routing labels and `summary` is one plain
@@ -770,7 +772,6 @@ compute scene draws its message lines at the same thickness.
 #### Agent conversations
 
 `phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--key <claimKey>] [--repo <owner/name>] [--limit <1..1024>] [--json]`
-`phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <name>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--key <claimKey>] [--repo <owner/name>] [--limit <1..1024>] [--json]`
 groups the same bus read into threads by reply chain and by the declared
 conversation label a body carries, longest-waiting first and then newest
 first. `--agent` matches a participant's routing label and, through

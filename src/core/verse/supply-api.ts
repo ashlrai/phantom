@@ -3,10 +3,8 @@
  * (doctor.supply.v1). Read-only; reads three files under the runs dir and never writes.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readSupplyDoctor, type SupplyDoctorReport } from '../fleet/supply-doctor.js';
-
-export const VERSE_SUPPLY_PATH = '/api/verse/supply';
 
 export async function handleSupplyApi(
   _req: IncomingMessage,

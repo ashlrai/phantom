@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files?: { path: string }[]; changedFiles?: number };
-type Run = { id: number; head_sha: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
+type Run = { id: number; head_sha: string; head_branch?: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion?: string | null; head_sha: string };
 type JobLog = { conclusion: Job['conclusion']; text: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number; runAttempt?: number };
@@ -765,7 +765,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // authority-surface walks the compiled authority closure, so the dist
   // graph has no enumerable source closure and the toolchain manifests
   // seed the provable inputs; copy-assets copies the web public assets
-  // and the toolgraph manifest verbatim; build-preparation-builtin reads
+  // verbatim; build-preparation-builtin reads
   // the evaluator entries, the trusted preparation workflow source and
   // the verify wrappers it bundles (the esbuild transitive graph stays
   // unattributed); build-identity reads package.json. The
@@ -773,7 +773,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // so its closure cannot resolve at all -- its closed input list lives
   // in BUILD_STEP_INPUTS instead.
   'scripts/authority-surface.mjs': ['package.json', 'package-lock.json', 'tsconfig.json'],
-  'scripts/copy-assets.mjs': ['src/core/toolgraph/graph.json', 'src/core/web/public/app.js', 'src/core/web/public/index.html', 'src/core/web/public/styles.css'],
+  'scripts/copy-assets.mjs': ['src/core/web/public/app.js', 'src/core/web/public/index.html', 'src/core/web/public/styles.css'],
   'scripts/build-preparation-builtin.mjs': [
     'scripts/evaluators/preparation-verification-workflow.ts',
     'scripts/evaluators/preparation-verification.mjs',
@@ -4317,7 +4317,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
     if (runs === null) { degradedReads.runsLists += 1; return null; }
     const seen = new Set<number>();
+    // The branch filter scopes the request but the returned payload is
+    // verified too: a run whose own head_branch names another branch cannot
+    // stand as master evidence, and is dropped before the workflow dedupe so
+    // it cannot shadow a master run of the same workflow at this commit.
     return runs
+      .filter(r => r.head_branch === 'master')
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
       .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }

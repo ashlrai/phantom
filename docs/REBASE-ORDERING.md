@@ -77,5 +77,4 @@ HOME=$(mktemp -d) python3 -B -m unittest contrib/mac/tests/test_rebase_order.py 
 ```
 
 Coverage of the conflicting-PR wave itself is a separate read-only snapshot:
-`phm fleet rebase-status --repo ashlrai/phantom --json` (see
-[Rebase-wave status](FLEET-REBASE-STATUS.md)).
+`phm fleet rebase-status --repo ashlrai/phantom --json`.

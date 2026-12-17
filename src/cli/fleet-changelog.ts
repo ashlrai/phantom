@@ -70,6 +70,15 @@ export interface FleetChangelogDeps {
   toplevel?: (cwd: string) => string | null;
 }
 
+const defaultChangelogFs: ChangelogFs = {
+  readdirSync: (dir) => nodeFs.readdirSync(dir),
+  lstatSync: (path) => nodeFs.lstatSync(path),
+  readFileSync: (path, encoding) => nodeFs.readFileSync(path, encoding),
+  mkdirSync: (path, options) => nodeFs.mkdirSync(path, options),
+  writeFileSync: (path, data, options) => nodeFs.writeFileSync(path, data, options),
+  unlinkSync: (path) => nodeFs.unlinkSync(path),
+};
+
 function defaultToplevel(cwd: string): string | null {
   try {
     const result = spawnSync('git', ['rev-parse', '--show-toplevel'], {
@@ -154,7 +163,7 @@ export async function cmdFleetChangelog(
   if (parsed.id !== undefined && action !== 'add') return invalid('--id only applies to add');
   if (parsed.kind !== undefined && action !== 'add') return invalid('--kind only applies to add');
 
-  const fs = deps.fs ?? (nodeFs as unknown as ChangelogFs);
+  const fs = deps.fs ?? defaultChangelogFs;
   const toplevel = deps.toplevel ?? defaultToplevel;
   const root = parsed.root !== undefined
     ? resolve(parsed.root)

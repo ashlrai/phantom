@@ -13,6 +13,7 @@ import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { isRecord } from '../core/util/is-record.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,
   parseFleetBusHopsArgs, type FleetBusHopsArgs } from './fleet.js';
@@ -38,6 +39,7 @@ import { parseFleetAgentEdgesArgs, readFleetAgentEdges, type FleetAgentEdgesArgs
 import { parseFleetMessageGraphArgs, readFleetMessageGraph, type FleetMessageGraphArgs } from './fleet-message-graph.js';
 import { parseFleetAgentRosterArgs, readFleetAgentRoster, selectFleetAgentRoster, ROSTER_SOURCES } from './fleet-agent-roster.js';
 import { parseFleetAgentMeshArgs, readFleetAgentMesh } from './fleet-agent-mesh.js';
+import { AGENT_MESH_INPUT_SCHEMA, type MeshFilters } from '../core/agents/mesh.js';
 import {
   FLEET_AGENT_CHAT_LIMIT_DEFAULT, FLEET_AGENT_CHAT_LIMIT_MAX,
   parseFleetAgentChatArgs, readFleetAgentChat, type FleetAgentChatArgs,
@@ -303,7 +305,7 @@ export interface FleetReaders {
   agentEdges?: (input: FleetAgentEdgesArgs) => Promise<unknown>;
   messageGraph?: (input: FleetMessageGraphArgs) => Promise<unknown>;
   agentRoster?: () => Promise<unknown>;
-  agentMesh?: () => Promise<unknown>;
+  agentMesh?: (filters: MeshFilters) => Promise<unknown>;
   agentChat?: (input: FleetAgentChatArgs) => Promise<unknown>;
   busChannel?: (input: FleetBusChannelArgs) => Promise<unknown>;
   busGroup?: (input: FleetBusGroupArgs) => Promise<unknown>;
@@ -421,13 +423,208 @@ export interface FleetReaders {
   bridgeCheck?: () => Promise<unknown>;
 }
 
+type FleetRead = () => unknown;
+type FleetRoute = (
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+) => FleetRead | null | Promise<FleetRead | null>;
+
+// Prepare the read after parsing, so validation failures use the protocol's
+// InvalidParams path while reader and serialization failures stay redacted.
+function fleetRoute<T>(
+  parse: (args: Record<string, unknown>) => T | null,
+  read: (input: T, signal: AbortSignal) => unknown,
+): FleetRoute {
+  return (args, signal) => {
+    const input = parse(args);
+    return input === null ? null : () => read(input, signal);
+  };
+}
+
+function parseFleetNoArgs(args: Record<string, unknown>): true | null {
+  return Object.keys(args).length === 0 ? true : null;
+}
+
+function parseFleetLoopLimit(args: Record<string, unknown>): number | null {
+  const limit = args['limit'] === undefined ? 20 : args['limit'];
+  if (Object.keys(args).some(key => key !== 'limit') || typeof limit !== 'number' ||
+      !Number.isInteger(limit) || limit < 1 || limit > MAX_FLEET_TICKS) return null;
+  return limit;
+}
+
+function parseFleetEmptiesHours(args: Record<string, unknown>): number | null {
+  const hours = args['hours'] === undefined ? 24 : args['hours'];
+  if (Object.keys(args).some(key => key !== 'hours') || typeof hours !== 'number' ||
+      !Number.isFinite(hours) || hours <= 0 || hours > 2160) return null;
+  return hours;
+}
+
+function fleetToolRoutes(readers: FleetReaders): Map<string, FleetRoute> {
+  return new Map(Object.entries<FleetRoute>({
+    fleet_staging_inventory: fleetRoute(parseFleetStagingInventoryArgs, input => (readers.stagingInventory ?? readFleetStagingInventory)(input)),
+    fleet_staging_inventory_retry: async args => {
+      const result = await retryStagingInventory(args, readers.stagingScanner);
+      return result === null ? null : () => result;
+    },
+    fleet_staging_inventory_batch: fleetRoute(parseStagingBatchArgs, (input, signal) => readStagingBatch(input, readers.stagingScanner, signal)),
+    fleet_status: fleetRoute(parseFleetNoArgs, () => readers.status()),
+    fleet_empties: fleetRoute(parseFleetEmptiesHours, hours => (readers.empties ?? readFleetEmpties)(hours)),
+    fleet_loop: fleetRoute(parseFleetLoopLimit, limit => readers.loop(limit)),
+    fleet_bus_hops: fleetRoute(parseFleetBusHopsArgs, input => (readers.bus ?? readFleetBusHops)(input)),
+    fleet_host_runs: fleetRoute(parseFleetNoArgs, () => (readers.hostRuns ?? readFleetRunsDirState)()),
+    fleet_bus_inbox: fleetRoute(parseFleetBusInboxArgs, input => (readers.busInbox ?? readFleetBusInbox)(input)),
+    fleet_bus_stream: fleetRoute(parseFleetBusStreamArgs, (input, signal) => (readers.busStream ?? readFleetBusStream)(input, signal)),
+    fleet_agent_inbox: fleetRoute(parseFleetAgentInboxArgs, input => (readers.agentInbox ?? readFleetAgentInbox)(input)),
+    fleet_agent_follow: fleetRoute(parseFleetAgentFollowArgs, (input, signal) => (readers.agentFollow ?? readFleetAgentFollow)(input, signal)),
+    fleet_agent_trail: fleetRoute(parseFleetAgentTrailArgs, input => (readers.agentTrail ?? readFleetAgentTrail)(input)),
+    fleet_agent_work: fleetRoute(parseFleetAgentWorkArgs, input => (readers.agentWork ?? readFleetAgentWork)(input)),
+    fleet_agent_wakes: fleetRoute(parseFleetAgentWakesArgs, input => (readers.agentWakes ?? readFleetAgentWakes)(input)),
+    fleet_agent_messages: fleetRoute(parseFleetAgentMessagesArgs, input => (readers.agentMessages ?? readFleetAgentMessages)(input)),
+    fleet_agent_channels: fleetRoute(parseFleetAgentChannelsArgs, input => (readers.agentChannels ?? readFleetAgentChannels)(input)),
+    fleet_agent_identity: fleetRoute(parseFleetAgentIdentityArgs, input => (readers.agentIdentity ?? readFleetAgentIdentity)(input)),
+    fleet_agent_identities: fleetRoute(parseFleetAgentIdentitiesArgs, input => (readers.agentIdentities ?? readFleetAgentIdentities)(input)),
+    fleet_agent_conversations: fleetRoute(parseFleetAgentConversationsArgs, input => (readers.agentConversations ?? readFleetAgentConversations)(input)),
+    fleet_agent_edges: fleetRoute(parseFleetAgentEdgesArgs, input => (readers.agentEdges ?? readFleetAgentEdges)(input)),
+    fleet_message_graph: fleetRoute(parseFleetMessageGraphArgs, input => (readers.messageGraph ?? readFleetMessageGraph)(input)),
+    fleet_agent_roster: fleetRoute(parseFleetAgentRosterArgs,
+      async input => selectFleetAgentRoster(await (readers.agentRoster ?? readFleetAgentRoster)(), input)),
+    fleet_agent_mesh: fleetRoute(parseFleetAgentMeshArgs, input => (readers.agentMesh ?? readFleetAgentMesh)(input)),
+    fleet_agent_chat: fleetRoute(parseFleetAgentChatArgs, input => (readers.agentChat ?? readFleetAgentChat)(input)),
+    fleet_bus_channel: fleetRoute(parseFleetBusChannelArgs, input => (readers.busChannel ?? readFleetBusChannel)(input)),
+    fleet_bus_group: fleetRoute(parseFleetBusGroupArgs, input => (readers.busGroup ?? readFleetBusGroup)(input)),
+    fleet_bus_presence: fleetRoute(parseFleetBusPresenceArgs, input => (readers.busPresence ?? readFleetBusPresence)(input)),
+    fleet_bus_show: fleetRoute(parseFleetBusShowArgs, input => (readers.busShow ?? readFleetBusShow)(input)),
+    fleet_bus_thread: fleetRoute(parseFleetBusThreadArgs, input => (readers.busThread ?? readFleetBusThread)(input)),
+    fleet_bus_status: fleetRoute(parseFleetBusStatusArgs, () => (readers.busStatus ?? readFleetBusStatus)()),
+    fleet_bus_claims: fleetRoute(parseFleetBusClaimsArgs, input => (readers.busClaims ?? readFleetBusClaims)(input)),
+    fleet_bus_board: fleetRoute(parseFleetBusBoardArgs, input => (readers.busBoard ?? readFleetBusBoard)(input)),
+    fleet_bus_board_read: fleetRoute(parseFleetBusBoardReadArgs, input => (readers.busBoardRead ?? readFleetBusBoardRead)(input)),
+    fleet_bus_dead_letters: fleetRoute(parseFleetBusDeadLettersArgs, input => (readers.busDeadLetters ?? readFleetBusDeadLetters)(input)),
+    fleet_seat_handoffs: fleetRoute(parseFleetSeatHandoffsArgs, input => (readers.seatHandoffs ?? readFleetSeatHandoffs)(input)),
+    fleet_bot_seats: fleetRoute(parseFleetBotSeatsArgs, input => (readers.botSeats ?? readFleetBotSeats)(input)),
+    fleet_bots: fleetRoute(parseFleetBotsArgs, input => (readers.bots ?? readFleetBots)(input)),
+    fleet_bot: fleetRoute(parseFleetBotArgs, input => (readers.bot ?? readFleetBot)(input)),
+    fleet_work_feed: fleetRoute(parseFleetWorkFeedArgs, input => (readers.workFeed ?? readFleetWorkFeed)(input)),
+    fleet_work_board: fleetRoute(parseFleetWorkBoardArgs, input => (readers.workBoard ?? readFleetWorkBoard)(input)),
+    fleet_work_trace: fleetRoute(parseFleetWorkTraceArgs, input => (readers.workTrace ?? readFleetWorkTrace)(input)),
+    fleet_work_state: fleetRoute(parseFleetWorkStateArgs, input => (readers.workState ?? readFleetWorkState)(input)),
+    fleet_work_claims: fleetRoute(parseFleetWorkClaimsArgs, input => (readers.workClaims ?? readFleetWorkClaims)(input)),
+    fleet_work_statuses: fleetRoute(parseFleetWorkStatusesArgs, input => (readers.workStatuses ?? readFleetWorkStatuses)(input)),
+    fleet_coordination_claims: fleetRoute(args => {
+      const now = Date.now();
+      const filters = parseFleetCoordinationClaimsArgs(args, now);
+      return filters === null ? null : { filters, now };
+    }, ({ filters, now }) => (readers.coordinationClaims ?? readFleetCoordinationClaims)(filters, now)),
+    fleet_coordination_returns: fleetRoute(parseFleetCoordinationReturnsArgs, input => (readers.coordinationReturns ?? readFleetCoordinationReturns)(input)),
+    fleet_coordination_inbox: fleetRoute(parseFleetCoordinationInboxArgs, input => (readers.coordinationInbox ?? readFleetCoordinationInbox)(input)),
+    fleet_coordination_board: fleetRoute(parseFleetCoordinationBoardArgs, input => (readers.coordinationBoard ?? readFleetCoordinationBoard)(input)),
+    fleet_runtime_identity: fleetRoute(parseFleetNoArgs, () => (readers.runtimeIdentity ?? readFleetRuntimeIdentity)()),
+    fleet_runtime: fleetRoute(parseFleetRuntimeArgs, () => (readers.runtime ?? readFleetRuntime)()),
+    fleet_surface_owner: fleetRoute(parseFleetSurfaceOwnerArgs, input => (readers.surfaceOwner ?? readFleetSurfaceOwner)(input.surface)),
+    fleet_peer_ledger: fleetRoute(parseFleetPeerLedgerArgs, input => (readers.peerLedger ?? readFleetPeerLedger)(input)),
+    fleet_session_handoff: fleetRoute(parseFleetSessionHandoffArgs, input => (readers.sessionHandoff ?? readFleetSessionHandoff)(input)),
+    fleet_session_handoffs: fleetRoute(parseFleetSessionHandoffsArgs, input => (readers.sessionHandoffs ?? readFleetSessionHandoffs)(input)),
+    fleet_claim_execution: fleetRoute(parseFleetClaimExecutionArgs, () => (readers.claimExecution ?? readFleetClaimExecution)()),
+    fleet_channel_health: fleetRoute(parseFleetChannelHealthArgs, () => readFleetChannelHealth(readers.channelHealth)),
+    fleet_channels_overview: fleetRoute(parseFleetChannelsOverviewArgs, () => (readers.channelsOverview ?? readFleetChannelsOverview)()),
+    fleet_channels_status: fleetRoute(parseFleetChannelsStatusArgs, () => (readers.channelsStatus ?? readFleetChannelsStatus)()),
+    fleet_tailnet_peers: fleetRoute(parseFleetNoArgs, () => readFleetTailnetPeers(readers.tailnetPeers)),
+    fleet_pool_reach: fleetRoute(parseFleetNoArgs, () => readFleetPoolReach(readers.poolReach)),
+    fleet_review_pick: fleetRoute(parseFleetReviewPickArgs, input => (readers.reviewPick ?? readFleetReviewPick)(input)),
+    fleet_order_state: fleetRoute(parseFleetOrderStateArgs, input => (readers.orderState ?? readFleetOrderState)(input)),
+    fleet_claim_notices: fleetRoute(parseFleetClaimNoticesArgs, () => readFleetClaimNotices(readers.claimNotices)),
+    fleet_slack_replies: fleetRoute(parseFleetNoArgs, () => readFleetSlackReplies(readers.slackReplies)),
+    fleet_slack_evidence: fleetRoute(parseFleetSlackEvidenceArgs, input => (readers.slackEvidence ?? readFleetSlackEvidence)(input)),
+    fleet_slack_status: fleetRoute(parseFleetNoArgs, () => readFleetSlackStatus(readers.slackStatus)),
+    fleet_slack_map: fleetRoute(parseFleetSlackMapArgs, input => readFleetSlackMap(input, readers.slackMap)),
+    fleet_slack_trace: fleetRoute(parseFleetSlackTraceArgs, input => (readers.slackTrace ?? readFleetSlackTrace)(input)),
+    fleet_lanes: fleetRoute(parseFleetNoArgs, () => (readers.lanes ?? readFleetLanes)()),
+    fleet_unfed: fleetRoute(parseFleetUnfedArgs, input => (readers.unfed ?? readFleetUnfed)(input)),
+    fleet_usage_resets: fleetRoute(parseFleetNoArgs, () => (readers.usageResets ?? readFleetUsageResets)()),
+    fleet_reset_await: fleetRoute(parseFleetResetAwaitArgs, input => (readers.resetAwait ?? readFleetResetAwait)(input)),
+    fleet_reset_group_await: fleetRoute(parseFleetResetGroupAwaitArgs, input => (readers.resetGroupAwait ?? readFleetResetGroupAwait)(input)),
+    fleet_reset_release_await: fleetRoute(parseFleetResetReleaseAwaitArgs, input => (readers.resetReleaseAwait ?? readFleetResetReleaseAwait)(input)),
+    fleet_reset_history: fleetRoute(parseFleetResetHistoryArgs, input => (readers.resetHistory ?? readFleetResetHistory)(input)),
+    fleet_reset_follow: fleetRoute(parseFleetResetFollowArgs, input => (readers.resetFollow ?? readFleetResetFollow)(input)),
+    fleet_job_history: fleetRoute(parseFleetJobHistoryArgs, input => (readers.jobHistory ?? readFleetJobHistory)(input)),
+    fleet_job_history_batch: fleetRoute(parseFleetJobHistoryBatchArgs, input => (readers.jobHistoryBatch ?? readFleetJobHistoryBatch)(input)),
+    fleet_job_overlap: fleetRoute(parseFleetJobOverlapArgs, input => (readers.jobOverlap ?? readFleetJobOverlap)(input)),
+    fleet_job_current_batch: fleetRoute(parseFleetJobCurrentBatchArgs, input => (readers.jobCurrentBatch ?? readFleetJobCurrentBatch)(input)),
+    fleet_job_current: fleetRoute(parseFleetJobCurrentArgs, input => (readers.jobCurrent ?? readFleetJobCurrent)(input)),
+    fleet_intent_read: fleetRoute(parseFleetIntentReadArgs, input => (readers.intentRead ?? readFleetIntent)(input)),
+    fleet_orchestration_read: fleetRoute(parseFleetOrchestrationReadArgs, input => (readers.orchestrationRead ?? readFleetOrchestration)(input)),
+    fleet_job_current_snapshot: fleetRoute(parseFleetJobCurrentSnapshotArgs, input => (readers.jobCurrentSnapshot ?? readFleetJobCurrentSnapshot)(input)),
+    fleet_job_patch: fleetRoute(parseFleetJobPatchArgs, input => (readers.jobPatch ?? readFleetJobPatch)(input)),
+    fleet_path_history: fleetRoute(parseFleetPathHistoryArgs, input => (readers.pathHistory ?? readFleetPathHistory)(input)),
+    fleet_path_cochanges: fleetRoute(parseFleetPathCochangesArgs, input => (readers.pathCochanges ?? readFleetPathCochanges)(input)),
+    fleet_job_precheck: fleetRoute(parseFleetJobPrecheckArgs, input => (readers.jobPrecheck ?? readFleetJobPrecheck)(input)),
+    fleet_job_precheck_batch: fleetRoute(parseFleetJobPrecheckBatchArgs, input => (readers.jobPrecheckBatch ?? readFleetJobPrecheckBatch)(input)),
+    fleet_main_health: fleetRoute(parseFleetNoArgs, () => (readers.mainHealth ?? readFleetMainHealthTool)()),
+    fleet_waste_risk: fleetRoute(parseFleetNoArgs, () => (readers.wasteRisk ?? readFleetWasteRiskTool)()),
+    fleet_kept: fleetRoute(parseFleetNoArgs, () => (readers.kept ?? readFleetKeptTool)()),
+    fleet_trim: fleetRoute(parseFleetNoArgs, () => (readers.trim ?? readFleetTrimTool)()),
+    fleet_email_outbox: fleetRoute(parseFleetEmailOutboxArgs, input => (readers.emailOutbox ?? readFleetEmailOutbox)(input)),
+    fleet_email_outbox_await: fleetRoute(parseFleetEmailOutboxAwaitArgs,
+      (input, signal) => (readers.emailOutboxAwait ?? readFleetEmailOutboxAwait)(input, signal)),
+    fleet_comms_readiness: fleetRoute(parseFleetCommsReadinessArgs, () => (readers.commsReadiness ?? readFleetCommsReadiness)()),
+    fleet_email_outbox_batch_await: fleetRoute(parseFleetEmailOutboxBatchAwaitArgs,
+      (input, signal) => (readers.emailOutboxBatchAwait ?? readFleetEmailOutboxBatchAwait)(input, signal)),
+    fleet_comms_inbox: fleetRoute(parseFleetCommsInboxArgs, input => (readers.commsInbox ?? readFleetCommsInbox)(input)),
+    fleet_comms_requests: fleetRoute(parseFleetCommsRequestsArgs, input => (readers.commsRequests ?? readFleetCommsRequests)(input)),
+    fleet_mason_inbox: fleetRoute(parseFleetMasonInboxArgs, input => (readers.masonInbox ?? readFleetMasonInbox)(input)),
+    fleet_comms_status: fleetRoute(parseFleetCommsStatusArgs, () => (readers.commsStatus ?? readFleetCommsStatus)()),
+    fleet_comms_thread: fleetRoute(parseFleetCommsThreadArgs, input => (readers.commsThread ?? readFleetCommsThread)(input)),
+    fleet_owner_history: fleetRoute(parseFleetOwnerHistoryArgs, input => (readers.ownerHistory ?? readFleetOwnerHistory)(input)),
+    fleet_owner_pair: fleetRoute(parseFleetOwnerPairArgs, () => (readers.ownerPair ?? readFleetOwnerPair)()),
+    fleet_mason_thread: fleetRoute(parseFleetMasonThreadArgs, input => (readers.masonThread ?? readFleetMasonThread)(input)),
+    fleet_leader_thread: fleetRoute(parseFleetLeaderThreadArgs, input => (readers.leaderThread ?? readFleetLeaderThread)(input)),
+    fleet_leader_replies: fleetRoute(parseFleetLeaderRepliesArgs, input => (readers.leaderReplies ?? readFleetLeaderReplies)(input)),
+    fleet_leader_network: fleetRoute(parseFleetLeaderNetworkArgs, input => (readers.leaderNetwork ?? readFleetLeaderNetwork)(input)),
+    fleet_subagent: fleetRoute(parseFleetSubagentArgs, input => (readers.subagent ?? readFleetSubagent)(input)),
+    fleet_comms_health: fleetRoute(parseFleetCommsHealthArgs, () => (readers.commsHealth ?? readFleetCommsHealth)()),
+    fleet_comms_agent_status: fleetRoute(parseFleetCommsAgentStatusArgs, () => (readers.commsAgentStatus ?? readFleetCommsAgentStatus)()),
+    fleet_comms_agent_inbox: fleetRoute(parseFleetCommsAgentInboxArgs, input => (readers.commsAgentInbox ?? readFleetCommsAgentInbox)(input)),
+    fleet_comms_agent_archive: fleetRoute(parseFleetCommsAgentArchiveArgs, input => (readers.commsAgentArchive ?? readFleetCommsAgentArchive)(input)),
+    fleet_comms_agent_runs: fleetRoute(parseFleetCommsAgentRunsArgs, input => (readers.commsAgentRuns ?? readFleetCommsAgentRuns)(input)),
+    fleet_comms_agent_drafts: fleetRoute(parseFleetCommsAgentDraftsArgs, input => (readers.commsAgentDrafts ?? readFleetCommsAgentDrafts)(input)),
+    fleet_comms_agent_sends: fleetRoute(parseFleetCommsAgentSendsArgs, input => (readers.commsAgentSends ?? readFleetCommsAgentSends)(input)),
+    fleet_drafts: fleetRoute(parseFleetDraftsArgs, input => (readers.drafts ?? readFleetDrafts)(input)),
+    fleet_comms_diagnose: fleetRoute(parseFleetCommsDiagnoseArgs, () => (readers.commsDiagnose ?? readFleetCommsDiagnose)()),
+    fleet_forum: fleetRoute(parseFleetForumArgs, input => (readers.forum ?? readFleetForum)(input)),
+    fleet_notify_rules: fleetRoute(parseFleetNotifyRulesArgs, () => (readers.notifyRules ?? readFleetNotifyRules)()),
+    fleet_notify_route: fleetRoute(parseFleetNotifyRouteArgs, input => (readers.notifyRoute ?? readFleetNotifyRoute)(input)),
+    fleet_email_diagnosis: fleetRoute(parseFleetEmailDiagnosisArgs, () => (readers.emailDiagnosis ?? readFleetEmailDiagnosis)()),
+    fleet_imessage_path: fleetRoute(parseFleetImessagePathArgs, () => (readers.imessagePath ?? readFleetImessagePath)()),
+    fleet_imessage_acks: fleetRoute(parseFleetImessageAcksArgs, input => (readers.imessageAcks ?? readFleetImessageAcks)(input)),
+    fleet_imessage_tasks: fleetRoute(parseFleetImessageTasksArgs, input => (readers.imessageTasks ?? readFleetImessageTasks)(input)),
+    fleet_imessage_doctor: fleetRoute(parseFleetImessageDoctorArgs, () => (readers.imessageDoctor ?? readFleetImessageDoctor)()),
+    fleet_teammate_latency: fleetRoute(parseFleetTeammateLatencyArgs, input => (readers.teammateLatency ?? readFleetTeammateLatency)(input)),
+    fleet_ci_resume_inputs: fleetRoute(parseFleetCiResumeInputsArgs, input => (readers.ciResumeInputs ?? readFleetCiResumeInputs)(input)),
+    fleet_ci_receipt_await: fleetRoute(parseFleetCiReceiptAwaitArgs, (input, signal) => (readers.ciReceiptAwait ?? readFleetCiReceiptAwait)(input, signal)),
+    fleet_ci_receipt_await_batch: fleetRoute(parseFleetCiReceiptAwaitBatchArgs,
+      (input, signal) => (readers.ciReceiptAwaitBatch ?? readFleetCiReceiptAwaitBatch)(input, signal)),
+    fleet_release_candidate: fleetRoute(parseFleetReleaseCandidateArgs, input => (readers.releaseCandidate ?? readFleetReleaseCandidate)(input)),
+    fleet_gmail_triage_latest: fleetRoute(parseFleetGmailTriageLatestArgs, () => (readers.gmailTriageLatest ?? readFleetGmailTriageLatest)()),
+    fleet_disk_forecast: fleetRoute(parseFleetDiskForecastArgs, () => (readers.diskForecast ?? readFleetDiskForecast)()),
+    fleet_gmail_archive_plan_latest: fleetRoute(parseFleetGmailArchivePlanLatestArgs,
+      input => (readers.gmailArchivePlanLatest ?? readFleetGmailArchivePlanLatest)(input)),
+    fleet_self_tick_last: fleetRoute(parseFleetSelfTickLastArgs, () => (readers.selfTickLast ?? readFleetSelfTickLast)()),
+    fleet_recheck: fleetRoute(parseFleetRecheckArgs, () => (readers.recheck ?? readFleetRecheckTool)()),
+    fleet_recheck_history: fleetRoute(parseFleetRecheckHistoryArgs, input => (readers.recheckHistory ?? readFleetRecheckHistoryTool)(input)),
+    fleet_bridge_check: fleetRoute(parseFleetBridgeCheckArgs, () => (readers.bridgeCheck ?? readFleetBridgeCheck)()),
+  }));
+}
+
 /** SDK transport injection permits a real protocol round trip without a child. */
 export function createFleetServer(readers: FleetReaders = { status: readFleetStatus, loop: readFleetLoop, bus: readFleetBusHops, busInbox: readFleetBusInbox }): Server {
   // The standalone binary embeds the version; npm/source installs have a
   // package.json. Do not import the mutation-capable gateway just for metadata.
   let version = process.env.ASHLR_VERSION;
   if (!version) {
-    try { version = (createRequire(import.meta.url)('../../package.json') as { version: string }).version; }
+    try {
+      const metadata: unknown = createRequire(import.meta.url)('../../package.json');
+      if (isRecord(metadata) && typeof metadata.version === 'string') version = metadata.version;
+    }
     catch { /* standalone distributions may not contain a package.json */ }
   }
   const server = new Server({ name: 'phantom-fleet', version: version || '0.0.0-unknown' }, {
@@ -642,7 +839,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_agent_work',
-      description: 'Read one agent\'s pending-work digest — the same readBusWorkMineWithSeats projection `phm agents bus work mine` serves, where fleet_agent_inbox answers only the addressed-mail slice and fleet_work_feed only the job list. The digest joins every pending surface for the agent in one read: live claims it holds under any of its labels (message-id claims resolved to the retained envelope they lease, each joined to the feed jobs its declared keys block), open and announced work-feed jobs with per-key hold coverage — each blocked key\'s shown holders (owner label, lease expiry, claim class) named inline, so a live worker reads differently from a stale lease without a claim list read — plus the durable work-status registry rows those announcements left behind once their retained receipts rolled off, each feed-forgotten job\'s last recorded status and live claim coverage — claimable work envelopes and worker-handoff assignments in bus-next order, the conversation threads waiting on its answer, its own unanswered asks, blocked threads it is a party to, wake hints, the next inbox page, legacy `phm bus` mailbox mail, the shared task board digest, the coordination work board\'s requests still needing a decision that involve the agent — addressed to it, sent by it or naming it claim owner, each carrying the board\'s own RECEIVED/ASSIGNED/BLOCKED classification, claim receipt and missing evidence — its registry channels, the fleet\'s open session-handoff checkpoints, the advisory fleet coordination ledger\'s pending surface addressed to or owed by the agent — live messages, assignment proposals and unpublished RESULT intents — and its bot-seat handoff records — pending records plus the journaled handoff notices still owed a confirmed bus or owner delivery, the same readSeatHandoffNotices ledger the unified inbox\'s seats source lists — and the fleet forum\'s pending posts it still owes an outcome on (its own open/overdue commitments and open proposals, the review-requests naming it `reviewer` and the body `@`-mentions of it that no later post it authored in the same thread has answered — a mention whose live `forum.mention` wake still lists in the inbox section yields until the wake TTL lapses — the same forum pending cuts the unified inbox\'s forum source serves) — and the peer mail the agentnet admission rule admits for the callsigns its peer bindings name, plus the unpublished peer work results those callsigns consumed whose recorded outcome the dispatch journal never confirmed published — the per-agent slice of the unified inbox\'s peer-dispatch source — each section reporting its own read state, so one unreadable store degrades only its own section and unknown stays unknown, never an empty list passed off as fact. `agent` is required — a handle, agent:<handle>, stable agt_ id or alias resolved through the server-owned registry; an unregistered ref resolves to no identity — agent.handle and agent.identity stay null and every section falls back to exact-label matching under the typed ref, never a guessed match. `job` keeps only pending work provably naming that job id — coordination ledger records carry no job citation, so every coordination class reports an honest empty under it, and work-board items report an honest empty the same way — a request envelope carries no job citation the board projection exposes — forum posts keep only those whose commitment payload jobId/reassignedJobId citation equals it (proposals, review-requests and mentions carry no job citation and never match), peers keeping admitted envelopes whose body job citation names it, peer-dispatch receipts keeping those whose journaled jobId equals it, seat handoffs and their notice debt keeping node-job refs equal to the id or bus-claim keys provably overlapping its declared claim keys, dead-letters keeping reports whose retained ORIGINAL body names the job under the same busBodyJobMatch join `phm agents bus dead-letters --job` applies — a dropped payload or a body naming no job never matching; `since` keeps only pending items whose recorded time reaches the cutoff (15m, 2h, 1d, epoch ms or an ISO time); `before` keeps only pending items whose recorded time is strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window on the sections whose stores keep a boundable timestamp — the inbox section applying it on receivedAt and the wakes section on the hint\'s queue time inside its own read, whose strictly-after `since` makes the wakes window (since, before), the sessions section bounding the journal\'s latest revision `at`, the coordination section bounding each ledger record\'s own `at`, forum posts bounding their `createdAt`, peer mail bounding its `receivedAt` — while channels and peer-dispatch receipts carry no boundable pending timestamp (a receipt\'s `at` stamps when dispatch journaled the work, not the unjournaled outcome move) and stay unfiltered, seats\' pending handoffs likewise carrying no per-record recency while its notice-debt records bound their journaled createdAt on the same window; `contains` keeps only rows whose scrubbed display text carries the needle as a case-insensitive substring; `priority` keeps only pending items stamped with that exact P0–P3 band on the sections whose items carry a wire band — claims keep only message claims whose resolved leased envelope reports it — work-board requests keeping those whose envelope reports that band — the same envelope.priority equality `phm fleet work-board --priority` applies inside its bounded scan — peers keeping admitted envelopes whose envelope reports that band — while feed jobs, announced jobs, thread sections, board rows, channels, sessions, coordination, seats, forum and peer-dispatch receipts carry no per-item band and stay unfiltered; `channel` keeps only pending items provably addressed to `group:<name>:*` of one bus channel under the strict channel-name grammar — the same room prefix every bus `--channel` read matches — on the sections whose items carry an address, work-board requests keeping those whose `to` carries the prefix (a board item naming no provable `to` never lists), while board rows, channels, sessions, coordination, seats, forum, peers and peer-dispatch receipts carry no per-item room and stay unfiltered; `topic` keeps only pending items provably addressed under one `group:<room>:<topic>` topic — the same `groupAddressTopicOf` verdict every bus `--topic` read applies, narrower than `channel`\'s room prefix, on the same address-carrying sections — the wakes and inbox sections forwarding it to their delegated reads\' own topic filters (wakes counting it inside the bounded queue-tail match — `matched` exact on a complete tail read, a proven lower bound under `truncated`; inbox reporting the true topic-filtered total its store-wide `matched` scan counts) — while board rows, channels, sessions, coordination, seats, forum, peers and peer-dispatch receipts carry no per-item topic and stay unfiltered; `from` keeps only pending items provably sent by the named agent ref under the same identity-label matching every bus `--from` read applies — feed jobs and announced jobs keep announcements whose owner resolves to the ref, next/handoffs/mailbox keep envelopes whose from matches, claims keep only message claims whose resolved leased envelope\'s from matches, the thread sections pass the ref into the shared conversations read\'s own from filter, wakes and inbox pass it to their own reads\' sender filters, and board deliveries keep only posts whose sender label matches while board tasks — which record no author — never match, coordination keeping only ledger records whose recorded sender label equals the ref exactly — message `from` fields and return `agent` labels, proposals carrying no sender never matching, the same exact-label rule `phm fleet coordination inbox --from` applies and never resolved through the bus registry — work-board requests keeping those whose `from` label the matcher accepts, a board item naming no provable `from` never listing under either sender filter — with sessions, seats, forum, peers, peer-dispatch receipts and channels carrying no per-record sender and staying unfiltered; `excludeFrom` inverts the same match — a section keeps an item unless its sender evidence resolves to the excluded ref, so board tasks stay listed under it, coordination drops only ledger records whose recorded sender label equals the excluded value — proposals and peer-dispatch receipts carrying no sender stay listed — and a sender both included and excluded matches nothing; `id` keeps only pending items that ARE the retained envelope the value names — the same exact-envelope match every bus `--id` read applies — feed jobs and announced jobs keeping the jobs whose cited wire ids (the work.post announcement, newest work.status or work.result receipt the job line prints) equal it, next/handoffs/mailbox keeping envelopes whose own id equals it, claims keeping only message claims whose resolved leased envelope\'s id equals it (a claim naming no resolved message never lists), and inbox/wakes/thread sections passing it to their own reads\' id filters, work-board requests keeping the item whose envelope id equals it, peers keeping admitted envelopes whose own wire id equals it, peer-dispatch receipts keeping those whose pw-… receipt id equals it, seats\' notice-debt records keeping the journaled handoff whose handoffId — the bus notice\'s envelope id when posted — equals it (a pending handoff record names no retained envelope id and stays whole), and board, channels, sessions, coordination and forum carry no per-item envelope citation the digest can prove and stay unfiltered; `inReplyTo` keeps only pending items whose body cites that envelope id through its own inReplyTo field — the same own-property exact match every bus `--in-reply-to` read applies, never the replyTo alias or a substring — next/handoffs/mailbox keeping envelopes whose body the citation rule accepts, claims keeping only message claims whose resolved leased envelope\'s own inReplyTo equals it, and inbox/wakes/thread sections passing it to their own reads\' in-reply-to filters, peers keeping admitted envelopes whose body the citation rule accepts, dead-letters keeping reports whose retained ORIGINAL body cites it through its own inReplyTo field under the same busBodyInReplyToMatch join `phm agents bus dead-letters --in-reply-to` applies — a dropped payload or a body citing none never matching — while feed jobs, announced jobs, board rows, work-board items — every listed envelope is a request, which by the board\'s own request rule cites no in-reply-to — channels, sessions, coordination, seats, forum and peer-dispatch receipts carry no retained body citation in their projections and stay unfiltered; `bodyKind` keeps only pending items whose body carries that exact kind discriminator — the same busBodyKind match every bus `--body-kind` read applies — next/handoffs/mailbox keeping envelopes of that kind, claims keeping only message claims whose resolved leased envelope reports it, inbox/wakes/thread sections passing it to their own reads\' body-kind filters, jobs and announced keeping the feed jobs citing a retained receipt of that kind (every job cites its work.post announcement, so work.post keeps them all) — work-board requests keeping those whose body reports that kind — the same busBodyKind own-field match `phm fleet work-board --body-kind` applies inside its bounded scan — peers keeping admitted envelopes whose body reports that kind — while board, channels, sessions, coordination, seats, forum and peer-dispatch receipts carry no per-item retained body and stay whole; `result` keeps only pending items tied to a `work.result` receipt reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary and kind-scoped busBodyResultOutcome own-field match every bus `--result` read applies — jobs and announced keeping the feed jobs whose newest retained work.result citation carries it (a job with no result receipt never matches), next/handoffs/mailbox keeping envelopes whose body is a work.result reporting it (claimable work, task and worker-handoff bodies never match, so those sections are provably empty), claims keeping only message claims whose resolved leased envelope\'s body reports it (a claim naming no resolved message never lists), inbox and wakes passing it to their own reads\' result filters, the thread sections passing it to the shared conversations read\'s member-message result filter — a thread survives when a member message is a work.result reporting that outcome, the same whole-thread member match agents conversations --result applies — work-board requests keeping those whose body is a work.result reporting it — the same busBodyResultOutcome own-field match `phm fleet work-board --result` applies inside its bounded scan, decided on the request envelope body while the item `result` field stays classifier evidence, never a wire outcome citation — peers keeping admitted envelopes whose body is a work.result reporting it, peer-dispatch receipts keeping those whose journaled outcome reports it, dead-letters keeping reports whose retained ORIGINAL body is a work.result reporting it under the same busBodyResultOutcome join `phm agents bus dead-letters --result` applies — a dropped payload or a body that is no result receipt never matching — while board, channels, sessions, coordination, seats and forum carry no per-item result evidence the digest can prove and stay unfiltered — `thread` keeps only pending items tied to one v2 conversation thread label — the same `busBodyThread` own-field match every bus `--thread` read applies: next/handoffs/mailbox keeping envelopes whose body carries it (claimable work, task and worker-handoff bodies declare none, so those sections are provably empty), claims keeping only message claims whose resolved leased envelope\'s body carries it (a claim naming no resolved message never lists), inbox and wakes passing it to their own reads\' thread filters, and the thread sections passing it to the shared conversations read\'s thread filter — a thread survives on any member message whose declared conversation bucket equals the label, the same whole-thread member match `agents conversations --thread` applies — dead-letters keeping reports whose retained ORIGINAL body carries the label under the same busBodyThread join `phm agents bus dead-letters --thread` applies — a dropped payload or a body declaring no thread never matching — while jobs, announced, board, channels, work-board items — the board projection exposes no thread label — sessions, coordination, seats, forum, peers and peer-dispatch receipts carry no per-item thread label the digest can prove and stay unfiltered — `key` keeps only pending items provably touching that v2 claim key under the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read\'s `--key` applies — claims keeping rows whose coordination key or resolved leased message\'s declared keys overlap, jobs/announced/statuses keeping feed rows whose declared claim keys overlap, next/handoffs/mailbox/context-replies/dead-letters/peers keeping envelopes whose body declares an overlapping key (claimable work, task and worker-handoff bodies declare none, so the pending-work sections come back honestly empty while a dead letter still matches on its retained original body), inbox/wakes/threads passing it to their own reads\' key filters (wakes resolving each hint\'s referent — a bus.send hint\'s retained envelope body or a claim-holder hint\'s status-registry claim keys — and failing closed unavailable when either store cannot be read), workBoard forwarding it to the board read\'s own key filter, sessions keeping handoffs whose cited claim key overlaps, seats keeping bus-claim refs whose work.ref IS the claim key while node-job refs never match, trail keeping expired markers whose claimKey overlaps, claimDrift forwarding it to the drift read (an unavailable key source degrading only that section), while board, coordination, orgOutbox, subagents, forum and peer-dispatch receipts carry no per-item claim-key evidence the digest can prove and report honestly empty — channels, sendGate and busMirror staying whole as the fleet-wide context sections every filter leaves alone — a value `parseClaimKey` rejects answering invalid before any store read — `repo` keeps only the pending items provably scoped to one owner/name repo — the same `busWorkFeedRepoKey` normalization and lowercase comparison `phm agents bus work mine --repo`, `work feed --repo`, `work statuses --repo`, `claim list --repo` and `claim-next --repo` apply: claims keeping rows `busClaimRepoMatch` proves in-repo (a repo:/path:/pr: key\'s parsed repo or a recorded team repo target) or whose resolved leased message\'s body provably scopes to it — a work.post body\'s own repo or a declared repo-scoped claim key under `busBodyRepoMatch`, a claim naming neither never listing — jobs/announced/statuses keeping rows whose repo equals the key, inbox forwarding it to its own repo filter, mailbox/next/handoffs/dead-letters/context-replies/peers deciding on each envelope\'s own body (claimable work and worker-handoff bodies declare no repo, so next/handoffs come back honestly empty), sessions forwarding it to `listSessionHandoffs`\' repo, workBoard forwarding it to the board read\'s own repo filter inside its bounded window, coordination keeping proposals whose recorded repo equals the key while ledger messages and returns carry no repo field and come back honestly empty, seats keeping bus-claim refs whose claim key repo-matches (node-job refs name a job id, never a repo), trail keeping expired markers whose claimKey repo-matches, agentSessions and peerDispatch keeping records whose cited job names a feed job the repo provably scopes — the same lazy `busWorkFeedJobIdsInRepo` join `key` runs over the digest\'s one shared feed read — wakes keeping hints whose resolved referent provably scopes to the repo, and forum/subagents/orgOutbox/board coming back honestly empty the same way they do under `key` — channels, sendGate, the three thread sections and claimDrift staying whole since the shared conversations and drift reads expose no repo-scoped filter a row\'s repo scope could be proven through — a value outside the owner/name slug grammar answering invalid before any store read — `status` keeps only the feed-job and registry rows whose recorded work status is this WORK_STATUSES member — the same closed enum `fleet_work_feed`\'s status filter, `fleet_work_statuses`\' status filter, `phm agents bus work feed --status`, `work statuses --status`, `claim list --status`, `work claims --status` and `claim-next`\'s feed-job join validate: jobs keeping only open-status feed jobs anyway (queued/rescheduled), so a status outside those two answers an honest empty jobs list while announced keeps the agent\'s own non-terminal announcements recording it and statuses keeps the durable registry rows recording it — the same row.status field `fleet_work_statuses` matches, its own non-terminal bound meaning a terminal status answers an honest empty list there too — every other section\'s projection carrying no work-status field the digest can prove and staying whole — `provider` keeps only the feed-job and registry rows announced for or recorded under this PROVIDERS member — the provider the work.post announcement declared for the dispatch, the same closed enum and job.provider/row.provider equality every sibling work read\'s provider filter applies — the same three sections applying it and every other section staying whole — and `tier` keeps only the feed jobs whose work.post announcement declared this WORK_TIERS dispatch tier — the same closed enum and dispatch.tier equality every sibling work read\'s tier filter applies, a job announcing no dispatch spec declaring no tier and never matching — jobs/announced applying it while statuses stays whole under `tier` the same way it does under `priority`/`channel`/`topic`, the durable registry row keeping no dispatch spec — every other section staying whole, a value outside any of the three enums answering invalid before any store read — `diverged` keeps only the jobs and announced sections\' feed jobs whose newest retained `work.result` citation reports a terminal outcome (complete/failed) newer than the job\'s last status move while the job still reads open — the same `busWorkJobDivergedResult` verdict `fleet_work_feed`\'s diverged filter, `phm agents bus work feed --diverged`, `claim list --diverged`, `claim-next --diverged` and the unified inbox\'s reconciliation items share — every other section carrying no result-vs-status divergence evidence the digest can prove and staying unfiltered (a statuses row is a registry record with no result citation; the pending-work and mail sections are envelope-level reads; the board, thread, registry and context sections have no feed-job projection), and the marker riding every read, filter or not — a flagged jobs or announced item carrying `diverged: true` in JSON and a trailing ` diverged` on its human line, an applied filter echoing `diverged` in the result — the same filters the `phm agents bus work mine` flags share, echoed back in the result. `seats` is the one non-filter key — `phm agents bus work mine --no-seats`\'s opt-out: absent or true keeps the full digest; false maps onto the shared read\'s includeSeats: false, leaving the seats section absent and skipping the seat plan\'s roster scan, coordination join and quota-evidence reads plus the handoff-notice ledger scan entirely — the forum, peers and peer-dispatch sections still read, none riding the seat plan — the cheaper digest for a caller that does not need seat-handoff work, which stay reachable through fleet_seat_handoffs, fleet_bot_seats and fleet_comms_inbox\'s seats source. Read-only: routing labels are data, never authenticated identity; claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; a missing or unreadable store, registry, hold table, mailbox, board, wake queue or seat file stays unavailable or unknown inside its own section, never an invented empty digest; no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts, releases or writes.',
+      description: 'Read one agent\'s pending-work digest — the same readBusWorkMineWithSeats projection `phm agents bus work mine` serves, where fleet_agent_inbox answers only the addressed-mail slice and fleet_work_feed only the job list. The digest joins every pending surface for the agent in one read: live claims it holds under any of its labels (message-id claims resolved to the retained envelope they lease, each joined to the feed jobs its declared keys block), open and announced work-feed jobs with per-key hold coverage — each blocked key\'s shown holders (owner label, lease expiry, claim class) named inline, so a live worker reads differently from a stale lease without a claim list read — plus the durable work-status registry rows those announcements left behind once their retained receipts rolled off, each feed-forgotten job\'s last recorded status and live claim coverage — claimable work envelopes and worker-handoff assignments in bus-next order, the conversation threads waiting on its answer, its own unanswered asks, blocked threads it is a party to, wake hints, the next inbox page, legacy `phm bus` mailbox mail, the shared task board digest, the coordination work board\'s requests still needing a decision that involve the agent — addressed to it, sent by it or naming it claim owner, each carrying the board\'s own RECEIVED/ASSIGNED/BLOCKED classification, claim receipt and missing evidence — its registry channels, the fleet\'s open session-handoff checkpoints, the advisory fleet coordination ledger\'s pending surface addressed to or owed by the agent — live messages, assignment proposals and unpublished RESULT intents — and its bot-seat handoff records — pending records plus the journaled handoff notices still owed a confirmed bus or owner delivery, the same readSeatHandoffNotices ledger the unified inbox\'s seats source lists — and the fleet forum\'s pending posts it still owes an outcome on (its own open/overdue commitments and open proposals, the review-requests naming it `reviewer` and the body `@`-mentions of it that no later post it authored in the same thread has answered — a mention whose live `forum.mention` wake still lists in the inbox section yields until the wake TTL lapses — the same forum pending cuts the unified inbox\'s forum source serves) — and the peer mail the agentnet admission rule admits for the callsigns its peer bindings name, plus the unpublished peer work results those callsigns consumed whose recorded outcome the dispatch journal never confirmed published — the per-agent slice of the unified inbox\'s peer-dispatch source — each section reporting its own read state, so one unreadable store degrades only its own section and unknown stays unknown, never an empty list passed off as fact. `agent` is required — a handle, agent:<handle>, stable agt_ id or alias resolved through the server-owned registry; an unregistered ref resolves to no identity — agent.handle and agent.identity stay null and every section falls back to exact-label matching under the typed ref, never a guessed match. `job` keeps only pending work provably naming that job id — coordination ledger records carry no job citation, so every coordination class reports an honest empty under it, and work-board items report an honest empty the same way — a request envelope carries no job citation the board projection exposes — forum posts keep only those whose commitment payload jobId/reassignedJobId citation equals it (proposals, review-requests and mentions carry no job citation and never match), peers keeping admitted envelopes whose body job citation names it, peer-dispatch receipts keeping those whose journaled jobId equals it, seat handoffs and their notice debt keeping node-job refs equal to the id or bus-claim keys provably overlapping its declared claim keys, dead-letters keeping reports whose retained ORIGINAL body names the job under the same busBodyJobMatch join `phm agents bus dead-letters --job` applies — a dropped payload or a body naming no job never matching; `since` keeps only pending items whose recorded time reaches the cutoff (15m, 2h, 1d, epoch ms or an ISO time); `before` keeps only pending items whose recorded time is strictly before its own cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window on the sections whose stores keep a boundable timestamp — the inbox section applying it on receivedAt and the wakes section on the hint\'s queue time inside its own read, whose strictly-after `since` makes the wakes window (since, before), the sessions section bounding the journal\'s latest revision `at`, the coordination section bounding each ledger record\'s own `at`, forum posts bounding their `createdAt`, peer mail bounding its `receivedAt` — while channels and peer-dispatch receipts carry no boundable pending timestamp (a receipt\'s `at` stamps when dispatch journaled the work, not the unjournaled outcome move) and stay unfiltered, seats\' pending handoffs likewise carrying no per-record recency while its notice-debt records bound their journaled createdAt on the same window; `contains` keeps only rows whose scrubbed display text carries the needle as a case-insensitive substring; `priority` keeps only pending items stamped with that exact P0–P3 band on the sections whose items carry a wire band — claims keep only message claims whose resolved leased envelope reports it — work-board requests keeping those whose envelope reports that band — the same envelope.priority equality `phm fleet work-board --priority` applies inside its bounded scan — peers keeping admitted envelopes whose envelope reports that band — while feed jobs, announced jobs, thread sections, board rows, channels, sessions, coordination, seats, forum and peer-dispatch receipts carry no per-item band and stay unfiltered; `channel` keeps only pending items provably addressed to `group:<name>:*` of one bus channel under the strict channel-name grammar — the same room prefix every bus `--channel` read matches — on the sections whose items carry an address, work-board requests keeping those whose `to` carries the prefix (a board item naming no provable `to` never lists), while board rows, channels, sessions, coordination, seats, forum, peers and peer-dispatch receipts carry no per-item room and stay unfiltered; `topic` keeps only pending items provably addressed under one `group:<room>:<topic>` topic — the same `groupAddressTopicOf` verdict every bus `--topic` read applies, narrower than `channel`\'s room prefix, on the same address-carrying sections — the wakes and inbox sections forwarding it to their delegated reads\' own topic filters (wakes counting it inside the bounded queue-tail match — `matched` exact on a complete tail read, a proven lower bound under `truncated`; inbox reporting the true topic-filtered total its store-wide `matched` scan counts) — while board rows, channels, sessions, coordination, seats, forum, peers and peer-dispatch receipts carry no per-item topic and stay unfiltered; `from` keeps only pending items provably sent by the named agent ref under the same identity-label matching every bus `--from` read applies — feed jobs and announced jobs keep announcements whose owner resolves to the ref, next/handoffs/mailbox keep envelopes whose from matches, claims keep only message claims whose resolved leased envelope\'s from matches, the thread sections pass the ref into the shared conversations read\'s own from filter, wakes and inbox pass it to their own reads\' sender filters, and board deliveries keep only posts whose sender label matches while board tasks — which record no author — never match, coordination keeping only ledger records whose recorded sender label equals the ref exactly — message `from` fields and return `agent` labels, proposals carrying no sender never matching, the same exact-label rule `phm fleet coordination inbox --from` applies and never resolved through the bus registry — work-board requests keeping those whose `from` label the matcher accepts, a board item naming no provable `from` never listing under either sender filter — with sessions, seats, forum, peers, peer-dispatch receipts and channels carrying no per-record sender and staying unfiltered; `excludeFrom` inverts the same match — a section keeps an item unless its sender evidence resolves to the excluded ref, so board tasks stay listed under it, coordination drops only ledger records whose recorded sender label equals the excluded value — proposals and peer-dispatch receipts carrying no sender stay listed — and a sender both included and excluded matches nothing; `id` keeps only pending items that ARE the retained envelope the value names — the same exact-envelope match every bus `--id` read applies — feed jobs and announced jobs keeping the jobs whose cited wire ids (the work.post announcement, newest work.status or work.result receipt the job line prints) equal it, next/handoffs/mailbox keeping envelopes whose own id equals it, claims keeping only message claims whose resolved leased envelope\'s id equals it (a claim naming no resolved message never lists), and inbox/wakes/thread sections passing it to their own reads\' id filters, work-board requests keeping the item whose envelope id equals it, peers keeping admitted envelopes whose own wire id equals it, peer-dispatch receipts keeping those whose pw-… receipt id equals it, seats\' notice-debt records keeping the journaled handoff whose handoffId — the bus notice\'s envelope id when posted — equals it (a pending handoff record names no retained envelope id and stays whole), and board, channels, sessions, coordination and forum carry no per-item envelope citation the digest can prove and stay unfiltered; `inReplyTo` keeps only pending items whose body cites that envelope id through its own inReplyTo field — the same own-property exact match every bus `--in-reply-to` read applies, never the replyTo alias or a substring — next/handoffs/mailbox keeping envelopes whose body the citation rule accepts, claims keeping only message claims whose resolved leased envelope\'s own inReplyTo equals it, and inbox/wakes/thread sections passing it to their own reads\' in-reply-to filters, peers keeping admitted envelopes whose body the citation rule accepts, dead-letters keeping reports whose retained ORIGINAL body cites it through its own inReplyTo field under the same busBodyInReplyToMatch join `phm agents bus dead-letters --in-reply-to` applies — a dropped payload or a body citing none never matching — while feed jobs, announced jobs, board rows, work-board items — every listed envelope is a request, which by the board\'s own request rule cites no in-reply-to — channels, sessions, coordination, seats, forum and peer-dispatch receipts carry no retained body citation in their projections and stay unfiltered; `bodyKind` keeps only pending items whose body carries that exact kind discriminator — the same busBodyKind match every bus `--body-kind` read applies — next/handoffs/mailbox keeping envelopes of that kind, claims keeping only message claims whose resolved leased envelope reports it, inbox/wakes/thread sections passing it to their own reads\' body-kind filters, jobs and announced keeping the feed jobs citing a retained receipt of that kind (every job cites its work.post announcement, so work.post keeps them all) — work-board requests keeping those whose body reports that kind — the same busBodyKind own-field match `phm fleet work-board --body-kind` applies inside its bounded scan — peers keeping admitted envelopes whose body reports that kind — while board, channels, sessions, coordination, seats, forum and peer-dispatch receipts carry no per-item retained body and stay whole; `result` keeps only pending items tied to a `work.result` receipt reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary and kind-scoped busBodyResultOutcome own-field match every bus `--result` read applies — jobs and announced keeping the feed jobs whose newest retained work.result citation carries it (a job with no result receipt never matches), next/handoffs/mailbox keeping envelopes whose body is a work.result reporting it (claimable work, task and worker-handoff bodies never match, so those sections are provably empty), claims keeping only message claims whose resolved leased envelope\'s body reports it (a claim naming no resolved message never lists), inbox and wakes passing it to their own reads\' result filters, the thread sections passing it to the shared conversations read\'s member-message result filter — a thread survives when a member message is a work.result reporting that outcome, the same whole-thread member match agents conversations --result applies — work-board requests keeping those whose body is a work.result reporting it — the same busBodyResultOutcome own-field match `phm fleet work-board --result` applies inside its bounded scan, decided on the request envelope body while the item `result` field stays classifier evidence, never a wire outcome citation — peers keeping admitted envelopes whose body is a work.result reporting it, peer-dispatch receipts keeping those whose journaled outcome reports it, dead-letters keeping reports whose retained ORIGINAL body is a work.result reporting it under the same busBodyResultOutcome join `phm agents bus dead-letters --result` applies — a dropped payload or a body that is no result receipt never matching — while board, channels, sessions, coordination, seats and forum carry no per-item result evidence the digest can prove and stay unfiltered — `thread` keeps only pending items tied to one v2 conversation thread label — the same `busBodyThread` own-field match every bus `--thread` read applies: next/handoffs/mailbox keeping envelopes whose body carries it (claimable work, task and worker-handoff bodies declare none, so those sections are provably empty), claims keeping only message claims whose resolved leased envelope\'s body carries it (a claim naming no resolved message never lists), inbox and wakes passing it to their own reads\' thread filters, and the thread sections passing it to the shared conversations read\'s thread filter — a thread survives on any member message whose declared conversation bucket equals the label, the same whole-thread member match `agents conversations --thread` applies — dead-letters keeping reports whose retained ORIGINAL body carries the label under the same busBodyThread join `phm agents bus dead-letters --thread` applies — a dropped payload or a body declaring no thread never matching — while jobs, announced, board, channels, work-board items — the board projection exposes no thread label — sessions, coordination, seats, forum, peers and peer-dispatch receipts carry no per-item thread label the digest can prove and stay unfiltered — `key` keeps only pending items provably touching that v2 claim key under the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read\'s `--key` applies — claims keeping rows whose coordination key or resolved leased message\'s declared keys overlap, jobs/announced/statuses keeping feed rows whose declared claim keys overlap, next/handoffs/mailbox/context-replies/dead-letters/peers keeping envelopes whose body declares an overlapping key (claimable work, task and worker-handoff bodies declare none, so the pending-work sections come back honestly empty while a dead letter still matches on its retained original body), inbox/wakes/threads passing it to their own reads\' key filters (wakes resolving each hint\'s referent — a bus.send hint\'s retained envelope body or a claim-holder hint\'s status-registry claim keys — and failing closed unavailable when either store cannot be read), workBoard forwarding it to the board read\'s own key filter, sessions keeping handoffs whose cited claim key overlaps, seats keeping bus-claim refs whose work.ref IS the claim key while node-job refs never match, trail keeping expired markers whose claimKey overlaps, claimDrift forwarding it to the drift read (an unavailable key source degrading only that section), agentSessions, peer-dispatch receipts and forum commitments keep items citing a work-feed job whose claim keys overlap the query (forum commitments use jobId or reassignedJobId, and a feed that cannot complete leaves every job unproven), while board, coordination, orgOutbox and subagents lack claim-key evidence and report zero matches — channels, sendGate and busMirror staying whole as the fleet-wide context sections every filter leaves alone — a value `parseClaimKey` rejects answering invalid before any store read — `repo` keeps only the pending items provably scoped to one owner/name repo — the same `busWorkFeedRepoKey` normalization and lowercase comparison `phm agents bus work mine --repo`, `work feed --repo`, `work statuses --repo`, `claim list --repo` and `claim-next --repo` apply: claims keeping rows `busClaimRepoMatch` proves in-repo (a repo:/path:/pr: key\'s parsed repo or a recorded team repo target) or whose resolved leased message\'s body provably scopes to it — a work.post body\'s own repo or a declared repo-scoped claim key under `busBodyRepoMatch`, a claim naming neither never listing — jobs/announced/statuses keeping rows whose repo equals the key, inbox forwarding it to its own repo filter, mailbox/next/handoffs/dead-letters/context-replies/peers deciding on each envelope\'s own body (claimable work and worker-handoff bodies declare no repo, so next/handoffs come back honestly empty), sessions forwarding it to `listSessionHandoffs`\' repo, workBoard forwarding it to the board read\'s own repo filter inside its bounded window, coordination keeping proposals whose recorded repo equals the key while ledger messages and returns carry no repo field and come back honestly empty, seats keeping bus-claim refs whose claim key repo-matches (node-job refs name a job id, never a repo), trail keeping expired markers whose claimKey repo-matches, agentSessions and peerDispatch keeping records whose cited job names a feed job the repo provably scopes — the same lazy `busWorkFeedJobIdsInRepo` join `key` runs over the digest\'s one shared feed read — wakes keeping hints whose resolved referent provably scopes to the repo, and forum/subagents/orgOutbox/board coming back honestly empty the same way they do under `key` — channels, sendGate, the three thread sections and claimDrift staying whole since the shared conversations and drift reads expose no repo-scoped filter a row\'s repo scope could be proven through — a value outside the owner/name slug grammar answering invalid before any store read — `status` keeps only the feed-job and registry rows whose recorded work status is this WORK_STATUSES member — the same closed enum `fleet_work_feed`\'s status filter, `fleet_work_statuses`\' status filter, `phm agents bus work feed --status`, `work statuses --status`, `claim list --status`, `work claims --status` and `claim-next`\'s feed-job join validate: jobs keeping only open-status feed jobs anyway (queued/rescheduled), so a status outside those two answers an honest empty jobs list while announced keeps the agent\'s own non-terminal announcements recording it and statuses keeps the durable registry rows recording it — the same row.status field `fleet_work_statuses` matches, its own non-terminal bound meaning a terminal status answers an honest empty list there too — every other section\'s projection carrying no work-status field the digest can prove and staying whole — `provider` keeps only the feed-job and registry rows announced for or recorded under this PROVIDERS member — the provider the work.post announcement declared for the dispatch, the same closed enum and job.provider/row.provider equality every sibling work read\'s provider filter applies — the same three sections applying it and every other section staying whole — and `tier` keeps only the feed jobs whose work.post announcement declared this WORK_TIERS dispatch tier — the same closed enum and dispatch.tier equality every sibling work read\'s tier filter applies, a job announcing no dispatch spec declaring no tier and never matching — jobs/announced applying it while statuses stays whole under `tier` the same way it does under `priority`/`channel`/`topic`, the durable registry row keeping no dispatch spec — every other section staying whole, a value outside any of the three enums answering invalid before any store read — `diverged` keeps only the jobs and announced sections\' feed jobs whose newest retained `work.result` citation reports a terminal outcome (complete/failed) newer than the job\'s last status move while the job still reads open — the same `busWorkJobDivergedResult` verdict `fleet_work_feed`\'s diverged filter, `phm agents bus work feed --diverged`, `claim list --diverged`, `claim-next --diverged` and the unified inbox\'s reconciliation items share — every other section carrying no result-vs-status divergence evidence the digest can prove and staying unfiltered (a statuses row is a registry record with no result citation; the pending-work and mail sections are envelope-level reads; the board, thread, registry and context sections have no feed-job projection), and the marker riding every read, filter or not — a flagged jobs or announced item carrying `diverged: true` in JSON and a trailing ` diverged` on its human line, an applied filter echoing `diverged` in the result — the same filters the `phm agents bus work mine` flags share, echoed back in the result. `seats` is the one non-filter key — `phm agents bus work mine --no-seats`\'s opt-out: absent or true keeps the full digest; false maps onto the shared read\'s includeSeats: false, leaving the seats section absent and skipping the seat plan\'s roster scan, coordination join and quota-evidence reads plus the handoff-notice ledger scan entirely — the forum, peers and peer-dispatch sections still read, none riding the seat plan — the cheaper digest for a caller that does not need seat-handoff work, which stay reachable through fleet_seat_handoffs, fleet_bot_seats and fleet_comms_inbox\'s seats source. Read-only: routing labels are data, never authenticated identity; claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; a missing or unreadable store, registry, hold table, mailbox, board, wake queue or seat file stays unavailable or unknown inside its own section, never an invented empty digest; no caller root, path or cwd is accepted, and the tool never claims, acks, replies, posts, releases or writes.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -911,8 +1108,8 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_agent_mesh',
-      description: 'Read the flat agent mesh — the same readAgentMesh projection `phm agents mesh status [--json]` serves, where fleet_agent_identities lists the registered identities, fleet_agent_identity resolves one ref to its card, fleet_agent_channels the channel roster, fleet_agent_roster the live probed session roster, fleet_agent_edges the message-link topology and fleet_bus_status the bus stores\' health — none answers the bus-native observation question an agent asks before it addresses or waits on anyone: "which registered identities are observable right now, under which direct agent:<handle> address, lane, last-seen, current task and status" without shelling out to `phm`. Takes no arguments — every store root and clock stays server-owned and any argument is refused — because the shared fleet server has no per-caller PHM_AGENT_ID or root the read could narrow to. On ok the result is the projection\'s own agent-mesh.v1 view plus MCP metadata: `asOf` the read clock and `agents` every registered identity joined to its freshest retained fleet.mesh observation — address, lane, lastSeen, currentTask, status and whether the row came from a registry runtime or a bus desktop/cli/imessage observation; unknown providers and unobserved timestamps stay null, stale observations report unknown or offline, and a missing registry is an honest empty agents list — no identities are registered to observe. An unreadable registry or bus store reports its own status with an empty agents list, and a throwing read reports unavailable — never an empty roster passed off as fact. Read-only: the read joins the identity registry and retained bus receipts only — no probes, no network calls, no writes — and the tool never publishes observations, registers identities or mutates claims; routing labels and observations are data, never authenticated identity, presence proof or execution authority; no caller root, path or cwd is accepted.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read agent-mesh.v1 from the identity registry and retained fleet.mesh observations, the same projection as phm agents mesh status and ashlr_agent_bus_mesh. Rows include the direct address, lane, last-seen time, current task, status and observation source. Optional provider, lane and status filters match exactly. contains searches the display name, lane or current task case-insensitively. All filters must match and successful responses echo them in filters. skipped counts damaged retained rows. Read-only persisted observations carry no execution authority. The server owns the stores and clock, and no caller root, path or cwd is accepted. Unreadable stores report unavailable.',
+      inputSchema: AGENT_MESH_INPUT_SCHEMA,
       annotations,
     },
     {
@@ -1277,7 +1474,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_work_board',
-      description: 'Read the shared work board: the recent durable bus requests newest first, each classified RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with state, asOf, source and missing evidence plus channel and channelRef — the same listWorkBoard listing as `ashlr fleet work-board`, never a second classifier — the native `ashlr_comms_work_board` tool serves this same read on the native gateway. States are evidence only and grant no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity, and the board never includes message bodies. An unreadable inbox reports inbox "unavailable", never an invented empty board. `limit` caps returned items (1–100, default 20), `thread` keeps one exact channel_ref, `state` keeps only items the classifier placed in that state, `since` keeps only requests received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time) and `before` keeps only requests received strictly before its own cutoff on the same grammar — the pair reading one [since, before) window on the request\'s recorded receivedAt, the same bound every bus read applies; `channel` keeps only requests addressed to `group:<channel>:*` — the room\'s whole traffic under every topic — and `topic` keeps only requests addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component through the shared `groupAddressTopicOf` match every bus read\'s topic filter applies, composing with `channel` into one room AND one topic, while `id` keeps only the request whose own wire id is strictly equal — all three deciding on the request envelope\'s own `to`/`id` fields with no registry dependence, the same raw rules `ashlr fleet work-board --channel/--topic/--id` apply; `to` keeps only requests addressed to that agent under the shared pending-address rule `bus next` claims by, `with` keeps only the two-way exchange the `to` agent and one peer name — either direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies and requiring `to` — and `from`/`excludeFrom` keep or drop one sender identity — all resolved through the server-owned registry with exact-label matching kept on an unresolvable ref or unreadable registry, the same rules every other bus read\'s address filters apply; `priority` keeps one exact P0–P3 band, `job` keeps requests whose body names that job through the shared `busBodyJobMatch` rule, `bodyKind` keeps requests whose body carries that exact kind discriminator through the shared `busBodyKind` own-field match (case-sensitive, a body carrying no discriminator never matching), `result` keeps requests whose body is a `work.result` receipt reporting that one WORK_RESULT_OUTCOMES outcome, `key` keeps requests whose body declares a claim key overlapping that v2 claim key under the shared `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read\'s key filter applies — a `work.post` body\'s `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body\'s own `claimKey`, decided on each request envelope\'s own body with no feed join and a body declaring no key never matching — and `contains` keeps requests whose scrubbed one-line summary carries the needle as a case-insensitive substring — the same shared bus-read filters `ashlr fleet work-board --to/--from/--exclude-from/--priority/--job/--body-kind/--result/--key/--contains` apply, decided on each request envelope\'s own fields. The board lists requests only, so the reply-citation filter never applies — every listed request is by definition not a reply — and `thread` here is the channel_ref scope, not the v2 body thread label the flag name carries on other bus reads. Under `state`, a time bound or one of the narrowing filters the response also reports `matched`, the true filtered total across the whole settled scan before the cap. Reads the server-owned default fleet root only — no caller root, path or cwd is accepted — and the tool never writes, renews TTL, claims, dispatches or merges anything.',
+      description: 'Read the shared work board: the recent durable bus requests newest first, each classified RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED with state, asOf, source and missing evidence plus channel and channelRef — the same listWorkBoard listing as `ashlr fleet work-board`, never a second classifier — the native `ashlr_comms_work_board` tool serves this same read on the native gateway. States are evidence only and grant no dispatch, claim or merge authority; routing labels are untrusted data, never authenticated identity, and the board never includes message bodies. An unreadable inbox reports inbox "unavailable", never an invented empty board. `limit` caps returned items (1–100, default 20), `thread` keeps one exact channel_ref, `state` keeps only items the classifier placed in that state, `since` keeps only requests received at or after the cutoff (15m, 2h, 1d, epoch ms or an ISO time) and `before` keeps only requests received strictly before its own cutoff on the same grammar — the pair reading one [since, before) window on the request\'s recorded receivedAt, the same bound every bus read applies; `channel` keeps only requests addressed to `group:<channel>:*` — the room\'s whole traffic under every topic — and `topic` keeps only requests addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component through the shared `groupAddressTopicOf` match every bus read\'s topic filter applies, composing with `channel` into one room AND one topic, while `id` keeps only the request whose own wire id is strictly equal — all three deciding on the request envelope\'s own `to`/`id` fields with no registry dependence, the same raw rules `ashlr fleet work-board --channel/--topic/--id` apply; `to` keeps only requests addressed to that agent under the shared pending-address rule `bus next` claims by, `with` keeps only the two-way exchange the `to` agent and one peer name — either direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies and requiring `to` — and `from`/`excludeFrom` keep or drop one sender identity — all resolved through the server-owned registry with exact-label matching kept on an unresolvable ref or unreadable registry, the same rules every other bus read\'s address filters apply; `priority` keeps one exact P0–P3 band, `job` keeps requests whose body names that job through the shared `busBodyJobMatch` rule, `bodyKind` keeps requests whose body carries that exact kind discriminator through the shared `busBodyKind` own-field match (case-sensitive, a body carrying no discriminator never matching), `result` keeps requests whose body is a `work.result` receipt reporting that one WORK_RESULT_OUTCOMES outcome, `key` keeps requests whose body declares a claim key overlapping that v2 claim key under the shared `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read\'s key filter applies — a `work.post` body\'s `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body\'s own `claimKey`, decided on each request envelope\'s own body with no feed join and a body declaring no key never matching — `repo` keeps requests whose body provably scopes to that one owner/name repo under the shared `busBodyRepoMatch` verdict every bus read\'s --repo applies — a `work.post` body\'s own `repo` slug equal case-insensitively or any claim key the body declares repo-scoped to it, a body naming no repo never matching — and `contains` keeps requests whose scrubbed one-line summary carries the needle as a case-insensitive substring — the same shared bus-read filters `ashlr fleet work-board --to/--from/--exclude-from/--priority/--job/--body-kind/--result/--key/--repo/--contains` apply, decided on each request envelope\'s own fields. The board lists requests only, so the reply-citation filter never applies — every listed request is by definition not a reply — and `thread` here is the channel_ref scope, not the v2 body thread label the flag name carries on other bus reads. Under `state`, a time bound or one of the narrowing filters the response also reports `matched`, the true filtered total across the whole settled scan before the cap. Reads the server-owned default fleet root only — no caller root, path or cwd is accepted — and the tool never writes, renews TTL, claims, dispatches or merges anything.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1298,6 +1495,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
           bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only requests whose body carries this exact kind discriminator through the shared `busBodyKind` own-field match — case-sensitive; a body carrying no discriminator never matches.' },
           result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Keep only requests whose body is a `work.result` receipt reporting this one outcome — the same WORK_RESULT_OUTCOMES vocabulary every bus read\'s `--result` filter validates; every other body kind and a result carrying no outcome never matches.' },
           key: { type: 'string', description: 'Keep only requests whose body declares a claim key overlapping this validated v2 claim key — a work.post body\'s claimKeys entry or a work.claim/work.release/work.result body\'s own claimKey, under the same claimKeysOverlap verdict `ashlr fleet work-board --key`, `phm comms bus read --key` and every other bus read\'s key filter apply; a body declaring no key never matches and a value parseClaimKey rejects is refused.' },
+          repo: { type: 'string', description: 'Keep only requests whose body provably scopes to this owner/name repo under the shared busBodyRepoMatch verdict every bus read\'s --repo applies — a work.post body\'s own repo slug equal case-insensitively or any claim key the body declares repo-scoped to it; a body naming no repo never matches and a value that is not an owner/name slug is refused.' },
           contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Keep only requests whose scrubbed one-line summary carries this needle as a case-insensitive substring — the same `busReadContainsMatch` rule every bus read\'s `contains` filter applies, matching the rendered summary, never the raw body.' },
         },
         additionalProperties: false,
@@ -2554,6 +2752,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       annotations,
     },
   ] }));
+  const routes = fleetToolRoutes(readers);
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args = {} } = request.params;
     // Low-level SDK servers do not validate arguments against tools/list schemas.
@@ -2564,409 +2763,19 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       const { readNativeUpdateStatus } = await import('../core/desktop/native-update-status.js');
       return { content: [{ type: 'text', text: JSON.stringify(readNativeUpdateStatus()) }] };
     }
-    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_bus_stream' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_trail' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_message_graph' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_agent_chat' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_group' && name !== 'fleet_bus_presence' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_board_read' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_bots' && name !== 'fleet_bot' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_work_state' && name !== 'fleet_work_claims' && name !== 'fleet_work_statuses' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_channels_status' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_slack_map' && name !== 'fleet_slack_trace' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_requests' && name !== 'fleet_mason_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_owner_pair' && name !== 'fleet_mason_thread' && name !== 'fleet_leader_thread' && name !== 'fleet_leader_replies' && name !== 'fleet_leader_network' && name !== 'fleet_subagent' && name !== 'fleet_comms_health' && name !== 'fleet_comms_agent_status' && name !== 'fleet_comms_agent_inbox' && name !== 'fleet_comms_agent_archive' && name !== 'fleet_comms_agent_runs' && name !== 'fleet_comms_agent_drafts' && name !== 'fleet_comms_agent_sends' && name !== 'fleet_drafts' && name !== 'fleet_comms_diagnose' && name !== 'fleet_forum' && name !== 'fleet_notify_rules' && name !== 'fleet_notify_route' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_imessage_doctor' && name !== 'fleet_teammate_latency' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
+    const route = routes.get(name);
+    if (!route) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown fleet tool.');
     }
-    if (args == null || typeof args !== 'object' || Array.isArray(args)) {
+    if (!isRecord(args)) {
       throw new McpError(ErrorCode.InvalidParams, 'Invalid fleet tool arguments.');
     }
-    const surfaceOwner = name === 'fleet_surface_owner' ? parseFleetSurfaceOwnerArgs(args) : null;
-    const claimExecution = name === 'fleet_claim_execution' ? parseFleetClaimExecutionArgs(args) : null;
-    const retry = name === 'fleet_staging_inventory_retry' ? await retryStagingInventory(args, readers.stagingScanner) : null;
-    const stagingRoots = name === 'fleet_staging_inventory_batch' ? parseStagingBatchArgs(args) : null;
-    const fleetStagingInventory = name === 'fleet_staging_inventory' ? parseFleetStagingInventoryArgs(args) : null;
-    const limited = name === 'fleet_loop';
-    const maxLimit = MAX_FLEET_TICKS;
-    const limit = args['limit'] ?? 20;
-    const emptyHours = args['hours'] === undefined ? 24 : args['hours'];
-    const busHopsArgs = name === 'fleet_bus_hops' ? parseFleetBusHopsArgs(args) : null;
-    const inbox = name === 'fleet_bus_inbox' ? parseFleetBusInboxArgs(args) : null;
-    const busStreamArgs = name === 'fleet_bus_stream' ? parseFleetBusStreamArgs(args) : null;
-    const agentInboxArgs = name === 'fleet_agent_inbox' ? parseFleetAgentInboxArgs(args) : null;
-    const agentWorkArgs = name === 'fleet_agent_work' ? parseFleetAgentWorkArgs(args) : null;
-    const agentWakesArgs = name === 'fleet_agent_wakes' ? parseFleetAgentWakesArgs(args) : null;
-    const agentTrailArgs = name === 'fleet_agent_trail' ? parseFleetAgentTrailArgs(args) : null;
-    const agentFollowArgs = name === 'fleet_agent_follow' ? parseFleetAgentFollowArgs(args) : null;
-    const agentMessagesArgs = name === 'fleet_agent_messages' ? parseFleetAgentMessagesArgs(args) : null;
-    const agentChannelsArgs = name === 'fleet_agent_channels' ? parseFleetAgentChannelsArgs(args) : null;
-    const agentIdentityArgs = name === 'fleet_agent_identity' ? parseFleetAgentIdentityArgs(args) : null;
-    const agentIdentitiesArgs = name === 'fleet_agent_identities' ? parseFleetAgentIdentitiesArgs(args) : null;
-    const agentConversationsArgs = name === 'fleet_agent_conversations' ? parseFleetAgentConversationsArgs(args) : null;
-    const agentEdgesArgs = name === 'fleet_agent_edges' ? parseFleetAgentEdgesArgs(args) : null;
-    const messageGraphArgs = name === 'fleet_message_graph' ? parseFleetMessageGraphArgs(args) : null;
-    const agentRosterArgs = name === 'fleet_agent_roster' ? parseFleetAgentRosterArgs(args) : null;
-    const agentMeshArgs = name === 'fleet_agent_mesh' ? parseFleetAgentMeshArgs(args) : null;
-    const agentChatArgs = name === 'fleet_agent_chat' ? parseFleetAgentChatArgs(args) : null;
-    const busChannelArgs = name === 'fleet_bus_channel' ? parseFleetBusChannelArgs(args) : null;
-    const busGroupArgs = name === 'fleet_bus_group' ? parseFleetBusGroupArgs(args) : null;
-    const busPresenceArgs = name === 'fleet_bus_presence' ? parseFleetBusPresenceArgs(args) : null;
-    const busShowArgs = name === 'fleet_bus_show' ? parseFleetBusShowArgs(args) : null;
-    const busThreadArgs = name === 'fleet_bus_thread' ? parseFleetBusThreadArgs(args) : null;
-    const busStatusArgs = name === 'fleet_bus_status' ? parseFleetBusStatusArgs(args) : null;
-    const busClaimsArgs = name === 'fleet_bus_claims' ? parseFleetBusClaimsArgs(args) : null;
-    const busBoardArgs = name === 'fleet_bus_board' ? parseFleetBusBoardArgs(args) : null;
-    const busBoardReadArgs = name === 'fleet_bus_board_read' ? parseFleetBusBoardReadArgs(args) : null;
-    const busDeadLettersArgs = name === 'fleet_bus_dead_letters' ? parseFleetBusDeadLettersArgs(args) : null;
-    const seatHandoffsArgs = name === 'fleet_seat_handoffs' ? parseFleetSeatHandoffsArgs(args) : null;
-    const botSeatsArgs = name === 'fleet_bot_seats' ? parseFleetBotSeatsArgs(args) : null;
-    const botsArgs = name === 'fleet_bots' ? parseFleetBotsArgs(args) : null;
-    const botArgs = name === 'fleet_bot' ? parseFleetBotArgs(args) : null;
-    const workFeedArgs = name === 'fleet_work_feed' ? parseFleetWorkFeedArgs(args) : null;
-    const workBoard = name === 'fleet_work_board' ? parseFleetWorkBoardArgs(args) : null;
-    const workTraceArgs = name === 'fleet_work_trace' ? parseFleetWorkTraceArgs(args) : null;
-    const workStateArgs = name === 'fleet_work_state' ? parseFleetWorkStateArgs(args) : null;
-    const workClaimsArgs = name === 'fleet_work_claims' ? parseFleetWorkClaimsArgs(args) : null;
-    const workStatusesArgs = name === 'fleet_work_statuses' ? parseFleetWorkStatusesArgs(args) : null;
-    const coordinationClaimsNow = name === 'fleet_coordination_claims' ? Date.now() : 0;
-    const coordinationClaimsArgs = name === 'fleet_coordination_claims' ? parseFleetCoordinationClaimsArgs(args, coordinationClaimsNow) : null;
-    const coordinationReturnsArgs = name === 'fleet_coordination_returns' ? parseFleetCoordinationReturnsArgs(args) : null;
-    const coordinationInboxArgs = name === 'fleet_coordination_inbox' ? parseFleetCoordinationInboxArgs(args) : null;
-    const coordinationBoardArgs = name === 'fleet_coordination_board' ? parseFleetCoordinationBoardArgs(args) : null;
-    const reviewPick = name === 'fleet_review_pick' ? parseFleetReviewPickArgs(args) : null;
-    const orderState = name === 'fleet_order_state' ? parseFleetOrderStateArgs(args) : null;
-    const history = name === 'fleet_reset_history' ? parseFleetResetHistoryArgs(args) : null;
-    const resetGroupAwait = name === 'fleet_reset_group_await' ? parseFleetResetGroupAwaitArgs(args) : null;
-    const resetAwait = name === 'fleet_reset_await' ? parseFleetResetAwaitArgs(args) : null;
-    const resetReleaseAwait = name === 'fleet_reset_release_await' ? parseFleetResetReleaseAwaitArgs(args) : null;
-    const resetFollow = name === 'fleet_reset_follow' ? parseFleetResetFollowArgs(args) : null;
-    const jobHistory = name === 'fleet_job_history' ? parseFleetJobHistoryArgs(args) : null;
-    const jobHistoryBatch = name === 'fleet_job_history_batch' ? parseFleetJobHistoryBatchArgs(args) : null;
-    const jobOverlap = name === 'fleet_job_overlap' ? parseFleetJobOverlapArgs(args) : null;
-    const jobCurrentBatch = name === 'fleet_job_current_batch' ? parseFleetJobCurrentBatchArgs(args) : null;
-    const jobCurrent = name === 'fleet_job_current' ? parseFleetJobCurrentArgs(args) : null;
-    const jobCurrentSnapshot = name === 'fleet_job_current_snapshot' ? parseFleetJobCurrentSnapshotArgs(args) : null;
-    const jobPatchArgs = name === 'fleet_job_patch' ? parseFleetJobPatchArgs(args) : null;
-    const pathHistory = name === 'fleet_path_history' ? parseFleetPathHistoryArgs(args) : null;
-    const pathCochanges = name === 'fleet_path_cochanges' ? parseFleetPathCochangesArgs(args) : null;
-    const jobPrecheck = name === 'fleet_job_precheck' ? parseFleetJobPrecheckArgs(args) : null;
-    const jobPrecheckBatch = name === 'fleet_job_precheck_batch' ? parseFleetJobPrecheckBatchArgs(args) : null;
-    const emailOutbox = name === 'fleet_email_outbox' ? parseFleetEmailOutboxArgs(args) : null;
-    const emailOutboxAwait = name === 'fleet_email_outbox_await' ? parseFleetEmailOutboxAwaitArgs(args) : null;
-    const emailOutboxBatchAwait = name === 'fleet_email_outbox_batch_await' ? parseFleetEmailOutboxBatchAwaitArgs(args) : null;
-    const commsReadinessArgs = name === 'fleet_comms_readiness' ? parseFleetCommsReadinessArgs(args) : null;
-    const channelsOverviewArgs = name === 'fleet_channels_overview' ? parseFleetChannelsOverviewArgs(args) : null;
-    const channelsStatusArgs = name === 'fleet_channels_status' ? parseFleetChannelsStatusArgs(args) : null;
-    const channelHealthArgs = name === 'fleet_channel_health' ? parseFleetChannelHealthArgs(args) : null;
-    const commsInboxArgs = name === 'fleet_comms_inbox' ? parseFleetCommsInboxArgs(args) : null;
-    const commsRequestsArgs = name === 'fleet_comms_requests' ? parseFleetCommsRequestsArgs(args) : null;
-    const masonInboxArgs = name === 'fleet_mason_inbox' ? parseFleetMasonInboxArgs(args) : null;
-    const commsStatusArgs = name === 'fleet_comms_status' ? parseFleetCommsStatusArgs(args) : null;
-    const commsThreadArgs = name === 'fleet_comms_thread' ? parseFleetCommsThreadArgs(args) : null;
-    const ownerHistoryArgs = name === 'fleet_owner_history' ? parseFleetOwnerHistoryArgs(args) : null;
-    const ownerPairArgs = name === 'fleet_owner_pair' ? parseFleetOwnerPairArgs(args) : null;
-    const masonThreadArgs = name === 'fleet_mason_thread' ? parseFleetMasonThreadArgs(args) : null;
-    const leaderThreadArgs = name === 'fleet_leader_thread' ? parseFleetLeaderThreadArgs(args) : null;
-    const leaderRepliesArgs = name === 'fleet_leader_replies' ? parseFleetLeaderRepliesArgs(args) : null;
-    const leaderNetworkArgs = name === 'fleet_leader_network' ? parseFleetLeaderNetworkArgs(args) : null;
-    const subagentArgs = name === 'fleet_subagent' ? parseFleetSubagentArgs(args) : null;
-    const commsHealthArgs = name === 'fleet_comms_health' ? parseFleetCommsHealthArgs(args) : null;
-    const commsAgentStatusArgs = name === 'fleet_comms_agent_status' ? parseFleetCommsAgentStatusArgs(args) : null;
-    const commsAgentInboxArgs = name === 'fleet_comms_agent_inbox' ? parseFleetCommsAgentInboxArgs(args) : null;
-    const commsAgentArchiveArgs = name === 'fleet_comms_agent_archive' ? parseFleetCommsAgentArchiveArgs(args) : null;
-    const commsAgentRunsArgs = name === 'fleet_comms_agent_runs' ? parseFleetCommsAgentRunsArgs(args) : null;
-    const commsAgentDraftsArgs = name === 'fleet_comms_agent_drafts' ? parseFleetCommsAgentDraftsArgs(args) : null;
-    const commsAgentSendsArgs = name === 'fleet_comms_agent_sends' ? parseFleetCommsAgentSendsArgs(args) : null;
-    const draftsArgs = name === 'fleet_drafts' ? parseFleetDraftsArgs(args) : null;
-    const commsDiagnoseArgs = name === 'fleet_comms_diagnose' ? parseFleetCommsDiagnoseArgs(args) : null;
-    const forumArgs = name === 'fleet_forum' ? parseFleetForumArgs(args) : null;
-    const notifyRulesArgs = name === 'fleet_notify_rules' ? parseFleetNotifyRulesArgs(args) : null;
-    const notifyRouteArgs = name === 'fleet_notify_route' ? parseFleetNotifyRouteArgs(args) : null;
-    const emailDiagnosisArgs = name === 'fleet_email_diagnosis' ? parseFleetEmailDiagnosisArgs(args) : null;
-    const gmailTriageLatestArgs = name === 'fleet_gmail_triage_latest' ? parseFleetGmailTriageLatestArgs(args) : null;
-    const diskForecastArgs = name === 'fleet_disk_forecast' ? parseFleetDiskForecastArgs(args) : null;
-    const gmailArchivePlanLatestArgs = name === 'fleet_gmail_archive_plan_latest' ? parseFleetGmailArchivePlanLatestArgs(args) : null;
-    const imessagePathArgs = name === 'fleet_imessage_path' ? parseFleetImessagePathArgs(args) : null;
-    const imessageAcks = name === 'fleet_imessage_acks' ? parseFleetImessageAcksArgs(args) : null;
-    const imessageTasks = name === 'fleet_imessage_tasks' ? parseFleetImessageTasksArgs(args) : null;
-    const imessageDoctorArgs = name === 'fleet_imessage_doctor' ? parseFleetImessageDoctorArgs(args) : null;
-    const teammateLatencyArgs = name === 'fleet_teammate_latency' ? parseFleetTeammateLatencyArgs(args) : null;
-    const slackEvidenceArgs = name === 'fleet_slack_evidence' ? parseFleetSlackEvidenceArgs(args) : null;
-    const slackMapArgs = name === 'fleet_slack_map' ? parseFleetSlackMapArgs(args) : null;
-    const slackTraceArgs = name === 'fleet_slack_trace' ? parseFleetSlackTraceArgs(args) : null;
-    const claimNoticesArgs = name === 'fleet_claim_notices' ? parseFleetClaimNoticesArgs(args) : null;
-    const ciResumeInputs = name === 'fleet_ci_resume_inputs' ? parseFleetCiResumeInputsArgs(args) : null;
-    const ciReceiptAwait = name === 'fleet_ci_receipt_await' ? parseFleetCiReceiptAwaitArgs(args) : null;
-    const ciReceiptAwaitBatch = name === 'fleet_ci_receipt_await_batch' ? parseFleetCiReceiptAwaitBatchArgs(args) : null;
-    const orchestrationRead = name === 'fleet_orchestration_read' ? parseFleetOrchestrationReadArgs(args) : null;
-    const intentRead = name === 'fleet_intent_read' ? parseFleetIntentReadArgs(args) : null;
-    const selfTickLastArgs = name === 'fleet_self_tick_last' ? parseFleetSelfTickLastArgs(args) : null;
-    const unfedArgs = name === 'fleet_unfed' ? parseFleetUnfedArgs(args) : null;
-    const sessionHandoffArgs = name === 'fleet_session_handoff' ? parseFleetSessionHandoffArgs(args) : null;
-    const sessionHandoffsArgs = name === 'fleet_session_handoffs' ? parseFleetSessionHandoffsArgs(args) : null;
-    const peerLedgerArgs = name === 'fleet_peer_ledger' ? parseFleetPeerLedgerArgs(args) : null;
-    const recheckArgs = name === 'fleet_recheck' ? parseFleetRecheckArgs(args) : null;
-    const recheckHistory = name === 'fleet_recheck_history' ? parseFleetRecheckHistoryArgs(args) : null;
-    const releaseCandidate = name === 'fleet_release_candidate' ? parseFleetReleaseCandidateArgs(args) : null;
-    if (name === 'fleet_empties' ? Object.keys(args).some(key => key !== 'hours') || typeof emptyHours !== 'number' || !Number.isFinite(emptyHours) || emptyHours <= 0 || emptyHours > 2160 :
-        name === 'fleet_review_pick' ? reviewPick === null :
-        name === 'fleet_order_state' ? orderState === null :
-        name === 'fleet_work_board' ? workBoard === null :
-        name === 'fleet_work_trace' ? workTraceArgs === null :
-        name === 'fleet_work_state' ? workStateArgs === null :
-        name === 'fleet_work_claims' ? workClaimsArgs === null :
-        name === 'fleet_work_statuses' ? workStatusesArgs === null :
-        name === 'fleet_orchestration_read' ? orchestrationRead === null :
-        name === 'fleet_intent_read' ? intentRead === null :
-        name === 'fleet_self_tick_last' ? selfTickLastArgs === null :
-        name === 'fleet_unfed' ? unfedArgs === null :
-        name === 'fleet_runtime' ? parseFleetRuntimeArgs(args) === null :
-        name === 'fleet_peer_ledger' ? peerLedgerArgs === null :
-        name === 'fleet_session_handoff' ? sessionHandoffArgs === null :
-        name === 'fleet_session_handoffs' ? sessionHandoffsArgs === null :
-        name === 'fleet_surface_owner' ? surfaceOwner === null :
-        name === 'fleet_claim_execution' ? claimExecution === null :
-        name === 'fleet_recheck' ? recheckArgs === null :
-        name === 'fleet_recheck_history' ? recheckHistory === null :
-        name === 'fleet_bridge_check' ? parseFleetBridgeCheckArgs(args) === null :
-        name === 'fleet_release_candidate' ? releaseCandidate === null :
-        name === 'fleet_staging_inventory' ? fleetStagingInventory === null :
-        name === 'fleet_staging_inventory_retry' ? retry === null :
-        name === 'fleet_staging_inventory_batch' ? stagingRoots === null :
-        name === 'fleet_ci_receipt_await_batch' ? ciReceiptAwaitBatch === null :
-        name === 'fleet_ci_receipt_await' ? ciReceiptAwait === null :
-        name === 'fleet_ci_resume_inputs' ? ciResumeInputs === null :
-        name === 'fleet_comms_readiness' ? commsReadinessArgs === null :
-        name === 'fleet_channels_overview' ? channelsOverviewArgs === null :
-        name === 'fleet_channels_status' ? channelsStatusArgs === null :
-        name === 'fleet_channel_health' ? channelHealthArgs === null :
-        name === 'fleet_imessage_path' ? imessagePathArgs === null :
-        name === 'fleet_imessage_acks' ? imessageAcks === null :
-        name === 'fleet_imessage_tasks' ? imessageTasks === null :
-        name === 'fleet_imessage_doctor' ? imessageDoctorArgs === null :
-        name === 'fleet_teammate_latency' ? teammateLatencyArgs === null :
-        name === 'fleet_slack_evidence' ? slackEvidenceArgs === null :
-        name === 'fleet_slack_map' ? slackMapArgs === null :
-        name === 'fleet_slack_trace' ? slackTraceArgs === null :
-        name === 'fleet_claim_notices' ? claimNoticesArgs === null :
-        name === 'fleet_email_diagnosis' ? emailDiagnosisArgs === null :
-        name === 'fleet_gmail_triage_latest' ? gmailTriageLatestArgs === null :
-        name === 'fleet_disk_forecast' ? diskForecastArgs === null :
-        name === 'fleet_gmail_archive_plan_latest' ? gmailArchivePlanLatestArgs === null :
-        name === 'fleet_comms_inbox' ? commsInboxArgs === null :
-        name === 'fleet_comms_requests' ? commsRequestsArgs === null :
-        name === 'fleet_mason_inbox' ? masonInboxArgs === null :
-        name === 'fleet_comms_status' ? commsStatusArgs === null :
-        name === 'fleet_comms_thread' ? commsThreadArgs === null :
-        name === 'fleet_owner_history' ? ownerHistoryArgs === null :
-        name === 'fleet_owner_pair' ? ownerPairArgs === null :
-        name === 'fleet_mason_thread' ? masonThreadArgs === null :
-        name === 'fleet_leader_thread' ? leaderThreadArgs === null :
-        name === 'fleet_leader_replies' ? leaderRepliesArgs === null :
-        name === 'fleet_leader_network' ? leaderNetworkArgs === null :
-        name === 'fleet_subagent' ? subagentArgs === null :
-        name === 'fleet_comms_health' ? commsHealthArgs === null :
-        name === 'fleet_comms_agent_status' ? commsAgentStatusArgs === null :
-        name === 'fleet_comms_agent_inbox' ? commsAgentInboxArgs === null :
-        name === 'fleet_comms_agent_archive' ? commsAgentArchiveArgs === null :
-        name === 'fleet_comms_agent_runs' ? commsAgentRunsArgs === null :
-        name === 'fleet_comms_agent_drafts' ? commsAgentDraftsArgs === null :
-        name === 'fleet_comms_agent_sends' ? commsAgentSendsArgs === null :
-        name === 'fleet_drafts' ? draftsArgs === null :
-        name === 'fleet_comms_diagnose' ? commsDiagnoseArgs === null :
-        name === 'fleet_forum' ? forumArgs === null :
-        name === 'fleet_notify_rules' ? notifyRulesArgs === null :
-        name === 'fleet_notify_route' ? notifyRouteArgs === null :
-        name === 'fleet_email_outbox_batch_await' ? emailOutboxBatchAwait === null :
-        name === 'fleet_email_outbox_await' ? emailOutboxAwait === null :
-        name === 'fleet_email_outbox' ? emailOutbox === null :
-        name === 'fleet_job_precheck_batch' ? jobPrecheckBatch === null :
-        name === 'fleet_job_precheck' ? jobPrecheck === null :
-        name === 'fleet_path_cochanges' ? pathCochanges === null :
-        name === 'fleet_path_history' ? pathHistory === null :
-        name === 'fleet_job_history_batch' ? jobHistoryBatch === null :
-        name === 'fleet_job_overlap' ? jobOverlap === null :
-        name === 'fleet_job_current_batch' ? jobCurrentBatch === null :
-        name === 'fleet_job_current' ? jobCurrent === null :
-        name === 'fleet_job_current_snapshot' ? jobCurrentSnapshot === null :
-        name === 'fleet_job_patch' ? jobPatchArgs === null :
-        name === 'fleet_job_history' ? jobHistory === null :
-        name === 'fleet_reset_group_await' ? resetGroupAwait === null :
-        name === 'fleet_reset_await' ? resetAwait === null :
-        name === 'fleet_reset_release_await' ? resetReleaseAwait === null :
-        name === 'fleet_reset_follow' ? resetFollow === null :
-        name === 'fleet_bus_inbox' ? inbox === null :
-        name === 'fleet_bus_stream' ? busStreamArgs === null :
-        name === 'fleet_agent_inbox' ? agentInboxArgs === null :
-        name === 'fleet_agent_work' ? agentWorkArgs === null :
-        name === 'fleet_agent_wakes' ? agentWakesArgs === null :
-        name === 'fleet_agent_trail' ? agentTrailArgs === null :
-        name === 'fleet_agent_follow' ? agentFollowArgs === null :
-        name === 'fleet_agent_messages' ? agentMessagesArgs === null :
-        name === 'fleet_agent_channels' ? agentChannelsArgs === null :
-        name === 'fleet_agent_identity' ? agentIdentityArgs === null :
-        name === 'fleet_agent_identities' ? agentIdentitiesArgs === null :
-        name === 'fleet_agent_conversations' ? agentConversationsArgs === null :
-        name === 'fleet_agent_edges' ? agentEdgesArgs === null :
-        name === 'fleet_message_graph' ? messageGraphArgs === null :
-        name === 'fleet_agent_roster' ? agentRosterArgs === null :
-        name === 'fleet_agent_mesh' ? agentMeshArgs === null :
-        name === 'fleet_agent_chat' ? agentChatArgs === null :
-        name === 'fleet_bus_channel' ? busChannelArgs === null :
-        name === 'fleet_bus_group' ? busGroupArgs === null :
-        name === 'fleet_bus_presence' ? busPresenceArgs === null :
-        name === 'fleet_bus_show' ? busShowArgs === null :
-        name === 'fleet_bus_thread' ? busThreadArgs === null :
-        name === 'fleet_bus_status' ? busStatusArgs === null :
-        name === 'fleet_bus_claims' ? busClaimsArgs === null :
-        name === 'fleet_bus_board' ? busBoardArgs === null :
-        name === 'fleet_bus_board_read' ? busBoardReadArgs === null :
-        name === 'fleet_bus_dead_letters' ? busDeadLettersArgs === null :
-        name === 'fleet_seat_handoffs' ? seatHandoffsArgs === null :
-        name === 'fleet_bot_seats' ? botSeatsArgs === null :
-        name === 'fleet_bots' ? botsArgs === null :
-        name === 'fleet_bot' ? botArgs === null :
-        name === 'fleet_work_feed' ? workFeedArgs === null :
-        name === 'fleet_coordination_claims' ? coordinationClaimsArgs === null :
-        name === 'fleet_coordination_returns' ? coordinationReturnsArgs === null :
-        name === 'fleet_coordination_inbox' ? coordinationInboxArgs === null :
-        name === 'fleet_coordination_board' ? coordinationBoardArgs === null :
-        name === 'fleet_reset_history' ? history === null :
-        name === 'fleet_bus_hops' ? busHopsArgs === null :
-        Object.keys(args).some(key => !limited || key !== 'limit') ||
-        (limited && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > maxLimit)) ||
-        args['limit'] === null) {
+    const read = await route(args, extra.signal);
+    if (read === null) {
       throw new McpError(ErrorCode.InvalidParams, 'Invalid fleet tool arguments.');
     }
     try {
-      const value = name === 'fleet_staging_inventory' ? await (readers.stagingInventory ?? readFleetStagingInventory)(fleetStagingInventory as FleetStagingInventoryArgs)
-        : name === 'fleet_staging_inventory_retry' ? retry :
-        name === 'fleet_staging_inventory_batch' ? await readStagingBatch(stagingRoots as string[], readers.stagingScanner, extra.signal)
-        : name === 'fleet_status' ? await readers.status()
-        : name === 'fleet_empties' ? await (readers.empties ?? readFleetEmpties)(emptyHours as number)
-        : name === 'fleet_loop' ? await readers.loop(limit as number)
-        : name === 'fleet_bus_hops' ? await (readers.bus ?? readFleetBusHops)(busHopsArgs as FleetBusHopsArgs)
-        : name === 'fleet_host_runs' ? await (readers.hostRuns ?? readFleetRunsDirState)()
-        : name === 'fleet_coordination_claims' ? await (readers.coordinationClaims ?? readFleetCoordinationClaims)(coordinationClaimsArgs as CoordinationClaimsFilters, coordinationClaimsNow)
-        : name === 'fleet_coordination_returns' ? await (readers.coordinationReturns ?? readFleetCoordinationReturns)(coordinationReturnsArgs as FleetCoordinationReturnsArgs)
-        : name === 'fleet_coordination_inbox' ? await (readers.coordinationInbox ?? readFleetCoordinationInbox)(coordinationInboxArgs as FleetCoordinationInboxArgs)
-        : name === 'fleet_coordination_board' ? await (readers.coordinationBoard ?? readFleetCoordinationBoard)(coordinationBoardArgs as FleetCoordinationBoardArgs)
-        : name === 'fleet_runtime' ? await (readers.runtime ?? readFleetRuntime)()
-        : name === 'fleet_peer_ledger' ? (readers.peerLedger ?? readFleetPeerLedger)(peerLedgerArgs as FleetPeerLedgerArgs)
-        : name === 'fleet_session_handoff' ? (readers.sessionHandoff ?? readFleetSessionHandoff)(sessionHandoffArgs!)
-        : name === 'fleet_session_handoffs' ? (readers.sessionHandoffs ?? readFleetSessionHandoffs)(sessionHandoffsArgs!)
-        : name === 'fleet_surface_owner' ? await (readers.surfaceOwner ?? readFleetSurfaceOwner)(surfaceOwner!.surface)
-        : name === 'fleet_claim_execution' ? await (readers.claimExecution ?? readFleetClaimExecution)()
-        : name === 'fleet_runtime_identity' ? await (readers.runtimeIdentity ?? readFleetRuntimeIdentity)()
-        : name === 'fleet_channel_health' ? await readFleetChannelHealth(readers.channelHealth)
-        : name === 'fleet_channels_overview' ? await (readers.channelsOverview ?? readFleetChannelsOverview)()
-        : name === 'fleet_channels_status' ? await (readers.channelsStatus ?? readFleetChannelsStatus)()
-        : name === 'fleet_tailnet_peers' ? await readFleetTailnetPeers(readers.tailnetPeers)
-        : name === 'fleet_pool_reach' ? await readFleetPoolReach(readers.poolReach)
-        : name === 'fleet_review_pick' ? await (readers.reviewPick ?? readFleetReviewPick)(reviewPick as FleetReviewPickArgs)
-        : name === 'fleet_order_state' ? await (readers.orderState ?? readFleetOrderState)(orderState as FleetOrderStateArgs)
-        : name === 'fleet_claim_notices' ? await readFleetClaimNotices(readers.claimNotices)
-        : name === 'fleet_slack_replies' ? await readFleetSlackReplies(readers.slackReplies)
-        : name === 'fleet_lanes' ? await (readers.lanes ?? readFleetLanes)()
-        : name === 'fleet_unfed' ? await (readers.unfed ?? readFleetUnfed)(unfedArgs as FleetUnfedArgs)
-        : name === 'fleet_self_tick_last' ? await (readers.selfTickLast ?? (() => readFleetSelfTickLast()))()
-        : name === 'fleet_recheck' ? await (readers.recheck ?? (() => readFleetRecheckTool()))()
-        : name === 'fleet_recheck_history' ? await (readers.recheckHistory ?? readFleetRecheckHistoryTool)(recheckHistory as FleetRecheckHistoryArgs)
-        : name === 'fleet_bridge_check' ? await (readers.bridgeCheck ?? readFleetBridgeCheck)()
-        : name === 'fleet_usage_resets' ? await (readers.usageResets ?? readFleetUsageResets)()
-        : name === 'fleet_reset_group_await' ? await (readers.resetGroupAwait ?? readFleetResetGroupAwait)(resetGroupAwait as FleetResetGroupAwaitArgs)
-        : name === 'fleet_reset_await' ? await (readers.resetAwait ?? readFleetResetAwait)(resetAwait as FleetResetAwaitArgs)
-        : name === 'fleet_reset_release_await' ? await (readers.resetReleaseAwait ?? readFleetResetReleaseAwait)(resetReleaseAwait as FleetResetReleaseAwaitArgs)
-        : name === 'fleet_reset_follow' ? await (readers.resetFollow ?? readFleetResetFollow)(resetFollow as FleetResetFollowArgs)
-        : name === 'fleet_reset_history' ? await (readers.resetHistory ?? readFleetResetHistory)(history as FleetResetHistoryArgs)
-        : name === 'fleet_path_cochanges' ? await (readers.pathCochanges ?? readFleetPathCochanges)(pathCochanges as FleetPathCochangesArgs)
-        : name === 'fleet_path_history' ? await (readers.pathHistory ?? readFleetPathHistory)(pathHistory as FleetPathHistoryArgs)
-        : name === 'fleet_job_history' ? await (readers.jobHistory ?? readFleetJobHistory)(jobHistory as FleetJobHistoryArgs)
-        : name === 'fleet_job_history_batch' ? await (readers.jobHistoryBatch ?? readFleetJobHistoryBatch)(jobHistoryBatch as FleetJobHistoryBatchArgs)
-        : name === 'fleet_job_overlap' ? await (readers.jobOverlap ?? readFleetJobOverlap)(jobOverlap as FleetJobOverlapArgs)
-        : name === 'fleet_job_current_batch' ? await (readers.jobCurrentBatch ?? readFleetJobCurrentBatch)(jobCurrentBatch as FleetJobCurrentBatchArgs)
-        : name === 'fleet_job_current' ? await (readers.jobCurrent ?? readFleetJobCurrent)(jobCurrent as FleetJobCurrentArgs)
-        : name === 'fleet_job_current_snapshot' ? await (readers.jobCurrentSnapshot ?? readFleetJobCurrentSnapshot)(jobCurrentSnapshot as FleetJobCurrentSnapshotArgs)
-        : name === 'fleet_job_patch' ? await (readers.jobPatch ?? readFleetJobPatch)(jobPatchArgs as FleetJobPatchArgs)
-        : name === 'fleet_job_precheck_batch' ? await (readers.jobPrecheckBatch ?? readFleetJobPrecheckBatch)(jobPrecheckBatch as FleetJobPrecheckBatchArgs)
-        : name === 'fleet_job_precheck' ? await (readers.jobPrecheck ?? readFleetJobPrecheck)(jobPrecheck as FleetJobPrecheckArgs)
-        : name === 'fleet_main_health' ? await (readers.mainHealth ?? readFleetMainHealthTool)()
-        : name === 'fleet_waste_risk' ? await (readers.wasteRisk ?? readFleetWasteRiskTool)()
-        : name === 'fleet_kept' ? await (readers.kept ?? readFleetKeptTool)()
-        : name === 'fleet_trim' ? await (readers.trim ?? readFleetTrimTool)()
-        : name === 'fleet_email_outbox_batch_await' ? await (readers.emailOutboxBatchAwait ?? readFleetEmailOutboxBatchAwait)(emailOutboxBatchAwait as FleetEmailOutboxBatchAwaitArgs, extra.signal)
-        : name === 'fleet_email_outbox_await' ? await (readers.emailOutboxAwait ?? readFleetEmailOutboxAwait)(emailOutboxAwait as FleetEmailOutboxAwaitArgs, extra.signal)
-        : name === 'fleet_email_outbox' ? await (readers.emailOutbox ?? readFleetEmailOutbox)(emailOutbox as FleetEmailOutboxArgs)
-        : name === 'fleet_comms_readiness' ? await (readers.commsReadiness ?? readFleetCommsReadiness)()
-        : name === 'fleet_email_diagnosis' ? await (readers.emailDiagnosis ?? readFleetEmailDiagnosis)()
-        : name === 'fleet_gmail_triage_latest' ? await (readers.gmailTriageLatest ?? (async () => readFleetGmailTriageLatest()))()
-        : name === 'fleet_disk_forecast' ? await (readers.diskForecast ?? readFleetDiskForecast)()
-        : name === 'fleet_gmail_archive_plan_latest' ? await (readers.gmailArchivePlanLatest ?? (async (a: FleetGmailArchivePlanLatestArgs) => readFleetGmailArchivePlanLatest(a)))(gmailArchivePlanLatestArgs as FleetGmailArchivePlanLatestArgs)
-        : name === 'fleet_comms_inbox' ? await (readers.commsInbox ?? readFleetCommsInbox)(commsInboxArgs as FleetCommsInboxArgs)
-        : name === 'fleet_comms_requests' ? await (readers.commsRequests ?? readFleetCommsRequests)(commsRequestsArgs as FleetCommsRequestsArgs)
-        : name === 'fleet_mason_inbox' ? await (readers.masonInbox ?? readFleetMasonInbox)(masonInboxArgs as FleetMasonInboxArgs)
-        : name === 'fleet_comms_status' ? await (readers.commsStatus ?? readFleetCommsStatus)()
-        : name === 'fleet_comms_thread' ? await (readers.commsThread ?? readFleetCommsThread)(commsThreadArgs as FleetCommsThreadArgs)
-        : name === 'fleet_owner_history' ? await (readers.ownerHistory ?? readFleetOwnerHistory)(ownerHistoryArgs as FleetOwnerHistoryArgs)
-        : name === 'fleet_owner_pair' ? await (readers.ownerPair ?? readFleetOwnerPair)()
-        : name === 'fleet_mason_thread' ? await (readers.masonThread ?? readFleetMasonThread)(masonThreadArgs as FleetMasonThreadArgs)
-        : name === 'fleet_leader_thread' ? await (readers.leaderThread ?? readFleetLeaderThread)(leaderThreadArgs as FleetLeaderThreadArgs)
-        : name === 'fleet_leader_replies' ? await (readers.leaderReplies ?? readFleetLeaderReplies)(leaderRepliesArgs as FleetLeaderRepliesArgs)
-        : name === 'fleet_leader_network' ? await (readers.leaderNetwork ?? readFleetLeaderNetwork)(leaderNetworkArgs as FleetLeaderNetworkArgs)
-        : name === 'fleet_subagent' ? await (readers.subagent ?? readFleetSubagent)(subagentArgs as FleetSubagentArgs)
-        : name === 'fleet_comms_health' ? await (readers.commsHealth ?? readFleetCommsHealth)()
-        : name === 'fleet_comms_agent_status' ? await (readers.commsAgentStatus ?? readFleetCommsAgentStatus)()
-        : name === 'fleet_comms_agent_inbox' ? await (readers.commsAgentInbox ?? readFleetCommsAgentInbox)(commsAgentInboxArgs as FleetCommsAgentInboxArgs)
-        : name === 'fleet_comms_agent_archive' ? await (readers.commsAgentArchive ?? readFleetCommsAgentArchive)(commsAgentArchiveArgs as FleetCommsAgentArchiveArgs)
-        : name === 'fleet_comms_agent_runs' ? await (readers.commsAgentRuns ?? readFleetCommsAgentRuns)(commsAgentRunsArgs as FleetCommsAgentRunsArgs)
-        : name === 'fleet_comms_agent_drafts' ? await (readers.commsAgentDrafts ?? readFleetCommsAgentDrafts)(commsAgentDraftsArgs as FleetCommsAgentDraftsArgs)
-        : name === 'fleet_comms_agent_sends' ? await (readers.commsAgentSends ?? readFleetCommsAgentSends)(commsAgentSendsArgs as FleetCommsAgentSendsArgs)
-        : name === 'fleet_drafts' ? await (readers.drafts ?? readFleetDrafts)(draftsArgs as FleetDraftsArgs)
-        : name === 'fleet_comms_diagnose' ? await (readers.commsDiagnose ?? readFleetCommsDiagnose)()
-        : name === 'fleet_forum' ? await (readers.forum ?? readFleetForum)(forumArgs as FleetForumArgs)
-        : name === 'fleet_notify_rules' ? await (readers.notifyRules ?? readFleetNotifyRules)()
-        : name === 'fleet_notify_route' ? await (readers.notifyRoute ?? readFleetNotifyRoute)(notifyRouteArgs as FleetNotifyRouteArgs)
-        : name === 'fleet_imessage_path' ? await (readers.imessagePath ?? readFleetImessagePath)()
-        : name === 'fleet_imessage_acks' ? await (readers.imessageAcks ?? readFleetImessageAcks)(imessageAcks as FleetImessageAcksArgs)
-        : name === 'fleet_imessage_tasks' ? await (readers.imessageTasks ?? readFleetImessageTasks)(imessageTasks as FleetImessageTasksArgs)
-        : name === 'fleet_imessage_doctor' ? await (readers.imessageDoctor ?? readFleetImessageDoctor)()
-        : name === 'fleet_teammate_latency' ? await (readers.teammateLatency ?? readFleetTeammateLatency)(teammateLatencyArgs as FleetTeammateLatencyArgs)
-        : name === 'fleet_slack_evidence' ? await (readers.slackEvidence ?? readFleetSlackEvidence)(slackEvidenceArgs as FleetSlackEvidenceArgs)
-        : name === 'fleet_slack_status' ? await readFleetSlackStatus(readers.slackStatus)
-        : name === 'fleet_slack_map' ? await readFleetSlackMap(slackMapArgs as FleetSlackMapArgs, readers.slackMap)
-        : name === 'fleet_slack_trace' ? await (readers.slackTrace ?? readFleetSlackTrace)(slackTraceArgs as FleetSlackTraceArgs)
-        : name === 'fleet_ci_resume_inputs' ? await (readers.ciResumeInputs ?? readFleetCiResumeInputs)(ciResumeInputs as FleetCiResumeInputsArgs)
-        : name === 'fleet_ci_receipt_await' ? await (readers.ciReceiptAwait ?? readFleetCiReceiptAwait)(ciReceiptAwait as FleetCiReceiptAwaitArgs, extra.signal)
-        : name === 'fleet_ci_receipt_await_batch' ? await (readers.ciReceiptAwaitBatch ?? readFleetCiReceiptAwaitBatch)(ciReceiptAwaitBatch as FleetCiReceiptAwaitBatchArgs, extra.signal)
-        : name === 'fleet_orchestration_read' ? await (readers.orchestrationRead ?? readFleetOrchestration)(orchestrationRead as FleetOrchestrationReadArgs)
-        : name === 'fleet_intent_read' ? await (readers.intentRead ?? readFleetIntent)(intentRead as FleetIntentReadArgs)
-        : name === 'fleet_release_candidate' ? await (readers.releaseCandidate ?? readFleetReleaseCandidate)(releaseCandidate as FleetReleaseCandidateArgs)
-        : name === 'fleet_work_board' ? await (readers.workBoard ?? readFleetWorkBoard)(workBoard as FleetWorkBoardArgs)
-        : name === 'fleet_work_trace' ? await (readers.workTrace ?? readFleetWorkTrace)(workTraceArgs as FleetWorkTraceArgs)
-        : name === 'fleet_work_state' ? await (readers.workState ?? readFleetWorkState)(workStateArgs as FleetWorkStateArgs)
-        : name === 'fleet_work_claims' ? await (readers.workClaims ?? readFleetWorkClaims)(workClaimsArgs as FleetWorkClaimsArgs)
-        : name === 'fleet_work_statuses' ? await (readers.workStatuses ?? readFleetWorkStatuses)(workStatusesArgs as FleetWorkStatusesArgs)
-        : name === 'fleet_work_feed' ? await (readers.workFeed ?? readFleetWorkFeed)(workFeedArgs as FleetWorkFeedArgs)
-        : name === 'fleet_agent_inbox' ? await (readers.agentInbox ?? readFleetAgentInbox)(agentInboxArgs as FleetAgentInboxArgs)
-        : name === 'fleet_agent_work' ? await (readers.agentWork ?? readFleetAgentWork)(agentWorkArgs as FleetAgentWorkArgs)
-        : name === 'fleet_agent_wakes' ? await (readers.agentWakes ?? readFleetAgentWakes)(agentWakesArgs as FleetAgentWakesArgs)
-        : name === 'fleet_agent_trail' ? await (readers.agentTrail ?? readFleetAgentTrail)(agentTrailArgs as FleetAgentTrailArgs)
-        : name === 'fleet_agent_follow' ? await (readers.agentFollow ?? readFleetAgentFollow)(agentFollowArgs as FleetAgentFollowArgs, extra.signal)
-        : name === 'fleet_agent_messages' ? await (readers.agentMessages ?? readFleetAgentMessages)(agentMessagesArgs as FleetAgentMessagesArgs)
-        : name === 'fleet_agent_channels' ? await (readers.agentChannels ?? readFleetAgentChannels)(agentChannelsArgs as FleetAgentChannelsArgs)
-        : name === 'fleet_agent_identity' ? await (readers.agentIdentity ?? readFleetAgentIdentity)(agentIdentityArgs as FleetAgentIdentityArgs)
-        : name === 'fleet_agent_identities' ? await (readers.agentIdentities ?? readFleetAgentIdentities)(agentIdentitiesArgs as FleetAgentIdentitiesArgs)
-        : name === 'fleet_agent_conversations' ? await (readers.agentConversations ?? readFleetAgentConversations)(agentConversationsArgs as FleetAgentConversationsArgs)
-        : name === 'fleet_agent_edges' ? await (readers.agentEdges ?? readFleetAgentEdges)(agentEdgesArgs as FleetAgentEdgesArgs)
-        : name === 'fleet_message_graph' ? await (readers.messageGraph ?? readFleetMessageGraph)(messageGraphArgs as FleetMessageGraphArgs)
-        : name === 'fleet_agent_roster' ? selectFleetAgentRoster(await (readers.agentRoster ?? readFleetAgentRoster)(), agentRosterArgs ?? {})
-        : name === 'fleet_agent_mesh' ? await (readers.agentMesh ?? readFleetAgentMesh)()
-        : name === 'fleet_agent_chat' ? await (readers.agentChat ?? readFleetAgentChat)(agentChatArgs as FleetAgentChatArgs)
-        : name === 'fleet_bus_channel' ? await (readers.busChannel ?? readFleetBusChannel)(busChannelArgs as FleetBusChannelArgs)
-        : name === 'fleet_bus_group' ? await (readers.busGroup ?? readFleetBusGroup)(busGroupArgs as FleetBusGroupArgs)
-        : name === 'fleet_bus_presence' ? await (readers.busPresence ?? readFleetBusPresence)(busPresenceArgs as FleetBusPresenceArgs)
-        : name === 'fleet_bus_show' ? await (readers.busShow ?? readFleetBusShow)(busShowArgs as FleetBusShowArgs)
-        : name === 'fleet_bus_thread' ? await (readers.busThread ?? readFleetBusThread)(busThreadArgs as FleetBusThreadArgs)
-        : name === 'fleet_bus_status' ? await (readers.busStatus ?? readFleetBusStatus)()
-        : name === 'fleet_bus_claims' ? await (readers.busClaims ?? readFleetBusClaims)(busClaimsArgs as FleetBusClaimsArgs)
-        : name === 'fleet_bus_board' ? await (readers.busBoard ?? readFleetBusBoard)(busBoardArgs as FleetBusBoardArgs)
-        : name === 'fleet_bus_board_read' ? await (readers.busBoardRead ?? readFleetBusBoardRead)(busBoardReadArgs as FleetBusBoardReadArgs)
-        : name === 'fleet_bus_dead_letters' ? await (readers.busDeadLetters ?? readFleetBusDeadLetters)(busDeadLettersArgs as FleetBusDeadLettersArgs)
-        : name === 'fleet_seat_handoffs' ? await (readers.seatHandoffs ?? readFleetSeatHandoffs)(seatHandoffsArgs as FleetSeatHandoffsArgs)
-        : name === 'fleet_bot_seats' ? await (readers.botSeats ?? readFleetBotSeats)(botSeatsArgs as FleetBotSeatsArgs)
-        : name === 'fleet_bots' ? await (readers.bots ?? readFleetBots)(botsArgs as FleetBotsArgs)
-        : name === 'fleet_bot' ? await (readers.bot ?? readFleetBot)(botArgs as FleetBotArgs)
-        : name === 'fleet_bus_stream' ? await (readers.busStream ?? readFleetBusStream)(busStreamArgs as FleetBusStreamArgs, extra.signal)
-        : await (readers.busInbox ?? readFleetBusInbox)(inbox as FleetBusInboxArgs);
+      const value = await read();
       // Scrub values before serialization: redaction regexes operate on prose
       // and may consume JSON quotes if applied to already serialized bytes.
       const text = JSON.stringify(value, (_key, item: unknown) =>

@@ -30,7 +30,7 @@ import path from 'node:path';
 
 import type { AshlrConfig } from '../types.js';
 import { canonicalModelTag, KNOWN_MODELS } from '../run/model-catalog.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { capacityFromSeat, assessSeat } from '../routing/headroom.js';
 import { effectiveSeatPolicy, engineOfSeatId, type BudgetEngine } from '../routing/policy.js';
 import type { BudgetPolicy } from '../routing/types.js';

@@ -79,7 +79,7 @@ import {
 } from '../fleet/build-stale.js';
 import { daemonServiceInstallOptions } from '../daemon/service-config.js';
 import { generateServiceDefinition, serviceStatus } from '../daemon/service.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { buildControlEssentials, type ControlEssentials } from '../web/control.js';
 import type { CachedFleetStatus } from '../web/fleet-status-cache.js';
 import type { ReadProjectionReader } from '../web/read-projections.js';
@@ -107,7 +107,6 @@ import {
   checkGuardedPath,
   checkGuardedPathAsync,
   ENROLLMENT_PHRASING,
-  isDirectoryPath,
   isDirectoryPathAsync,
   type GuardedPathCheck,
 } from './path-guard.js';
@@ -154,6 +153,7 @@ import {
   type VerseScope,
   type VerseScopeResult,
 } from './control-types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Route matching
@@ -303,10 +303,6 @@ function sendError(res: ServerResponse, code: VerseControlErrorCode, error: stri
 
 function sendInvalid(res: ServerResponse, error: string): void {
   sendError(res, 'VERSE_INVALID', error);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** readBody() + JSON.parse with the contract's error shape. Null after responding. */
@@ -888,36 +884,15 @@ function stableReadConfig(fallback: AshlrConfig): AshlrConfig {
 // Scope — enrollment registry
 // ---------------------------------------------------------------------------
 
-/** Read the enrollment registry as the cockpit's scope view. Never throws. */
-export function readVerseScope(): VerseScope {
-  let snapshot;
-  try {
-    snapshot = readEnrollmentRegistry();
-  } catch {
-    return { repos: [], degradedReason: 'unreadable-registry' };
-  }
-  if (snapshot.state === 'degraded') {
-    return { repos: [], degradedReason: snapshot.reason };
-  }
-  return {
-    repos: snapshot.repos.map((path) => ({
-      path,
-      name: basename(path) || path,
-      // sync-io-ok: the synchronous twin, kept for non-server callers; routes use readVerseScopeAsync
-      exists: isDirectoryPath(path),
-    })),
-  };
-}
-
 /** Enrolled repos' existence is checked this many at a time (each is a stat into an operator folder). */
 const SCOPE_STAT_CONCURRENCY = 4;
 
 /**
- * {@link readVerseScope} for the routes (GET /api/verse/control, GET
- * /api/verse/scope, the enroll/unenroll echo, daemon start): the registry is
- * read as before (it lives in ~/.ashlr), but each repo's existence check —
+ * The cockpit's scope view (GET /api/verse/control, GET /api/verse/scope, the
+ * enroll/unenroll echo, daemon start). The enrollment registry is read
+ * synchronously (it lives in ~/.ashlr), but each repo's existence check —
  * a stat INTO an operator folder, which a pending macOS privacy prompt parks
- * (folder-io.ts) — runs off the event loop. Same view. Never throws.
+ * (folder-io.ts) — runs off the event loop. Never throws.
  */
 export async function readVerseScopeAsync(): Promise<VerseScope> {
   let snapshot;

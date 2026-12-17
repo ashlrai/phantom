@@ -32,7 +32,6 @@ number.
 The canonical, binding interface contract lives at the repo root: [`../../CONTRACT.md`](../../CONTRACT.md).
 The roadmap + per-milestone build log lives outside the repo at `~/.ashlr/ROADMAP.md`; the v1/v2
 end-state specs at `~/.ashlr/docs/`. From v3 onward the end-state spec is IN-REPO (team-visible
-via git): [`docs/SPEC-V3-TEAM.md`](../SPEC-V3-TEAM.md), covering milestones M34–M40 — **specced
-only, not yet built**: no `test/m34.*`–`test/m40.*` exist, and the `/hub/v1/*` API surface it
-describes is absent from `src/`. See the status banner at the top of that spec and
-`docs/MILESTONE-INDEX.md` §3 for what actually exists today (gated local-only seam stubs).
+via git). The v3 team spec (milestones M34–M40) was **never built** and has been retired: no
+`test/m34.*`–`test/m40.*` exist, and the `/hub/v1/*` API surface it described is absent from
+`src/`. Only gated local-only seam stubs exist today.

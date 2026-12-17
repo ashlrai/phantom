@@ -223,5 +223,5 @@ describe('context MCP CLI routing', () => {
     const stdout = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdMcp(['fleet', '--help'])).toBe(0);
     expect(stdout).toHaveBeenCalledWith(expect.stringContaining('fleet_loop'));
-  });
+  }, 30_000); // cold import of the fleet MCP subcommand can exceed the 5s default
 });

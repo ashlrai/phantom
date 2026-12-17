@@ -13,18 +13,6 @@ export interface ReturnRow {
   temporal?: 'current' | 'expired' | 'future' | 'invalid' | 'unknown';
 }
 
-export interface ReturnsResponse {
-  v: 1;
-  authority: 'none';
-  generatedAt: string;
-  source: string;
-  asOf: string;
-  state: 'known' | 'unknown';
-  returns: ReturnRow[];
-  unparsed: number;
-  reason?: string;
-}
-
 export const RETURNS_UNKNOWN_REASON = 'coordination ledger: reader failed';
 export type ParsedReturns = {
   state: 'known' | 'unknown';

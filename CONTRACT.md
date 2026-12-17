@@ -1053,6 +1053,21 @@ does the updater accept the replacement grant. Rollback keeps the previous
 grant and does not authorize a different resident. The resumed resident
 passes normal grant checks. The owner ask, hold, and final outcome use
 deduplicated Agent Bus IDs derived from the approval stage.
+Durable grants: `StandingGrantV1.expiresAt` is `string | null`. `null` means
+the grant holds until `phm authority revoke`, a newer grant or KILL; a dated
+grant keeps the 30-day cap. `configuredGrantLifetimeMs` returns `null` when
+`authority.grantLifetimeMs` is absent. Drafts are durable only when the custody
+helper reports `grantFeatures` `durable` and `signed-release` (helper 1.4.0);
+older helpers keep dated drafts. The optional signed field
+`surfacePolicy: 'signed-release'` lets a grant carry to a different authority
+surface only when `verifyReleaseAttestation` proves that surface came from a
+minisign-verified paired update manifest for the installed managed release
+(`release-records/<revision>.json`, written by the updater after the
+installed-byte check) and its version is not below any version the grant
+already ran. An unsigned, locally built or modified surface still voids it.
+`verifyStandingGrant` returns `carried` (the attestation, or `null`),
+`decideDeploy` accepts `carries`, and each first carry appends one
+`grant:surface-carried` ledger event.
 `phm desktop-update prepare --stage <id> --json` verifies the private staged
 app and the original CLI archive before Stop, including the app inventory and
 the candidate authority surface. It caches only the verified original package
@@ -3826,6 +3841,7 @@ export function getGitStatus(repoPath: string): GitStatus | null;
 // its branch with lastCommit null.
 
 export function getRemoteOrg(repoPath: string): { remote: string | null; org: string | null };
+export function getRemoteOrgAsync(repoPath: string): Promise<{ remote: string | null; org: string | null }>;
 // Parse `origin` remote URL; extract org from ashlrai/*, masonwyatt23/*, evero-consulting/* style paths.
 ```
 
@@ -3865,6 +3881,8 @@ Must detect symlinks and NOT double-count symlink targets that point into `githu
 ```ts
 export function buildIndex(cfg: AshlrConfig, opts?: BuildIndexOptions): AshlrIndex;
 // Scan cfg.roots, classify each entry, attach GitStatus for repos, compute `active` from staleDays.
+export function buildIndexAsync(cfg: AshlrConfig, opts?: BuildIndexOptions): Promise<AshlrIndex>;
+// Same index, but repos' git reads run off the event loop, 8 repos at a time (CLI/onboard/doctor use this).
 
 export function loadIndex(): AshlrIndex | null;   // read INDEX_PATH; null if absent/invalid
 export function writeIndex(i: AshlrIndex): void;   // write INDEX_PATH (mkdir -p CONFIG_DIR)
@@ -4090,6 +4108,19 @@ with `creditUnit: "usd"`.
 
 An unknown `creditAsOf` or `daysLeft` is `null`. `creditClosed` is never `null`: it is
 `false` unless the lane is known to be closed.
+
+## Pools burn target, waste alert and watch
+
+Every `pools.v1` row also carries `burnTargetPctPerHour` (remaining percent over the hours
+to the reset; `null` when usage or the reset is unknown) and `wasteAlert` (`true` when a
+current reading projects more than `POOLS_WASTE_ALERT_PCT` = 10% unused at the reset). A
+reader of an older server treats an absent `burnTargetPctPerHour` as `null` and an absent
+`wasteAlert` as `false`.
+
+[`pools-watch.ts`](src/core/fleet/pools-watch.ts) exports `runPoolsWatch(options): Promise<number>`
+(frames written), `formatPoolsWatchFrame(view, intervalS)`, `poolsWatchAlerts(view)`,
+`parsePoolsWatchInterval(raw)` and the `POOLS_WATCH_{DEFAULT,MIN,MAX}_INTERVAL_S` bounds
+(30, 5, 3600 seconds). `phm pools --watch` is the CLI over it; it never writes.
 
 ---
 
@@ -5030,11 +5061,17 @@ positively overlap another recorded Git interval on the same machine in a
 different lane; this does not imply a retry was caused by the overlap.
 Unknown fields and sample counts are `null`; observed zero is valid.
 Rows may also carry `repo`, the repository folder name (never a full path);
-rows without it fold into one `repo: null` entry. `git_contention.repositories`
-lists, per repository, `fetches`, `timed_fetches`, `slow_fetches` (at or above
-`slow_fetch_ms`, 5000), `fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`,
-`index_lock_failures` and `concurrent_index_lock_failures` (another lane's
-timed operation spans the failure, or another lane failed at the same instant).
+rows without it fold into one `repo: null` entry. Fetch and push rows may also
+carry `timed_out` as a boolean when the call hit its own timeout budget.
+`git_contention.repositories` lists, per repository, `fetches`,
+`timed_fetches`, `slow_fetches` (at or above `slow_fetch_ms`, 5000),
+`repeated_fetch_timeouts` (timed-out fetch rows whose recorded retries is a
+positive integer), `fetch_timeout_events` (all timed-out fetch rows),
+`slow_operations` (all timed operations at or above `slow_fetch_ms`),
+`fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`, `index_lock_failures` and
+`concurrent_index_lock_failures` (another lane's timed operation spans the
+failure, or another lane failed at the same instant). The per-machine lane fold
+adds, on `fetch`, `timed_out`, `repeated_timeouts` and `slow_operations` sums.
 `phm fleet job-latency --git [--json]` prints only this view as
 `fleet.git-diagnostics.v1`.
 
@@ -5051,7 +5088,11 @@ observations, fenced job placement and dispatcher lane hard caps. All missing
 measurements are null and source failures are explicit. No parameters or writes
 are accepted. Node beats may carry the closed numeric `HostStats` schema defined
 in `src/core/drive/nodes/state.ts`; legacy beats remain valid. This telemetry
-never changes routing authority. See [machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
+never changes routing authority. Node `state` is cadence-based: `ready` within
+max(90 s, 3 × the heartbeat cadence), `stale` until max(300 s, twice that),
+`offline` after. The additive `machines` array groups nodes per physical Mac,
+and lane `quotaOk` falls back to the pools-balance gate for promo lanes. See
+[machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
 
 ## Fleet session map (`fleet.sessions.v1`)
 
@@ -6597,7 +6638,19 @@ citation the projection exposes (the unified inbox's `claim-drift`
 source applies the same rule, where `--job` never matches) and its
 `state` verdict describes the agent's whole claim surface, so a job
 filter cannot narrow the items without reporting a job-scoped VERIFIED
-the stores never proved. `jobs` reports the open feed jobs
+the stores never proved. `workClaims` is the agent's expired-unsettled
+rows of the durable work-claim journal - the same
+`listBusWorkClaims({state:'expired', owner})` read `agents bus work claims
+--state expired --owner <agent>` serves, at the digest's frozen instant -
+as `{status:'ok', source, claims, matched, truncated, owner,
+messageSkipped?}` or `{status:'unavailable'}`; `claims` lists only live
+leases, so a lease that lapsed without `complete`/`release` shows only
+here. Rows are `BusWorkClaimRow`, newest first, capped at 20 with
+`matched` the filtered total. The journal read's own filters apply (`job`,
+`key`, `bodyKind`, `from`/`excludeFrom`, `channel`, `topic`, `priority`,
+`since`/`before` on the claimed envelope's `receivedAt`, `contains`, `id`,
+`with`); `result`, `thread`, `inReplyTo` and `diverged` leave it whole.
+`jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
 envelope citations and any `work.result` report — plus `addressed`, `announced`, `freeKeys`,
@@ -8399,7 +8452,7 @@ label `agentLabels` reports or its display name, a participant when it is
 a substring of its participantId or displayName; the CLI narrows the
 channels section by channel name under the same `channel list --contains`
 rule, and a rejected needle answers `invalid` before the store is read),
-`agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
+`agentIdentityKeys(options?)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
 `from`/`excludeFrom`, `comms bus read|watch` `--to`/`--from`/`--exclude-from`,
@@ -10378,8 +10431,7 @@ its own flag-specific line for a non-ok result (`invalid: <reason>` or
 `<status>: <reason>`).
 
 `src/core/fleet/bus-transport-host.ts` is the host wiring that makes the bus
-transport router (`bus-transport.ts`, `bus-transport-file.ts`,
-`bus-transport-external.ts` — docs/AGENT-BUS.md "Transports and routing")
+transport router (`bus-transport.ts`, `bus-transport-file.ts` — docs/AGENT-BUS.md "Transports and routing")
 runnable: `createHostBusRouter(options?)` builds the one route table this
 host serves — a single file-bus transport claiming every role (`*`) at
 priority 0, dead letters recorded back into the same store by

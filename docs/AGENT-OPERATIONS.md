@@ -402,9 +402,11 @@ phm verse             # console at http://127.0.0.1:7777/verse/
 - `phm docs --agent [--json]` prints the command registry for agents. `phm docs
   --json` without `--agent` prints a JSON usage error and exits 2.
 
-**Output for agents.** `--help` and `-h` print usage and exit 0 without acting,
+**Output for agents.** `--help` and `-h` print usage without acting and exit 0,
 including on commands that mutate (`fleet pause`, `worker setup`, `roadmap run`,
-`gh pr create`, `swarm approve`). Set `NO_COLOR` to any non-empty value to drop
+`gh pr create`, `swarm approve`). A few commands with a strict argument grammar
+(`phm skills`, `phm improve`, `phm signals`, `phm owner-live`) print the same
+usage and exit 2 instead; none of them act. Set `NO_COLOR` to any non-empty value to drop
 ANSI codes from human output. Commands that take `--json` print one JSON object
 on stdout; `enroll add --json` and `authority stop --json` send their prose to
 stderr.
@@ -873,8 +875,8 @@ Source snapshots have this shape (repositories may be an approved subset):
 `vision`, `issues` and `scans` are required; use empty text/arrays for a known
 empty source. Collectors must surface failed or incomplete discovery themselves,
 never replace unknown evidence with empty arrays. VISION accepts explicit
-unchecked `- [ ]`, `* [ ]` or `+ [ ]` tasks outside fenced code; narrative and
-completed tasks do not generate jobs. Issues require a unique positive number,
+unchecked `- [ ]`, `* [ ]` or `+ [ ]` tasks outside fenced code in LF or CRLF
+snapshots. Issues require a unique positive number,
 `open`/`closed` state, title and body (empty body allowed); closed issues are
 excluded. Scans accept the existing `WorkItem` fields shown above (extra fields
 are ignored), with a unique ID, a backlog source and integer value/effort 1–5.
@@ -912,12 +914,14 @@ queue produces a rejection hash record and no work. Invalid UTF-8, oversized,
 missing or symlinked files are refused. File reads are capped at 8 MiB, queue
 rows at 20,000, slots at 1,000, and issues/scans at 1,000 each per repo. Titles
 are capped at 240 characters, issue bodies/scan details at 16,000, VISION at
-128,000, and queue prompts at 20,000.
+128,000, and queue prompts at 20,000. Proposals stop before an append would
+exceed the queue row or byte limit. When appending to a nonempty queue, add
+a newline first if the queue does not already end in one. The planner reserves
+space for that newline.
 
-Exit 0 means no refill needed or target reached; exit 1 means source exhaustion
-with possibly usable partial rows; exit 2 means bad usage or invalid snapshots
-and no rows. Bridge collectors and the supervisor are separate components;
-this command does not install or activate either.
+Exit 0 means no refill is needed or the target was reached. Exit 1 reports a
+shortfall when the sources or the queue limits prevent a full refill. Any rows
+emitted are usable. Exit 2 means bad usage or invalid snapshots, with no rows.
 
 ### Restock/queuegen admission lint
 
@@ -1557,7 +1561,7 @@ the metrics slice. Projections are observations and grant no spending authority.
 - `phm metrics loop` (where the loop waits)
 - `phm map replay --since 6h` (what happened while you were away)
 - `phm asks sync` (the few things only Mason can answer)
-- `phm pools --text` (one line per pool: used, hours to reset, and whether it will leave usage unused)
+- `phm pools --text` (one line per pool: used, hours to reset, the burn it needs, and whether it will leave usage unused); `phm pools --watch` keeps it on screen with an ALERT line for each pool that would leave over 10% unused
 
 Reading `phm pools`: a `wasteRisk` of `high` means that pool will leave included usage unused, so queue more work for it. `unknown` means there is no current reading. It is never zero and never spare capacity.
 

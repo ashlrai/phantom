@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { ledgerEventName } from '../core/fleet/empty-cause.js';
 import { isPrecheckSkipRow, ledgerJobId } from '../core/fleet/jobs-ledger-dialect.js';
+import { isEnoent } from '../core/util/errors.js';
 
 export interface FleetWaitingRow {
   id: string;
@@ -31,12 +32,11 @@ const root = () => defaultRunsDir();
  *  file means no READY rows, no ledger means no recorded launches to
  *  exclude, no event log means every age stays unknown. A file that exists
  *  but cannot be read is still unreadable evidence and fails the report. */
-const isAbsent = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT';
 const readEvidence = async (path: string): Promise<string> => {
   try {
     return await readFile(path, 'utf8');
   } catch (err) {
-    if (isAbsent(err)) return '';
+    if (isEnoent(err)) return '';
     throw err;
   }
 };
@@ -49,7 +49,7 @@ async function jobsTail(): Promise<string> {
   try {
     for await (const line of lines) ring[count++ % 3000] = line;
   } catch (err) {
-    if (isAbsent(err)) return '';
+    if (isEnoent(err)) return '';
     throw err;
   } finally {
     lines.close();
@@ -66,7 +66,7 @@ async function* eventLines(path: string): AsyncGenerator<string> {
   try {
     for await (const line of lines) yield line;
   } catch (err) {
-    if (!isAbsent(err)) throw err;
+    if (!isEnoent(err)) throw err;
   } finally {
     lines.close();
   }

@@ -1,0 +1,17 @@
+{
+  "name": "guardian-health-check",
+  "description": "Read-only guardian health check: stale status file, unloaded launchd service, errors in recent log; unknown when evidence is missing",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "statusFile": { "type": "string" },
+      "logFile": { "type": "string" },
+      "label": { "type": "string" },
+      "maxAgeMinutes": { "type": "string" }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "safetyClass": "read-only",
+  "entrypoint": "guardian-health-check/cli.mjs"
+}

@@ -533,13 +533,24 @@ A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
 Add `--json` to any verb for deterministic output:
 `{"schemaVersion":1,"command":"pull",...}` on success, or
 `{"schemaVersion":1,"command":"pull","error":{"code","message","fix"}}` on failure.
-The standalone fleet verbs that only read the registry — `status`, `list`,
-`plan` and `result` — also carry `readOnly: true` on both envelopes, the same
-marker the sibling fleet lane reports use, so a consumer tells a report from an
-actionable reply without a verb table; the mutating verbs omit it. `node lanes`
-draws the boundary its `light` sibling draws: a bare `lanes` only reads the
-config, probes the endpoint and cross-checks node records, so it carries
-`readOnly: true`, while `lanes --init` writes `local-lanes.json` and omits it.
+The commands that only read carry `readOnly: true` on both envelopes, the
+same marker the sibling fleet lane reports use, so a consumer tells a report
+from an actionable reply without a verb table. That is the standalone fleet
+verbs that only read the registry — `status`, `list`, `plan` and `result` —
+the `phm nodes` computers view family (`phm nodes`, `pool`, `plan` and
+`doctor`, including `doctor`'s unknown-computer refusal), `measure`,
+`task-digest`, `self-update`, `route` and the contributor plan and `status`
+reads (a refusal aimed at `status` or the bare plan keeps the marker;
+`join` and `leave` stay actionable). The mutating verbs — `join`, `beat`,
+`pull`, `renew`, `release`, `complete`, `leave`, `enqueue`, `withdraw`,
+`nodes dispatch`, `nodes offload on|off` and `contributor join|leave` —
+omit it. `node lanes` draws the boundary its `light` sibling draws: a bare
+`lanes` only reads the config, probes the endpoint and cross-checks node
+records, so it carries `readOnly: true`, while `lanes --init` writes
+`local-lanes.json` and omits it. `capacity` draws the same boundary on
+`--out`, its only write: a bare measurement — and even a usage refusal whose
+argv names no `--out` — is marked, while an invocation that spells `--out`,
+malformed or not, stays unmarked.
 One refusal still carries reply fields beside `error`: a `join --json` whose
 arguments parse but whose join is then refused — the runtime floor, bad caps,
 an unreachable store — includes the same `guide`/`guideUrl`/`contributorFleet`

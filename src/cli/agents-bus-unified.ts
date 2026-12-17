@@ -19,10 +19,6 @@ import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, busClaimJobLabel, claimBus
   type BusClaimResult, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
   type BusWorkJobNextWaitResult } from '../core/agents/bus-claims.js';
 import { COORDINATION_ORIGINS, type CoordinationOrigin } from '../core/agents/claim-store.js';
-import { formatBusWorkMine } from '../core/agents/bus-work-mine.js';
-import { readBusWorkMineWithSeats } from '../core/agents/bus-work-mine-seats.js';
-import { readUnifiedBusStatusWithChannelHealth } from '../core/agents/bus-status-channels.js';
-import { formatUnifiedBusStatus } from '../core/agents/bus-status.js';
 import { BUS_DEAD_LETTER_REASONS, type BusDeadLetterReason } from '../core/agents/bus-dead-letter.js';
 import { formatBusDeadLetters, readBusDeadLetters } from '../core/agents/bus-dead-letters.js';
 import { readAgentBusThread } from '../core/agents/bus-thread.js';
@@ -32,12 +28,10 @@ import { redactFields as redactFollowFields } from './fleet-bus-follow.js';
 import { BUS_THREAD_READ_LIMIT_MAX, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
 import { claimNextBusWork, type BusNextResult } from '../core/fleet/bus-next-claim.js';
 import { waitClaimBusWork } from '../core/fleet/bus-wait-claim.js';
-import { BUS_SEND_PROVIDERS, sendBusProviderMessage } from '../core/agents/bus-provider-send.js';
 import { wireAwaitCancel } from '../core/util/await-support.js';
 import { mutateBusWorkClaim, type BusClaimRequest, type BusClaimResult as BusMessageClaimResult } from '../core/fleet/bus-work-claims.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-import { seatParticipants } from '../core/bots/seats.js';
 
 export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'send', 'inbox', 'follow', 'wakes', 'hops', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
 
@@ -1880,6 +1874,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       noExtra(1);
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
+      const [{ readUnifiedBusStatusWithChannelHealth }, { formatUnifiedBusStatus }] = await Promise.all([
+        import('../core/agents/bus-status-channels.js'), import('../core/agents/bus-status.js'),
+      ]);
       const result = await readUnifiedBusStatusWithChannelHealth(options);
       const statusLines = formatUnifiedBusStatus(result);
       const framed = frame === undefined ? undefined : frameBusStatus(frame as BusCli, statusLines);
@@ -1915,7 +1912,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (contains === null) return finish({ status: 'invalid', reason: 'Invalid contains filter.' }, '');
       const read = readAgentRegistry(options);
       if (read.status !== 'ok') return finish(read, '');
-      const roster = await seatParticipants();
+      const roster = await (await import('../core/bots/seats.js')).seatParticipants();
       // --provider narrows identities and seat participants alike (both carry
       // a provider); --cli narrows only identities — a seat participant has
       // no cli to match, so it stays as unfiltered context like the channels
@@ -2081,6 +2078,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'send') {
       noExtra(1);
+      const { BUS_SEND_PROVIDERS, sendBusProviderMessage } = await import('../core/agents/bus-provider-send.js');
       const provider = one('--provider');
       if (provider === undefined || !(BUS_SEND_PROVIDERS as readonly string[]).includes(provider)) {
         throw new UsageError(`--provider must be one of ${BUS_SEND_PROVIDERS.join(', ')}.`);
@@ -2557,6 +2555,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       }
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
+      const [{ readBusWorkMineWithSeats }, { formatBusWorkMine }] = await Promise.all([
+        import('../core/agents/bus-work-mine-seats.js'), import('../core/agents/bus-work-mine.js'),
+      ]);
       const result = await readBusWorkMineWithSeats(agent,
         { ...options, ...(job === undefined ? {} : { job }),
           ...(contains === undefined ? {} : { contains }),

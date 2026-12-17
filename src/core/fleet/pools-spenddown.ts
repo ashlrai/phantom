@@ -130,7 +130,7 @@ export function buildSpendDown(view: Pick<PoolsViewV1, 'pools' | 'generatedAt'>,
     const fully = state === 'drained';
     const fix = signInFix(row, extras.heldReasons);
     const out: SpendDownRow = {
-      id: row.id, label: poolLabel(row.id), state, used_frac: frac(row.usedPct), reset_at: row.resetAt,
+      id: row.id, label: row.label ?? poolLabel(row.id), state, used_frac: frac(row.usedPct), reset_at: row.resetAt,
       even_pace_frac: frac(row.elapsedPct),
       projected_at_reset: fully ? 1 : row.projectedUnusedPct === null ? null : frac(100 - row.projectedUnusedPct),
       projected_empty_at: row.projectedEmptyAt, verdict: fix === null ? verdictOf(row, state, ageMin) : 'blocked: sign-in', resets_in_h: resetsIn, as_of: row.asOf, reading_age_min: ageMin, reason: row.usedPct === null ? row.reason ?? 'no reading' : row.reason,

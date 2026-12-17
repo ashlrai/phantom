@@ -53,8 +53,30 @@ function decodeEntities(text) {
       ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[name]);
 }
 
-function plainHeading(text) {
-  return decodeEntities(marked.parseInline(text).replace(/<[^>]*>/gu, ''));
+const inlineParser = new marked.Parser();
+
+function plainHeading(token) {
+  const html = token.tokens ? inlineParser.parseInline(token.tokens) : marked.parseInline(token.text);
+  return decodeEntities(html.replace(/<[^>]*>/gu, ''));
+}
+
+// marked.walkTokens accumulates callback return values with `out = out.concat(...)`
+// per token, turning large ASTs (such as CHANGELOG.md) into O(N^2) array copying.
+// Walk the same child token slots linearly instead.
+function walkTokens(tokens, visit) {
+  for (const token of tokens) {
+    visit(token);
+    if (token.type === 'table') {
+      for (const cell of token.header) walkTokens(cell.tokens, visit);
+      for (const row of token.rows) {
+        for (const cell of row) walkTokens(cell.tokens, visit);
+      }
+    } else if (token.type === 'list') {
+      walkTokens(token.items, visit);
+    } else if (token.tokens) {
+      walkTokens(token.tokens, visit);
+    }
+  }
 }
 
 // This is deliberately a small attribute grammar, not a browser DOM parser.
@@ -102,9 +124,9 @@ export function inspectMarkdown(markdown) {
   const anchors = new Set();
   const headingIds = new Set();
   const errors = [];
-  marked.walkTokens(marked.lexer(markdown), (token) => {
+  walkTokens(marked.lexer(markdown), (token) => {
     if (token.type === 'heading') {
-      const base = plainHeading(token.text).toLowerCase()
+      const base = plainHeading(token).toLowerCase()
         .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replace(/ /gu, '-');
       let id = base;
       let duplicate = 0;

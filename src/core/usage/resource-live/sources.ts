@@ -19,6 +19,8 @@ import { readLatestClaudeRateLimitEvent } from '../../fabric/claude-rate-limit-e
 import { readCodexUsage, type CodexUsageReading } from '../../fabric/readers/codex-usage.js';
 import { readClaudeQuotaReading, usableClaudeWeekly, type ClaudeQuotaReadingV1 } from '../../fleet/claude-quota-reading.js';
 import { readGrokUltraRunway } from '../../fleet/grok-ultra-store.js';
+import { currentZaiUsage } from '../zai-usage.js';
+import { SHORT_QUOTA_MAX_AGE_MS } from '../../fleet/resource-reset-evidence.js';
 import type { GrokUltraRunway } from '../../fleet/grok-ultra-types.js';
 import { readFableAdmission } from '../../routing/fable-admission.js';
 import type { FablePlan } from '../../routing/fable-orchestrator.js';
@@ -31,7 +33,7 @@ import type { DevinModelCatalog } from '../../devin/models.js';
 import type { DevinWeeklyCapacity } from '../../devin/weekly-capacity.js';
 import { NEEDS_SIGNIN, type ResourceLiveSource, type ResourceLiveSources } from './source-types.js';
 import { RESOURCE_LIVE_STALE_MS, type ResourceLiveTier } from './types.js';
-import { readPrivateJson, readResourceEvidenceFile } from './store.js';
+import { agentCheck, readPrivateJson, readResourceEvidenceFile, type EvidenceId } from './store.js';
 import type { CapacitySnapshot } from '../../routing/budget-store.js';
 import type { LiveSourcesConfig } from './config.js';
 import { capacitySource } from './capacity-source.js';
@@ -40,8 +42,9 @@ import { anthropicCostSource } from '../../fabric/readers/anthropic-cost.js';
 import { operatorPageSources, type OperatorUsagePageReader } from './operator-page.js';
 import { publishCodexResetBank } from './banked-resets.js';
 import { ANTIGRAVITY_USAGE_TIMEOUT_MS, readAntigravityUsage } from '../../fabric/readers/antigravity-usage.js';
-import { antigravityAccountBinding, ANTIGRAVITY_ACCOUNT_ENV, ANTIGRAVITY_RECEIPT_MAX_AGE_MS, ANTIGRAVITY_RECEIPT_WINDOW_MS } from './antigravity-account.js';
 import { ANTIGRAVITY_SOURCE } from './antigravity-quota.js';
+
+export { antigravityAgentCheck } from './store.js';
 
 export interface ResourceLiveSourceOptions extends LiveSourcesConfig {
   readCapacity?: () => CapacitySnapshot | null;
@@ -152,14 +155,17 @@ function codexBudgetWeekly(runsDir: string): ResourceLiveSource {
 
 /** A row of the "Every resource" registry, which already validates and normalizes these readers. */
 function registry(o: ResourceLiveSourceOptions, id: UsageResourceId, tier: ResourceLiveTier): ResourceLiveSource {
-  return { tier, read: async () => {
+  return { tier, read: async now => {
     const reader = usageResourceReaders({ ...o.resourceReaders, accountsRoot: o.accountsRoot,
       env: { ...(o.resourceReaders?.env ?? {}), ASHLR_RUNS_DIR: o.runsDir } })[id];
     const reading = reader ? await reader() : null;
     if (!reading || !validUsageReading(reading)) return null;
+    if (id === 'zai' && (reading.unit !== 'percent' || reading.limit !== 100 || reading.used === null ||
+        !currentZaiUsage({ ...reading, used: reading.used }, now))) return null;
     return { used: reading.used, limit: reading.limit, unit: reading.unit,
       reset_at: id === 'claude-api-gift' ? null : reading.resetsAt,
       ...(id === 'claude-api-gift' && reading.resetsAt ? { expires_at: reading.resetsAt } : {}),
+      ...(id === 'zai' ? { stale_after: iso(Date.parse(reading.asOf) + SHORT_QUOTA_MAX_AGE_MS) } : {}),
       source: reading.source, observed_at: reading.asOf };
   } };
 }
@@ -198,45 +204,6 @@ function loopbackModels(o: ResourceLiveSourceOptions, runtime: 'lm-studio' | 'ol
     return Array.isArray(models) ? { used: null, limit: models.length, unit: 'models', reset_at: null,
       source: `${runtime}-loopback-models`, observed_at: iso(nowMs) } : null;
   } }];
-}
-
-const evidenceSchema = z.object({
-  used: z.number().finite().nonnegative(),
-  limit: z.number().finite().positive(),
-  observed_at: z.string().datetime(),
-  reset_at: z.string().datetime().nullable(),
-  window_start: z.string().datetime().optional(),
-  expires_at: z.string().datetime().optional(),
-  account_binding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-}).strict();
-
-type EvidenceId = 'antigravity' | 'google-workspace' | 'dot' | 'cursor' | 'grok-bot' | 'claude-api' | 'openai-api';
-function agentCheck(load: () => Promise<unknown>, id: EvidenceId): ResourceLiveSource {
-  const credit = id === 'claude-api' || id === 'openai-api';
-  return { tier: 'operator-entry', read: async nowMs => {
-    const file = await load() as Record<string, unknown> | null;
-    if (file?.schema !== 'resource-evidence.v1' || typeof file.readings !== 'object' || file.readings === null) return null;
-    const parsed = evidenceSchema.safeParse((file.readings as Record<string, unknown>)[id]);
-    if (!parsed.success) return null;
-    const row = parsed.data;
-    const observed = Date.parse(row.observed_at);
-    const start = row.window_start ? Date.parse(row.window_start) : null;
-    if (observed > nowMs || nowMs - observed >= RESOURCE_LIVE_STALE_MS || row.used > row.limit
-      || (start !== null && (start > observed || row.reset_at === null || start >= Date.parse(row.reset_at)))
-      || (!credit && row.limit !== 100) || (credit && (!row.expires_at || Date.parse(row.expires_at) <= nowMs))) return null;
-    const { account_binding, ...observation } = row;
-    if (id === 'antigravity') {
-      const expected = antigravityAccountBinding(process.env[ANTIGRAVITY_ACCOUNT_ENV]);
-      const reset = Date.parse(row.reset_at ?? '');
-      if (!expected || account_binding !== expected || start === null || !(reset > nowMs) ||
-        reset - start !== ANTIGRAVITY_RECEIPT_WINDOW_MS || nowMs - observed >= ANTIGRAVITY_RECEIPT_MAX_AGE_MS) return null;
-    } else if (account_binding !== undefined) return null;
-    return { ...observation, unit: credit ? 'usd' : 'percent', source: `${id}-agent-check` };
-  } };
-}
-
-export function antigravityAgentCheck(runsDir: string): ResourceLiveSource {
-  return agentCheck(() => readResourceEvidenceFile(runsDir), 'antigravity');
 }
 
 function antigravity(o: ResourceLiveSourceOptions): ResourceLiveSource {

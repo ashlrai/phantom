@@ -17,7 +17,7 @@
  * text, sender ids, handles or phone numbers.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
 import { readRows, type TeammateRow, type TeammateSourceState } from '../comms/imessage-teammate-inbox.js';
 

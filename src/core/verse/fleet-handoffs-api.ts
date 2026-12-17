@@ -10,7 +10,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readHandoffFiles, type HandoffFile, type HandoffReadResult } from '../fleet/handoff-files.js';
 
 export const VERSE_FLEET_HANDOFFS_PATH = '/api/verse/fleet/handoffs';

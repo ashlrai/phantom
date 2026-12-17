@@ -56,9 +56,9 @@ const CASE_PATH_RE = /^evals\/cases\/([a-z0-9]+(?:-[a-z0-9]+)*)\.json$/;
 const SNAPSHOT_FILE = 'agent-skills-ff2df4c.snapshot.json';
 const PROVENANCE_FILE = 'agent-skills-ff2df4c.provenance.json';
 const IMPLEMENTATION_FILES = [
-  ['src/core/fleet/skill-routing-calibration.ts', '1c9c81bf135b691c404b98d83520f6e60cd113244533ebd286b00acdc7d7578c'],
+  ['src/core/fleet/skill-routing-calibration.ts', 'aaac8a34642e7227a68006a15d486f6601fbe16ea95d6ebf0eb500a379a7c468'],
   ['src/core/fleet/skill-routing-calibration-snapshot.ts', 'fd891a327b7cbc55f1d4c0e3efc09935e134ba6ed978c8444ef9bdfa697a95b2'],
-  ['dist/core/fleet/skill-routing-calibration.js', 'cccc98227e8ad95ec78c1ab848cfa0d3b919de03816f0148f9bff41c4b654192'],
+  ['dist/core/fleet/skill-routing-calibration.js', '0cc247358d95916a1ad7ca9d290bdb7313e64e6df82a0931a436ac1477f03012'],
   ['dist/core/fleet/skill-routing-calibration-snapshot.js', '093aea3bbaca6da4742a0a18e73e4c0ed9386c577cae91afebc620f383c6ea4f'],
 ];
 
