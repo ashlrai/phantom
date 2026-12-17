@@ -22,7 +22,6 @@
 
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -30,6 +29,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { learnDir } from '../config.js';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 import type { ReflectionReport } from '../types.js';
 
 // ---------------------------------------------------------------------------
@@ -53,11 +53,7 @@ export function reportsDir(): string {
 
 /** Ensure a directory exists, silently creating it if needed. */
 function ensureDir(dir: string): void {
-  try {
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  } catch {
-    // Best-effort; a subsequent write will fail gracefully in its try/catch.
-  }
+  tryEnsureDir(dir);
 }
 
 /** Derive a filename-safe, chronologically-sortable stem from an ISO ts. */

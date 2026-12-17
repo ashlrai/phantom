@@ -171,6 +171,23 @@ describe('readReadyRetryBlocks', () => {
     expect(blocks?.size).toBe(1);
   });
 
+  it('replays the Devin retry limit across claims or re-cuts without counting duplicate finishes', async () => {
+    const start = claim({ lane: 'devin' });
+    const end = finish({ lane: 'devin', exit_code: 1, failure_reason: 'agent_exit_nonzero', failure_class: 'failed_empty_unknown' });
+    const retry = finish({ ...end, ts: iso(1000) });
+    const replay = async (rows: Record<string, unknown>[]) => {
+      const ledger = rows.map(row => JSON.stringify(row)).join('\n');
+      const blocks = await readReadyRetryBlocks('/runs', READY, null, ledger, { home, now: NOW_MS, io: io() });
+      return blocks?.get('RQ-T-1')?.get('devin');
+    };
+    for (const tail of [[end], [retry], [start, end], [start], [start, { ...retry, exit_code: 0 }]]) {
+      expect(await replay([start, end, ...tail])).toBeUndefined();
+    }
+    expect(await replay([start, end, start, retry])).toBe('devin_exit_1_empty_repeated');
+    expect(await replay([start, end, { ...start, job: 'recut' }, { ...retry, job: 'recut' }]))
+      .toBe('devin_exit_1_empty_repeated');
+  });
+
   it('contributes no blocks when the repo origin/HEAD does not resolve', async () => {
     const blocks = await readReadyRetryBlocks('/runs', READY, null, LEDGER,
       { home, now: NOW_MS, io: io({ gitBase: async () => null }) });

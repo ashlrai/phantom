@@ -23,7 +23,6 @@ import {
   ENGINE_ERROR_KINDS,
   classifyEngineError,
   classifyEngineErrorHeuristic,
-  describeEngineErrorClassification,
   isMcpDownstreamText,
   isModelFailureText,
   isRateLimitText,
@@ -364,31 +363,8 @@ describe('classifyEngineError — confidence gate and provenance', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Audit line
-// ---------------------------------------------------------------------------
 
-describe('describeEngineErrorClassification', () => {
-  it('records the path that produced the answer and never the classified text', async () => {
-    const secretish = 'Bearer sk-live-do-not-log-me: 429 too many requests';
-    const res = await classifyEngineError(secretish, cfg, { endpoint: ENDPOINT });
-    const line = describeEngineErrorClassification(res);
-    expect(line).toContain('kind=rate-limit');
-    expect(line).toContain('source=fallback');
-    expect(line).toContain('why=no-key');
-    expect(line).not.toContain('sk-live-do-not-log-me');
-  });
-
-  it('surfaces the rejected classifier answer when the gate turned it down', async () => {
-    process.env[TYPESAFE_API_KEY_ENV] = FAKE_KEY;
-    fetchMock.mockResolvedValue(answer('execution', 0.57, 0.55));
-    const res = await classifyEngineError('MCP downstream crashed', cfg, { endpoint: ENDPOINT });
-    const line = describeEngineErrorClassification(res);
-    expect(line).toContain('source=heuristic');
-    expect(line).toContain('classifierKind=execution');
-    expect(line).toContain('classifierConfidence=0.57');
-  });
-
+describe('ENGINE_ERROR_KINDS', () => {
   it('covers every kind in the union', () => {
     const seen = new Set<EngineErrorKind>(ENGINE_ERROR_KINDS);
     expect(seen.size).toBe(10);

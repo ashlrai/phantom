@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleetLaneModelDrift, formatLaneModelDrift } from '../src/cli/fleet-lane-model-drift.js';
 import { KNOWN_MODELS } from '../src/core/run/model-catalog.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const tagOf = (id: string) => id.slice(id.indexOf(':') + 1);
 const KNOWN_TAG = tagOf(KNOWN_MODELS.find(m => !m.historical)!.id);
 const HISTORICAL_TAG = tagOf(KNOWN_MODELS.find(m => m.historical)!.id);
 const UNKNOWN_MODEL = 'fake-notamodel-9'; // plainly fake — no catalog entry spells it
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 let dir: string;
 beforeEach(async () => {
@@ -55,7 +55,7 @@ it('exits 1 and prints the unknown row when a lane names a model the catalog doe
   expect(plain.out).not.toContain(KNOWN_TAG); // known rows stay hidden without --all
   expect(plain.out).toContain('1 unknown');
   const all = await run(['--all']);
-  expect(all.out).toMatch(new RegExp(`${esc(KNOWN_TAG)}\\s+known\\s+via codex-personal$`, 'm'));
+  expect(all.out).toMatch(new RegExp(`${escapeRegExp(KNOWN_TAG)}\\s+known\\s+via codex-personal$`, 'm'));
 });
 
 it('exits 0 when only known and historical models resolve, printing the historical row', async () => {

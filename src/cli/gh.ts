@@ -22,17 +22,39 @@
 
 import { createInterface } from 'node:readline';
 import { pad, makeColors, isTty } from './ui.js';
+import { cliErrorMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 
 const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
 
 // ---------------------------------------------------------------------------
-// Lazy import — integrations built by another agent; degrade gracefully
+// Lazy import — degrade cleanly when the install is incomplete
 // ---------------------------------------------------------------------------
 
 async function importGithub() {
   return import('../core/integrations/github.js') as Promise<
     typeof import('../core/integrations/github.js')
   >;
+}
+
+async function loadGithubModule(
+  subcommand: string,
+): Promise<Awaited<ReturnType<typeof importGithub>> | null> {
+  try {
+    return await importGithub();
+  } catch (err) {
+    writeCliError(moduleUnavailableMessage(`gh ${subcommand}`, 'GitHub integration'), err);
+    return null;
+  }
+}
+
+function ghPrCreateFixHint(detail: string): string {
+  if (/\bENOENT\b|not found|not installed/i.test(detail)) {
+    return 'GitHub CLI (`gh`) is not installed or not on PATH. Install `gh` and run `gh auth login`, then retry.';
+  }
+  if (/auth|login|token|401|credentials/i.test(detail)) {
+    return 'GitHub CLI is not authenticated. Run `gh auth login` (or check `gh auth status`), then retry.';
+  }
+  return 'Check `gh auth status` and ensure your branch is pushed (`git status`), then retry `phm gh pr create`.';
 }
 
 // ---------------------------------------------------------------------------
@@ -58,13 +80,8 @@ async function cmdGhPrList(args: string[]): Promise<number> {
   const jsonMode = args.includes('--json');
   const cwd = process.cwd();
 
-  let mod: Awaited<ReturnType<typeof importGithub>>;
-  try {
-    mod = await importGithub();
-  } catch {
-    process.stderr.write(red('error: ') + 'GitHub integration module not yet available.\n');
-    return 1;
-  }
+  const mod = await loadGithubModule('pr list');
+  if (!mod) return 1;
 
   const prs = mod.listPrs(cwd);
 
@@ -113,13 +130,8 @@ async function cmdGhIssueList(args: string[]): Promise<number> {
   const jsonMode = args.includes('--json');
   const cwd = process.cwd();
 
-  let mod: Awaited<ReturnType<typeof importGithub>>;
-  try {
-    mod = await importGithub();
-  } catch {
-    process.stderr.write(red('error: ') + 'GitHub integration module not yet available.\n');
-    return 1;
-  }
+  const mod = await loadGithubModule('issue list');
+  if (!mod) return 1;
 
   const issues = mod.listIssues(cwd);
 
@@ -168,13 +180,8 @@ async function cmdGhCi(args: string[]): Promise<number> {
   const jsonMode = args.includes('--json');
   const cwd = process.cwd();
 
-  let mod: Awaited<ReturnType<typeof importGithub>>;
-  try {
-    mod = await importGithub();
-  } catch {
-    process.stderr.write(red('error: ') + 'GitHub integration module not yet available.\n');
-    return 1;
-  }
+  const mod = await loadGithubModule('ci');
+  if (!mod) return 1;
 
   const status = mod.githubStatus(cwd);
 
@@ -219,8 +226,10 @@ async function cmdGhPrCreate(args: string[]): Promise<number> {
     const arg = args[i]!;
     if (PR_CREATE_VALUE_FLAGS.has(arg)) { i++; continue; }
     if (!PR_CREATE_SWITCHES.has(arg)) {
-      process.stderr.write(red('error: ') + `unknown argument for \`ashlr gh pr create\`: ${bold(arg)}\n`);
-      process.stderr.write(dim('Run `ashlr gh help` for usage.\n'));
+      writeCliError(
+        `unknown argument for \`phm gh pr create\`: ${bold(arg)}. No PR was created. ` +
+        'Run `phm gh help` to see supported flags.',
+      );
       return 2;
     }
   }
@@ -237,7 +246,10 @@ async function cmdGhPrCreate(args: string[]): Promise<number> {
   const title = titleIdx !== -1 ? args[titleIdx + 1] : undefined;
 
   if (!title || title.startsWith('--')) {
-    process.stderr.write(red('error: ') + '--title <title> is required for `ashlr gh pr create`\n');
+    writeCliError(
+      '--title <title> is required because GitHub pull requests need a title. ' +
+      'Run `phm gh pr create --title "Short summary"` (or `phm gh help`).',
+    );
     return 2;
   }
 
@@ -277,20 +289,19 @@ async function cmdGhPrCreate(args: string[]): Promise<number> {
     return 0;
   }
 
-  let mod: Awaited<ReturnType<typeof importGithub>>;
-  try {
-    mod = await importGithub();
-  } catch {
-    process.stderr.write(red('error: ') + 'GitHub integration module not yet available.\n');
-    return 1;
-  }
+  const mod = await loadGithubModule('pr create');
+  if (!mod) return 1;
 
   let result: Awaited<ReturnType<typeof mod.createPr>>;
   try {
     result = await mod.createPr(process.cwd(), { title, body, base, head, draft });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(red('error: ') + `createPr failed: ${msg}\n`);
+    const msg = cliErrorMessage(err);
+    writeCliError(
+      `Could not create pull request (${msg}). Check GitHub CLI auth with \`gh auth status\` and retry, ` +
+      'or run `phm --debug gh pr create --title "..."` for a stack trace.',
+      err,
+    );
     return 1;
   }
 
@@ -303,8 +314,10 @@ async function cmdGhPrCreate(args: string[]): Promise<number> {
     console.log(green('  ✓ Pull request created'));
     if (result.url) console.log(`  ${cyan(result.url)}`);
   } else {
+    const cleanDetail = cliErrorMessage(result.detail);
     console.log(red('  ✗ Failed to create pull request'));
-    console.log(`  ${dim(result.detail)}`);
+    console.log(`  ${dim(cleanDetail)}`);
+    console.log(`  ${dim(ghPrCreateFixHint(cleanDetail))}`);
   }
   console.log('');
   return result.ok ? 0 : 1;
@@ -391,7 +404,8 @@ export async function cmdGh(args: string[]): Promise<number> {
     return cmdGhCi(args.slice(1));
   }
 
-  process.stderr.write(red('error: ') + `unknown gh subcommand: ${bold(sub)}\n`);
-  process.stderr.write(dim('Run `ashlr gh help` for usage.\n'));
+  writeCliError(
+    `unknown gh subcommand: ${bold(sub)}. Valid subcommands are pr, issue, and ci. Run \`phm gh help\` for usage.`,
+  );
   return 2;
 }

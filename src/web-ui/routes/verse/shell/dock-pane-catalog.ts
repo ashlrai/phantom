@@ -19,11 +19,6 @@ export const DOCK_PANE_GROUPS = [
 ] as const;
 
 export type DockPaneGroup = (typeof DOCK_PANE_GROUPS)[number]['id'];
-export interface DockPaneCatalogEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly group?: DockPaneGroup;
-}
 
 /** Groups for panes registered outside the built-in catalog. */
 export const REGISTERED_DOCK_PANE_GROUPS: Readonly<Record<string, DockPaneGroup>> = {

@@ -16,6 +16,7 @@
  */
 import type { DevinTurnVerseMcp } from './turn-protocol.js';
 import { isDevinRecord as isRecord } from './types.js';
+import { shellWord } from '../util/shell-quote.js';
 
 type Json = Record<string, unknown>;
 
@@ -63,11 +64,6 @@ async function callVerseTool(mcp: Pick<DevinTurnVerseMcp, 'url' | 'token'>, name
   return parseVerseToolText(text, result['isError'] === true);
 }
 
-/** POSIX single-quote a word unless it is plainly safe. */
-export function shellQuote(word: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
-}
-
 /** An ACP terminal/create → one command line for terminal_run. Exported for tests. */
 export function acpCommandLine(params: Json): string | null {
   const command = typeof params['command'] === 'string' ? params['command'] : '';
@@ -76,12 +72,12 @@ export function acpCommandLine(params: Json): string | null {
   const env = Array.isArray(params['env']) ? params['env'].filter(isRecord) : [];
   const assignments = env
     .filter((e) => typeof e['name'] === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(e['name']) && typeof e['value'] === 'string')
-    .map((e) => `${e['name'] as string}=${shellQuote(e['value'] as string)}`);
+    .map((e) => `${e['name'] as string}=${shellWord(e['value'] as string)}`);
   // A bare command with no args may itself be a shell line (`npm test && npm run lint`): typed as-is.
-  const main = args.length === 0 ? command : [command, ...args].map(shellQuote).join(' ');
+  const main = args.length === 0 ? command : [command, ...args].map(shellWord).join(' ');
   const cwd = typeof params['cwd'] === 'string' && params['cwd'].startsWith('/') ? params['cwd'] : null;
   const line = [...assignments, main].join(' ');
-  return cwd ? `cd ${shellQuote(cwd)} && ${line}` : line;
+  return cwd ? `cd ${shellWord(cwd)} && ${line}` : line;
 }
 
 interface TrackedTerminal {

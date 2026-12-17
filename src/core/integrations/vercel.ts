@@ -12,7 +12,7 @@
  *  - Bounded timeouts so a slow/hung CLI never blocks the caller.
  */
 
-import { credentialSpawnSync as spawnSync } from './secrets.js';
+import { credentialSpawnSync as spawnSync, credentialExecFile as execFile } from './secrets.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { VercelStatus } from '../types.js';
@@ -56,6 +56,35 @@ function runVercel(args: string[], cwd: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Run a vercel sub-command without blocking the event loop inside `cwd`.
+ * Returns trimmed stdout or null on any failure. Never throws.
+ */
+function runVercelAsync(args: string[], cwd: string, signal?: AbortSignal): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      execFile(VERCEL_BIN, args, {
+        cwd,
+        timeout: TIMEOUT_MS,
+        encoding: 'utf8',
+        signal,
+        env: {
+          ...process.env,
+          // Suppress interactive prompts and update checks so the CLI
+          // is usable in a non-TTY context.
+          CI: '1',
+          FORCE_COLOR: '0',
+        },
+      }, (error, stdout) => {
+        if (error || typeof stdout !== 'string') return resolve(null);
+        resolve(stdout.trim());
+      });
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 /**
@@ -194,6 +223,31 @@ export function vercelStatus(cwd: string): VercelStatus {
   }
 
   // `vercel ls` returned parseable JSON but no deployments — still linked.
+  return { linked: true, latestState: null, url: null };
+}
+
+/**
+ * `vercelStatus` without the blocking spawn — `phm status` awaits it while
+ * other probes overlap. Same fast-path and degradation, never throws.
+ */
+export async function vercelStatusAsync(cwd: string, signal?: AbortSignal): Promise<VercelStatus> {
+  const unlinked: VercelStatus = { linked: false, latestState: null, url: null };
+
+  if (!hasProjectJson(cwd)) return unlinked;
+
+  const raw = await runVercelAsync(['ls', '--format', 'json'], cwd, signal);
+  if (raw === null) return unlinked;
+
+  const deploys = parseDeployList(raw);
+  if (deploys.length > 0) {
+    const latest = deploys[0]!;
+    return {
+      linked: true,
+      latestState: latest.state,
+      url: latest.url,
+    };
+  }
+
   return { linked: true, latestState: null, url: null };
 }
 

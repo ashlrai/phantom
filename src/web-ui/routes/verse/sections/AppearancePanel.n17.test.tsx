@@ -6,7 +6,7 @@
  * "Custom color" disclosure that only starts open for a custom accent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SettingsSection } from './SettingsSection.js';
 import { ToastProvider } from '../../../components/primitives/Toast.js';
@@ -38,7 +38,11 @@ describe('Settings > Appearance (n17)', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // FleetPaneShortcuts starts a lazy import of panes/index.js on mount. Let it
+    // settle before the environment is torn down, or it rejects as an unhandled
+    // EnvironmentTeardownError and fails the web console run.
+    await act(async () => { await import('../panes/index.js'); });
     vi.unstubAllGlobals();
     localStorage.clear();
     resetAppearance();

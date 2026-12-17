@@ -225,6 +225,7 @@ import {
   _setPrivateStorageTestControlForTest,
   type PrivateStorageRunner,
 } from '../src/core/util/private-storage.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 let tmpDir: string;
 const DEFINITELY_ABSENT_PID = 2_147_483_647;
@@ -968,7 +969,7 @@ describe('local store lock installation handoff', () => {
 
     const guard = faults.strandedGuardPath;
     expect(guard).toMatch(new RegExp(
-      `^${lockPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.unlink-${DEFINITELY_ABSENT_CREATOR_PID}-.*\\.guard$`,
+      `^${escapeRegExp(lockPath)}\\.unlink-${DEFINITELY_ABSENT_CREATOR_PID}-.*\\.guard$`,
     ));
     expect(fs.lstatSync(lockPath).nlink).toBe(2);
     expect(guard && fs.lstatSync(guard).ino).toBe(stale.ino);

@@ -58,7 +58,7 @@ describe('cos declined delivery (recut of #4053)', () => {
   it('renders Declined as the row label in the task list', async () => {
     stub({ v: 1, tasks: [{ ...baseRow, delivery: 'declined', request: 'Declined reply' }] });
     render(createElement(CosTaskList));
-    await screen.findByRole('heading', { name: 'Tasks' });
-    expect(screen.getByRole('button', { name: /Declined reply/ }).textContent).toBe('Declined replyTelegramDeclined');
+    await screen.findByRole('heading', { name: 'Tasks · 1 delivery uncertain' });
+    expect(screen.getByRole('button', { name: /^Declined reply/ }).textContent).toBe('Declined replyTelegramDeclined');
   });
 });

@@ -1,15 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { validCap, validId } from '../core/drive/nodes/state.js';
 import { readNodeCapacity } from '../core/drive/nodes/capacity.js';
 import { ashlrHome } from '../core/cloud/store.js';
-import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
+import { callPool, configurePool, poolDirectory, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
+import { nextWorkerBackoff, pendingWorkerBackoffMs, recordWorkerCycle, waitWorkerBackoff, workerCycleProductive, type WorkerBackoffStep } from '../core/drive/nodes/worker-backoff.js';
 import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
 import { poolJoinCapsHint, poolJoinCapsNote, poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
+import { rememberPoolNode } from '../core/pools/nodes.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
 
@@ -74,7 +76,8 @@ function poolNodeLive(config: PoolConfig): boolean {
       (entry as { live?: unknown }).live === true);
   } catch { return false; }
 }
-async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown } | { kind: 'node-health'; sample?: unknown }> {
+async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown } | { kind: 'node-health'; sample?: unknown } |
+  import('../core/pools/session-service.js').PoolSessionsRpc> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of process.stdin) {
@@ -227,6 +230,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           // comes from instead of leaving the command unrunnable.
           ...(!existing ? ['The worker needs a reviewed host-owned runner — build the wrapper per docs/NODES.md (Reference runner), then pass its absolute path to --runner.'] : []),
         ];
+        if (!rememberPoolNode(homedir(), config.node)) notes.push('Refresh the pool inventory with phm pools discover.');
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ...(healthRefresh ? { healthRefresh } : {}),
           ready: !capacity.held && lanes.length > 0,
@@ -283,6 +287,11 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         emit(await serveFleetReplica(request));
         return 0;
       }
+      if (request?.kind === 'pool-sessions') {
+        const { servePoolSessions } = await import('../core/pools/session-service.js');
+        emit(await servePoolSessions(request, { home: homedir() }));
+        return 0;
+      }
       const config = readPoolConfig();
       if (!config) throw new PoolNotConfigured(poolConfigMissing());
       if (request?.kind === 'node-health') {
@@ -316,7 +325,19 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       const f = flags(args, ['--runner'], ['--light']);
       const runner = f.get('--runner');
       if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner — a reviewed, host-owned wrapper; build it per docs/NODES.md (Reference runner).');
-      emit({ schemaVersion: 1, ...await runNodeWorker(config, runner, f.has('--light')) });
+      // Unproductive cycles (pool unreachable, join refused, empty queue, host
+      // held) make the next cycle wait before it joins, so a host restart loop
+      // cannot spin. A worker started from a terminal reports the streak but
+      // never sleeps.
+      const backoffDir = (() => { try { return poolDirectory(); } catch { return null; } })();
+      if (backoffDir !== null && !process.stdout.isTTY) await waitWorkerBackoff(pendingWorkerBackoffMs(backoffDir));
+      const record = (productive: boolean): WorkerBackoffStep =>
+        backoffDir === null ? nextWorkerBackoff(0, productive) : recordWorkerCycle(backoffDir, productive);
+      let result: Record<string, unknown>;
+      try { result = await runNodeWorker(config, runner, f.has('--light')); }
+      catch (error) { record(false); throw error; }
+      const step = record(workerCycleProductive(result));
+      emit({ schemaVersion: 1, ...result, ...(step.delayMs ? { backoffMs: step.delayMs, idleCycles: step.idleCycles } : {}) });
       return 0;
     }
     // An explicit join (--caps/--slots bypassed enrollment above) is the
@@ -400,6 +421,10 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       }
     }
     const result = callPool(config, verb, args);
+    const joinedNode = result.result['nodeId'];
+    if (verb === 'join' && !result.demoted && result.result['session'] && typeof joinedNode === 'string') {
+      rememberPoolNode(homedir(), joinedNode);
+    }
     emit({ schemaVersion: 1, command: verb, active: result.active, epoch: result.epoch, demoted: result.demoted, ...result.result,
       ...(verb === 'status' ? { capacity: readNodeCapacity() } : {}) });
     return result.demoted ? 1 : 0;

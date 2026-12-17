@@ -7,7 +7,8 @@
  * capability/provider failure blocks that attempt's lane for the same task
  * or prompt for 24 hours — re-cuts under a new id, a re-route or a newer
  * base do not reset the bound, and only included-cost lanes may take the
- * retry (`empty_retry_requires_included_capacity`). dispatchd computes the
+ * retry (`empty_retry_requires_included_capacity`). Two unexplained Devin
+ * exit-1 empties for the same work also block that lane. dispatchd computes the
  * blocks from metrics/jobs.jsonl plus a bounded tail scan of each recent
  * empty attempt's <job>.log for the gh-sandbox signature, and only when the
  * repo clone's `git rev-parse refs/remotes/origin/HEAD` resolves — a missing
@@ -31,11 +32,9 @@ import { promisify } from 'node:util';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { MARKET_REASON_CODE, parseReadyMarketRows } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 const execFileAsync = promisify(execFile);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** launch_precheck `_EMPTY_RETRY_REASONS` plus the log-scan-only capability code. */
 const EMPTY_RETRY_REASONS: ReadonlySet<string> = new Set([
@@ -85,6 +84,7 @@ const LINE_BREAK = /\r\n|[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]/;
  */
 export function latestJobAttempts(
   rows: readonly unknown[],
+  previous?: Map<unknown, Record<string, unknown>>,
 ): Map<unknown, Record<string, unknown>> {
   const claims = new Map<unknown, Record<string, unknown>>();
   const latest = new Map<unknown, Record<string, unknown>>();
@@ -93,11 +93,23 @@ export function latestJobAttempts(
     const key = row['job'];
     if (row['event'] === 'claim') {
       claims.set(key, row);
+      const finish = latest.get(key);
+      if (previous && finish !== undefined) {
+        if (devinExitOneEmpty(finish)) previous.set(key, finish);
+        else previous.delete(key);
+      }
       latest.delete(key);
     }
     if (row['event'] === 'finish') latest.set(key, { ...claims.get(key), ...row });
   }
   return latest;
+}
+
+function devinExitOneEmpty(row: Record<string, unknown>): boolean {
+  return row['lane'] === 'devin' && row['empty'] === true && row['exit_code'] === 1
+    && (row['failure_class'] == null || row['failure_class'] === 'failed_empty_unknown')
+    && (row['failure_reason'] == null || row['failure_reason'] === 'agent_exit_nonzero')
+    && row['pool_error'] == null && row['capability_failure'] == null;
 }
 
 /**
@@ -112,12 +124,23 @@ export function emptyRetryBlocks(
   identity: Record<string, unknown> | null | undefined,
   attempts: Iterable<Record<string, unknown>>,
   nowS: number,
+  previous?: ReadonlyMap<unknown, Record<string, unknown>>,
 ): Map<string, string> {
   const blocked = new Map<string, string>();
   // Python `not identity`: with_prompt's fail-open {} is falsy there but
   // truthy here, so the empty-object case needs the explicit key check.
   if (!identity || Object.keys(identity).length === 0) return blocked;
+  const matchingStamp = (row: Record<string, unknown>): number | null => {
+    const same = (Boolean(identity['task_hash']) && row['task_hash'] === identity['task_hash'])
+      || (Boolean(identity['prompt_hash']) && row['prompt_hash'] === identity['prompt_hash']);
+    if (!same || row['repo'] !== identity['repo']) return null;
+    const stamp = isoEpochSeconds(row['ts']);
+    return stamp !== null && nowS - stamp >= 0 && nowS - stamp < RETRY_WINDOW_S ? stamp : null;
+  };
+  let devinAttempts = 0;
   for (const row of attempts) {
+    const stamp = matchingStamp(row);
+    if (stamp === null || row['empty'] !== true || typeof row['lane'] !== 'string') continue;
     // Python `a or b`: the first truthy value wins, then the str check gates.
     const reason = (row['capability_failure'] || row['failure_reason']) as unknown;
     const mapped = typeof reason === 'string' && EMPTY_RETRY_REASONS.has(reason)
@@ -125,16 +148,16 @@ export function emptyRetryBlocks(
       : typeof row['failure_class'] === 'string'
         ? DEVIN_EMPTY_RETRY_REASON.get(row['failure_class']) ?? null
         : null;
-    if (row['repo'] !== identity['repo'] || row['empty'] !== true || mapped === null) continue;
-    const same = (Boolean(identity['task_hash']) && row['task_hash'] === identity['task_hash'])
-      || (Boolean(identity['prompt_hash']) && row['prompt_hash'] === identity['prompt_hash']);
-    const stamp = isoEpochSeconds(row['ts']);
-    if (stamp === null) continue;
-    const age = nowS - stamp;
-    if (same && age >= 0 && age < RETRY_WINDOW_S && typeof row['lane'] === 'string') {
+    if (mapped !== null) {
       blocked.set(row['lane'], mapped);
+    } else if (typeof row['job'] === 'string' && devinExitOneEmpty(row)) {
+      devinAttempts++;
+      const prior = previous?.get(row['job']);
+      const priorStamp = prior ? matchingStamp(prior) : null;
+      if (priorStamp !== null && priorStamp < stamp) devinAttempts++;
     }
   }
+  if (devinAttempts >= 2 && !blocked.has('devin')) blocked.set('devin', 'devin_exit_1_empty_repeated');
   return blocked;
 }
 
@@ -367,7 +390,8 @@ export async function readReadyRetryBlocks(
       // dispatchd's read_attempts skips unparseable lines the same way.
     }
   }
-  const latest = latestJobAttempts(ledger);
+  const previous = new Map<unknown, Record<string, unknown>>();
+  const latest = latestJobAttempts(ledger, previous);
   await backfillCapabilityFailures(latest, root, nowS, statFile, readTail);
   const out = new Map<string, Map<string, string>>();
   for (const [id, { repo, prompt }] of jobs) {
@@ -383,7 +407,7 @@ export async function readReadyRetryBlocks(
       const task = taskHash(id, body);
       if (task !== null) identity['task_hash'] = task;
     }
-    const blocks = emptyRetryBlocks(identity, latest.values(), nowS);
+    const blocks = emptyRetryBlocks(identity, latest.values(), nowS, previous);
     if (blocks.size > 0) out.set(id, blocks);
   }
   return out;

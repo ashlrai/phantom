@@ -13,6 +13,7 @@
  *   verify <id> --source <url>
  *                    Mark one model verified after its official doc page confirms the id.
  *   routing          Inspect recorded routing evidence without probing providers.
+ *   pools            Live per-pool model catalog, routing, outcomes and pacing.
  *   pull <name>      Confirm then pull a model via `ollama pull` (EXPLICIT
  *                    only — large download; honors --yes to skip prompt).
  *   start            Best-effort start a locally-installed Ollama daemon.
@@ -30,10 +31,15 @@
  */
 
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { AshlrConfig, LocalModelInfo } from '../core/types.js';
-import { ansi as C, pad, makeColors, isTty } from './ui.js';
+import { pad, makeColors, isTty } from './ui.js';
+import {
+  cliErrorMessage,
+  configLoadErrorMessage,
+  moduleUnavailableMessage,
+  writeCliError,
+} from './errors.js';
 import { BUILTIN_ENGINE_REGISTRY } from '../core/run/engine-registry.js';
 import { probeApiModelEngine } from '../core/providers.js';
 import type { ApiModelReadiness } from '../core/providers.js';
@@ -56,6 +62,7 @@ let _listLocalModels: ListLocalModelsFn | null | undefined = undefined;
 let _ollamaInstalled: OllamaInstalledFn | null | undefined = undefined;
 let _pullModel: PullModelFn | null | undefined = undefined;
 let _startOllama: StartOllamaFn | null | undefined = undefined;
+let _modelManagerLoadError: unknown = undefined;
 
 async function loadModelManager(): Promise<{
   listLocalModels: ListLocalModelsFn;
@@ -75,11 +82,13 @@ async function loadModelManager(): Promise<{
       _ollamaInstalled = mod.ollamaInstalled;
       _pullModel = mod.pullModel;
       _startOllama = mod.startOllama;
-    } catch {
+      _modelManagerLoadError = undefined;
+    } catch (err) {
       _listLocalModels = null;
       _ollamaInstalled = null;
       _pullModel = null;
       _startOllama = null;
+      _modelManagerLoadError = err;
     }
   }
   if (
@@ -98,6 +107,23 @@ async function loadModelManager(): Promise<{
   };
 }
 
+function reportModelManagerUnavailable(command: string): number {
+  writeCliError(moduleUnavailableMessage(command, 'the local model manager'), _modelManagerLoadError);
+  return 1;
+}
+
+function reportOllamaMissing(json: boolean): number {
+  if (json) {
+    process.stdout.write(JSON.stringify({ ok: false, detail: 'ollama is not installed' }) + '\n');
+  } else {
+    writeCliError(
+      'Ollama is not installed or not on PATH, so Phantom cannot manage local Ollama models. ' +
+      'Install it with `brew install ollama` (or from https://ollama.com), then run `phm models start` and `phm doctor`.',
+    );
+  }
+  return 1;
+}
+
 async function loadConfig(): Promise<AshlrConfig> {
   const mod = await import('../core/config.js') as { loadConfig: () => AshlrConfig };
   return mod.loadConfig();
@@ -108,7 +134,7 @@ async function loadConfig(): Promise<AshlrConfig> {
 // ---------------------------------------------------------------------------
 
 interface ParsedModelsArgs {
-  subcommand: 'list' | 'pull' | 'start' | 'inventory' | 'routing' | 'verify' | 'check' | 'radar';
+  subcommand: 'list' | 'pull' | 'start' | 'inventory' | 'routing' | 'verify' | 'check' | 'radar' | 'pools';
   /** `radar --from <folder>`: saved release notes, one file per provider. */
   from?: string;
   /** `radar --fetch`: save today's pages into the folder first. */
@@ -174,7 +200,7 @@ function parseModelsArgs(args: string[]): ParsedModelsArgs {
     result.subcommand = 'pull';
     const name = positional[1];
     if (!name) {
-      result.usageError = 'pull requires a model name: ashlr models pull <name>';
+      result.usageError = '`phm models pull` requires a model name to download. Run `phm models pull <name>` (e.g. `phm models pull llama3.2`).';
       return result;
     }
     result.pullName = name;
@@ -192,13 +218,16 @@ function parseModelsArgs(args: string[]): ParsedModelsArgs {
   } else if (sub === 'routing') {
     result.subcommand = 'routing';
     if (positional.length > 1 || result.yes) result.usageError = 'Usage: phm models routing [--json]';
+  } else if (sub === 'pools') {
+    result.subcommand = 'pools';
+    if (positional.length > 1 || result.yes) result.usageError = 'Usage: phm models pools [--json]';
   } else if (sub === 'inventory') {
     result.subcommand = 'inventory';
     if (positional.length > 1 || result.yes) result.usageError = 'Usage: phm models inventory [--json]';
   } else if (sub === 'start') {
     result.subcommand = 'start';
   } else {
-    result.usageError = `unknown subcommand: ${sub}. Use list, check, radar, routing, inventory, verify, pull <name>, or start.`;
+    result.usageError = `unknown subcommand: ${sub}. Use list, check, radar, routing, pools, inventory, verify, pull <name>, or start.`;
   }
 
   if ((result.provider || result.lanes.length) && !result.verifyId) result.usageError = '--provider and --lane are only for models verify <id> --source <url>.';
@@ -310,20 +339,16 @@ async function cmdModelsList(
   // Unreadable is reported as unknown (null), never as an empty registry.
   const registry = await listModelRegistry(verifyOptions).then(list => list.entries, () => null);
 
-  if (!mm) {
-    process.stderr.write(
-      `${C.red}error:${C.reset} models command requires src/core/run/model-manager.ts (M15 module not yet built).\n`,
-    );
-    return 1;
-  }
+  if (!mm) return reportModelManagerUnavailable('models');
 
   let models: LocalModelInfo[];
   try {
     models = await mm.listLocalModels(cfg);
   } catch (err) {
-    process.stderr.write(
-      `${C.red}error:${C.reset} failed to list local models: ` +
-        (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not list local models (${cliErrorMessage(err)}). ` +
+      'Start Ollama with `phm models start` or check local providers with `phm doctor` (`phm --debug models` for a stack trace).',
+      err,
     );
     return 1;
   }
@@ -481,24 +506,9 @@ async function cmdModelsPull(
   mm: Awaited<ReturnType<typeof loadModelManager>>,
   opts: { json: boolean; yes: boolean },
 ): Promise<number> {
-  if (!mm) {
-    process.stderr.write(
-      `${C.red}error:${C.reset} models command requires src/core/run/model-manager.ts (M15 module not yet built).\n`,
-    );
-    return 1;
-  }
+  if (!mm) return reportModelManagerUnavailable('models pull');
 
-  if (!mm.ollamaInstalled()) {
-    if (opts.json) {
-      process.stdout.write(JSON.stringify({ ok: false, detail: 'ollama is not installed' }) + '\n');
-    } else {
-      console.error(
-        `${C.red}error:${C.reset} ollama is not installed. ` +
-        `Visit https://ollama.com to install it, then retry.`,
-      );
-    }
-    return 1;
-  }
+  if (!mm.ollamaInstalled()) return reportOllamaMissing(opts.json);
 
   // Confirm: pulling is potentially a multi-GB download — always require opt-in.
   if (!opts.yes) {
@@ -528,11 +538,15 @@ async function cmdModelsPull(
   try {
     result = await mm.pullModel(name);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = cliErrorMessage(err);
     if (opts.json) {
       process.stdout.write(JSON.stringify({ ok: false, detail }) + '\n');
     } else {
-      console.error(`${C.red}error:${C.reset} pull failed: ${detail}`);
+      writeCliError(
+        `Could not pull model "${name}" (${detail}). ` +
+        `Check that Ollama is running (\`phm models start\`) and the model name is valid, or run \`phm --debug models pull ${name}\` for a stack trace.`,
+        err,
+      );
     }
     return 1;
   }
@@ -546,9 +560,12 @@ async function cmdModelsPull(
     console.log(`  ${green('✓')} Pulled ${bold(name)} successfully.`);
     if (result.detail) console.log(`  ${dim(result.detail)}`);
     console.log('');
-    console.log(`  ${dim('Run')} ${cyan('ashlr models')} ${dim('to see updated model list.')}`);
+    console.log(`  ${dim('Run')} ${cyan('phm models')} ${dim('to see updated model list.')}`);
   } else {
-    console.error(`  ${C.red}error:${C.reset} pull failed: ${result.detail}`);
+    writeCliError(
+      `Could not pull model "${name}" (${cliErrorMessage(result.detail)}). ` +
+      `Check that Ollama is running (\`phm models start\`) and the model name is valid, or run \`phm doctor\`.`,
+    );
   }
   console.log('');
 
@@ -563,24 +580,9 @@ async function cmdModelsStart(
   mm: Awaited<ReturnType<typeof loadModelManager>>,
   json: boolean,
 ): Promise<number> {
-  if (!mm) {
-    process.stderr.write(
-      `${C.red}error:${C.reset} models command requires src/core/run/model-manager.ts (M15 module not yet built).\n`,
-    );
-    return 1;
-  }
+  if (!mm) return reportModelManagerUnavailable('models start');
 
-  if (!mm.ollamaInstalled()) {
-    if (json) {
-      process.stdout.write(JSON.stringify({ ok: false, detail: 'ollama is not installed' }) + '\n');
-    } else {
-      console.error(
-        `${C.red}error:${C.reset} ollama is not installed. ` +
-        `Visit https://ollama.com to install it first.`,
-      );
-    }
-    return 1;
-  }
+  if (!mm.ollamaInstalled()) return reportOllamaMissing(json);
 
   if (!json) {
     console.log('');
@@ -591,11 +593,15 @@ async function cmdModelsStart(
   try {
     result = await mm.startOllama();
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = cliErrorMessage(err);
     if (json) {
       process.stdout.write(JSON.stringify({ ok: false, detail }) + '\n');
     } else {
-      console.error(`\n${C.red}error:${C.reset} failed to start Ollama: ${detail}`);
+      writeCliError(
+        `Could not start Ollama (${detail}). ` +
+        'Try starting it manually with `ollama serve` and check `phm doctor`, or run `phm --debug models start` for a stack trace.',
+        err,
+      );
     }
     return 1;
   }
@@ -640,6 +646,7 @@ function printModelsHelp(): void {
     ['verify', 'Show model status, evidence age and configured choices (JSON by default; --text for people).'],
     ['verify <id> --source <url>', 'Mark one model verified once its official doc page names the exact id (--provider adds a new model).'],
     ['routing', 'Inspect recorded task fit, latency availability and execution feedback (read-only).'],
+    ['pools', 'Every model each compute pool offers now, live routing, per-model outcomes and spend-down pacing.'],
     ['inventory', 'Measure opt-in loopback models and write fleet.json resources.models.'],
     ['(none) / list',    'List the model registry (verified, unverified, stale), then local models.'],
     ['pull <name>',      'Pull a model by name via `ollama pull` (confirms first; large download).'],
@@ -718,14 +725,15 @@ async function cmdModelRadarSchedule(args: string[]): Promise<number> {
       for (const unit of units) console.log(`# ${unit.path}\n${unit.contents}`);
       return 0;
     }
-    if (process.getuid?.() === 0) throw new Error('Install the schedule as a regular user, not root.');
-    if (!existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url)))) {
-      throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
-    }
-    const { installScheduleUnits } = await import('./steward.js');
+    const { assertScheduleInstallable, installScheduleUnits } = await import('./steward.js');
+    assertScheduleInstallable();
     return installScheduleUnits(units, { logName: 'model-radar.jsonl' });
   } catch (error) {
-    console.error(`Model radar schedule failed: ${(error as Error).message}`);
+    writeCliError(
+      `Could not configure the model radar schedule (${cliErrorMessage(error)}). ` +
+      'Run `phm models radar schedule --help` or `phm --debug models radar schedule` for a stack trace.',
+      error,
+    );
     return 1;
   }
 }
@@ -750,8 +758,8 @@ export async function cmdModels(args: string[], verifyOptions: ModelVerifyOption
   const parsed = parseModelsArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(`${C.red}error:${C.reset} ${parsed.usageError}\n`);
-    process.stderr.write(`Run ${C.cyan}ashlr models --help${C.reset} for usage.\n`);
+    writeCliError(parsed.usageError);
+    process.stderr.write(`Run ${cyan('phm models --help')} for usage.\n`);
     return 2;
   }
 
@@ -825,6 +833,11 @@ export async function cmdModels(args: string[], verifyOptions: ModelVerifyOption
     return cmdRoutingObservation(parsed.json);
   }
 
+  if (parsed.subcommand === 'pools') {
+    const { cmdModelPools } = await import('./model-pools.js');
+    return cmdModelPools(parsed.json);
+  }
+
   if (parsed.subcommand === 'inventory') {
     try {
       const { runModelInventory } = await import('../core/resources/model-inventory.js');
@@ -846,10 +859,7 @@ export async function cmdModels(args: string[], verifyOptions: ModelVerifyOption
     try {
       cfg = await loadConfig();
     } catch (err) {
-      process.stderr.write(
-        `${C.red}error:${C.reset} failed to load config: ` +
-          (err instanceof Error ? err.message : String(err)) + '\n',
-      );
+      writeCliError(configLoadErrorMessage(err), err);
       return 1;
     }
   }
@@ -866,7 +876,7 @@ export async function cmdModels(args: string[], verifyOptions: ModelVerifyOption
 
     default:
       // unreachable; parseModelsArgs covers all cases
-      process.stderr.write(`${C.red}error:${C.reset} unknown subcommand\n`);
+      writeCliError('Unknown `phm models` subcommand. Run `phm models --help` to see supported subcommands.');
       return 2;
   }
 }

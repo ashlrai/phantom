@@ -20,6 +20,7 @@
  * fleet view gives no task at all rather than a line of the roster.
  */
 import type { FleetJobActivityV1 } from './runs-job-activity.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 /** The longest task line; a longer one is cut and marked `truncated`. */
 export const TASK_LINE_CHARS = 160;
@@ -52,8 +53,6 @@ export function briefPastContext(text: string): string | null {
   return end ? text.slice(end.index + end[0].length) : null;
 }
 
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
  * The task of the job behind `activity`, or null: no activity read, no readable brief, a brief cut inside its fleet
  * view, or nothing written after it. `jobId` only removes the job's own id from the end of a title ("… (RQ-FIX-1)"),
@@ -69,14 +68,14 @@ export function sessionTask(activity: FleetJobActivityV1 | null | undefined, job
   // The row the envelope quotes; a dependency gate may stand between them. Without a row the envelope is all the brief opens with.
   const row = envelope ? written.slice(1).find(line => !DEPENDENCY_GATE.test(line)) : undefined;
   if (envelope && row !== undefined) {
-    const asked = new RegExp(`^${escaped(envelope[1]!)} \\(.*?\\): (.+)$`).exec(row);
+    const asked = new RegExp(`^${escapeRegExp(envelope[1]!)} \\(.*?\\): (.+)$`).exec(row);
     first = asked ? asked[1]! : row;
     if (asked) from = 'queue';
   }
   const heading = from === 'opening' ? /^#{1,6}\s+(.*?)(?:\s+#+)?$/.exec(first) : null;
   if (heading) from = 'title';
   let line = (heading ? heading[1]! : first).replace(/\s+/g, ' ').trim();
-  if (heading && jobId) line = line.replace(new RegExp(`\\s*\\(${escaped(jobId)}\\)$`), '');
+  if (heading && jobId) line = line.replace(new RegExp(`\\s*\\(${escapeRegExp(jobId)}\\)$`), '');
   if (line === '') return null;
   const truncated = line.length > TASK_LINE_CHARS;
   return { line: truncated ? `${line.slice(0, TASK_LINE_CHARS - 1).trimEnd()}…` : line, from, truncated };

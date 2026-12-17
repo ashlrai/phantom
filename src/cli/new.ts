@@ -35,19 +35,11 @@ import type { ScaffoldSpec, ScaffoldResult } from '../core/types.js';
 // ---------------------------------------------------------------------------
 
 async function importScaffold() {
-  return (import('../core/lifecycle/scaffold.js' as unknown as string)) as Promise<{
-    scaffoldProject: (spec: ScaffoldSpec) => ScaffoldResult;
-    defaultCategory: () => string;
-    targetDir: (name: string, category: string) => string;
-    githubRoot: () => string;
-  }>;
+  return import('../core/lifecycle/scaffold.js');
 }
 
 async function importTemplates() {
-  return (import('../core/lifecycle/templates.js' as unknown as string)) as Promise<{
-    listTemplates: () => { id: string; title: string; description: string }[];
-    getTemplate: (id: string) => import('../core/types.js').ProjectTemplate | null;
-  }>;
+  return import('../core/lifecycle/templates.js');
 }
 
 // ---------------------------------------------------------------------------
@@ -55,8 +47,9 @@ async function importTemplates() {
 // ---------------------------------------------------------------------------
 
 import { makeColors, isTty } from './ui.js';
+import { cliErrorMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 
-const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
+const { bold, dim, green, yellow, cyan, gray } = makeColors(isTty());
 
 // ---------------------------------------------------------------------------
 // Name validation
@@ -315,8 +308,8 @@ function printSuccess(result: ScaffoldResult, name: string, templateId: string):
   console.log('');
 }
 
-function printError(msg: string): void {
-  process.stderr.write(red('error: ') + msg + '\n');
+function printError(msg: string, error?: unknown): void {
+  writeCliError(msg, error);
 }
 
 // ---------------------------------------------------------------------------
@@ -329,8 +322,7 @@ async function cmdNewList(jsonMode: boolean): Promise<number> {
     const mod = await importTemplates();
     listTemplates = mod.listTemplates;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    printError(`Failed to load templates (M6 module not yet built): ${msg}`);
+    printError(moduleUnavailableMessage('new --list', 'the project scaffold templates'), err);
     return 1;
   }
 
@@ -408,8 +400,7 @@ export async function cmdNew(args: string[]): Promise<number> {
   const parsed = parseArgs(args);
 
   if (parsed.usageError) {
-    printError(parsed.usageError);
-    process.stderr.write(dim('Run `ashlr new --help` for usage.\n'));
+    printError(`${parsed.usageError}. Run \`phm new --help\` for usage.`);
     return 2;
   }
 
@@ -420,8 +411,10 @@ export async function cmdNew(args: string[]): Promise<number> {
 
   // Name is required (unless --list)
   if (!parsed.name) {
-    printError('Project name is required.');
-    process.stderr.write(dim('Usage: ashlr new <name> [--template <id>] [--category <c>] [--stack <recipe>] [--here] [--no-git] [--json]\n'));
+    printError(
+      'Project name is required because `phm new` needs a folder name to scaffold. ' +
+      'Run `phm new <name>` (or `phm new --list` to see templates).',
+    );
     return 2;
   }
 
@@ -466,8 +459,7 @@ export async function cmdNew(args: string[]): Promise<number> {
     targetDir       = scaffoldMod.targetDir;
     getTemplate     = templatesMod.getTemplate;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    printError(`Failed to load lifecycle modules (M6 not yet built): ${msg}`);
+    printError(moduleUnavailableMessage('new', 'the project scaffold module'), err);
     return 1;
   }
 
@@ -483,8 +475,8 @@ export async function cmdNew(args: string[]): Promise<number> {
   }
   if (!tmpl) {
     printError(
-      `Unknown template: "${parsed.templateId}". ` +
-      `Run \`ashlr new --list\` to see available templates.`
+      `Unknown template "${parsed.templateId}" because no built-in or plugin template matches that id. ` +
+      'Run `phm new --list` to see available templates.',
     );
     return 2;
   }
@@ -502,9 +494,8 @@ export async function cmdNew(args: string[]): Promise<number> {
     const root = resolve(join(homedir(), 'Desktop', 'github'));
     if (!(dir === root || dir.startsWith(root + sep))) {
       printError(
-        `Refusing to scaffold outside the github tree.\n` +
-        `  Resolved target: ${dir}\n` +
-        `  Allowed root:    ${root}`,
+        `Refusing to scaffold outside the allowed root (${root}) because "${dir}" escapes it. ` +
+        `Pass \`--here\` (\`phm new ${parsed.name} --here\`) or a single-segment \`--category\`.`,
       );
       return 2;
     }
@@ -513,8 +504,8 @@ export async function cmdNew(args: string[]): Promise<number> {
   // SAFETY: refuse to overwrite an existing directory
   if (existsSync(dir)) {
     printError(
-      `Target directory already exists: ${dir}\n` +
-      `  Refusing to overwrite. Choose a different name or category.`
+      `Target directory already exists (${dir}), so Phantom refused to overwrite existing files. ` +
+      `Choose a different name (e.g. \`phm new ${parsed.name}-2\`) or inspect it with \`ls -la "${dir}"\`.`,
     );
     return 1;
   }
@@ -538,8 +529,11 @@ export async function cmdNew(args: string[]): Promise<number> {
   try {
     result = scaffoldProject(spec);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    printError(`Scaffold failed unexpectedly: ${msg}`);
+    printError(
+      `Could not scaffold project "${parsed.name}" (${cliErrorMessage(err)}). ` +
+      `Check folder permissions and disk space with \`phm doctor\`, or run \`phm --debug new ${parsed.name}\` for a stack trace.`,
+      err,
+    );
     return 1;
   }
 

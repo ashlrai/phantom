@@ -80,7 +80,12 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Check fleet health, starting with doctor | [Fleet health](https://github.com/ashlrai/phantom/blob/master/docs/fleet-health.md) |
 | Inspect fleet graphs, agent routes and advisory specialist assignments | [Fleet coordination](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-COORDINATION.md) |
 | Assign repository owner roles and preview orphan PRs and ready jobs | [Repository owners](REPO-OWNERS.md) |
+| Review branch cleanup candidates, tags and front-door gaps across public repositories | [Public repository hygiene](https://github.com/ashlrai/phantom/blob/master/docs/OSS-REPO-HYGIENE.md) |
 | Read fleet observations through a standalone MCP server | [Fleet MCP onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md) |
+| List the read-only tools the standalone fleet MCP server registers | [Fleet MCP tools](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-TOOLS.md) |
+| See where launch slots go with stuck, yield and coalesce reports | [Fleet throughput](https://github.com/ashlrai/phantom/blob/master/docs/fleet-throughput.md) |
+| Triage open pull requests with one command | [PR triage](https://github.com/ashlrai/phantom/blob/master/docs/PR-TRIAGE.md) |
+| Run the local pre-merge check on changed files | [Changed-files verification](https://github.com/ashlrai/phantom/blob/master/docs/verify-changed.md) |
 | Inspect iMessage intake, teammate tasks and acknowledgement evidence | [iMessage](https://github.com/ashlrai/phantom/blob/master/docs/IMESSAGE.md#fleet-teammate-tasks-and-evidence) |
 | Drive and watch the fleet from any agent or script | [Fleet API](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-API.md) |
 | Move ops-side fleet machinery into the repo deploy pipeline | [Machinery-as-code migration](https://github.com/ashlrai/phantom/blob/master/docs/MACHINERY-MIGRATION.md) |
@@ -112,10 +117,7 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Turn feedback into bounded fix jobs and read the morning review queue | [Feedback pipeline contract](https://github.com/ashlrai/phantom/blob/master/docs/contracts/CONTRACT-RQ-GROK-FEEDBACKLOOP-1.md) |
 | Evaluate swarm coordination and recursive self-improvement experiments | [Agent swarms and RSI research](https://github.com/ashlrai/phantom/blob/master/docs/research/agent-swarms-rsi.md) |
 | Compare Phantom with current agent platforms using measurable acceptance gates | [Competitive acceptance](https://github.com/ashlrai/phantom/blob/master/docs/VERSE-COMPETITIVE-ACCEPTANCE.md) |
-| Connect a resource and make a first useful turn | [Quickstart](QUICKSTART.md) |
-| Install Phantom locally, connect agents over MCP, upgrade and uninstall | [Self-hosting](SELF-HOSTING.md) |
 | Install companion tools separately and distinguish CLI inventory from MCP setup | [Companion setup and inspection](COMPANIONS.md) |
-| Choose chat or fleet work, understand routing and inspect results | [Automatic work](AUTOMATIC-OUTCOMES.md) |
 | Compare router predictions with recorded outcomes | [Router calibration](https://github.com/ashlrai/phantom/blob/master/docs/router/calibration.md) |
 | Replay policies over frozen router lines with known outcomes | [Router eval harness](https://github.com/ashlrai/phantom/blob/master/docs/router/eval.md) |
 | Propose bounded route weights from recorded job outcomes | [Outcome-driven router tuning](https://github.com/ashlrai/phantom/blob/master/docs/router/tune.md) |
@@ -123,7 +125,6 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Navigate source entry points, subsystems and contracts | [Code map (source guide)](https://github.com/ashlrai/phantom/blob/master/docs/CODEMAP.md) |
 | Query a commit-pinned map of modules, imports, and symbols | [System map](https://github.com/ashlrai/phantom/blob/master/docs/SYSTEM-MAP.md) |
 | A/B test prompt variants per job class and promote only significant winners | [Prompt-variant A/B eval](https://github.com/ashlrai/phantom/blob/master/docs/router/prompt-ab.md) |
-| Use the one-ask scope preflight in code | [One-ask intake boundary — source guide](https://github.com/ashlrai/phantom/blob/master/docs/ONE-ASK-INTAKE.md) |
 | Understand the current components and their boundaries | [Architecture](ARCHITECTURE.md#current-runtime-map) |
 | Read the enrolled knowledge graph through a loopback-only HTTP API | [Graph HTTP API](https://github.com/ashlrai/phantom/blob/master/docs/GRAPH-HTTP.md) |
 | Look up a command, flag or topic the CLI itself prints | [CLI reference (generated, source guide)](https://github.com/ashlrai/phantom/blob/master/docs/cli.md) |
@@ -137,6 +138,7 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Configure native/local workers, quotas, the foreground queue and fleet map | [Resource Pools](RESOURCE-POOLS.md) |
 | Read pool balances into state/pools-balance.json for the router | [Pool balances](https://github.com/ashlrai/phantom/blob/master/docs/POOLS-BALANCE.md) |
 | Sample local machine resources | [Machine telemetry](MACHINE-TELEMETRY.md) |
+| Replay recurring fleet jobs from compiled scripts with no model call, and read the savings | [Code mode](https://github.com/ashlrai/phantom/blob/master/docs/CODE-MODE.md) |
 | Review a pool's PR with another model on another pool, and decide auto-merge at the exact head SHA | [Cross-model review](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-REVIEW.md) |
 | Install, join, verify, run a job, and leave a node | [Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md) |
 | Join computers as nodes with caps, owner-scoped jobs and fenced leases | [Node router](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md) |
@@ -148,7 +150,6 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Choose where drive workers and remote pools run | [Drive node options](https://github.com/ashlrai/phantom/blob/master/docs/NODES.md) |
 | Understand macOS CLI launch holds and memory recovery thresholds | [Host headroom](https://github.com/ashlrai/phantom/blob/master/docs/HOST-HEADROOM.md) |
 | Install or roll back an exact trusted local package | [Pinned runtime](ASHLR-UNIVERSE.md#install-a-pinned-local-runtime) |
-| Implement sandbox inbox/reply transport for Codex or Claude | [Mailbox engine adapters](https://github.com/ashlrai/phantom/blob/master/docs/MAILBOX-ENGINE.md) |
 | Change code and verify it locally | [Contributing — source guide](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md) |
 | Open a first pull request in about ten minutes, or with a coding agent from fork to auto-merge | [Contribute with an agent](https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md) |
 | Queue Mac bridge builds and tests within a shared memory budget | [Memory admission — source guide](https://github.com/ashlrai/phantom/blob/master/scripts/mac-bridge/MEMORY.md) |
@@ -185,6 +186,7 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Read real repository adoption signals | [Repository signals](SIGNALS.md) |
 | Record operations usage only on bridge events and inspect burn estimates and Grok cut signals | [Usage signals source guide](https://github.com/ashlrai/phantom/blob/master/docs/USAGE-SIGNALS.md) |
 | Read tokens per merged PR and merged PRs per dollar from local hop events | [Hop efficiency insights — source guide](https://github.com/ashlrai/phantom/blob/master/docs/observability/README.md) |
+| Measure development-loop timings, bottlenecks and outcomes per dollar | [Development loop metrics](FLEET-LOOP.md) |
 | Distinguish reported run tokens from estimates, reservations and unknown totals | [Run token totals — source guide](https://github.com/ashlrai/phantom/blob/master/docs/RUN-TOKEN-PROVENANCE.md) |
 | Roll up coding pool tokens and cost by task class and merged PR | [Router cost feed — source guide](https://github.com/ashlrai/phantom/blob/master/docs/router/README.md) |
 | Evaluate speculative reads, bounded parallelism and evidence-backed memory | [Research and offline experiment protocol](https://github.com/ashlrai/phantom/blob/master/docs/research/speculative-parallel-memory.md) |
@@ -209,6 +211,10 @@ describe features not present in an older registry or desktop release.
 The generated [CLI reference](https://github.com/ashlrai/phantom/blob/master/docs/CLI-REFERENCE.md)
 records every registered usage, summary, flag and JSON example. Run `phm docs cli`
 to regenerate it or `phm docs cli --check` to check for drift without writing.
+
+See the [CLI help reference](https://github.com/ashlrai/phantom/blob/master/docs/cli.md)
+for terminal output and the [configuration reference](https://github.com/ashlrai/phantom/blob/master/docs/CONFIG-REFERENCE.md)
+for the keys in your local config.
 
 ## For coding agents
 
@@ -362,9 +368,12 @@ canonical release guide for required hosted qualification and publication.
 - [Resource pacing core](https://github.com/ashlrai/phantom/blob/master/docs/resource-pacing.md)
 - [SPEC: Resource Control Plane (M250–M254)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-RESOURCE-CONTROL-PLANE.md)
 - [Seams — local-first, cloud-ready (M30)](https://github.com/ashlrai/phantom/blob/master/docs/SEAMS.md)
-- [Self-hosting Phantom](SELF-HOSTING.md)
 - [Small interaction moments](https://github.com/ashlrai/phantom/blob/master/docs/INTERACTION-MOMENTS.md)
 - [Spare-Mac Worker Runbook](https://github.com/ashlrai/phantom/blob/master/docs/WORKER.md)
+- [Changed-files verification](https://github.com/ashlrai/phantom/blob/master/docs/verify-changed.md)
+- [Fleet MCP tools](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-TOOLS.md)
+- [Fleet throughput](https://github.com/ashlrai/phantom/blob/master/docs/fleet-throughput.md)
+- [PR triage](https://github.com/ashlrai/phantom/blob/master/docs/PR-TRIAGE.md)
 - [Standalone fleet MCP onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md)
 - [The cloud and Devin lanes (overview)](https://github.com/ashlrai/phantom/blob/master/docs/CLOUD-LANES.md)
 - [TypeSafe AI (Jev) integration contract](JEV-INTEGRATION.md)

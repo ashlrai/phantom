@@ -17,7 +17,7 @@ import { chmod, mkdir, open, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { headerValue, safeEqual } from '../web/read-session.js';
 import type { VerseApiContext } from './verse-api.js';
 

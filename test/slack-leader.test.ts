@@ -160,7 +160,8 @@ describe('authenticated Slack Leader integration', () => {
     expect(new URLSearchParams(String(request.mock.calls[1]![1]!.body)).get('limit')).toBe('100');
     const post = request.mock.calls[2]![1]!;
     expect((post.headers as Record<string, string>)['Content-Type']).toContain('application/json');
-    expect(JSON.parse(String(post.body))).toEqual({ channel: 'D0LEADER', text: 'Synthetic result' });
+    // The HTTP boundary suppresses link and media previews on every JSON post.
+    expect(JSON.parse(String(post.body))).toEqual({ channel: 'D0LEADER', text: 'Synthetic result', unfurl_links: false, unfurl_media: false });
   });
 });
 

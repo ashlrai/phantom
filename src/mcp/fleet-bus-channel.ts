@@ -15,14 +15,13 @@ import {
   parseAgentBusChannelArgs, readAgentBusChannel,
 } from '../core/agents/bus-channel-mcp.js';
 import type {
-  AgentBusChannelArgs, AgentBusChannelDeps, AgentBusChannelFilters, AgentBusChannelResult,
+  AgentBusChannelArgs, AgentBusChannelDeps, AgentBusChannelResult,
 } from '../core/agents/bus-channel-mcp.js';
 
 /** Largest `limit` the tool accepts — the shared bus page bound the CLI read uses too. */
 export const FLEET_BUS_CHANNEL_LIMIT_MAX = AGENT_BUS_CHANNEL_LIMIT_MAX;
 export const FLEET_BUS_CHANNEL_LIMIT_DEFAULT = AGENT_BUS_CHANNEL_LIMIT_DEFAULT;
 
-export type FleetBusChannelFilters = AgentBusChannelFilters;
 export type FleetBusChannelArgs = AgentBusChannelArgs;
 export type FleetBusChannelDeps = AgentBusChannelDeps;
 export type FleetBusChannelResult = AgentBusChannelResult;

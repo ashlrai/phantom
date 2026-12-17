@@ -2823,6 +2823,8 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // --probe-auth, because routing refuses gh jobs until a heartbeat reports
     // a working local gh login.
     if (verb === 'join') {
+      const { rememberPoolNode } = await import('../core/pools/nodes.js');
+      rememberPoolNode(homedir(), String(out['nodeId']));
       const caps = out['caps'];
       const advertisesGh = Array.isArray(caps) && caps.includes('gh');
       const probe = advertisesGh ? ' --probe-auth' : '';

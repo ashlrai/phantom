@@ -7,7 +7,7 @@ import { initUniverse, readUniverseOverview, runUniverse, validateUniverseManife
   type UniverseManifest } from '../src/core/universe/index.js';
 import {
   canonical, hasExactDataKeys, hasExactOwnKeys, hasOnlyAllowedKeys, isDataObject,
-  isFiniteNumber, isIsoTimestamp, isPlainObject, isSafeIntegerInRange, isSha256Hex,
+  isIsoTimestamp, isPlainObject, isSafeIntegerInRange, isSha256Hex,
   isStrictIsoTimestamp, isUniverseId, isValidMetricsMap, UNIVERSE_GIT_OID_RE,
   UNIVERSE_UUID_V4_RE,
 } from '../src/core/universe/artifacts.js';
@@ -147,8 +147,8 @@ describe.runIf(process.platform === 'darwin')('Universe confined local execution
   it('keeps an incumbent on a tie and schedules later variants on the next bounded generation', async () => {
     const { root, manifest } = fixture({ variants: 3 });
     manifest.budget.maxTrials = 1;
-    manifest.variants[0]!.command[2] = '0';
-    manifest.variants[1]!.command[2] = '0';
+    manifest.variants[0]!.command![2] = '0';
+    manifest.variants[1]!.command![2] = '0';
     initUniverse(manifest, { root });
     const first = await runUniverse(manifest.id, { root });
     const second = await runUniverse(manifest.id, { root });
@@ -168,7 +168,7 @@ describe.runIf(process.platform === 'darwin')('Universe confined local execution
     expect(malformed.trials[0]!.score).toBeNull();
     expect(readUniverseOverview({ root: bad.root }).universes[0]!.elites).toEqual([]);
     const rejected = fixture({ variants: 1 });
-    rejected.manifest.variants[0]!.command[2] = '-1';
+    rejected.manifest.variants[0]!.command![2] = '-1';
     initUniverse(rejected.manifest, { root: rejected.root });
     const run = await runUniverse(rejected.manifest.id, { root: rejected.root });
     expect(run.trials[0]).toMatchObject({ status: 'failed', score: -1, selected: false });
@@ -285,9 +285,6 @@ describe.runIf(process.platform === 'darwin')('Universe confined local execution
     expect(isSafeIntegerInRange(5, 1, 5)).toBe(true);
     expect(isSafeIntegerInRange(6, 1, 5)).toBe(false);
     expect(isSafeIntegerInRange(1.5, 1, 5)).toBe(false);
-    expect(isFiniteNumber(0)).toBe(true);
-    expect(isFiniteNumber(Number.NaN)).toBe(false);
-    expect(isFiniteNumber(Number.POSITIVE_INFINITY)).toBe(false);
 
     expect(isIsoTimestamp('2026-11-25T12:34:56.789Z')).toBe(true);
     expect(isIsoTimestamp('2026-11-25T12:34:56Z')).toBe(false);

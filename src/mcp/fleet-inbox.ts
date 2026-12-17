@@ -10,20 +10,14 @@
  * fleet tests import.
  */
 import {
-  AGENT_BUS_PAGE_READ_DEFAULT, AGENT_BUS_PAGE_READ_MAX,
+  AGENT_BUS_PAGE_READ_MAX,
   parseAgentBusPageArgs, readAgentBusPage,
 } from '../core/agents/bus-page-mcp.js';
-import type {
-  AgentBusPageArgs, AgentBusPageDeps, AgentBusPageFilters, AgentBusPageResult,
-} from '../core/agents/bus-page-mcp.js';
+import type { AgentBusPageArgs } from '../core/agents/bus-page-mcp.js';
 
 export const MAX_FLEET_BUS_INBOX_READ = AGENT_BUS_PAGE_READ_MAX;
-export const DEFAULT_FLEET_BUS_INBOX_READ = AGENT_BUS_PAGE_READ_DEFAULT;
 
-export type FleetBusInboxFilters = AgentBusPageFilters;
 export type FleetBusInboxArgs = AgentBusPageArgs;
-export type FleetBusInboxDeps = AgentBusPageDeps;
-export type FleetBusInboxResult = AgentBusPageResult;
 
 /** Validate MCP arguments into the shared durable bus page — the shared core parser. */
 export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusInboxArgs | null {

@@ -15,8 +15,8 @@ describe('bus feed items', () => {
       receipt('two', { kind: 'notice' }, 'P2'),
       receipt('three', { value: 'x'.repeat(150) }),
     ], '2026-01-02T00:00:00Z'));
-    expect(items[0]).toEqual({ id: 'bus:one', kind: 'bus', at: '2026-01-03T00:00:00Z', text: 'alpha -> beta [P1] hello team', url: null });
-    expect(items[1]).toEqual({ id: 'bus:two', kind: 'bus', at: '2026-01-02T00:00:00Z', text: 'alpha -> beta [P2] notice', url: null });
+    expect(items[0]).toEqual({ id: 'bus:one', kind: 'bus', receipt: { cursor: 1, replyToId: null }, at: '2026-01-03T00:00:00Z', text: 'alpha -> beta [P1] hello team', url: null });
+    expect(items[1]).toEqual({ id: 'bus:two', kind: 'bus', receipt: { cursor: 1, replyToId: null }, at: '2026-01-02T00:00:00Z', text: 'alpha -> beta [P2] notice', url: null });
     expect(items[2]?.text).toBe(`alpha -> beta [P1] ${JSON.stringify({ value: 'x'.repeat(150) }).slice(0, 120)}`);
     expect(busFeedItems(page([receipt('four', { receivedAt: 'not-iso', text: 'hi' })]))[0]?.at).toBe('');
   });

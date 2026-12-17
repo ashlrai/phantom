@@ -37,10 +37,17 @@ beforeEach(() => {
   tmpHome = mkdtempSync(join(tmpdir(), 'ashlr-m20-onboard-'));
   vi.stubEnv('HOME', tmpHome);
   vi.stubEnv('USERPROFILE', tmpHome); // Windows compat
+  // Isolate PATH so a globally installed `phm`/`ashlr` on the host machine
+  // cannot short-circuit the symlink step; tests needing PATH stub it explicitly.
+  vi.stubEnv('PATH', '');
+  mockFetch.mockReset();
+  mockExecFileSync.mockReset();
+  vi.stubGlobal('fetch', mockFetch);
 });
 
 afterEach(() => {
   Object.defineProperty(process, 'platform', originalPlatform);
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   try { rmSync(tmpHome, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -114,11 +121,8 @@ vi.mock('node:readline', () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Mock fetch — Ollama/LM Studio are both down by default
-// ---------------------------------------------------------------------------
-
+// Mock fetch — installed per test in beforeEach and restored in afterEach.
 const mockFetch = vi.fn();
-vi.stubGlobal('fetch', mockFetch);
 
 // ---------------------------------------------------------------------------
 // Helpers

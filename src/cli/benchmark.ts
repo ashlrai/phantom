@@ -21,6 +21,11 @@ Experiment mode retains the existing queue and adoption policy; no fleet gate is
 
 type Runner = Pick<typeof import('../core/local-eval/main.js'), 'parseArgs' | 'runLocalEval'>;
 type Comparator = Pick<typeof import('../core/local-eval/compare.js'), 'compareReportsCli'>;
+
+function benchmarkError(message: string, why: string, fix: string): string {
+  return `${message}\nwhy: ${why}\nfix: ${fix}`;
+}
+
 export interface BenchmarkCliDeps {
   loadRunner(): Promise<Runner>;
   loadComparator(): Promise<Comparator>;
@@ -48,12 +53,26 @@ export async function runBenchmarkCli(args: string[], overrides: Partial<Benchma
       const comparator = await deps.loadComparator();
       const result = comparator.compareReportsCli(['--compare-reports', ...operands]);
       deps.out(result.output); return result.exitCode;
-    } catch { deps.err('Benchmark receipts could not be read; no comparison was inferred.'); return 2; }
+    } catch {
+      deps.err(benchmarkError(
+        'Benchmark receipts could not be read; no comparison was inferred.',
+        'Offline comparison needs two readable benchmark report files, and at least one of them could not be loaded.',
+        'Run `phm benchmark --compare-reports <baseline.json> <candidate.json>` with two existing report files.',
+      ));
+      return 2;
+    }
   }
   if (args[0] !== 'run') return usage();
   try {
     const runner = await deps.loadRunner();
     try { runner.parseArgs(args.slice(1)); } catch { return usage(); }
     return await runner.runLocalEval(args.slice(1), { out: deps.out, err: deps.err });
-  } catch { deps.err('Benchmark execution could not complete; no successful result was inferred.'); return 1; }
+  } catch {
+    deps.err(benchmarkError(
+      'Benchmark execution could not complete; no successful result was inferred.',
+      'The local benchmark harness could not start or load its runtime dependencies.',
+      'Run `npm ci && npm run build`, then retry `phm benchmark run --help` or your original `phm benchmark run ...` command.',
+    ));
+    return 1;
+  }
 }

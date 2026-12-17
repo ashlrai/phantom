@@ -1,5 +1,4 @@
 import {
-  createHash,
   createPrivateKey,
   createPublicKey,
   randomBytes,
@@ -53,6 +52,9 @@ import {
   type GoalConductorActivationContext,
   type GoalConductorActivationPermitEnvelope,
 } from './activation-permit.js';
+import { sha256Hex } from '../util/sha256.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { isRecord } from '../util/is-record.js';
 
 const REQUEST_POLICY = 'goal-conductor-permit-request-v1';
 const SHA40_RE = /^[a-f0-9]{40}$/u;
@@ -152,10 +154,6 @@ function resolveLiveGoalConductorTarget(goalId: string): GoalConductorTargetReso
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
   const expected = [...keys].sort();
@@ -166,10 +164,6 @@ function iso(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
 function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
@@ -184,9 +178,6 @@ function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
     && left.ctimeNs === right.ctimeNs;
 }
 
-function ownedByCurrent(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function nestedWithin(anchor: string, candidate: string): boolean {
   const nested = relative(anchor, candidate);
@@ -196,7 +187,7 @@ function nestedWithin(anchor: string, candidate: string): boolean {
 function exactPrivateDirectory(path: string): boolean {
   try {
     const stat = lstatSync(path, { bigint: true });
-    return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrent(stat)
+    return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid)
       && (process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(PRIVATE_DIRECTORY_MODE))
       && realpathSync(path) === path;
   } catch {
@@ -345,7 +336,7 @@ function inspectCustodyAncestors(path: string, expectedAnchor?: string): string 
       throw new Error('unsafe-custody-ancestor');
     }
     if (cursor === immediateParent) {
-      if (!ownedByCurrent(stat) || (stat.mode & 0o777n) !== BigInt(PRIVATE_DIRECTORY_MODE)) {
+      if (!ownedByCurrentUser(stat.uid) || (stat.mode & 0o777n) !== BigInt(PRIVATE_DIRECTORY_MODE)) {
         throw new Error('unsafe-custody-parent');
       }
       const assurance = assurePrivateStoragePath(
@@ -365,7 +356,7 @@ function inspectCustodyAncestors(path: string, expectedAnchor?: string): string 
 
 function safePinnedPrivateFile(stat: BigIntStats, maxBytes: number): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n
-    && ownedByCurrent(stat) && (stat.mode & 0o777n) === 0o600n
+    && ownedByCurrentUser(stat.uid) && (stat.mode & 0o777n) === 0o600n
     && stat.size > 0n && stat.size <= BigInt(maxBytes);
 }
 
@@ -563,7 +554,7 @@ function immutableReleaseReason(context: GoalConductorActivationContext, revisio
   while (pending.length > 0) {
     const path = pending.pop()!;
     const stat = lstatSync(path, { bigint: true });
-    if (stat.isSymbolicLink() || !ownedByCurrent(stat) || (stat.mode & 0o222n) !== 0n) {
+    if (stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) || (stat.mode & 0o222n) !== 0n) {
       return 'goal-conductor-installed-release-not-immutable';
     }
     if (stat.isDirectory()) {
@@ -643,7 +634,7 @@ export function buildGoalConductorPermitRequest(
   };
   const request: GoalConductorPermitRequestV1 = {
     ...requestWithoutId,
-    requestId: sha256(canonicalizeDaemonActivationValue(requestWithoutId)),
+    requestId: sha256Hex(canonicalizeDaemonActivationValue(requestWithoutId)),
   };
   if (!parseRequest(request)) {
     return { ok: false, state: 'degraded', reason: 'goal-conductor-permit-request-invalid' };
@@ -668,7 +659,7 @@ export function mintGoalConductorPermitOffline(
     if (!request || canonicalGoalConductorPermitRequest(request) !== requestText) {
       return { ok: false, state: 'blocked', reason: 'goal-conductor-permit-request-not-canonical' };
     }
-    const expectedRequestId = sha256(canonicalizeDaemonActivationValue({
+    const expectedRequestId = sha256Hex(canonicalizeDaemonActivationValue({
       schemaVersion: request.schemaVersion,
       policyVersion: request.policyVersion,
       requestedAt: request.requestedAt,
@@ -793,7 +784,7 @@ export function inspectGoalConductorPermit(
     releaseReason = 'goal-conductor-installed-release-inspection-failed';
   }
   if (releaseReason) return { ok: false, state: 'blocked', reason: releaseReason };
-  const nonceDigest = sha256(envelope.payload.nonce);
+  const nonceDigest = sha256Hex(envelope.payload.nonce);
   try {
     if (receiptPresent(goalConductorActivationReceiptPath(checked.permitId))
       || receiptPresent(goalConductorActivationNonceReceiptPath(nonceDigest))) {
@@ -822,7 +813,7 @@ function writeExclusivePrivate(path: string, text: string, anchorPath: string): 
   try {
     fchmodSync(fd, PRIVATE_FILE_MODE);
     const initial = fstatSync(fd, { bigint: true });
-    if (!initial.isFile() || initial.nlink !== 1n || !ownedByCurrent(initial)
+    if (!initial.isFile() || initial.nlink !== 1n || !ownedByCurrentUser(initial.uid)
       || (initial.mode & 0o777n) !== 0o600n || initial.size !== 0n) {
       throw new Error('unsafe-created-private-file');
     }
@@ -888,7 +879,7 @@ const permitPublicationCodec: ImmutablePrivateRecordCodec<GoalConductorActivatio
   recordId: (envelope) => envelope.payload.permitId,
   recordFileName: () => PERMIT_FILE_NAME,
   isRecordFileName: (fileName) => fileName === PERMIT_FILE_NAME,
-  stageToken: (envelope) => sha256(canonicalizeDaemonActivationValue(envelope)).slice(0, 32),
+  stageToken: (envelope) => sha256Hex(canonicalizeDaemonActivationValue(envelope)).slice(0, 32),
   equivalent: (left, right) => (
     canonicalizeDaemonActivationValue(left) === canonicalizeDaemonActivationValue(right)
   ),

@@ -129,6 +129,7 @@ import {
   type PolicyDocumentStoreRead,
 } from './policy-documents.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 export const EXPERIMENT_POLICY_APPLY_SCHEMA = 'improve.experiment-policy-apply.v1';
 export const EXPERIMENT_POLICY_APPLY_PLAN_SCHEMA = 'improve.experiment-policy-apply-plan.v1';
@@ -174,9 +175,6 @@ const EXECUTED_EVENTS: ReadonlySet<string> = new Set([
 // Prompt-fragment extraction — the kind='prompt' content contract
 // ---------------------------------------------------------------------------
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /**
  * The fragment candidate inside a policy document's content: a bare
  * string, or an object carrying a `fragment` string (other fields are
@@ -185,7 +183,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
  */
 function fragmentCandidate(content: unknown): string | null {
   if (typeof content === 'string') return content;
-  if (isObj(content) && typeof content['fragment'] === 'string') return content['fragment'];
+  if (isRecord(content) && typeof content['fragment'] === 'string') return content['fragment'];
   return null;
 }
 
@@ -487,7 +485,7 @@ const ROUTING_LANE_RE = /^[a-z][a-z0-9-]*$/;
 export function routingPolicyLane(document: PolicyDocument): string | null {
   if (document.kind !== 'routing') return null;
   let candidate: unknown = document.content;
-  if (isObj(candidate)) candidate = candidate['preferred_lane'];
+  if (isRecord(candidate)) candidate = candidate['preferred_lane'];
   if (typeof candidate !== 'string') return null;
   const lane = candidate.trim();
   if (!ROUTING_LANE_RE.test(lane) || ROUTING_LANE_DENIED.has(lane)) return null;

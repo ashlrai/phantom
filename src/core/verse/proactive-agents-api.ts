@@ -1,5 +1,5 @@
 /** Saved personal-agent metadata; these routes never dispatch external work. */
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { getProactiveProfilesStore, ProactiveProfileError, type ProactiveProfilesStore } from '../proactive/profiles.js';
 import { VERSE_PROACTIVE_AGENTS_PATH } from '../proactive/types.js';
 import type { ApiModule } from './api-modules.js';

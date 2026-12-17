@@ -33,6 +33,7 @@
  *
  * Run via `npm run lint:realio-lane` (wired into `npm run lint`).
  */
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,8 +47,30 @@ import { canonicalTestPath, realIoLaneInventory, uncollectedTestFiles, colocated
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
-const testDir = join(repoRoot, 'test');
-const srcDir = join(repoRoot, 'src');
+
+function parseArgs(argv) {
+  let gitRef = null;
+  let repoDir = repoRoot;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--git-ref') {
+      gitRef = argv[i + 1] ?? '';
+      i += 1;
+      if (!gitRef || gitRef.startsWith('-')) throw new Error('--git-ref requires a revision');
+    } else if (argv[i] === '--repo') {
+      const value = argv[i + 1] ?? '';
+      i += 1;
+      if (!value || value.startsWith('-')) throw new Error('--repo requires a directory');
+      repoDir = resolve(value);
+    } else {
+      throw new Error(`unknown argument: ${argv[i]}`);
+    }
+  }
+  return { gitRef, repoDir };
+}
+
+const { gitRef, repoDir } = parseArgs(process.argv.slice(2));
+const testDir = join(repoDir, 'test');
+const srcDir = join(repoDir, 'src');
 
 // All classifier identities are repository-relative POSIX paths, independent
 // of the runner's native separator. Without this normalization Windows emits
@@ -130,9 +153,82 @@ function findColocatedFiles(dir) {
   return out;
 }
 
-const files = findTestFiles(testDir);
-const inventory = realIoLaneInventory(REAL_IO_TEST_FILES, files.map(relPath), SERIAL_CPU_TEST_FILES);
-const orphans = uncollectedTestFiles(findTestPatternFiles(testDir).map(relPath));
+function readGitBlobs(cwd, oids) {
+  const unique = [...new Set(oids)];
+  if (unique.length === 0) return new Map();
+  const out = execFileSync('git', ['cat-file', '--batch'], {
+    cwd,
+    input: `${unique.join('\n')}\n`,
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  const texts = new Map();
+  let offset = 0;
+  for (const oid of unique) {
+    const headerEnd = out.indexOf(0x0a, offset);
+    if (headerEnd === -1) throw new Error(`truncated git cat-file header for ${oid}`);
+    const header = out.subarray(offset, headerEnd).toString('utf8');
+    const match = /^[0-9a-f]{40} blob (\d+)$/.exec(header);
+    if (!match) throw new Error(`unexpected git object header: ${header}`);
+    const size = Number(match[1]);
+    const start = headerEnd + 1;
+    texts.set(oid, out.subarray(start, start + size).toString('utf8'));
+    offset = start + size + 1;
+  }
+  return texts;
+}
+
+function loadFromGit(cwd, ref) {
+  const listed = execFileSync('git', ['ls-tree', '-r', '-z', ref, '--', 'test', 'src'], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const testBlobs = [];
+  const testPatternPaths = [];
+  const colocatedCandidates = [];
+  for (const record of listed.split('\0')) {
+    if (!record) continue;
+    const tab = record.indexOf('\t');
+    if (tab === -1) continue;
+    const meta = record.slice(0, tab);
+    const space1 = meta.indexOf(' ');
+    const space2 = meta.indexOf(' ', space1 + 1);
+    const mode = meta.slice(0, space1);
+    const type = meta.slice(space1 + 1, space2);
+    if (type !== 'blob' || mode === '120000') continue;
+    const oid = meta.slice(space2 + 1);
+    const rel = canonicalTestPath(record.slice(tab + 1));
+    const slash = rel.lastIndexOf('/');
+    const name = slash === -1 ? rel : rel.slice(slash + 1);
+    if (rel.startsWith('test/')) {
+      if (name.endsWith('.test.ts')) testBlobs.push({ rel, oid });
+      if (!rel.startsWith('test/fixtures/') && /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(name)) {
+        testPatternPaths.push(rel);
+      }
+    } else if (rel.startsWith('src/') && !rel.startsWith('src/web-ui/') && !rel.startsWith('src/raycast/') && /\.test\.tsx?$/.test(name)) {
+      colocatedCandidates.push(rel);
+    }
+  }
+  const texts = readGitBlobs(cwd, testBlobs.map((entry) => entry.oid));
+  return {
+    testFiles: testBlobs.map(({ rel, oid }) => ({ rel, source: texts.get(oid) ?? '' })),
+    testPatternPaths,
+    colocatedCandidates,
+  };
+}
+
+function loadFromDisk() {
+  const files = findTestFiles(testDir);
+  return {
+    testFiles: files.map((absPath) => ({ rel: relPath(absPath), source: readFileSync(absPath, 'utf8') })),
+    testPatternPaths: findTestPatternFiles(testDir).map(relPath),
+    colocatedCandidates: findColocatedFiles(srcDir).map((absPath) => canonicalTestPath(`src/${absPath.slice(srcDir.length + 1)}`)),
+  };
+}
+
+const loaded = gitRef ? loadFromGit(repoDir, gitRef) : loadFromDisk();
+const inventory = realIoLaneInventory(REAL_IO_TEST_FILES, loaded.testFiles.map((entry) => entry.rel), SERIAL_CPU_TEST_FILES);
+const orphans = uncollectedTestFiles(loaded.testPatternPaths);
 const missing = [];
 const softSignals = [];
 
@@ -145,15 +241,10 @@ const unrecognizedAllowlistEntries = new Set(knownFastSpawnSet);
 // spawn-marker verdict is skipped but a shim can live in any suite.
 const testSources = [];
 
-for (const absPath of files) {
-  const rel = relPath(absPath);
-  const source = readFileSync(absPath, 'utf8');
+for (const { rel, source } of loaded.testFiles) {
   testSources.push({ path: rel, text: source });
   if (realIoSet.has(rel)) continue; // already a member — nothing to flag
-  const mocksChildProcess = CHILD_PROCESS_MOCK.test(source);
-  const platformGated = PLATFORM_GATED.test(source);
-
-  const hasSpawnMarker = !mocksChildProcess && !platformGated && SPAWN_MARKER.test(source);
+  const hasSpawnMarker = SPAWN_MARKER.test(source) && !CHILD_PROCESS_MOCK.test(source) && !PLATFORM_GATED.test(source);
   const hasServerBind = SERVER_BIND_MARKER.test(source);
 
   if (hasSpawnMarker || hasServerBind) {
@@ -224,7 +315,7 @@ if (orphans.length > 0) {
 }
 
 const unregisteredColocated = unregisteredColocatedSuites(
-  colocatedBackendTestFiles(findColocatedFiles(srcDir).map((absPath) => canonicalTestPath(`src/${absPath.slice(srcDir.length + 1)}`))),
+  colocatedBackendTestFiles(loaded.colocatedCandidates),
   testSources,
 );
 

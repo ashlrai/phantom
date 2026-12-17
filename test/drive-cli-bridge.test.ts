@@ -148,12 +148,31 @@ describe('drive CLI', () => {
     expect(publish).not.toHaveBeenCalled();
     expect([process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]).toEqual(before);
   });
-  it('uses conventional usage/error codes without echoing unsafe input', async () => {
+  it('uses conventional usage/error codes without echoing unsafe input, and tells the operator how to recover', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdDrive(['--help'])).toBe(0);
     expect(await cmdDrive(['unsafe-input'])).toBe(2);
-    expect(error.mock.calls.flat().join()).not.toContain('unsafe-input');
+    const text = error.mock.calls.flat().join('\n');
+    expect(text).not.toContain('unsafe-input');
+    expect(text).toContain('why: The drive supervisor accepts only the documented flags and absolute paths for bridge files.');
+    expect(text).toContain('fix: Run `phm drive --help`, then retry with one of the shown forms such as `phm drive --once --dry-run`.');
+  });
+
+  it('makes bridge failures actionable without implying dispatchd changed', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bridge: DriveBridge = {
+      snapshot: vi.fn(async () => { throw new Error('secret bridge detail'); }),
+      acquire: vi.fn(), reap: vi.fn(), launch: vi.fn(), reservePublish: vi.fn(),
+      finishPublish: vi.fn(), writeStatus: vi.fn(), release: vi.fn(),
+    };
+    expect(await cmdDrive(['--once', '--dry-run'], { bridge, paused: async () => false, publish: vi.fn() })).toBe(1);
+    const text = error.mock.calls.flat().join('\n');
+    expect(text).toContain('Drive failed.');
+    expect(text).toContain('why: The host drive bridge or publisher setup did not satisfy the expected contract');
+    expect(text).toContain('fix: Verify the configured bridge and publisher paths, then retry `phm drive --once --dry-run`; dispatchd was not changed.');
+    expect(text).not.toContain('secret bridge detail');
   });
 });
 

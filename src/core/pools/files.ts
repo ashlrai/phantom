@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
@@ -21,10 +21,16 @@ export function readPoolFile(path: string, maxBytes = MAX_FILE_BYTES): string | 
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > maxBytes) throw new Error('Invalid pool metadata file.');
-    const text = readFileSync(fd, 'utf8');
-    if (Buffer.byteLength(text) > maxBytes) throw new Error('Pool metadata file is too large.');
-    return text;
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error('Invalid pool metadata file.');
+    const bytes = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (count === 0) break;
+      offset += count;
+    }
+    if (offset !== stat.size || fstatSync(fd).mtimeMs !== stat.mtimeMs) throw new Error('Pool metadata changed during read.');
+    return bytes.toString('utf8', 0, offset);
   } finally { closeSync(fd); }
 }
 

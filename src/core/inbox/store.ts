@@ -108,6 +108,7 @@ import {
   PROPOSAL_PERSISTENCE_MISMATCH_REASON,
   PROPOSAL_PERSISTENCE_MISMATCH_RESULT,
 } from './persistence-mismatch.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_REALIZED_MERGE_FUTURE_SKEW_MS = 60_000;
 const AUTHORITATIVE_PROPOSAL_MAX_FILE_BYTES = 4 * 1024 * 1024;
@@ -132,14 +133,14 @@ export function ensureProposalInbox(): boolean {
     const dir = inboxDir();
     const parent = dirname(dir);
     const parentStat = lstatSync(parent);
-    if (!safeProposalDirectory(parentStat) || !ownedByCurrentUser(parentStat)) return false;
+    if (!safeProposalDirectory(parentStat) || !ownedByCurrentUser(parentStat.uid)) return false;
     let created = false;
     if (!existsSync(dir)) {
       mkdirSync(dir, { mode: 0o700 });
       created = true;
     }
     const before = lstatSync(dir);
-    if (!safeProposalDirectory(before) || !ownedByCurrentUser(before)) return false;
+    if (!safeProposalDirectory(before) || !ownedByCurrentUser(before.uid)) return false;
     if (process.platform !== 'win32') chmodSync(dir, 0o700);
     const assurance = assurePrivateStoragePath(
       dir,
@@ -149,7 +150,7 @@ export function ensureProposalInbox(): boolean {
     );
     if (!assurance.ok) return false;
     const after = lstatSync(dir);
-    if (!safeProposalDirectory(after) || !ownedByCurrentUser(after) ||
+    if (!safeProposalDirectory(after) || !ownedByCurrentUser(after.uid) ||
       !sameProposalSource(before, after)) return false;
     if (created) fsyncDirectory(parent);
     return true;
@@ -444,12 +445,9 @@ function sanitizeProposalForStore<T extends Partial<Proposal> & Pick<Proposal, '
   return changed ? (next as T) : proposal;
 }
 
-function ownedByCurrentUser(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function safeProposalFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 && ownedByCurrentUser(stat);
+  return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 && ownedByCurrentUser(stat.uid);
 }
 
 function completeWrite(fd: number, bytes: Buffer): void {
@@ -492,7 +490,7 @@ function persistProposal(
       directoryCreated = true;
     }
     const directoryBefore = lstatSync(dir);
-    if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore)) {
+    if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore.uid)) {
       throw new Error('Unsafe proposal directory');
     }
     if (process.platform !== 'win32') chmodSync(dir, 0o700);
@@ -1324,7 +1322,7 @@ export function listProposals(filter?: { status?: ProposalStatus }): Proposal[] 
     const dir = inboxDir();
     if (!existsSync(dir)) return [];
     const directoryBefore = lstatSync(dir);
-    if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore)) return [];
+    if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore.uid)) return [];
 
     let files: string[];
     try {
@@ -1409,7 +1407,7 @@ export function listProposalsDetailed(
     let directoryBefore: Stats;
     try {
       directoryBefore = lstatSync(dir);
-      if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore)) {
+      if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore.uid)) {
         return emptyProposalRead('degraded', {
           complete: false,
           stopReasons: ['io-error'],
@@ -1499,7 +1497,7 @@ export function listProposalsDetailed(
       if (
         directoryContentChanged ||
         !safeProposalDirectory(directoryAfter) ||
-        !ownedByCurrentUser(directoryAfter) ||
+        !ownedByCurrentUser(directoryAfter.uid) ||
         !sameProposalDirectorySnapshot(directoryBefore, directoryAfter)
       ) {
         pushProposalStopReason(result.stopReasons, 'io-error');
@@ -1545,7 +1543,7 @@ export function loadProposal(id: string): Proposal | null {
   try {
     const dir = inboxDir();
     const directoryBefore = lstatSync(dir);
-    if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore)) return null;
+    if (!safeProposalDirectory(directoryBefore) || !ownedByCurrentUser(directoryBefore.uid)) return null;
     const p = proposalPath(id);
     if (!existsSync(p)) return null;
     const loaded = readProposalFileBounded(

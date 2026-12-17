@@ -20,7 +20,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { headerValue, safeEqual } from '../web/read-session.js';
 import {
   LEADER_ATTACHMENT_MAX_BYTES,

@@ -21,7 +21,7 @@
  * provider is up. --gate exits 3 on a regression vs the baseline for CI.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as path from 'node:path';
 
@@ -50,7 +50,7 @@ import { buildDefaultRunner, type EngineRunner } from '../core/eval/swe-bench.js
 import { evalPassKSchedule } from '../core/eval/passk-schedule.js';
 import type { ScheduleUnit } from '../core/steward/schedule.js';
 import { isEvalHelpArgs, isLocalEvalProviderUp, writeEvalJsonOutput } from './eval-cli-helpers.js';
-import { installScheduleUnits } from './steward.js';
+import { assertScheduleInstallable, compiledCliBuilt, installScheduleUnits } from './steward.js';
 import { makeColors, isTty, pad } from './ui.js';
 
 const { bold, dim, cyan, red, green, yellow } = makeColors(isTty());
@@ -250,8 +250,7 @@ function schedule(argv: string[], deps: SchedDeps): number {
       deps.out('Re-run with --install to enable the nightly pass^k eval.');
       return 0;
     }
-    if (process.getuid?.() === 0) throw new Error('Install the pass^k eval schedule as a regular user, not root.');
-    if (!deps.built()) throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
+    assertScheduleInstallable(deps.built);
     const code = deps.installUnits(units, { logName: 'eval-passk.jsonl' });
     if (code !== 0) return code;
     deps.out('pass^k eval scheduled nightly (run-only; publishes reports and alerts).');
@@ -281,7 +280,7 @@ export async function cmdEvalPassK(args: string[], overrides: EvalPassKCliDeps =
     err,
     phmPath: overrides.phmPath ?? fileURLToPath(new URL('../../bin/ashlr', import.meta.url)),
     platform: overrides.platform ?? process.platform,
-    built: overrides.built ?? (() => existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url)))),
+    built: overrides.built ?? compiledCliBuilt,
     installUnits: overrides.installUnits ?? ((units, o) => installScheduleUnits(units, o)),
   };
 

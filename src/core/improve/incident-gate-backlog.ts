@@ -93,6 +93,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the class-key space is bounded by the writer's MAX_CLASSES. */
 export const INCIDENT_GATE_MAX_ITEMS = 8;
@@ -175,8 +176,6 @@ function fieldText(value: string, max: number): string {
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /**
  * Pure-ish: one ledger line → a row the fold can use, or null. Mirrors the
  * writer's closed contract: v1, kind 'incident-gate', a parseable ts, a
@@ -187,7 +186,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 function parseIncidentGateLine(line: string): Omit<GateRow, 'utcDay'> | null {
   let value: unknown;
   try { value = JSON.parse(line); } catch { return null; }
-  if (!isObj(value) || value['v'] !== LEDGER_SCHEMA || value['kind'] !== LEDGER_KIND) return null;
+  if (!isRecord(value) || value['v'] !== LEDGER_SCHEMA || value['kind'] !== LEDGER_KIND) return null;
   if (typeof value['ts'] !== 'string') return null;
   const atMs = Date.parse(value['ts']);
   if (!Number.isFinite(atMs)) return null;
