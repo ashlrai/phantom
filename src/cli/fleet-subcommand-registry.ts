@@ -465,6 +465,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'release-paced': () => import('./fleet-release-paced.js'),
   'release-retry-batch': () => import('./fleet-release-retry-batch.js'),
   'repin-queue': () => import('./fleet-repin-queue.js'),
+  'replay': () => import('./fleet-replay.js'),
   'reply-state': () => import('./fleet-reply-state.js'),
   'repo-rate': () => import('./fleet-repo-rate.js'),
   'report-ledger': () => import('./fleet-report-ledger.js'),
