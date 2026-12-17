@@ -29,12 +29,10 @@ import { activeLaunchJobs } from './active-attempts.js';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { probeReadPrompt } from './probe-io.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a duplicate-request deferral. */
 export const DUPLICATE_REQUEST = 'duplicate_request';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const sha256Hex = (text: string): string =>
   createHash('sha256').update(text, 'utf8').digest('hex');

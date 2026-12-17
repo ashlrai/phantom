@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 const mocks = vi.hoisted(() => ({ send: vi.fn(), live: vi.fn(), sessions: vi.fn(), messages: vi.fn() }));
-vi.mock('../src/core/web/api.js', () => ({ sendJson: mocks.send }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson: mocks.send }));
 vi.mock('../src/core/verse/fleet-live-api.js', () => ({ buildFleetLiveSnapshot: mocks.live }));
 vi.mock('../src/core/fleet/runs-sessions.js', () => ({ getFleetSessions: mocks.sessions }));
 vi.mock('../src/core/fleet/fleet-edges.js', () => ({ readFleetEdges: mocks.messages }));

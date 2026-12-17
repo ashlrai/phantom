@@ -239,8 +239,8 @@ async function stepIndex(cfg: AshlrConfig): Promise<OnboardStep> {
         'No repo roots yet. Point phm at the folder that holds your repos: phm config set roots --json \'["<folder>"]\', then phm index',
       );
     }
-    const { buildIndex, writeIndex } = await import('./index-engine.js');
-    const index = buildIndex(cfg);
+    const { buildIndexAsync, writeIndex } = await import('./index-engine.js');
+    const index = await buildIndexAsync(cfg);
     writeIndex(index);
     const repos = index.items.filter((item) => item.kind === 'repo').length;
     return step(

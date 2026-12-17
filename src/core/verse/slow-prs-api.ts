@@ -20,7 +20,7 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { summarizeFleetSlowPrs, type FleetSlowPrsReader } from '../../cli/fleet-slow-prs.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_SLOW_PRS_PATH = '/api/verse/fleet/slow-prs';

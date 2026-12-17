@@ -4,6 +4,15 @@ import { REMOTE_SUBJECT_RE, REMOTE_UUID_RE, isRemoteRecord } from '../core/web/r
 import { sendRemoteAdminCommand } from '../core/web/remote-admin.js';
 import { phonePairingQr } from '../core/web/phone-pairing-qr.js';
 import { diagnoseRemoteLocal, type RemoteDoctorDeps } from '../core/web/remote-local-doctor.js';
+import { reportCliError } from './errors.js';
+
+const REMOTE_STATUS = 'phm verse remote status --config "$HOME/.ashlr/verse-remote.json"';
+const INVITE_COMMAND = 'phm verse remote invite <Access-subject>';
+
+function usageError(message: string): 2 {
+  reportCliError(message);
+  return 2;
+}
 
 async function confirm(phrase: string): Promise<boolean> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
@@ -15,7 +24,7 @@ async function confirm(phrase: string): Promise<boolean> {
 async function callAdmin(input: unknown): Promise<{ ok: true; value: unknown } | { ok: false }> {
   try { return { ok: true, value: await sendRemoteAdminCommand(input) }; }
   catch (error) {
-    console.error(`Remote gateway operator socket unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    reportCliError(`Phantom could not reach the phone gateway operator socket on this Mac. Check it with \`${REMOTE_STATUS}\` (substitute your config path if different).`, error);
     return { ok: false };
   }
 }
@@ -29,7 +38,7 @@ export async function cmdVerseRemote(args: string[], doctorDeps?: RemoteDoctorDe
     if (configIndex < 0 || !rest[configIndex + 1] || rest[configIndex + 1].startsWith('--')
       || rest.filter((arg) => arg === '--config').length !== 1
       || rest.filter((arg) => arg === '--json').length > 1 || rest.length !== (json ? 3 : 2)) {
-      console.error('Usage: phm verse remote status --config <path> [--json]'); return 2;
+      return usageError(`Phone status needs one private config path, with optional --json. Run \`${REMOTE_STATUS}\` or substitute your config path.`);
     }
     const report = await diagnoseRemoteLocal(rest[configIndex + 1], doctorDeps);
     if (json) console.log(JSON.stringify(report));
@@ -42,15 +51,18 @@ export async function cmdVerseRemote(args: string[], doctorDeps?: RemoteDoctorDe
     }
     return report.localReady ? 0 : 1;
   }
-  if (!action || !['invite', 'pending', 'devices', 'approve', 'deny', 'revoke'].includes(action)
-    || (action !== 'invite' && args.length > 2)) {
-    console.error('Usage: phm verse remote status --config <path> [--json] | invite <Access-subject> [read|act] | pending | devices | approve <id> | deny <id> | revoke <id>');
-    return 2;
+  if (!action || !['invite', 'pending', 'devices', 'approve', 'deny', 'revoke'].includes(action)) {
+    const reason = action ? 'Unknown phone gateway action.' : 'A phone gateway action is required.';
+    return usageError(`${reason}\nUsage: phm verse remote status --config <path> [--json] | invite <Access-subject> [read|act] | pending | devices | approve <id> | deny <id> | revoke <id>`);
   }
   if (action === 'invite') {
     const scope = args[2] ?? 'read';
-    if (!id || !REMOTE_SUBJECT_RE.test(id) || (scope !== 'read' && scope !== 'act') || args.length > 3
-      || !(await confirm(`INVITE ${id}`))) return 2;
+    if (!id || !REMOTE_SUBJECT_RE.test(id) || (scope !== 'read' && scope !== 'act') || args.length > 3) {
+      return usageError(`An invitation needs a valid Access subject and an optional scope of read or act. Run \`${INVITE_COMMAND} read\` with the subject from Access.`);
+    }
+    if (!(await confirm(`INVITE ${id}`))) {
+      return usageError(`Invitation canceled because local confirmation was not entered. Run \`${INVITE_COMMAND} ${scope}\` in an interactive terminal on this Mac and enter the prompted phrase.`);
+    }
     const response = await callAdmin({ action, subject: id, scope });
     if (!response.ok) return 1;
     if (!isRemoteRecord(response.value) || !('code' in response.value)) {
@@ -71,10 +83,20 @@ export async function cmdVerseRemote(args: string[], doctorDeps?: RemoteDoctorDe
     } catch { /* The one-use code above is enough when the operator socket cannot answer info. */ }
     return 0;
   }
-  const mutatingIdAction = action === 'approve' || action === 'deny' || action === 'revoke';
-  if (mutatingIdAction && (!id || !REMOTE_UUID_RE.test(id))) return 2;
-  if ((action === 'pending' || action === 'devices') && args.length !== 1) return 2;
-  if (mutatingIdAction && !(await confirm(`${action.toUpperCase()} ${id}`))) return 2;
+  if (action === 'pending' || action === 'devices') {
+    if (args.length !== 1) {
+      return usageError(`The ${action} action takes no arguments. Run \`phm verse remote ${action}\`.`);
+    }
+  } else {
+    const list = action === 'revoke' ? 'devices' : 'pending';
+    const retry = `phm verse remote ${action} <id>`;
+    if (!id || !REMOTE_UUID_RE.test(id) || args.length !== 2) {
+      return usageError(`The ${action} action needs exactly one valid ID. Run \`phm verse remote ${list}\`, then \`${retry}\` with the listed ID.`);
+    }
+    if (!(await confirm(`${action.toUpperCase()} ${id}`))) {
+      return usageError(`The ${action} action was canceled because local confirmation was not entered. Run \`${retry}\` in an interactive terminal on this Mac and enter the prompted phrase.`);
+    }
+  }
   const response = await callAdmin({ action, id });
   if (!response.ok) return 1;
   if (isRemoteRecord(response.value) && 'error' in response.value) {

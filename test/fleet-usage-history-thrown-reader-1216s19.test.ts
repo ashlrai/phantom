@@ -39,7 +39,7 @@ describe('usage-history reader failures', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const reader = vi.fn(async () => healthy);
     expect(await cmdFleetUsageHistory(['--pool', 'example', '--json'], reader)).toBe(0);
-    expect(reader).toHaveBeenCalledExactlyOnceWith('example');
+    expect(reader).toHaveBeenCalledExactlyOnceWith('example', false);
     expect(JSON.parse(String(stdout.mock.calls[0]![0]))).toEqual(healthy);
     reader.mockClear();
     expect(await cmdFleetUsageHistory(['--pool', '../invalid', '--json'], reader)).toBe(2);

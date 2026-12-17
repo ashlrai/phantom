@@ -3,23 +3,9 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { CosTaskCard } from './CosTaskCard.js';
 import { isCosRouteAbsent } from './cos-task-client.js';
 import { readCosTaskList, type CosTaskListRow } from './cos-task-list-client.js';
+import { channelLabel, cosTaskHeading, cosTaskRank, cosTaskTellPrefill, orderCosTasks, stateLabel } from './cos-task-attention.js';
+import { openInterjectDialog } from './interject-dialog-store.js';
 import styles from './cos-task-list.module.css';
-
-const CHANNELS: Record<string, string> = { telegram: 'Telegram', email: 'Email', desktop: 'Desktop', cli: 'CLI', phone: 'Phone', page: 'Page' };
-function stateLabel(task: CosTaskListRow): string {
-  if (task.needsYou) return 'Needs your approval';
-  if (task.delivery === 'sent') return 'Sent';
-  if (task.delivery === 'declined') return 'Declined';
-  if (task.delivery === 'uncertain') return 'Delivery uncertain';
-  if (task.delivery === 'sending') return 'Sending';
-  switch (task.jobStatus) {
-    case 'BLOCKED': return 'Blocked';
-    case 'CLAIMED': case 'RUNNING': return 'Working';
-    case 'READY': case 'QUEUED': return 'Queued';
-    case 'DONE': return 'Done';
-    default: return task.jobStatus;
-  }
-}
 
 export function CosTaskList() {
   const [tasks, setTasks] = useState<CosTaskListRow[]>([]);
@@ -48,18 +34,19 @@ export function CosTaskList() {
   if (result === 'absent') return null;
   if (result === 'error') return <p className={styles.muted}>Tasks are unavailable right now</p>;
   if (!tasks.length) return null;
-  // The server supplies newest first; stable sorting preserves recency within each group.
-  const ordered = [...tasks].sort((a, b) => Number(b.needsYou) - Number(a.needsYou));
-  const count = tasks.filter(task => task.needsYou).length;
+  const ordered = orderCosTasks(tasks);
   return <section className={styles.panel} aria-labelledby={`${id}-title`}>
-    <h2 id={`${id}-title`}>Tasks{count ? ` · ${count} need you` : ''}</h2>
+    <h2 id={`${id}-title`}>{cosTaskHeading(tasks)}</h2>
     <ul className={styles.list}>{ordered.map(task => <li key={task.id}>
       <button type="button" className={styles.row} aria-expanded={selected === task.id} aria-controls={`${id}-card`}
         onClick={() => setSelected(current => current === task.id ? null : task.id)}>
         <span className={styles.preview}>{task.request || '(no preview)'}</span>
-        <span className={styles.muted}>{CHANNELS[task.channel.toLowerCase()] ?? task.channel}</span>
+        <span className={styles.muted}>{channelLabel(task.channel)}</span>
         <span className={styles.muted}>{stateLabel(task)}</span>
       </button>
+      {cosTaskRank(task) === 1 ? <button type="button" className={styles.tell}
+        aria-label={`Tell the leaders about task ${task.request || task.id}`}
+        onClick={() => openInterjectDialog({ prefill: cosTaskTellPrefill(task) })}>Tell the leaders</button> : null}
     </li>)}</ul>
     <div id={`${id}-card`}>{selected ? <CosTaskCard key={selected} id={selected} /> : null}</div>
   </section>;

@@ -49,6 +49,7 @@ import { parseReadyMarketRows } from './unfed-market.js';
 import { probeReadPrompt } from './probe-io.js';
 import { repairTargetIdent } from './duplicate-request.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The DONE-NOOP reason codes dispatchd records, in its check order, spelled
  * as market reason codes (MARKET_REASON_CODE admits no hyphen, so dispatchd's
@@ -56,9 +57,6 @@ import { escapeRegExp } from '../util/escape-regexp.js';
  * already use underscores). */
 export const TERMINAL_ALREADY_MERGED = 'already_merged';
 export const TERMINAL_SOURCE_PRS = 'source_prs_terminal';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Python str.splitlines() boundaries: \n \r \r\n \x0b \x0c \x1c-\x1e \x85 \u2028 \u2029. */
 // eslint-disable-next-line no-control-regex -- Python's splitlines break set is the point

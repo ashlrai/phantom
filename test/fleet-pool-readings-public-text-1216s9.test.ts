@@ -39,7 +39,7 @@ describe('fleet pool-readings public text', () => {
   it('keeps an ordinary measured zero and a plainly missing reading on one row each', async () => {
     const { log, error } = capture();
     const result = { readings: [measuredZero, missing], staleAfterSeconds: STALE_AFTER_SECONDS };
-    expect(await cmdFleetPoolReadings([], fakeReader(result.readings))).toBe(0);
+    expect(await cmdFleetPoolReadings([], fakeReader(result.readings))).toBe(1);
     expect(log).toHaveBeenLastCalledWith(
       'alpha: 0% used · age 5s · reset 1800000100 (Unix seconds) · fixture measured zero · fresh (stale after 8h)\n'
       + 'beta: Reading missing or invalid · age unknown · stale (stale after 8h)',
@@ -60,7 +60,7 @@ describe('fleet pool-readings public text', () => {
         stale: false,
       },
     ];
-    expect(await cmdFleetPoolReadings([], fakeReader(readings))).toBe(0);
+    expect(await cmdFleetPoolReadings([], fakeReader(readings))).toBe(1);
     const text = String(log.mock.calls.at(-1)?.[0]);
     const rows = text.split('\n');
     expect(rows).toHaveLength(readings.length);
@@ -83,7 +83,7 @@ describe('fleet pool-readings public text', () => {
       ],
       staleAfterSeconds: STALE_AFTER_SECONDS,
     };
-    expect(await cmdFleetPoolReadings(['--json'], fakeReader(result.readings))).toBe(0);
+    expect(await cmdFleetPoolReadings(['--json'], fakeReader(result.readings))).toBe(1);
     const parsed = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
     expect(parsed).toEqual({
       schema: 'fleet.pool-readings.v1', readOnly: true,

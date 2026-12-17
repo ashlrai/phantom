@@ -64,10 +64,10 @@ import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 import {
   isCanonicalIsoTimestamp as canonicalTimestamp,
-  isFiniteNumber as finiteNumber,
-  isRecord,
   protectedPrOperationShape,
 } from './protected-pr-handoff.js';
+import { isFiniteNumber as finiteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 
 const READY_EVIDENCE_MAX_AGE_MS = 60 * 60 * 1000;
 const READY_EVIDENCE_MAX_FUTURE_SKEW_MS = 60 * 1000;

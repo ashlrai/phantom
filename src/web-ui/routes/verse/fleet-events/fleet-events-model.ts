@@ -3,7 +3,7 @@ export interface Leader { label: string; ageSeconds: number | null }
 const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 const count = (v: unknown): number | null => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
 
-export function sortNewestFirst(items: readonly FeedItem[]): FeedItem[] {
+export function sortNewestFirst<T extends FeedItem>(items: readonly T[]): T[] {
   return [...items].sort((a, b) => {
     const x = Date.parse(a.at), y = Date.parse(b.at);
     return (Number.isFinite(y) ? y : -Infinity) - (Number.isFinite(x) ? x : -Infinity) || 0;

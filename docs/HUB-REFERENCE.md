@@ -32,7 +32,7 @@ Recorded deterministic fixture at source `914ebd1f566c0dc4f0a95479d9c4f464289e73
 Arrows show parent reuse; byte reductions are not measured AI engineering yield.
 Read the [demo evidence and reproduction guide](DEMO.md#recorded-example).
 
-From a trusted checkout on **macOS with Node.js 24+ and Git**:
+From a trusted checkout on **macOS with Node.js 22.15+ (verified on Node.js 24) and Git**:
 
 ```sh
 npm ci

@@ -1,7 +1,7 @@
 /** Desktop read of the last saved Gmail triage result (counts only). Read-only:
  * it never touches mail. Answers only the local dispatch session. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
 import { GMAIL_TRIAGE_LATEST_SCHEMA, readGmailTriageInboxReports, readGmailTriageLatest } from '../comms/gmail-triage-latest.js';
 import { GMAIL_ARCHIVE_PLAN_LATEST_SCHEMA, readGmailArchivePlanLatest } from '../comms/gmail-archive-plan-latest.js';

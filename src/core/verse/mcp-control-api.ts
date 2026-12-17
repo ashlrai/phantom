@@ -35,7 +35,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { audit } from '../sandbox/audit.js';
 import type { AshlrConfig } from '../types.js';
 import { buildVerseAccountsSnapshot, readVerseAccountIdentities } from './accounts.js';

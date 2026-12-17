@@ -51,7 +51,9 @@ import {
   listAutonomyEvidencePacks,
   readAutonomyEvidencePacksDetailed,
 } from './evidence-pack.js';
-import { enumLookup, isFiniteNumber, isRecord } from './protected-pr-handoff.js';
+import { enumLookup } from './protected-pr-handoff.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 
 const MAX_JOINED_EVENTS_PER_RECORD = 20;
 

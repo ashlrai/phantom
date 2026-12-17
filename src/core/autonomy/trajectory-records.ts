@@ -51,7 +51,9 @@ import {
   safeArray,
   safeValue,
 } from './outcome-records.js';
-import { enumLookup, isFiniteNumber, isRecord } from './protected-pr-handoff.js';
+import { enumLookup } from './protected-pr-handoff.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 import { loadProposal } from '../inbox/store.js';
 import { hasRealizedMergeEvidence } from '../inbox/realized-merge.js';
 import type {

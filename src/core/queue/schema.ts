@@ -1,4 +1,6 @@
 /** Canonical dispatch-neutral queue contract. No executor or publication authority. */
+import { isNonEmptyString } from '../util/is-non-empty-string.js';
+
 export const QUEUE_STATUSES = ['READY', 'CLAIMED', 'PR-OPEN', 'BLOCKED', 'HOLD', 'PROPOSED', 'SPLIT-PARENT', 'FIXUP', 'LAND', 'DONE', 'RETIRED', 'DROPPED'] as const;
 export type QueueStatus = typeof QUEUE_STATUSES[number];
 export interface QueueClaim { owner: string; claimedAt: string; finishedAt?: string }
@@ -57,8 +59,6 @@ export const LEDGER_TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'clo
 
 export const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-export const isNonEmptyString = (v: unknown): v is string =>
-  typeof v === 'string' && v.trim().length > 0;
 export const nonEmptyString = (v: unknown): string | null =>
   typeof v === 'string' && v.trim().length > 0 ? v.trim() : null;
 export const isNonNegativeFinite = (v: unknown): v is number =>

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { enqueueFrictionFlag, parseFrictionFlag } from './feedback-queue.js';
 
 export async function handleFrictionFeedback(

@@ -5,13 +5,14 @@
  * src/core/providers/coding-cli/ledger.ts appendSpendDecision). The source
  * appended with a bare appendFileSync; this version validates the whole row
  * before the file is opened, requires an existing regular non-symlink file,
- * refuses an unterminated last line, and respects the reader's byte ceiling.
- * It never creates files or parent directories and never rewrites earlier bytes.
+ * refuses an unterminated last line, and respects the reader's byte and row
+ * ceilings. It never creates files or parent directories and never rewrites
+ * earlier bytes.
  */
 
 import { closeSync, constants, fstatSync, fsyncSync, openSync, readSync, writeSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { parseSpendDecision, SPEND_LEDGER_MAX_BYTES, type SpendDecision } from './ledger.js';
+import { parseSpendDecision, SPEND_LEDGER_MAX_BYTES, SPEND_LEDGER_MAX_ROWS, type SpendDecision } from './ledger.js';
 
 /** Ceiling on one encoded row; also the input ceiling for row files in the CLI. */
 export const SPEND_ROW_MAX_BYTES = 64 * 1024;
@@ -62,10 +63,40 @@ function openExistingLedger(file: string, write: boolean): number {
 }
 
 /**
+ * Bounded count of the ledger's valid decision rows, mirroring the reader: at
+ * most SPEND_LEDGER_MAX_BYTES are read, a line cut by that ceiling is dropped,
+ * blank and malformed lines do not count, and counting stops at the reader's
+ * row ceiling.
+ */
+function countValidRows(fd: number, size: number): number {
+  const limit = Math.min(size, SPEND_LEDGER_MAX_BYTES);
+  if (limit <= 0) return 0;
+  const buf = Buffer.alloc(limit);
+  let n = 0;
+  while (n < limit) {
+    const got = readSync(fd, buf, n, limit - n, n);
+    if (got === 0) break;
+    n += got;
+  }
+  const lines = buf.subarray(0, n).toString('utf8').split('\n');
+  if (size > limit) lines.pop();
+  let valid = 0;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed && parseSpendDecision(trimmed) !== null) {
+      valid += 1;
+      if (valid >= SPEND_LEDGER_MAX_ROWS) break;
+    }
+  }
+  return valid;
+}
+
+/**
  * Refuse unless one more line of `lineBytes` can be appended to the open file:
  * the last byte must be a newline (an unterminated row would be corrupted by a
- * new append) and the result must stay under the reader's byte ceiling, since
- * bytes past it are never read. Returns the current size.
+ * new append) and the result must stay under the reader's byte and row
+ * ceilings, since bytes and rows past them are never read. Returns the current
+ * size.
  */
 function assertAppendable(fd: number, lineBytes: number): number {
   const size = fstatSync(fd).size;
@@ -75,6 +106,9 @@ function assertAppendable(fd: number, lineBytes: number): number {
     if (last[0] !== 0x0a) throw new SpendLedgerAppendError('ledger does not end with a newline; refusing to append');
   }
   if (size + lineBytes > SPEND_LEDGER_MAX_BYTES) {
+    throw new SpendLedgerAppendError('ledger is at the read ceiling; refusing to append');
+  }
+  if (countValidRows(fd, size) >= SPEND_LEDGER_MAX_ROWS) {
     throw new SpendLedgerAppendError('ledger is at the read ceiling; refusing to append');
   }
   return size;

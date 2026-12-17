@@ -91,6 +91,8 @@ export interface UsageHistoryV1 {
   schema: typeof USAGE_HISTORY_SCHEMA; v: 1; generated_at: string;
   source_state: 'healthy' | 'missing' | 'degraded';
   pools: PoolUsageSeries[];
+  evidence?: 'stored-only';
+  readOnly?: true;
 }
 
 export type RecordLedgerUsageStatus = 'recorded' | 'unchanged' | 'failed';
@@ -357,10 +359,19 @@ export async function readUsageSamples(opts: { runsDir?: string; nowMs?: number 
 }
 
 /** Take a fresh ledger reading (recording it), then project every pool's current window. */
-export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string } = {}): Promise<UsageHistoryV1> {
+export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string; storedOnly?: boolean } = {}): Promise<UsageHistoryV1> {
   const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const nowMs = (opts.now ?? Date.now)();
   const result: UsageHistoryV1 = { schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(nowMs).toISOString(), source_state: 'missing', pools: [] };
+  if (opts.storedOnly) {
+    result.evidence = 'stored-only';
+    result.readOnly = true;
+    const raw = await readHistoryFile(usageHistoryPath(runsDir));
+    const rows = parseUsageHistory(raw, nowMs);
+    result.pools = projectUsageHistory(rows, nowMs).filter(p => opts.pool === undefined || p.pool === opts.pool);
+    result.source_state = raw !== undefined && !ownSchema(raw) ? 'degraded' : rows.length ? 'healthy' : 'missing';
+    return result;
+  }
   try {
     const { readResourceLedger } = await import('./runs-resource-ledger.js');
     const ledger = await readResourceLedger({ runsDir, now: () => nowMs, recordHistory: true });

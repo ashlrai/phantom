@@ -18,7 +18,7 @@
  * list this path, so it stays denied there, same as the attachment routes.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { headerValue, safeEqual } from '../web/read-session.js';
 import type { VerseApiContext } from './verse-api.js';
 import { readUiAppearanceFile, updateUiAppearanceFile, type UiAppearanceFile } from './ui-appearance-file.js';

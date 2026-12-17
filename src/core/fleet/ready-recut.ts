@@ -51,6 +51,7 @@ import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { probeReadText } from './probe-io.js';
 import { foldTerminalLedger } from './ready-terminal.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a merged recut key. */
 export const RECUT_ALREADY_MERGED = 'recut_already_merged';
@@ -60,9 +61,6 @@ export const RECUT_IN_FLIGHT = 'recut_in_flight';
 /** queue/recut-loop.jsonl is one small row per published recut; the writer
  * caps itself but the ledger is append-mostly, so keep the read generous. */
 const RECUT_LOOP_MAX_BYTES = 8 * 1024 * 1024;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** launch_precheck's `RECUT([1-9][0-9]*)L[1-9][0-9]*` fullmatch. */
 const RECUT_IDENT = /^RECUT([1-9][0-9]*)L[1-9][0-9]*$/;

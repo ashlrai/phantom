@@ -4,7 +4,7 @@
  * The desktop panes read the same snapshot as `phm observe --json`.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { emptyLedger } from '../intent/schema.js';
 import { summarize } from '../intent/summary.js';
 import { ledgerFilePresent, readLedger } from '../intent/store.js';
