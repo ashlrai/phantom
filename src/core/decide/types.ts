@@ -35,7 +35,8 @@ export type DecisionKind =
   | 'resource-choice'
   | 'trigger-triage'
   | 'action-class'
-  | 'operator-intent';
+  | 'operator-intent'
+  | 'fleet-triage';
 
 /** Which path produced the value. `jev` = the model cleared the gate. */
 export type DecisionPath = 'jev' | 'fallback';
