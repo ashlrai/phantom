@@ -17,7 +17,7 @@
  *     portable-allowlist cases are kept here deduplicated into the shared
  *     fixture so this preserved file stands alone.
  *   - test/send-policy.test.ts — verbatim duplicate of master's
- *     test/agent-send-decision.test.ts; only the two limit assertions the
+ *     test/send-policy.test.ts; only the two limit assertions the
  *     outbox path cannot distinguish (limits-incomplete and daily-cap both
  *     surface as `drafted`) are kept as direct checkSend cases.
  */

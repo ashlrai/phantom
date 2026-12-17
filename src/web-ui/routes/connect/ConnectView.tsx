@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { RESOURCE_CATALOG, type ResourceKind } from '../../../core/onboard/catalog.js';
 import { Switch } from '../../components/primitives/Switch.js';
 import { apiGet } from '../../data/client.js';
-import { setResourcePlanTier, setScheduledAgentEnabled } from '../../data/mutations.js';
+import { setOnboardLocalModels, setResourcePlanTier, setScheduledAgentEnabled } from '../../data/mutations.js';
 import type {
   OnboardBalanceRow,
   OnboardResourceStatus,
@@ -14,7 +14,7 @@ import styles from './ConnectView.module.css';
 const STEPS: readonly { kind: ResourceKind; title: string; description: string }[] = [
   { kind: 'subscription', title: 'Subscriptions', description: 'Explore coding tools you already use.' },
   { kind: 'apikey', title: 'API keys', description: 'Explore model providers for API access.' },
-  { kind: 'local', title: 'Local models', description: 'Run models on your own hardware.' },
+  { kind: 'local', title: 'Local models', description: 'Find model servers on this computer.' },
   { kind: 'computer', title: 'This computer', description: 'Use the computer running Phantom.' },
   { kind: 'cloud', title: 'Cloud computer', description: 'Explore remote computing resources.' },
   { kind: 'agent', title: 'Proactive agents', description: 'Agents this computer runs on a schedule.' },
@@ -63,6 +63,8 @@ export function ConnectView() {
   const [loadError, setLoadError] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [agentSaveFailed, setAgentSaveFailed] = useState(false);
+  const [localSaving, setLocalSaving] = useState(false);
+  const [localSaveFailed, setLocalSaveFailed] = useState(false);
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
@@ -76,9 +78,24 @@ export function ConnectView() {
   const byId = new Map((report?.resources ?? []).map((r) => [r.id, r] as const));
   // POST routes only exist on a dispatch-enabled server.
   const picksLocked = report?.dispatchEnabled === false;
+  const localModels = report?.localModels;
+  const hardware = localModels?.hardware;
 
   async function refresh() {
     setReport(await apiGet<OnboardStatusReport>('/api/onboard/status'));
+  }
+
+  async function toggleLocalModels(enabled: boolean) {
+    setLocalSaving(true);
+    setLocalSaveFailed(false);
+    try {
+      await setOnboardLocalModels(enabled);
+      await refresh();
+    } catch {
+      setLocalSaveFailed(true);
+    } finally {
+      setLocalSaving(false);
+    }
   }
 
   async function pickTier(resourceId: string, planTier: string | null) {
@@ -148,19 +165,36 @@ export function ConnectView() {
             <span className={styles.step}>Step {index + 1}</span>
             <h2 id={`connect-${step.kind}`}>{step.title}</h2>
             <p>{step.description}</p>
+            {step.kind === 'local' && localModels && (
+              <>
+                <Switch label="Check local models" checked={localModels.enabled}
+                  disabled={picksLocked || localSaving} onChange={(next) => void toggleLocalModels(next)} />
+                {picksLocked && <small>Start Phantom with <code>--allow-dispatch</code> to change this setting.</small>}
+                {localSaving && <small role="status">Updating local model checks…</small>}
+                {localSaveFailed && <p role="alert">Could not update local model checks. Reload to see the saved setting.</p>}
+                {hardware && (
+                  <p>{hardware.chip ?? 'Unknown chip'} · {(hardware.memoryBytes / 2 ** 30).toFixed(1)} GiB RAM<br />
+                    GPU {hardware.gpu ?? 'unknown'} · Apple Neural Engine {hardware.ane === null ? 'unknown' : hardware.ane ? 'available' : 'unavailable'}</p>
+                )}
+              </>
+            )}
             <ul>
               {RESOURCE_CATALOG.filter((resource) => resource.kind === step.kind).map((resource) => {
-                const detected = step.kind === 'subscription' ? byId.get(resource.id) : undefined;
+                const detected = byId.get(resource.id);
                 return (
                   <li key={resource.id}>
                     <span className={styles.badge} aria-hidden="true">{resource.displayName.slice(0, 1)}</span>
                     <div>
                       <a href={resource.docsUrl}>{resource.displayName}</a>
-                      {resource.planTiers.length > 0 && <small>{resource.planTiers.join(' · ')}</small>}
-                      {detected && resource.cliBinary && (
+                      {step.kind !== 'local' && resource.planTiers.length > 0 && <small>{resource.planTiers.join(' · ')}</small>}
+                      {step.kind === 'local' && localModels?.enabled && (
+                        <small>{detected?.endpointUp === true ? 'Running' : detected?.endpointUp === false
+                          ? 'Unavailable. Check the local server.' : 'Check the base URL. Use HTTP on 127.0.0.1.'}</small>
+                      )}
+                      {step.kind === 'subscription' && detected && resource.cliBinary && (
                         <small className={styles.status}>{statusText(detected)}</small>
                       )}
-                      {detected?.installed && detected.loginCommand && detected.loginState !== 'logged-in' && (
+                      {step.kind === 'subscription' && detected?.installed && detected.loginCommand && detected.loginState !== 'logged-in' && (
                         <small>Run <code>{detected.loginCommand}</code></small>
                       )}
                       {step.kind === 'subscription' && resource.planTiers.length > 0 && (

@@ -257,6 +257,9 @@ function sourcePackageEvidence(bytes: Buffer) {
   return { tree: { sha: TREE, truncated: false, tree: [{ path: 'package.json', mode: '100644', type: 'blob', sha, size: bytes.length }] },
     blob: { sha, encoding: 'base64', size: bytes.length, content: bytes.toString('base64').match(/.{1,60}/g)!.join('\n') + '\n' } };
 }
+// Older pinned ci.yml revisions qualify with the role set before the Linux exhaustive split.
+const LINUX_SPLIT_WORKFLOW_SHAS = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1']);
+const LEGACY_RELEASE_JOBS = RELEASE_CI_JOBS.filter(name => !name.startsWith('Linux exhaustive'));
 function fixtureReader(change?: (endpoint: string, value: unknown) => unknown,
   options: { repository?: typeof REPO | 'ashlrai/phantom'; packageName?: '@ashlr/hub' | '@ashlr/phantom'; packageBytes?: Buffer; workflowBytes?: Buffer } = {}): ReleasePublicReader {
   const repository = options.repository ?? REPO; const packageName = options.packageName ?? '@ashlr/hub';
@@ -279,10 +282,11 @@ function fixtureReader(change?: (endpoint: string, value: unknown) => unknown,
       path: endpoint.includes('dependency-audit') ? '.github/workflows/dependency-audit.yml' : '.github/workflows/ci.yml',
       status: 'completed', conclusion: 'success', event: 'pull_request' }] };
     else if (endpoint.includes('/jobs?')) {
-      const audit = endpoint.includes('/runs/21/'); const names = audit ? ['Dependency audit (root + Raycast)'] : RELEASE_CI_JOBS;
+      const linuxSplit = options.workflowBytes !== undefined && LINUX_SPLIT_WORKFLOW_SHAS.has(createHash('sha256').update(options.workflowBytes).digest('hex'));
+      const audit = endpoint.includes('/runs/21/'); const names = audit ? ['Dependency audit (root + Raycast)'] : linuxSplit ? RELEASE_CI_JOBS : LEGACY_RELEASE_JOBS;
       value = { total_count: names.length, jobs: names.map((name, index) => ({ id: 100 + index, name, run_id: audit ? 21 : 20,
         head_sha: SOURCE, status: 'completed', conclusion: 'success', labels: ['ubuntu-latest', 'macos-15', 'windows-latest', 'windows-2022', 'macos-latest'],
-        steps: releaseRequiredSteps(name).map((step) => ({ name: step, status: 'completed', conclusion: 'success' })) })) };
+        steps: releaseRequiredSteps(name, !linuxSplit).map((step) => ({ name: step, status: 'completed', conclusion: 'success' })) })) };
     } else if (/\/actions\/runs\/(20|21)(?:\/attempts\/1)?$/.test(endpoint)) value = { id: /\/runs\/21(?:\/|$)/.test(endpoint) ? 21 : 20,
       run_attempt: 1, head_sha: SOURCE, repository: boundRepo, path: /\/runs\/21(?:\/|$)/.test(endpoint) ? '.github/workflows/dependency-audit.yml' : '.github/workflows/ci.yml',
       status: 'completed', conclusion: 'success', event: 'pull_request' };
@@ -409,7 +413,7 @@ describe('independent website release metadata maintenance', () => {
   });
   it('holds legacy enqueue failures without explicit pre-write proof', async () => {
     const ports = metadataDeps();
-    ports.enqueue = vi.fn(() => ({ ok: false, reason: 'unclassified failure' }));
+    ports.enqueue = vi.fn(() => ({ ok: false as const, reason: 'unclassified failure' }));
     expect((await syncWebsiteReleaseMetadata(ports)).reason).toContain('outcome is unknown');
     ports.now = () => NOW + 120_000;
     expect((await syncWebsiteReleaseMetadata(ports)).phase).toBe('awaiting-source');
@@ -417,7 +421,7 @@ describe('independent website release metadata maintenance', () => {
   });
   it('allows retry after a known refusal but holds failed existing work for review', async () => {
     const ports = metadataDeps(); const original = ports.enqueue;
-    ports.enqueue = vi.fn(() => ({ ok: false, reason: 'queue full', writeAttempted: false }));
+    ports.enqueue = vi.fn(() => ({ ok: false as const, reason: 'queue full', writeAttempted: false }));
     expect((await syncWebsiteReleaseMetadata(ports)).reason).toContain('was refused');
     ports.enqueue = original; ports.now = () => NOW + 120_000;
     const queued = await syncWebsiteReleaseMetadata(ports); expect(queued.phase).toBe('queued');
@@ -494,7 +498,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   it('freshly binds exact numeric repo, tag, identical candidate tree, all 15 jobs, Audit and npm integrity', async () => {
     const reader = fixtureReader(); const facts = await verifyPublishedRelease(proposed, reader, NOW);
     expect(facts).toMatchObject({ sourceSha: SOURCE, mergedSha: MERGED, treeSha: TREE, ci: { id: 20, attempt: 1 }, audit: { id: 21, attempt: 1 }, packageIntegrity: pkg.dist.integrity });
-    expect(RELEASE_CI_JOBS).toHaveLength(15); expect(reader.npm).toHaveBeenCalledWith('3.24.3', undefined, '@ashlr/hub');
+    expect(RELEASE_CI_JOBS).toHaveLength(27); expect(reader.npm).toHaveBeenCalledWith('3.24.3', undefined, '@ashlr/hub');
     expect((reader.github as ReturnType<typeof vi.fn>).mock.calls.filter(([path]) => path === `repos/${REPO}`)).toHaveLength(2);
   });
   function withAncillaryJobs(endpoint: string, raw: unknown): unknown {
@@ -569,10 +573,35 @@ describe('fresh public facts are data, not saved release authority', () => {
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
   });
   it('binds the exact current complete source while retaining all fifteen full qualification jobs', async () => {
-    const reader = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
+    // The current ci.yml (isolated split) pins its full-run inventory, so the run
+    // lists every workflow job, as withV4Jobs models for the v4.0.0 pin.
+    const reader = fixtureReader((endpoint, raw) => {
+      const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+      const inventory = CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(createHash('sha256').update(readFileSync(join(process.cwd(), '.github/workflows/ci.yml'))).digest('hex'));
+      if (inventory && endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
+        const jobs = value['jobs'] as Record<string, unknown>[];
+        let id = 2000;
+        for (const name of inventory) {
+          if (jobs.some(job => job['name'] === name)) continue;
+          jobs.push({ id: id++, name, run_id: 20, head_sha: SOURCE, status: 'completed', conclusion: 'skipped', labels: ['ubuntu-latest'], steps: [] });
+        }
+        value['total_count'] = jobs.length;
+      }
+      return value;
+    }, { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
   });
   const V4_SHA = 'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258';
+  const ISOLATED_SPLIT_SHA = '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a';
+  const OS_GATE_SCHEDULE_SHA = 'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865';
+  const COMBINER_RERUN_SHA = 'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309';
+  const MAC_GENERAL_FOUR_SHA = '2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a';
+  const SCHEDULE_NO_CANCEL_SHA = '798b58666503a0ea6cfe6841cca7dcd447c715630cb90227a5dbdaed7995ce4b';
+  const LINUX_SPLIT_SHA = '148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef';
+  const PROVENANCE_QUEUE_SHA = '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5';
+  const ISOLATED_POSIX_SHA = '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37';
+  const INCREMENTAL_BUILD_SHA = 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d';
+  const SHARED_MACOS_INCREMENTAL_SHA = 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1';
   const v4Fixture = (): Buffer => readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
   // The full v4.0.0 run inventory: the 24-job complete inventory plus every other ci.yml job, skipped.
   function withV4Jobs(endpoint: string, raw: unknown, drop: readonly string[] = []): unknown {
@@ -605,10 +634,10 @@ describe('fresh public facts are data, not saved release authority', () => {
     expect(derived).toEqual([...pinned]);
     expect(pinned).toHaveLength(44);
     expect(new Set(pinned).size).toBe(pinned.length);
-    for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS]) expect(pinned).toContain(name);
+    for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS.filter(job => !job.startsWith('Linux exhaustive'))]) expect(pinned).toContain(name);
     expect(pinned.some(name => name.includes('*') || name.includes('${'))).toBe(false);
     // Older pins are not in the map and keep their exact derived 24-name inventory.
-    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA]);
+    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, OS_GATE_SCHEDULE_SHA, COMBINER_RERUN_SHA, MAC_GENERAL_FOUR_SHA, SCHEDULE_NO_CANCEL_SHA, LINUX_SPLIT_SHA, PROVENANCE_QUEUE_SHA, ISOLATED_POSIX_SHA, INCREMENTAL_BUILD_SHA, SHARED_MACOS_INCREMENTAL_SHA]);
   });
   it('refuses the old 24-name inventory and any missing job for the v4.0.0 pin', async () => {
     const old = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: v4Fixture() });
@@ -662,7 +691,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     }, { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
     await expect(verifyPublishedRelease(proposed, reader, NOW)).rejects.toThrow();
   });
-  it.each(RELEASE_CI_JOBS)('the combined producer cannot replace complete release role %s', async name => {
+  it.each(LEGACY_RELEASE_JOBS)('the combined producer cannot replace complete release role %s', async name => {
     const reader = fixtureReader((endpoint, raw) => {
       const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
       if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
@@ -681,7 +710,7 @@ describe('fresh public facts are data, not saved release authority', () => {
         const jobs = value['jobs'] as Record<string, unknown>[];
         const full = jobs.find(job => job['name'] === RELEASE_CI_JOBS[0])!;
         const scan = jobs.find(job => job['name'] === 'Secret-shape scan')!;
-        if (kind === 'full-skipped') for (const job of jobs.filter(job => RELEASE_CI_JOBS.includes(String(job['name'])))) { job['conclusion'] = 'skipped'; job['steps'] = []; }
+        if (kind === 'full-skipped') for (const job of jobs.filter(job => LEGACY_RELEASE_JOBS.includes(String(job['name'])))) { job['conclusion'] = 'skipped'; job['steps'] = []; }
         if (kind === 'full-step-skipped') (full['steps'] as Record<string, unknown>[]).find(step => step['name'] === releaseRequiredSteps(String(full['name']))[0])!['conclusion'] = 'skipped';
         if (kind === 'full-step-missing') full['steps'] = (full['steps'] as Record<string, unknown>[]).filter(step => step['name'] !== releaseRequiredSteps(String(full['name']))[0]);
         if (kind === 'scan-skipped') scan['conclusion'] = 'skipped';

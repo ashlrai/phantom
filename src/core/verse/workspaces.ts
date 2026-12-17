@@ -24,20 +24,8 @@
  * both lexically and physically so a symlink cannot smuggle one in.
  */
 
-import {
-  closeSync,
-  constants as fsConstants,
-  existsSync,
-  fchmodSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -52,6 +40,7 @@ import {
 import { isEnrolled, isEnrolledAsync, readEnrollmentRegistry } from '../sandbox/policy.js';
 import { mapLimited, withFolderIo } from './folder-io.js';
 import { checkWorkspaceRootPath, checkWorkspaceRootPathAsync, isDirectoryPath, isDirectoryPathAsync } from './path-guard.js';
+import { writePrivateFileAtomic } from './preferences.js';
 import {
   VERSE_DEFAULT_ROOT_PRIORITY,
   VERSE_MAX_WORKSPACE_ROOTS,
@@ -174,35 +163,6 @@ function parseRegistry(raw: unknown): WorkspaceRegistry {
     ? focus
     : null;
   return { version: 1, workspaces, priorities, focusSectionId };
-}
-
-// ---------------------------------------------------------------------------
-// Private, atomic write (same recipe as session-store.ts)
-// ---------------------------------------------------------------------------
-
-function writeAtomically(target: string, content: string): void {
-  const temp = `${target}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
-  const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
-  const fd = openSync(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-  let published = false;
-  try {
-    const bytes = Buffer.from(content, 'utf8');
-    let offset = 0;
-    while (offset < bytes.length) {
-      const written = writeSync(fd, bytes, offset, bytes.length - offset, offset);
-      if (written <= 0) throw new Error('workspace registry write made no progress');
-      offset += written;
-    }
-    fchmodSync(fd, 0o600);
-    fsyncSync(fd);
-    renameSync(temp, target);
-    published = true;
-  } finally {
-    closeSync(fd);
-    if (!published) {
-      try { rmSync(temp, { force: true }); } catch { /* best effort */ }
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -515,7 +475,7 @@ export function createVerseWorkspaceStore(opts: VerseWorkspaceStoreOptions = {})
 
   function write(registry: WorkspaceRegistry): void {
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    writeAtomically(file, `${JSON.stringify(registry, null, 2)}\n`);
+    writePrivateFileAtomic(file, `${JSON.stringify(registry, null, 2)}\n`);
   }
 
   function checkName(raw: unknown): string {

@@ -60,6 +60,16 @@ Python traceback headers and common exception labels such as `ModuleNotFoundErro
 and `subprocess.TimeoutExpired:` count as error lines too. Undated traceback
 lines remain unknown; they never borrow a timestamp from a nearby line.
 
+To recover a stale, failing or unloaded guardian in one step, run
+`phm fleet health-age --recover` (add `--json` for the typed `recovery` object:
+`attempted`, `action`, `ok`, `reason`). It restarts the loaded service
+(`launchctl kickstart -k`) or bootstraps your installed
+`~/Library/LaunchAgents/ai.ashlr.main-guardian.plist` when unloaded. It does
+nothing when healthy or when evidence is only unknown, never runs while the
+`MAIN_GUARDIAN_OFF` kill switch exists, and edits no status, plist or guardian
+file. A failed restart reports `ok: false` and exits 1; a successful restart
+still exits 1 until the next pass writes a fresh status, so re-run the check.
+
 1. **Compact** prunes old entries. Stale state (entries no longer in the
    manifest) is removed so the state file stays under 1 000 entries.
 2. **Retry** drops a specific failed entry. The output state is then fed

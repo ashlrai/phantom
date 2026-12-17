@@ -33,7 +33,7 @@ import { describeContextError, useTokenGate } from '../context/use-token-gate.js
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { playbooksQuery } from '../playbooks/playbooks-queries.js';
 import { playbookKindOf } from '../../../../core/playbooks/types.js';
-import { getAutomationsFocus, isAutomationsFocusLive, subscribeAutomationsFocus, takeAutomationsFocus } from './automations-focus.js';
+import { getAutomationsFocus, isAutomationsFocusLive, subscribeAutomationsFocus, takeAutomationsFocus } from '../section-focus.js';
 import {
   FIRING_LABEL,
   firingTone,

@@ -20,6 +20,7 @@
  */
 import { promisify } from 'node:util';
 import { scrubSecrets } from '../util/scrub.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 const PS_BIN = '/bin/ps';
 const PS_ARGS = ['-axo', 'pid=,etime=,command='] as const;
@@ -108,7 +109,7 @@ function isPathLikeToken(token: string): boolean {
 
 /** A job id embedded in a worktree path or other token, on token boundaries. */
 function jobIdInCommand(job: string): RegExp {
-  const escaped = job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(job);
   return new RegExp(`(?<![\\w.-])${escaped}(?![\\w.-])`);
 }
 

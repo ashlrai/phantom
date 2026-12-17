@@ -701,19 +701,6 @@ export function applyLlamaServerConfig(spec: EngineSpec, cfg?: AshlrConfig): Eng
 /** The registry id of the Grok seat engine. */
 export const GROK_CLI_ENGINE_ID = 'grok-cli';
 
-/**
- * `cfg.foundry.grokCli` — which seat the grok-cli engine runs on.
- *  - `seat`: the account id in `<accountsRoot>/connections.json` (the same id
- *    the SeatRouter and Verse use). Absent ⇒ the ONLY grok account; two grok
- *    accounts and no `seat` is refused as ambiguous.
- *  - `accountsRoot`: override of the roster directory. Absent ⇒
- *    `cfg.verse.accountsRoot` ⇒ `~/.ashlr/account-connections` (Verse's rule).
- */
-export interface GrokCliSeatConfig {
-  seat?: string;
-  accountsRoot?: string;
-}
-
 function grokCliSeatConfig(cfg?: AshlrConfig): { seat: string | null; accountsRoot: string } {
   const raw = (cfg?.foundry as Record<string, unknown> | undefined)?.['grokCli'];
   const block = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};

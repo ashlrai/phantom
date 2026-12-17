@@ -41,6 +41,20 @@ import { createSlackNoticeHealth } from './slack-notice-health.js';
 const dotEvidenceReply = async (now: Date): Promise<string> =>
   formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
 
+function connectSlackSocket(url: string): SlackSocketSession {
+  const ws = new WebSocket(url);
+  return {
+    get readyState() { return ws.readyState; },
+    addEventListener(type, handler) {
+      ws.addEventListener(type, event => {
+        handler('data' in event ? { data: event.data } : {});
+      });
+    },
+    send(data) { ws.send(data); },
+    close() { ws.close(); },
+  };
+}
+
 const SLACK_USAGE = `usage: phm channels slack status [--json] [--frame <cli>]
        phm channels slack map [--topic <topic>] [--snapshot <file>] [--json] [--frame <cli>]
        phm channels slack probe [--json]
@@ -190,7 +204,7 @@ async function cmdSlackTransport(args: string[], run: boolean): Promise<number> 
           const current = readSlackDeliveryPolicy();
           return current && JSON.stringify(current.config) === JSON.stringify(config) ? { config, teamIdentities: current.teamIdentities } : undefined;
         },
-        connect: url => new WebSocket(url) as unknown as SlackSocketSession });
+        connect: connectSlackSocket });
       socket.addEventListener('close', () => { if (!stopped) { disconnected = true; stop(); } });
       socket.addEventListener('error', () => { if (!stopped) { disconnected = true; stop(); } });
       process.once('SIGTERM', stop); process.once('SIGINT', stop);

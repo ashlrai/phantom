@@ -3841,6 +3841,7 @@ export function getGitStatus(repoPath: string): GitStatus | null;
 // its branch with lastCommit null.
 
 export function getRemoteOrg(repoPath: string): { remote: string | null; org: string | null };
+export function getRemoteOrgAsync(repoPath: string): Promise<{ remote: string | null; org: string | null }>;
 // Parse `origin` remote URL; extract org from ashlrai/*, masonwyatt23/*, evero-consulting/* style paths.
 ```
 
@@ -3880,6 +3881,8 @@ Must detect symlinks and NOT double-count symlink targets that point into `githu
 ```ts
 export function buildIndex(cfg: AshlrConfig, opts?: BuildIndexOptions): AshlrIndex;
 // Scan cfg.roots, classify each entry, attach GitStatus for repos, compute `active` from staleDays.
+export function buildIndexAsync(cfg: AshlrConfig, opts?: BuildIndexOptions): Promise<AshlrIndex>;
+// Same index, but repos' git reads run off the event loop, 8 repos at a time (CLI/onboard/doctor use this).
 
 export function loadIndex(): AshlrIndex | null;   // read INDEX_PATH; null if absent/invalid
 export function writeIndex(i: AshlrIndex): void;   // write INDEX_PATH (mkdir -p CONFIG_DIR)
@@ -5058,11 +5061,17 @@ positively overlap another recorded Git interval on the same machine in a
 different lane; this does not imply a retry was caused by the overlap.
 Unknown fields and sample counts are `null`; observed zero is valid.
 Rows may also carry `repo`, the repository folder name (never a full path);
-rows without it fold into one `repo: null` entry. `git_contention.repositories`
-lists, per repository, `fetches`, `timed_fetches`, `slow_fetches` (at or above
-`slow_fetch_ms`, 5000), `fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`,
-`index_lock_failures` and `concurrent_index_lock_failures` (another lane's
-timed operation spans the failure, or another lane failed at the same instant).
+rows without it fold into one `repo: null` entry. Fetch and push rows may also
+carry `timed_out` as a boolean when the call hit its own timeout budget.
+`git_contention.repositories` lists, per repository, `fetches`,
+`timed_fetches`, `slow_fetches` (at or above `slow_fetch_ms`, 5000),
+`repeated_fetch_timeouts` (timed-out fetch rows whose recorded retries is a
+positive integer), `fetch_timeout_events` (all timed-out fetch rows),
+`slow_operations` (all timed operations at or above `slow_fetch_ms`),
+`fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`, `index_lock_failures` and
+`concurrent_index_lock_failures` (another lane's timed operation spans the
+failure, or another lane failed at the same instant). The per-machine lane fold
+adds, on `fetch`, `timed_out`, `repeated_timeouts` and `slow_operations` sums.
 `phm fleet job-latency --git [--json]` prints only this view as
 `fleet.git-diagnostics.v1`.
 
@@ -5079,7 +5088,11 @@ observations, fenced job placement and dispatcher lane hard caps. All missing
 measurements are null and source failures are explicit. No parameters or writes
 are accepted. Node beats may carry the closed numeric `HostStats` schema defined
 in `src/core/drive/nodes/state.ts`; legacy beats remain valid. This telemetry
-never changes routing authority. See [machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
+never changes routing authority. Node `state` is cadence-based: `ready` within
+max(90 s, 3 × the heartbeat cadence), `stale` until max(300 s, twice that),
+`offline` after. The additive `machines` array groups nodes per physical Mac,
+and lane `quotaOk` falls back to the pools-balance gate for promo lanes. See
+[machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
 
 ## Fleet session map (`fleet.sessions.v1`)
 
@@ -8439,7 +8452,7 @@ label `agentLabels` reports or its display name, a participant when it is
 a substring of its participantId or displayName; the CLI narrows the
 channels section by channel name under the same `channel list --contains`
 rule, and a rejected needle answers `invalid` before the store is read),
-`agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
+`agentIdentityKeys(options?)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
 `from`/`excludeFrom`, `comms bus read|watch` `--to`/`--from`/`--exclude-from`,
@@ -10418,8 +10431,7 @@ its own flag-specific line for a non-ok result (`invalid: <reason>` or
 `<status>: <reason>`).
 
 `src/core/fleet/bus-transport-host.ts` is the host wiring that makes the bus
-transport router (`bus-transport.ts`, `bus-transport-file.ts`,
-`bus-transport-external.ts` — docs/AGENT-BUS.md "Transports and routing")
+transport router (`bus-transport.ts`, `bus-transport-file.ts` — docs/AGENT-BUS.md "Transports and routing")
 runnable: `createHostBusRouter(options?)` builds the one route table this
 host serves — a single file-bus transport claiming every role (`*`) at
 priority 0, dead letters recorded back into the same store by

@@ -6,7 +6,6 @@
  * producer caller returns ownership of that proposal on its aborted RunState.
  */
 
-import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +18,28 @@ interface CancellationHarness {
   actions: Array<Record<string, unknown>>;
   createCalls: unknown[];
   lifecycle: string[];
+}
+
+interface HarnessOptions {
+  repo: string;
+  controller: AbortController;
+  abortAt: 'gate' | 'create';
+  proposalId: string;
+  producerStatus?: 'done' | 'failed';
+  terminationReason?: 'error-exit';
+}
+
+interface ActiveHarness extends CancellationHarness {
+  opts: HarnessOptions;
+}
+
+const activeState = vi.hoisted(() => ({ current: null as ActiveHarness | null }));
+
+function requireHarness(): ActiveHarness {
+  if (!activeState.current) {
+    throw new Error('m337 test harness was not installed for the active test');
+  }
+  return activeState.current;
 }
 
 function durableInboxStore(
@@ -64,29 +85,31 @@ function durableInboxStore(
   };
 }
 
-function installHarness(opts: {
-  repo: string;
-  controller: AbortController;
-  abortAt: 'gate' | 'create';
-  proposalId: string;
-  producerStatus?: 'done' | 'failed';
-  terminationReason?: 'error-exit';
-}): CancellationHarness {
-  const actions: Array<Record<string, unknown>> = [];
-  const createCalls: unknown[] = [];
-  const lifecycle: string[] = [];
+function installHarness(opts: HarnessOptions): CancellationHarness {
+  const harness: ActiveHarness = {
+    opts,
+    actions: [],
+    createCalls: [],
+    lifecycle: [],
+  };
+  activeState.current = harness;
+  return harness;
+}
 
-  vi.doMock('../src/core/sandbox/worktree.js', () => {
-    const double = {
+// Hoisted module mocks delegate to activeState.current so sandboxed-engine.js
+// is imported once instead of re-evaluating its full module graph on every test
+// (which raced the 5s unit timeout and leaked in-flight mocks into the next test).
+vi.mock('../src/core/sandbox/worktree.js', () => {
+  const double = {
     createSandbox: (sourceRepo: string) => ({
       id: 'sb-cancellation',
-      worktreePath: opts.repo,
+      worktreePath: requireHarness().opts.repo,
       sourceRepo,
       branch: 'ashlr-sandbox-cancellation',
     }),
     borrowSandboxCleanupAuthority: () => ({ outwardFence: {} }),
-    removeSandboxWithBorrowedAuthority: (sandbox: { id: string }) => lifecycle.push(`removed:${sandbox.id}`),
-    removeSandbox: (sandbox: { id: string }) => lifecycle.push(`removed:${sandbox.id}`),
+    removeSandboxWithBorrowedAuthority: (sandbox: { id: string }) => requireHarness().lifecycle.push(`removed:${sandbox.id}`),
+    removeSandbox: (sandbox: { id: string }) => requireHarness().lifecycle.push(`removed:${sandbox.id}`),
     sandboxDiff: () => ({
       files: 1,
       patch: [
@@ -102,27 +125,29 @@ function installHarness(opts: {
       deletions: 0,
     }),
   };
-    return {
-      ...double,
-      // Production calls the ASYNC creator: it waits for the process-wide
-      // worktree fence off the event loop, so concurrent agents queue instead
-      // of each freezing the loop. A double for this module must provide it.
-      createSandboxAsync: async (...args: Parameters<typeof double.createSandbox>) =>
-        double.createSandbox(...args),
-    };
-  });
+  return {
+    ...double,
+    // Production calls the ASYNC creator: it waits for the process-wide
+    // worktree fence off the event loop, so concurrent agents queue instead
+    // of each freezing the loop. A double for this module must provide it.
+    createSandboxAsync: async (...args: Parameters<typeof double.createSandbox>) =>
+      double.createSandbox(...args),
+  };
+});
 
-  vi.doMock('../src/core/run/provider-client.js', () => ({
-    buildOpenAICompatibleClient: () => ({
-      id: 'openai-compat',
-      model: 'qwen2.5:72b-instruct-q4_K_M',
-      supportsTools: true,
-    }),
-  }));
+vi.mock('../src/core/run/provider-client.js', () => ({
+  buildOpenAICompatibleClient: () => ({
+    id: 'openai-compat',
+    model: 'qwen2.5:72b-instruct-q4_K_M',
+    supportsTools: true,
+  }),
+}));
 
-  vi.doMock('../src/core/run/engines.js', () => ({
-    buildEngineCommand: () => ({ bin: 'mock-engine', args: [], cwd: opts.repo }),
-    spawnEngine: async () => opts.producerStatus === 'done'
+vi.mock('../src/core/run/engines.js', () => ({
+  buildEngineCommand: () => ({ bin: 'mock-engine', args: [], cwd: requireHarness().opts.repo }),
+  spawnEngine: async () => {
+    const { opts } = requireHarness();
+    return opts.producerStatus === 'done'
       ? {
           ok: true,
           output: 'producer completed after a paid attempt',
@@ -134,82 +159,87 @@ function installHarness(opts: {
           error: 'producer failed after a paid attempt',
           usage: { tokensIn: 13, tokensOut: 6 },
           ...(opts.terminationReason ? { terminationReason: opts.terminationReason } : {}),
-        },
-  }));
+        };
+  },
+}));
 
-  vi.doMock('../src/core/run/agent-diagnostics.js', () => ({
-    classifyAgentDiagnosticError: () => 'execution',
-    measureAgentDiagnosticText: () => ({ present: false, bytes: 0, lines: 0, truncated: false }),
-    recordAgentDiagnostic: () => {},
-  }));
+vi.mock('../src/core/run/agent-diagnostics.js', () => ({
+  classifyAgentDiagnosticError: () => 'execution',
+  measureAgentDiagnosticText: () => ({ present: false, bytes: 0, lines: 0, truncated: false }),
+  recordAgentDiagnostic: () => {},
+}));
 
-  vi.doMock('../src/core/sandbox/policy.js', () => ({
-    killSwitchOn: () => false,
-    assertMayMutate: () => {},
-  }));
+vi.mock('../src/core/sandbox/policy.js', () => ({
+  killSwitchOn: () => false,
+  assertMayMutate: () => {},
+}));
 
-  vi.doMock('../src/core/run/agent-loop.js', () => ({
-    runTask: async (
-      task: { status: string; result?: string },
-      _client: unknown,
-      ctx: { onStep?: (step: unknown) => void },
-    ) => {
-      ctx.onStep?.({
-        ts: new Date().toISOString(),
-        taskId: 't1',
-        kind: 'model',
-        summary: 'produced a candidate diff',
-        usage: { tokensIn: 13, tokensOut: 6, steps: 1, estCostUsd: 0 },
-      });
-      task.status = 'done';
-      task.result = 'candidate complete';
-      return task;
-    },
-  }));
+vi.mock('../src/core/run/agent-loop.js', () => ({
+  runTask: async (
+    task: { status: string; result?: string },
+    _client: unknown,
+    ctx: { onStep?: (step: unknown) => void },
+  ) => {
+    ctx.onStep?.({
+      ts: new Date().toISOString(),
+      taskId: 't1',
+      kind: 'model',
+      summary: 'produced a candidate diff',
+      usage: { tokensIn: 13, tokensOut: 6, steps: 1, estCostUsd: 0 },
+    });
+    task.status = 'done';
+    task.result = 'candidate complete';
+    return task;
+  },
+}));
 
-  vi.doMock('../src/core/mcp-native-engineer.js', () => ({
-    buildEngineerToolSpecs: () => [],
-  }));
+vi.mock('../src/core/mcp-native-engineer.js', () => ({
+  buildEngineerToolSpecs: () => [],
+}));
 
-  vi.doMock('../src/core/seams/inbox.js', () => ({
-    selectInboxStore: () => durableInboxStore(
-      opts.proposalId,
-      createCalls,
-      lifecycle,
-      opts.abortAt === 'create' ? () => opts.controller.abort() : undefined,
-    ),
-  }));
+vi.mock('../src/core/seams/inbox.js', () => ({
+  selectInboxStore: () => {
+    const h = requireHarness();
+    return durableInboxStore(
+      h.opts.proposalId,
+      h.createCalls,
+      h.lifecycle,
+      h.opts.abortAt === 'create' ? () => h.opts.controller.abort() : undefined,
+    );
+  },
+}));
 
-  vi.doMock('../src/core/foundry/provenance.js', () => ({
-    hashDiff: () => 'hash-cancellation',
-    signProvenance: () => 'sig-cancellation',
-  }));
+vi.mock('../src/core/foundry/provenance.js', () => ({
+  hashDiff: () => 'hash-cancellation',
+  signProvenance: () => 'sig-cancellation',
+}));
 
-  vi.doMock('../src/core/run/completeness-gate.js', () => ({
-    runCompletenessGate: async () => {
-      if (opts.abortAt === 'gate') opts.controller.abort();
-      return { pass: true };
-    },
-  }));
+vi.mock('../src/core/run/completeness-gate.js', () => ({
+  runCompletenessGate: async () => {
+    const { opts } = requireHarness();
+    if (opts.abortAt === 'gate') opts.controller.abort();
+    return { pass: true };
+  },
+}));
 
-  vi.doMock('../src/core/fleet/agent-action-ledger.js', () => ({
-    recordAgentAction: (event: Record<string, unknown>) => {
-      actions.push(event);
-      const summary = event['runEventSummary'] as Record<string, unknown> | undefined;
-      lifecycle.push(`action:${String(summary?.['status'] ?? 'unknown')}`);
-    },
-  }));
+vi.mock('../src/core/fleet/agent-action-ledger.js', () => ({
+  recordAgentAction: (event: Record<string, unknown>) => {
+    const h = requireHarness();
+    h.actions.push(event);
+    const summary = event['runEventSummary'] as Record<string, unknown> | undefined;
+    h.lifecycle.push(`action:${String(summary?.['status'] ?? 'unknown')}`);
+  },
+}));
 
-  vi.doMock('../src/core/fleet/decisions-ledger.js', () => ({
-    recordDecision: vi.fn(),
-  }));
+vi.mock('../src/core/fleet/decisions-ledger.js', () => ({
+  recordDecision: vi.fn(),
+}));
 
-  return { actions, createCalls, lifecycle };
-}
+import { runApiModelSandboxed, runEngineSandboxed } from '../src/core/run/sandboxed-engine.js';
 
 afterEach(() => {
+  activeState.current = null;
   vi.restoreAllMocks();
-  vi.resetModules();
 });
 
 describe('sandbox proposal cancellation commit point', () => {
@@ -226,10 +256,6 @@ describe('sandbox proposal cancellation commit point', () => {
     });
 
     try {
-      const { runApiModelSandboxed } = await import(
-        '../src/core/run/sandboxed-engine.js?cancel-before=' + randomUUID()
-      ) as typeof import('../src/core/run/sandboxed-engine.js');
-
       const result = await runApiModelSandboxed('local-coder', 'capture candidate', {
         foundry: {
           completenessGate: true,
@@ -270,10 +296,6 @@ describe('sandbox proposal cancellation commit point', () => {
     });
 
     try {
-      const { runApiModelSandboxed } = await import(
-        '../src/core/run/sandboxed-engine.js?cancel-after=' + randomUUID()
-      ) as typeof import('../src/core/run/sandboxed-engine.js');
-
       const result = await runApiModelSandboxed('local-coder', 'capture candidate', {
         foundry: {
           completenessGate: false,
@@ -325,10 +347,6 @@ describe('sandbox proposal cancellation commit point', () => {
     });
 
     try {
-      const { runEngineSandboxed } = await import(
-        '../src/core/run/sandboxed-engine.js?successful-cli-cancel=' + randomUUID()
-      ) as typeof import('../src/core/run/sandboxed-engine.js');
-
       const result = await runEngineSandboxed('claude', 'capture successful producer work', {
         models: { providerChain: [] },
         foundry: {
@@ -386,10 +404,6 @@ describe('sandbox proposal cancellation commit point', () => {
     });
 
     try {
-      const { runEngineSandboxed } = await import(
-        '../src/core/run/sandboxed-engine.js?failed-producer-cancel-before=' + randomUUID()
-      ) as typeof import('../src/core/run/sandboxed-engine.js');
-
       const result = await runEngineSandboxed('claude', 'capture failed producer work', {
         models: { providerChain: [] },
         foundry: {
@@ -439,10 +453,6 @@ describe('sandbox proposal cancellation commit point', () => {
     });
 
     try {
-      const { runEngineSandboxed } = await import(
-        '../src/core/run/sandboxed-engine.js?error-exit-capture-race=' + randomUUID()
-      ) as typeof import('../src/core/run/sandboxed-engine.js');
-
       const result = await runEngineSandboxed('claude', 'preserve failed producer truth', {
         models: { providerChain: [] },
         foundry: {
@@ -493,10 +503,6 @@ describe('sandbox proposal cancellation commit point', () => {
     });
 
     try {
-      const { runEngineSandboxed } = await import(
-        '../src/core/run/sandboxed-engine.js?failed-producer-cancel=' + randomUUID()
-      ) as typeof import('../src/core/run/sandboxed-engine.js');
-
       const result = await runEngineSandboxed('claude', 'capture failed producer work', {
         models: { providerChain: [] },
         foundry: {

@@ -8,6 +8,7 @@
  * branch, so completed work stays on the fork for a later retry.
  */
 import type { Gh } from '../autopilot/github.js';
+import { abortableSleep } from '../util/await-support.js';
 
 export const FETCH_ATTEMPTS = 3;
 export const FETCH_BACKOFF_MS = [500, 2_000] as const;
@@ -41,7 +42,7 @@ export interface RetryOptions { attempts?: number; backoffMs?: readonly number[]
 export function retryReads(gh: Gh, opts: RetryOptions = {}): Gh {
   const attempts = Math.max(1, Math.min(opts.attempts ?? FETCH_ATTEMPTS, 5));
   const backoff = opts.backoffMs ?? FETCH_BACKOFF_MS;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = opts.sleep ?? ((ms: number) => abortableSleep(ms));
   return async (args) => {
     if (!isRead(args)) return gh(args);
     let last = '';

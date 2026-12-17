@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cmdCommsBus, type CommsBusDependencies } from '../src/cli/comms-bus.js';
 
@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'bus-filter-preserve-201s-'));
+  const root = mkdtempSync(join(homedir(), 'bus-filter-preserve-201s-'));
   chmodSync(root, 0o700);
   roots.push(root);
   const options = { root };

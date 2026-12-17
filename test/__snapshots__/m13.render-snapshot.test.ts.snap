@@ -30,7 +30,7 @@ exports[`renderFrame snapshots — canonical 100x30 dashboard > inbox tab 1`] = 
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > mcp tab 1`] = `
@@ -63,7 +63,7 @@ a-very-long-mcp-server-name-that-truncates                                      
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > overview tab 1`] = `
@@ -96,7 +96,7 @@ exports[`renderFrame snapshots — canonical 100x30 dashboard > overview tab 1`]
  ◆ Daemon                                                                                           
    Status: running   Spend today: $0.5000   Pending proposals: 2                                    
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > portfolio tab 1`] = `
@@ -129,7 +129,7 @@ exports[`renderFrame snapshots — canonical 100x30 dashboard > portfolio tab 1`
    Pending: +1   Dirty: -2   Spend: -$0.50   Health: 0   Goals: —                                   
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > pulse tab 1`] = `
@@ -162,7 +162,7 @@ exports[`renderFrame snapshots — canonical 100x30 dashboard > pulse tab 1`] = 
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > runs tab 1`] = `
@@ -195,7 +195,7 @@ run-006       Status outside the known lifecycle                             mys
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > runs tab with the second row selected 1`] = `
@@ -228,7 +228,7 @@ run-006       Status outside the known lifecycle                             mys
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — canonical 100x30 dashboard > swarms tab 1`] = `
@@ -261,7 +261,7 @@ swarm-003     Phaseless swarm renders an em-dash       failed      —          
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — geometry edges > narrow overview (48x20) uses the compact proof layout 1`] = `
@@ -284,7 +284,7 @@ exports[`renderFrame snapshots — geometry edges > narrow overview (48x20) uses
                                                 
  ◆ Activity (7d)                                
    Sessions: 8   Tokens: 42.0k   Cost: $1.23   C
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter d"
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit "
 `;
 
 exports[`renderFrame snapshots — geometry edges > narrow portfolio (48x20) truncates long objectives and items 1`] = `
@@ -307,7 +307,7 @@ exports[`renderFrame snapshots — geometry edges > narrow portfolio (48x20) tru
      88  Triage the flaky windows lane          
      72  Backfill docs for digest windows       
                                                 
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter d"
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit "
 `;
 
 exports[`renderFrame snapshots — geometry edges > pulse tab renders the token bar for million-scale usage 1`] = `
@@ -340,7 +340,7 @@ exports[`renderFrame snapshots — geometry edges > pulse tab renders the token 
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — geometry edges > tiny frame (32x10) clips the body to the terminal 1`] = `
@@ -386,7 +386,7 @@ exports[`renderFrame snapshots — inbox tab > clear inbox (pending 0) 1`] = `
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — overview extras > no fleet evidence fails closed to the inspection action 1`] = `
@@ -419,7 +419,7 @@ exports[`renderFrame snapshots — overview extras > no fleet evidence fails clo
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — portfolio tab > absent portfolio section degrades to the enrollment hint 1`] = `
@@ -452,7 +452,7 @@ exports[`renderFrame snapshots — portfolio tab > absent portfolio section degr
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — portfolio tab > empty sub-sources and no prior digest 1`] = `
@@ -485,7 +485,7 @@ exports[`renderFrame snapshots — portfolio tab > empty sub-sources and no prio
                                                                                                     
                                                                                                     
                                                                                                     
- 1-8 tabs  ·  j/k move  ·  r refresh  ·  enter detail  ·  q quit                                    "
+ 1-8 tabs  ·  j/k move  ·  r refresh  ·  q quit                                                     "
 `;
 
 exports[`renderFrame snapshots — raw ANSI pins > active tab is marked with reverse video in the tab bar 1`] = `"[1m[7m 1:Overview [0m[0m[2m│[0m[2m 2:Runs [0m[2m│[0m[2m 3:Swarms [0m[2m│[0m[2m 4:Pulse [0m[2m│[0m[2m 5:MCP [0m[2m│[0m[2m 6:Inbox [0m[2m│[0m[2m 7:Portfolio [0m[2m│[0m[2m 8:Sessions [0m             "`;

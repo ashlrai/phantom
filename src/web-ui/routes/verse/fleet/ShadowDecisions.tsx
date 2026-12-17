@@ -37,6 +37,8 @@ import {
   stageLabel,
 } from '../command/ladder-model.js';
 import { DECISIONS_POLL_MS, decisionsQuery } from '../command/ladder-queries.js';
+import { decisionNeedsTell, decisionTellPrefill } from './decision-tell.js';
+import { openInterjectDialog } from './interject-dialog-store.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from '../command/autonomy-ladder.module.css';
 
@@ -81,6 +83,11 @@ function DecisionRow({ d, now, onEvidence, evidence }: { d: ShadowDecisionV1; no
         {evidence ? (
           <button type="button" className={styles.decisionLink} onClick={() => onEvidence(evidence)}>
             Evidence
+          </button>
+        ) : null}
+        {decisionNeedsTell(d) ? (
+          <button type="button" className={styles.decisionLink} onClick={() => openInterjectDialog({ prefill: decisionTellPrefill(d) })}>
+            Tell the leaders
           </button>
         ) : null}
         {pr ? (

@@ -22,11 +22,11 @@ import {
   isEngineeringInteger,
   isEngineeringIsoTimestamp,
   isEngineeringObject,
-  pathExistsStrict,
   pathsOverlap,
   resolveTsxWorkerEntrypoint,
   writeExclusivePrivateJson,
 } from '../src/core/resources/engineering-shared.js';
+import { pathExistsStrict } from '../src/core/util/fs-probes.js';
 import { ResourceSupervisorError } from '../src/core/resources/pool-supervisor.js';
 import {
   quoteAshlrCommand,

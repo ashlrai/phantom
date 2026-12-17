@@ -19,7 +19,7 @@ const COMMITTED_PROMOTIONS = JSON.parse(
 ) as PromptPromotionsRegistry;
 
 vi.mock('../src/core/observability/rollup.js', () => ({
-  buildRollup: vi.fn(() => ({
+  buildRollupAsync: vi.fn(async () => ({
     window: '7d', since: '2026-10-28T00:00:00.000Z',
     totals: { tokensIn: 0, tokensOut: 0, estCostUsd: 0, sessions: 0, commits: 0 },
     byProject: [], byModel: [], byDay: [],

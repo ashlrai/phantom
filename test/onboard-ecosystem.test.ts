@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { defaultConfig } from '../src/core/config.js';
 import { detectEcosystem, metadataName, probeEcosystemLoopback, readMetadataFile, type EcosystemOptions, type ProbeResult } from '../src/core/onboard/ecosystem.js';
 import { grantEcosystem } from '../src/core/onboard/ecosystem-grant.js';
+import { handleApi } from '../src/core/web/api.js';
 
 let home: string;
 let cwd: string;
@@ -19,7 +21,7 @@ async function cli(name: string, directory = bin, script = 'exit 0') {
   await file(path, `#!/bin/sh\n${script}\n`); await chmod(path, 0o755); return path;
 }
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), 'ecosystem-onboard-'));
+  home = await mkdtemp(join(await realpath(tmpdir()), 'ecosystem-onboard-'));
   cwd = join(home, 'example-org', 'example-repo');
   bin = join(home, 'bin');
   await mkdir(cwd, { recursive: true }); await mkdir(bin);
@@ -238,8 +240,6 @@ describe('ecosystem bundle grants', () => {
 
 describe('ecosystem HTTP grant gate', () => {
   it('requires dispatch, the mutation token and JSON before any grant execution', async () => {
-    const { handleApi } = await import('../src/core/web/api.js');
-    const { defaultConfig } = await import('../src/core/config.js');
     const request = async (allowDispatch: boolean, headers: Record<string, string>) => {
       const req = Readable.from(['{}']) as IncomingMessage;
       req.method = 'POST'; req.url = '/api/onboard/ecosystem/grant'; req.headers = headers;

@@ -103,7 +103,7 @@ import { answerApproval, listApprovals, type ApprovalAnswerResult } from '../fle
 import { executeBusClaimBody, BUS_CLAIM_HTTP_STATUS, type BusClaimResult } from '../agents/bus-claims.js';
 import { busOperationBodyKind, busOperationBodyRefusal } from '../agents/bus-v2-schema.js';
 import { OPERATOR_SENDER_ID } from '../fleet/channel-envelope.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 const PATH = '/api/verse/agent-bus';

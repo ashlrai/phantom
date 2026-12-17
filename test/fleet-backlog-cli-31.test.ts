@@ -16,7 +16,7 @@ function ghRow(number: number, over: Record<string, unknown> = {}): Record<strin
   };
 }
 
-const ghOk = (rows: unknown[]): FleetBacklogDeps['gh'] =>
+const ghOk = (rows: unknown[]): NonNullable<FleetBacklogDeps['gh']> =>
   async () => ({ ok: true, stdout: JSON.stringify(rows), stderr: '' });
 const noStates: FleetBacklogDeps['states'] = () => new Map();
 const clock = () => new Date('2026-10-31T00:00:00.000Z');
@@ -135,6 +135,11 @@ describe('ashlr fleet backlog', () => {
     const garbage: FleetBacklogDeps['gh'] = async () => ({ ok: true, stdout: '<html>rate limited</html>', stderr: '' });
     expect(await cmdFleetBacklog([], { gh: garbage, states: noStates })).toBe(1);
     expect(errors).toContain('not JSON');
+    expect(output).toEqual([]);
+    errors = '';
+    const object: FleetBacklogDeps['gh'] = async () => ({ ok: true, stdout: '{}', stderr: '' });
+    expect(await cmdFleetBacklog([], { gh: object, states: noStates })).toBe(1);
+    expect(errors).toContain('gh pr list did not return a JSON array');
     expect(output).toEqual([]);
   });
 

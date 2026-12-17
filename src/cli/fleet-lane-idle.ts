@@ -3,7 +3,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshness, readQueueStatusReport,
+  statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+} from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = `Usage: ashlr fleet lane-idle [--json]
@@ -22,25 +25,6 @@ export interface IdleLane {
   reason: LaneIdleReason;
   gate_reason: string | null;
   line: string;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
 }
 
 /** Project only idle-lane metadata; never expose unrelated status-file contents. */
@@ -76,26 +60,6 @@ export function explainIdleLanes(value: unknown): IdleLane[] {
   });
 }
 
-/** Same freshness window `phm fleet unfed`, `starved`, `lane-share` and `idle-lanes` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
-
-/**
- * status.json's `last_tick` freshness for the lane verdict: fresh only when the
- * document is a dispatchd.status.v1 status whose tick parses, is not in the
- * future, and is within STATUS_FRESH_MS of the evaluation clock — the identical
- * rule the sibling lane reports apply, so a dead dispatcher's last snapshot
- * never reads as a live verdict.
- */
-function statusSnapshotFreshness(status: unknown, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
-  const data = (typeof status === 'object' && status !== null && !Array.isArray(status) ? status : {}) as Record<string, unknown>;
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  return {
-    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
-    statusFresh: data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
-      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS,
-  };
-}
-
 /** Read-only: the injected reader is the command's only filesystem operation. */
 export async function cmdFleetLaneIdle(
   args: string[],
@@ -123,7 +87,7 @@ export async function cmdFleetLaneIdle(
   // which — never one content-free sentence for all three.
   const result = await readQueueStatusReport(statusPath, reader, status => ({
     lanes: explainIdleLanes(status),
-    ...statusSnapshotFreshness(status, now),
+    ...queueStatusFreshness(status, now),
   }));
   if (!result.ok) {
     const error = queueStatusFailureMessage('phm fleet lane-idle', statusPath, result.failure);

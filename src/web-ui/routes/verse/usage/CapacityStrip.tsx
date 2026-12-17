@@ -32,9 +32,7 @@
  *   <CapacityStrip seats health? budget? …/>   pure: props in, markup out;
  *   <LiveCapacityStrip …/>                      reads the shared caches itself
  *                                               (bootstrap seats, /health,
- *                                               /budget) — drop-in for C1/C2;
- *   useCapacityRows()                           the rows, for a custom layout
- *                                               (the rail ring, the seat chip).
+ *                                               /budget) — drop-in for C1/C2.
  */
 import { useId, useMemo, type ReactNode } from 'react';
 import type { BudgetView } from '../../../../core/routing/policy.js';
@@ -419,17 +417,6 @@ export function useCapacityData(opts: { withBudget?: boolean; withHealth?: boole
     rosterUnavailable: data === undefined && bootstrap.status === 'error',
     pendingSeatIds: Array.isArray(data?.accountTelemetry?.pendingAccountIds) ? data.accountTelemetry.pendingAccountIds : [],
   };
-}
-
-/** The rows for a custom layout (the rail's capacity ring, the composer's seat chip). */
-export function useCapacityRows(inputs: Omit<CapacityInputs, 'health' | 'budget'> = {}): CapacityRow[] {
-  const data = useCapacityData();
-  const now = useCapacityClock(inputs.now, data.seats.map(seat => seat.capacity));
-  return useMemo(
-    () => buildCapacityRows(data.seats, { health: data.health, budget: data.budget, ...inputs, now }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- inputs is a small literal; its fields are the identity.
-    [data.seats, data.health, data.budget, inputs.local, inputs.seatIds, now],
-  );
 }
 
 export interface LiveCapacityStripProps extends Omit<CapacityStripProps, 'seats' | 'health' | 'budget'> {

@@ -45,9 +45,11 @@ jobs:
         id: cadence
         env:
           RELEASE_CADENCE_MINUTES: ${{ vars.RELEASE_CADENCE_MINUTES || '5' }}
+          # GET-only metadata reads use the job token's repository quota
+          # instead of the shared anonymous per-IP budget.
+          GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/release-cadence.mjs
-      # Cadence reads are anonymous and cannot see this token's quota. Defer
-      # low-budget attempts to the next push, timer or manual run.
+      # Defer low-budget attempts to the next push, timer or manual run.
       - name: Require API headroom for release PR discovery and updates
         id: budget
         if: steps.cadence.outputs.due == 'true'
