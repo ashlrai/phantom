@@ -115,7 +115,7 @@ describe('summary', () => {
     const text = replayText(s);
     expect(text).toContain('Fleet replay: 2 jobs');
     expect(text).toContain('Slowest stage: verify (p50 1m 00s)');
-    expect(text).not.toMatch(/\x1b\[/);
+    expect(text).not.toContain('\u001b[');
   });
 
   it('formats durations', () => {
