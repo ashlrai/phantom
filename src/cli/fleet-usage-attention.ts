@@ -9,6 +9,7 @@ const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const usage = `Usage: phm fleet usage-attention [--pool <exact-id>] [--json] [--max-age-seconds <positive integer>] [--stored-only] [--runs-dir <absolute-path>]
 Advisory measured runway attention. The default history read may record observations locally.
+JSON attention rows include reason: a bounded code for unknown runway, otherwise null.
 --stored-only reads stored history without probing providers or recording observations; generated_at is projection time.
 --runs-dir selects an existing snapshot and requires --stored-only.
 This does not change routing or authorize dispatch. Target pace is measured advice, not admission authority.
@@ -17,6 +18,15 @@ Exit 0: healthy evidence with no attention; 1: attention or incomplete evidence;
 type Reader = (pool?: string, storedOnly?: boolean, runsDir?: string) => Promise<UsageHistoryV1>;
 type Verdict = 'runs dry early' | 'will leave usage unspent' | 'unknown' | 'on pace';
 const rank: Record<Verdict, number> = { 'runs dry early': 0, 'will leave usage unspent': 1, unknown: 2, 'on pace': 3 };
+const reasons = new Map<string, string>([
+  ['no readings yet', 'no_readings'],
+  ['reset time unknown', 'reset_time_unknown'],
+  ['reset passed; waiting for a new reading', 'reset_passed'],
+  ['only one reading', 'only_one_reading'],
+  ['latest reading is stale', 'latest_reading_stale'],
+  ['readings are identical; no pace yet', 'readings_identical'],
+  ['latest usage change is stale', 'latest_usage_change_stale'],
+]);
 const number = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
 const timestamp = (v: unknown): string | null => typeof v === 'string' && v.length <= 40 && Number.isFinite(Date.parse(v)) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v) ? v : null;
 
@@ -25,6 +35,7 @@ function project(row: UsageHistoryV1['pools'][number]) {
   const verdict: Verdict = runway && Object.hasOwn(rank, runway.verdict) ? runway.verdict : 'unknown';
   return {
     pool: typeof row?.pool === 'string' && POOL.test(row.pool) ? row.pool : 'unknown', verdict,
+    reason: verdict === 'unknown' ? reasons.get(runway?.reason ?? '') ?? 'unknown_evidence' : null,
     used_pct: number(row?.used_pct), observed_at: timestamp(row?.observed_at), reset_at: timestamp(row?.reset_at),
     pace_per_hour: number(runway?.pace_per_hour), pace_6h_per_hour: number(runway?.pace_6h_per_hour),
     runway_hours: number(runway?.runway_hours), hours_to_reset: number(runway?.hours_to_reset),
@@ -96,7 +107,7 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
   else {
     const lines = [`Usage attention: ${counts.dryEarly} dry early, ${counts.unspent} unspent, ${counts.unknown} unknown, ${counts.onPace} on pace; source ${report.source_state}.`,
       ...(storedOnly ? ['Stored-only: generated_at is projection time, not fresh measurement time.'] : []),
-      ...report.attention.map(row => `${row.pool}: ${row.verdict}; measured target pace ${row.target_pace_per_hour === null ? 'unknown' : `${row.target_pace_per_hour} points/hour`}.`),
+      ...report.attention.map(row => `${row.pool}: ${row.verdict}${row.reason ? ` (${row.reason.replaceAll('_', ' ')})` : ''}; measured target pace ${row.target_pace_per_hour === null ? 'unknown' : `${row.target_pace_per_hour} points/hour`}.`),
       ...(report.omitted ? [`${report.omitted} attention rows omitted.`] : []),
       ...(freshness ? [`Freshness budget ${freshness.maxAgeSeconds}s: ${freshness.satisfied ? 'satisfied' : 'not satisfied'}.`] : []),
       ...(pool !== undefined && !selected.length ? ['Selected pool has no matching evidence.'] : []),
