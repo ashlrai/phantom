@@ -45,7 +45,10 @@ async function until<T>(observe: () => T | undefined, dead?: () => string | unde
 }
 
 it('keeps a finished node in the checkpoint across a runner crash', async () => {
-  const aRuns = join(dir, 'a-runs'), bDone = join(dir, 'b-done');
+  // Node outputs live outside the manifest directory: the killed runner leaves its gated B
+  // child polling, and that orphan's late write must not race the resume's stable manifest read.
+  const out = join(dir, 'out'); mkdirSync(out);
+  const aRuns = join(out, 'a-runs'), bDone = join(out, 'b-done');
   write([
     { id: 'A', argv: argv(`fs.appendFileSync(${JSON.stringify(aRuns)},'A\\n')`) },
     { id: 'B', dependsOn: ['A'], argv: gated(bDone) },
