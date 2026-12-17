@@ -191,7 +191,7 @@ install, a build and a smoke test of the compiled CLI.
 npm run setup
 ```
 
-If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+If you already ran `npm ci` (or are on Windows PowerShell, where `npm run setup` does not invoke bash), run `npm run build`, then smoke-test the compiled
 CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
