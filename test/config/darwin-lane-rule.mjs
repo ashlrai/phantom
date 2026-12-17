@@ -1,0 +1,2 @@
+// A general test file matching this pattern exercises macOS-only behavior.
+export const DARWIN_TEST_PATTERN = /process\.platform\s*[!=]==?\s*['"]darwin['"]|['"]darwin['"]\s*[!=]==?\s*process\.platform|platform\(\)\s*[!=]==?\s*['"]darwin|skipIf\([^)]*darwin|runIf\([^)]*darwin|sandbox-exec|launchctl|launchd|seatbelt|\.sb['"\`]|security find-|Keychain|codesign|xattr|com\.apple\.quarantine|osascript|spctl|notarytool|ditto|hdiutil|\/usr\/bin\/vm_stat|ls['"], ?\[['"]-le|chmod \+a|ASHLR_RUN_NATIVE_LAUNCHD_TEST/;
