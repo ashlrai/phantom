@@ -141,8 +141,18 @@ test('update stamps HEAD and rebuilds edges from a graph outside this history', 
   const logged = execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: dir, encoding: 'utf8' });
   const rebuilt = JSON.parse(readFileSync(out, 'utf8'));
   assert.equal(rebuilt.commit, git('rev-parse', 'HEAD'));
+  // Stored content scans are history-free: the foreign graph's edges are
+  // re-resolved against this checkout (tampered edge discarded), no reparse.
   assert.deepEqual(rebuilt.files['src/a.ts'].imports, ['src/b.ts']);
-  assert.match(logged, /2 reparsed/);
+  assert.match(logged, /0 reparsed/);
+  // A legacy foreign node without a content scan is reparsed, not trusted.
+  rebuilt.commit = 'b'.repeat(40);
+  rebuilt.files['src/a.ts'].imports = ['src/missing.ts'];
+  delete rebuilt.files['src/a.ts'].scan;
+  writeFileSync(out, JSON.stringify(rebuilt));
+  const legacy = execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: dir, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).files['src/a.ts'].imports, ['src/b.ts']);
+  assert.match(legacy, /1 reparsed/);
 });
 
 test('lexical scanner ignores comments, strings, regexes, and method names while keeping real imports and package.json', () => {
