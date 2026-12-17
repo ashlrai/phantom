@@ -28,7 +28,7 @@ describe('unified inbox apps-recovery install', () => {
 
   // The MCP gateway registers the fleet tools at startup; loading the inbox
   // graph there cost every `phm mcp` start about 250 modules.
-  it('is installed by the gateway on the first native tool call, not at registration', { timeout: 120_000 }, async () => {
+  it('is installed by the gateway on the first ashlr_comms_inbox call, not at registration or unrelated tool calls', { timeout: 120_000 }, async () => {
     vi.stubEnv('ASHLR_RUNS_DIR', runsDir);
     const { registerFleetNativeTools } = await import('../src/core/mcp-native-fleet.js');
     const { callNativeTool, listNativeTools } = await import('../src/core/mcp-native.js');
@@ -37,6 +37,9 @@ describe('unified inbox apps-recovery install', () => {
     expect((await read()).sources['apps-recovery']).toEqual({ state: 'unavailable', pending: null });
 
     expect((await callNativeTool('phantom_fleet_apps_history', {})).isError).toBeFalsy();
+    expect((await read()).sources['apps-recovery']).toEqual({ state: 'unavailable', pending: null });
+
+    expect((await callNativeTool('ashlr_comms_inbox', { source: 'apps-recovery' })).isError).toBeFalsy();
     expect((await read()).sources['apps-recovery']).toEqual({ state: 'healthy', pending: 0 });
   });
 });
