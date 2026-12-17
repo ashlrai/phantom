@@ -48,3 +48,17 @@ describe.each([
     expect(readdirSync(home)).toEqual([]);
   });
 });
+
+describe.each([
+  ['init', cmdInit],
+  ['doctor', cmdDoctor],
+] as const)('phm %s with a mistyped flag', (name, cmd) => {
+  it('names the flag, suggests --json, exits 2 and writes nothing', async () => {
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { errors.push(a.join(' ')); });
+    expect(await cmd(['--jsn'])).toBe(2);
+    expect(errors.join('\n')).toContain(`unknown option: --jsn (did you mean --json?). Run \`phm ${name} --help\``);
+    expect(existsSync(join(home, '.ashlr'))).toBe(false);
+    expect(readdirSync(home)).toEqual([]);
+  });
+});

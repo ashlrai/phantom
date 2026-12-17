@@ -35,6 +35,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a launch-retry backoff. */
 export const LAUNCH_RETRY_WAIT = 'launch_retry_wait';
@@ -43,9 +44,6 @@ export const LAUNCH_GAVE_UP = 'launch_gave_up';
 
 /** queue/launch-retries.json is one small entry per failed launch. */
 const LAUNCH_RETRIES_MAX_BYTES = 1024 * 1024;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const sha256Hex = (text: string): string =>
   createHash('sha256').update(text, 'utf8').digest('hex');

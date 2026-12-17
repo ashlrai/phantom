@@ -47,13 +47,15 @@ function tokenSet(text: string): Set<string> {
 
 export function buildRepoPack(input: RepoPackInput): RepoPack {
   const keywords = keywordsOf(input.goal);
-  const maxFiles = Math.max(1, Math.min(50, Math.floor(input.maxFiles ?? 12)));
+  const requested = Math.floor(input.maxFiles ?? 12);
+  const maxFiles = Number.isFinite(requested) ? Math.max(1, Math.min(50, requested)) : 12;
   const files: RepoPack['files'] = [];
   for (const path of input.files) {
     if (SKIP_PATH.test(path)) continue;
-    const base = path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+    const slash = path.lastIndexOf('/') + 1;
+    const base = path.slice(slash).replace(/\.[^.]+$/, '');
     const baseTokens = tokenSet(base);
-    const dirTokens = tokenSet(path.slice(0, Math.max(0, path.length - base.length)));
+    const dirTokens = tokenSet(path.slice(0, slash));
     const hitBase = keywords.filter(k => baseTokens.has(k));
     const hitDir = keywords.filter(k => !baseTokens.has(k) && dirTokens.has(k));
     const score = hitBase.length * 3 + hitDir.length;

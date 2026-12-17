@@ -63,7 +63,7 @@ npm run build       # version check, tsc, assets, web console, release inventory
 npm test            # Vitest
 npm run test:web    # web console tests
 npm run lint        # ESLint and lane checks
-npm run typecheck   # tsc --noEmit for backend and web
+npm run typecheck   # tsgo --noEmit for backend, web and desktop
 npm run check:docs  # operator documentation links and anchors
 npm run gate        # local release gate
 ```

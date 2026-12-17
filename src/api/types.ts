@@ -1,8 +1,8 @@
 /**
- * api/types.ts — the PUBLIC type surface of @ashlr/hub (M33).
+ * api/types.ts — the PUBLIC type surface of @ashlr/phantom (M33).
  *
  * Curated re-exports only: everything here is part of the published contract
- * (`import type { … } from '@ashlr/hub/types'`). Internals stay unexported —
+ * (`import type { … } from '@ashlr/phantom/types'`). Internals stay unexported —
  * add types deliberately, never wholesale.
  */
 

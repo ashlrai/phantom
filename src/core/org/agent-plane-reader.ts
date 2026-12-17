@@ -8,12 +8,10 @@
  * that never echoes file contents, paths, or exception text.
  */
 import { lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readStableRegularFile, type StableFileReadFailureReason } from '../util/stable-file-read.js';
 import { metadata, planeSchema, validateChart, type OrgPlane } from './agent-plane-schema.js';
-
-export const orgRunsRoot = (): string => process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
 
 /** Storage cap for org/agents.json, as in the source PR. */
 export const ORG_STORE_MAX_BYTES = 4 * 1024 * 1024;
@@ -35,7 +33,7 @@ export interface OrgPlanePaths {
   lockFile: string;
 }
 
-export function orgPlanePaths(root = orgRunsRoot()): OrgPlanePaths {
+export function orgPlanePaths(root = defaultRunsDir()): OrgPlanePaths {
   const anchor = resolve(root);
   const dir = join(anchor, 'org');
   return { anchor, dir, file: join(dir, 'agents.json'), lockFile: join(dir, 'writer.lock') };
@@ -79,7 +77,7 @@ const READ_REFUSALS: Record<StableFileReadFailureReason, string> = {
   'io-error': 'Org store unavailable.',
 };
 
-export function readAgentPlane(root = orgRunsRoot()): OrgPlane {
+export function readAgentPlane(root = defaultRunsDir()): OrgPlane {
   const { anchor, file } = orgPlanePaths(root);
   let stat;
   try { stat = lstatSync(file); } catch (error) {

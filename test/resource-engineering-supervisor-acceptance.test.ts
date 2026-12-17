@@ -199,7 +199,12 @@ async function cli(f: Fixture, config: { engineeringSupervisionFile: string }, p
   child.stderr.on('data', chunk => { errors += String(chunk); if (errors.length > 128 * 1024) child.kill('SIGKILL'); });
   const close = async () => { if (!exited) child.kill('SIGTERM'); return exit; };
   cleanups.push(async () => { if (!exited) { child.kill('SIGKILL'); await exit; } });
-  await until(async () => output.includes('\n') || exited, 15_000);
+  // Wait for the CLI's startup line (readiness), not a fixed short budget. The
+  // CLI loads tsx and the console before it prints that line; on a loaded Mac
+  // runner that took longer than 15 s ("Fixture condition not reached" in full
+  // run 49807673436). 60 s is still well inside this suite's own deadlines, and
+  // a CLI that exits early still ends the wait at once.
+  await until(async () => output.includes('\n') || exited, 60_000);
   // Startup tokens remain in memory and are never included in failure output.
   const startup = JSON.parse(output.split('\n')[0]!);
   if (!Number.isInteger(startup.port)) throw new Error(`Fixture CLI startup failed: ${startup.error ?? 'no startup metadata'}`);

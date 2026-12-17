@@ -32,12 +32,13 @@
  * module sees any non-GET request; no second token check lives here. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiModule } from './api-modules.js';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { claimFleetWork, readFleetBoard, type FleetBoard, type FleetClaim, type FleetCoordinationResult } from '../fleet/coordination.js';
 import { claimNoticeDir, claimNoticePaths } from '../fleet/claim-notice-send.js';
 import { appendClaimThreadBinding, validateClaimThreadKey, type ClaimThreadBindResult } from '../fleet/claim-thread-binding-write.js';
 import type { ClaimThreadBinding } from '../fleet/claim-thread-notice.js';
 import { returnFleetClaim, type FleetClaimReturnInput, type FleetClaimReturnResult } from '../fleet/coordination-return.js';
+import { isRecord } from '../util/is-record.js';
 
 const BASE = '/api/verse/fleet/coordination-claims';
 export const VERSE_FLEET_COORDINATION_CLAIM_PATH = `${BASE}/claim`;
@@ -67,10 +68,6 @@ const CLAIM_KEYS = new Set(['repo', 'task', 'agent', 'ttlSeconds', 'thread']);
 const BIND_KEYS = new Set(['claimId', 'repo', 'thread']);
 const RETURN_KEYS = new Set(['claimId', 'agent', 'lease', 'result', 'ttlSeconds']);
 const RESULT_KEYS = new Set(['pr', 'head', 'tests', 'artifact', 'blocked']);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** Absent → undefined (ledger default); an integer 1..604800 → ms; anything else → null. */
 function ttlMs(value: unknown): number | undefined | null {

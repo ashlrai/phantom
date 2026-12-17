@@ -9,7 +9,7 @@ import type { readAppsRecoveryHistory } from '../fleet/apps-recovery-history.js'
 import { fleetAppsRecoveryProviders } from '../fleet/app-recovery-providers.js';
 import { awaitAppState, FLEET_APPS, type AppAwaitTarget } from '../fleet/app-await.js';
 import { findAppControlScript, findInstalledAppControlScript, type FleetAppExec } from '../../cli/fleet-app.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export { FLEET_APPS };

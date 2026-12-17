@@ -10,6 +10,7 @@ import {
 import type { InferenceTier } from '../routing/tiers.js';
 import { complexityPathIsTier1, routeComplexity, stubModelClient } from './bind.js';
 import { FRONTIER_EVAL_PRICE_TABLE, frontierEstimateMicros } from './prices.js';
+import { isRecord } from '../util/is-record.js';
 
 export const ROUTING_EVAL_CORPUS_SCHEMA = 'phantom-routing-eval-corpus/v1';
 export const ROUTING_EVAL_REPORT_SCHEMA = 'phantom-routing-eval/v1';
@@ -69,10 +70,6 @@ export interface RoutingEvalReport {
 
 function evalError(message: string): Error {
   return new Error(`routing eval: ${message}`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function ratio4(numerator: number, denominator: number): string {

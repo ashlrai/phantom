@@ -18,7 +18,6 @@
 
 import type { AshlrConfig, EngineId, RunOptions, RunState, RunTask, RunStep } from '../core/types.js';
 import { isRouterModelFlag } from '../core/router-gateway/config.js';
-import { cmdRunRouted } from './router-gateway.js';
 import {
   DEFAULT_MAX_TOKENS,
   DEFAULT_MAX_STEPS,
@@ -68,6 +67,7 @@ async function importStreaming(): Promise<StreamingMod> {
 // ---------------------------------------------------------------------------
 
 import { pad, makeColors, isTty, isStderrTty } from './ui.js';
+import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
 import { parsePositiveInt } from './args.js';
 import { resolveEngineSpec } from '../core/run/engine-registry.js';
 import { claudeSandboxHostRefusal } from './run-preflight.js';
@@ -79,9 +79,25 @@ const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
 const seColors = makeColors(isStderrTty());
 const seDim    = seColors.dim;
 const seCyan   = seColors.cyan;
-const seGreen  = seColors.green;
-const seYellow = seColors.yellow;
 const seGray   = seColors.gray;
+
+function reportRunConfigError(error: unknown): number {
+  reportCliError(
+    `Could not load Phantom configuration (${cliErrorMessage(error)}). ` +
+    'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then verify with `phm config list` or `phm doctor`.',
+    error,
+  );
+  return 1;
+}
+
+function reportOrchestratorUnavailable(command: 'run' | 'runs', error: unknown): number {
+  reportCliError(
+    `\`phm ${command}\` could not load the run orchestrator, so this Phantom install looks incomplete or out of date. ` +
+    `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`,
+    error,
+  );
+  return 1;
+}
 
 // ---------------------------------------------------------------------------
 // Arg parsing
@@ -133,7 +149,7 @@ export function parseRunArgs(args: string[], cfg?: AshlrConfig): ParsedRunArgs {
         stream: false,
         verifyModel: false,
         noCapture: false,
-        usageError: 'Usage: ashlr run show <id>',
+        usageError: '`phm run show` requires a run id. Run `phm runs` to list saved runs, then `phm run show <id>`.',
       };
     }
     return { subcommand: 'show', showId, allowCloud: false, noTools: false, noMemory: false, json: false, stream: false, verifyModel: false, noCapture: false };
@@ -209,14 +225,18 @@ export function parseRunArgs(args: string[], cfg?: AshlrConfig): ParsedRunArgs {
       const val = args[++i];
       const spec = val ? resolveEngineSpec(val as EngineId, cfg) : undefined;
       if (!val || !spec) {
-        result.usageError = '--engine requires a registered engine id.';
+        result.usageError =
+          `Invalid --engine value "${val ?? '(missing)'}": must be a registered engine id ` +
+          '(builtin, ashlrcode, aw, claude, codex, or one configured in foundry.engines). Run `phm run --help` to see options.';
         return result;
       }
       // The original five explicit CLI choices retain their contract. Additional
       // providers/custom launchers require deliberate configuration as well as a
       // valid registry spec; arbitrary command names never reach runGoal here.
       if (!['builtin', 'ashlrcode', 'aw', 'claude', 'codex'].includes(val) && !cfg?.foundry?.allowedBackends?.includes(val as EngineId)) {
-        result.usageError = `Enable ${val} in foundry.allowedBackends before selecting it.`;
+        result.usageError =
+          `Engine "${val}" is not enabled in foundry.allowedBackends, so Phantom refused to launch it. ` +
+          `Add "${val}" to foundry.allowedBackends in ~/.ashlr/config.json, then inspect with \`phm config list\`.`;
         return result;
       }
       result.engine = val;
@@ -224,7 +244,7 @@ export function parseRunArgs(args: string[], cfg?: AshlrConfig): ParsedRunArgs {
     } else if (arg === '--model') {
       const val = args[++i];
       if (!val) {
-        result.usageError = `--model requires a model name (e.g. llama3.2:3b)`;
+        result.usageError = '--model requires a model name (e.g. llama3.2:3b or auto). Run `phm models` to list available models.';
         return result;
       }
       // Consumed by provider-client.pickModel(); also honors the ASHLR_MODEL env var.
@@ -240,7 +260,7 @@ export function parseRunArgs(args: string[], cfg?: AshlrConfig): ParsedRunArgs {
     } else if (arg === '--resume') {
       const val = args[++i];
       if (!val) {
-        result.usageError = `--resume requires a run id`;
+        result.usageError = '--resume requires a run id so Phantom knows which run to continue. Run `phm runs` to list saved run ids.';
         return result;
       }
       result.resumeId = val;
@@ -248,13 +268,13 @@ export function parseRunArgs(args: string[], cfg?: AshlrConfig): ParsedRunArgs {
     } else if (!arg.startsWith('--')) {
       // positional = goal
       if (result.goal !== undefined) {
-        result.usageError = `unexpected positional argument: ${arg}`;
+        result.usageError = `unexpected positional argument "${arg}". Quote multi-word goals as one string, e.g. \`phm run "<goal>"\`.`;
         return result;
       }
       result.goal = arg;
       i++;
     } else {
-      result.usageError = `unknown flag: ${arg}`;
+      result.usageError = `unknown flag: ${arg}. Run \`phm run --help\` to see supported options.`;
       return result;
     }
   }
@@ -262,17 +282,16 @@ export function parseRunArgs(args: string[], cfg?: AshlrConfig): ParsedRunArgs {
   // API models have no CLI command. When automatic sandboxing was disabled,
   // refusing avoids silently falling back to builtin after an explicit choice.
   if (result.engine && resolveEngineSpec(result.engine as EngineId, cfg)?.kind === 'api-model' && cfg?.foundry?.sandboxExternal === false && !result.sandboxEngine && !result.estimate) {
-    result.usageError = `${result.engine} requires --sandbox-engine when foundry.sandboxExternal is false.`;
+    result.usageError =
+      `Engine "${result.engine}" requires --sandbox-engine when foundry.sandboxExternal is false because API models have no local CLI. ` +
+      `Re-run with \`phm run "${result.goal ?? '<goal>'}" --engine ${result.engine} --sandbox-engine\`.`;
     return result;
   }
 
   // goal is required unless --resume is set (resume re-uses stored goal)
   if (!result.goal && !result.resumeId) {
     result.usageError =
-      'Usage: ashlr run "<goal>" [--budget N] [--max-steps N] [--parallel N]\n' +
-      '              [--engine <registered-id>] [--allow-cloud] [--no-tools]\n' +
-      '              [--resume <id>] [--json] [--no-memory] [--stream|--no-stream] [--verify-model] [--no-capture]\n' +
-      '       ashlr run show <id>';
+      'No goal provided. Run `phm run "<goal>"`, `phm run --resume <id>`, or `phm run --help` for options.';
   }
 
   return result;
@@ -433,9 +452,10 @@ function isCloudRefusalError(err: unknown): boolean {
 }
 
 function printCloudRefusal(err: Error, jsonMode: boolean): void {
+  const cleanMessage = cliErrorMessage(err);
   const msg = [
     '',
-    `  ${red('Local-first refusal:')} ${err.message}`,
+    `  ${red('Local-first refusal:')} ${cleanMessage}`,
     '',
     `  ashlr run only uses LOCAL providers (Ollama / LM Studio) by default.`,
     `  To allow a cloud provider, pass ${bold('--allow-cloud')} and ensure the API key is set.`,
@@ -450,7 +470,7 @@ function printCloudRefusal(err: Error, jsonMode: boolean): void {
       ok: false,
       status: 'refused',
       reason: 'local-first',
-      error: err.message,
+      error: cleanMessage,
       fix: [
         'Start a local model: ollama serve (or LM Studio\'s local server)',
         'Or re-run with --allow-cloud and the provider API key set',
@@ -471,11 +491,13 @@ async function cmdRunShow(id: string, jsonMode: boolean): Promise<number> {
   const state = loadRun(id);
 
   if (!state) {
-    const msg = `Run not found: ${id}`;
+    const msg =
+      `Run "${id}" was not found in ~/.ashlr/runs (the id may be mistyped or old runs were cleared). ` +
+      'Run `phm runs` to list available runs.';
     if (jsonMode) {
       process.stdout.write(JSON.stringify({ error: msg }) + '\n');
     } else {
-      process.stderr.write(red('error: ') + msg + '\n');
+      reportCliError(msg);
     }
     return 1;
   }
@@ -528,17 +550,19 @@ export async function cmdRun(args: string[]): Promise<number> {
   }
 
   // `--model auto` or `--model <lane>:<model>` is one routed completion, not a goal run.
-  if (routedModelFlag(args)) return cmdRunRouted(args);
+  // Loaded only for a routed model flag: the gateway is about 110 modules that
+  // `phm run` on a local engine and `phm runs` never use.
+  if (routedModelFlag(args)) return (await import('./router-gateway.js')).cmdRunRouted(args);
 
   let engineConfig: AshlrConfig | undefined;
   if (args.includes('--engine')) {
     try { engineConfig = (await importConfig()).loadConfig(); }
-    catch { process.stderr.write(red('error: ') + 'Failed to load engine configuration.\n'); return 1; }
+    catch (err) { return reportRunConfigError(err); }
   }
   const parsed = parseRunArgs(args, engineConfig);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    reportCliError(parsed.usageError);
     return 2;
   }
 
@@ -550,7 +574,7 @@ export async function cmdRun(args: string[]): Promise<number> {
   // M32: --estimate — pre-flight cost prediction; prints and exits 0 (no run).
   if (parsed.estimate) {
     if (!parsed.goal) {
-      process.stderr.write(red('error: ') + '--estimate requires a goal\n');
+      reportCliError('--estimate requires a goal because cost prediction needs the prompt text. Run `phm run "<goal>" --estimate`.');
       return 2;
     }
     const { loadConfig } = await import('../core/config.js');
@@ -609,14 +633,18 @@ export async function cmdRun(args: string[]): Promise<number> {
       const { loadRun } = await importOrchestrator();
       const prior = loadRun(parsed.resumeId);
       if (!prior) {
-        process.stderr.write(red('error: ') + `Cannot resume: run not found: ${parsed.resumeId}\n`);
+        reportCliError(
+          `Cannot resume run "${parsed.resumeId}" because no saved state exists in ~/.ashlr/runs. ` +
+          'Run `phm runs` to list resumable runs.',
+        );
         return 1;
       }
       goal = prior.goal;
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + `Failed to load run ${parsed.resumeId}: ` +
-        (err instanceof Error ? err.message : String(err)) + '\n',
+      reportCliError(
+        `Could not load saved run "${parsed.resumeId}" because its state file could not be read (${cliErrorMessage(err)}). ` +
+        `Run \`phm runs\` to inspect saved runs, or \`phm --debug run --resume ${parsed.resumeId}\` for a stack trace.`,
+        err,
       );
       return 1;
     }
@@ -643,11 +671,7 @@ export async function cmdRun(args: string[]): Promise<number> {
     const { loadConfig } = await importConfig();
     cfg = engineConfig ?? loadConfig();
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
+    return reportRunConfigError(err);
   }
 
   // Load orchestrator
@@ -661,11 +685,7 @@ export async function cmdRun(args: string[]): Promise<number> {
     const mod = await importOrchestrator();
     runGoal = mod.runGoal;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load orchestrator (M4 module not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
+    return reportOrchestratorUnavailable('run', err);
   }
 
   // Step callback — accumulate tasks map for goal lookup
@@ -729,11 +749,14 @@ export async function cmdRun(args: string[]): Promise<number> {
       printCloudRefusal(err as Error, parsed.json);
       return 3;
     }
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = cliErrorMessage(err);
     if (parsed.json) {
       process.stdout.write(JSON.stringify({ ok: false, status: 'error', error: msg }, null, 2) + '\n');
     }
-    process.stderr.write(red('error: ') + msg + '\n');
+    reportCliError(
+      `Run failed: ${msg}. Run \`phm doctor\` to check provider and config health, or \`phm --debug run "<goal>"\` for a stack trace.`,
+      err,
+    );
     return 1;
   }
 
@@ -775,6 +798,13 @@ export async function cmdRuns(args: string[]): Promise<number> {
     printRunsHelp();
     return 0;
   }
+  const usageError = unknownOptionError('runs', args, { flags: ['--json'] });
+  const operand = args.find(arg => !arg.startsWith('-'));
+  if (usageError || operand) {
+    // `phm runs show <id>` is a common guess; one run's detail lives under `phm run show`.
+    reportCliError(usageError ?? `\`phm runs\` takes no arguments (got "${operand}"). To see one run, use \`phm run show <id>\`; \`phm runs\` lists them all.`);
+    return 2;
+  }
   const jsonMode = args.includes('--json');
 
   let listRuns: () => RunState[];
@@ -782,11 +812,7 @@ export async function cmdRuns(args: string[]): Promise<number> {
     const mod = await importOrchestrator();
     listRuns = mod.listRuns;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load orchestrator (M4 module not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
+    return reportOrchestratorUnavailable('runs', err);
   }
 
   const runs = listRuns();
@@ -824,10 +850,6 @@ export async function cmdRuns(args: string[]): Promise<number> {
     const totalTokens = r.usage.tokensIn + r.usage.tokensOut;
     const goalTrunc   = r.goal.length > goalW ? r.goal.slice(0, goalW - 1) + '…' : r.goal;
     const when        = relativeTime(r.createdAt);
-    const providerStr = /ollama|lmstudio/i.test(r.provider)
-      ? seGreen(r.provider)
-      : seYellow(r.provider);
-    void providerStr; // not shown in list (too wide); shown in `show`
 
     console.log(
       `  ${pad(dim(r.id), idW)}  ${pad(isStaleRunning(r) ? yellow('stale') : statusColor(r.status), statusW)}  ` +

@@ -1,8 +1,8 @@
-import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkItem } from '../types.js';
+import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 
 export interface PruneQueuedSelfHealItemsResult {
@@ -11,14 +11,8 @@ export interface PruneQueuedSelfHealItemsResult {
   failed: boolean;
 }
 
-function writeFileAtomic(filePath: string, text: string): void {
-  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  writeFileSync(tmp, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-  renameSync(tmp, filePath);
-}
-
 function writeJsonAtomic(filePath: string, value: unknown): void {
-  writeFileAtomic(filePath, JSON.stringify(value, null, 2));
+  writePrivateFileAtomic(filePath, JSON.stringify(value, null, 2));
 }
 
 function readQueue(path: string): WorkItem[] {
@@ -185,7 +179,7 @@ export function markMergedQueueLinesDone(
       marked += 1;
       return `${match[1]!}DONE${line.slice(match[1]!.length + match[2]!.length)}`;
     });
-    if (marked > 0) writeFileAtomic(queuePath, rewritten.join('\n'));
+    if (marked > 0) writePrivateFileAtomic(queuePath, rewritten.join('\n'));
     return { scanned, marked, failed: false };
   } catch {
     return { scanned: 0, marked: 0, failed: true };

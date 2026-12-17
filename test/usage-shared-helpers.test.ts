@@ -15,7 +15,6 @@ import {
   formatDurationMinutes,
   isCanonicalIsoTimestamp,
   isCodexHomePath,
-  isFiniteNumber,
   isNonNegativeNumber,
   isUsageRecord,
   parseDispatchStatus,
@@ -48,12 +47,6 @@ describe('usage shared guards, rounding, duration, and status helpers', () => {
     expect(asUsageRecord({ a: 1 })).toEqual({ a: 1 });
     expect(asUsageRecord(null)).toEqual({});
     expect(asUsageRecord([1, 2])).toEqual({});
-
-    expect(isFiniteNumber(0)).toBe(true);
-    expect(isFiniteNumber(-3.5)).toBe(true);
-    expect(isFiniteNumber(Number.NaN)).toBe(false);
-    expect(isFiniteNumber(Number.POSITIVE_INFINITY)).toBe(false);
-    expect(isFiniteNumber('5')).toBe(false);
 
     expect(isNonNegativeNumber(0)).toBe(true);
     expect(isNonNegativeNumber(42.5)).toBe(true);

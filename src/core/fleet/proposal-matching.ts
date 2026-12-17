@@ -10,6 +10,7 @@ export {
   type PendingProposalBlockingOptions,
 } from '../fabric/production-velocity-pending.js';
 import { generatedRepairGenerationIds } from './generated-repair-lifecycle.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 type ProposalItemMatch = Pick<Proposal, 'id' | 'title' | 'summary' | 'workItemId' | 'repo'> &
   Partial<Pick<Proposal, 'createdAt' | 'status' | 'workItemGenerationId'>>;
@@ -21,7 +22,7 @@ export function workItemCoverageKey(item: Pick<WorkItem, 'repo' | 'id' | 'repair
 }
 
 function exactItemIdRegex(itemId: string): RegExp {
-  const escaped = itemId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(itemId);
   return new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`);
 }
 

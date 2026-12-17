@@ -59,6 +59,9 @@ export function parseAgentMeshFilters(args: Record<string, unknown>): MeshFilter
   return needle === undefined ? filters : { ...filters, contains: needle };
 }
 
+/** CLI-only row selector, kept off the MCP selector schema: one identity by handle, agent:<handle>, stable id or alias. */
+export interface AgentMeshReadOptions extends BusInboxOptions { agent?: string }
+
 function matchesMeshFilters(row: MeshAgent, { provider, lane, status, contains }: MeshFilters): boolean {
   return (provider === undefined || row.provider === provider) &&
     (lane === undefined || row.lane === lane) &&
@@ -68,7 +71,7 @@ function matchesMeshFilters(row: MeshAgent, { provider, lane, status, contains }
 }
 
 /** No writes, probes, network calls, role checks or claim mutations. */
-export function readAgentMesh(options: BusInboxOptions = {}, filters?: MeshFilters) {
+export function readAgentMesh(options: AgentMeshReadOptions = {}, filters?: MeshFilters) {
   const now = (options.now ?? Date.now)(), fixed = { ...options, now: () => now };
   const registry = readAgentRegistry(fixed);
   if (registry.status !== 'ok') return { status: 'unavailable' as const, agents: [] as MeshAgent[] };
@@ -104,10 +107,17 @@ export function readAgentMesh(options: BusInboxOptions = {}, filters?: MeshFilte
       status: !fresh ? 'unknown' : expired ? 'offline' : row.status, observedAt: receipt.receivedAt });
   }
   const rows = [...agents.values()];
-  const filtered = filters !== undefined && Object.values(filters).some(value => value !== undefined);
-  const selected = filtered ? rows.filter(row => matchesMeshFilters(row, filters)) : rows;
+  const ref = options.agent;
+  const echoed = ref === undefined ? filters : { ...filters, agent: ref };
+  const filtered = echoed !== undefined && Object.values(echoed).some(value => value !== undefined);
+  // A ref resolveAgent proves keeps only that identity's row (row.agent is the folded handle). An unknown ref
+  // keeps exact handle or address matching only, so unknown identity state never widens the read.
+  const identity = ref === undefined ? undefined : resolveAgent(registry.registry, ref);
+  const byAgent = (row: MeshAgent) => ref === undefined || (identity !== undefined ? row.agent === identity.handle
+    : row.agent === ref || row.address === ref);
+  const selected = filtered ? rows.filter(row => byAgent(row) && (filters === undefined || matchesMeshFilters(row, filters))) : rows;
   return { schema: 'agent-mesh.v1' as const, status: 'ok' as const, asOf: now, skipped: scan.skipped,
-    ...(filtered ? { filters } : {}), agents: selected.sort((a, b) => a.agent.localeCompare(b.agent)) };
+    ...(filtered ? { filters: echoed } : {}), agents: selected.sort((a, b) => a.agent.localeCompare(b.agent)) };
 }
 
 /**
@@ -118,7 +128,7 @@ export function readAgentMesh(options: BusInboxOptions = {}, filters?: MeshFilte
  * records` tail. Shared so the local read and the authenticated
  * `peers mesh` frame can never disagree about what a row looks like.
  */
-export function formatAgentMeshLines(result: { agents: readonly MeshAgent[]; skipped: number; filters?: MeshFilters }): string[] {
+export function formatAgentMeshLines(result: { agents: readonly MeshAgent[]; skipped: number; filters?: MeshFilters & { agent?: string } }): string[] {
   const shown = result.agents.map(row =>
     [row.address, row.lane, row.status, row.lastSeen === null ? 'unknown' : new Date(row.lastSeen).toISOString(),
       row.currentTask ?? '-'].join('  '));

@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { scrubSecrets } from './scrub.js';
+import { escapeRegExp } from './escape-regexp.js';
 
 /** Case-insensitive filesystems (macOS APFS default, Windows) name one home many ways. */
 const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32';
@@ -31,10 +32,6 @@ function homeCandidates(): string[] {
         .filter((home) => home.length > 1 && !/^[A-Za-z]:$/.test(home)),
     ),
   ).sort((a, b) => b.length - a.length);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

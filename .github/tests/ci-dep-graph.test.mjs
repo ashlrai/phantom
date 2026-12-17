@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
-import { SCHEMA, affectedProjects, graphCoversCommit, lintFiles, normalizeGraph, parseImports, resolveSpecifier, updateGraph } from '../scripts/ci-dep-graph.mjs';
+import { RESOLVER, SCHEMA, affectedProjects, graphCoversCommit, lintFiles, normalizeGraph, parseImports, resolveSpecifier, updateGraph } from '../scripts/ci-dep-graph.mjs';
 
 test('parse and resolve relative imports, then update only changed files', () => {
   const files = new Set(['src/a.ts', 'src/b.ts', 'src/web-ui/app.ts']);
@@ -66,11 +66,16 @@ test('a non-literal import is recorded unresolved so selection can fail closed',
 test('a graph pinned to HEAD is reused and a foreign pin is not', () => {
   const head = 'a'.repeat(40);
   const pinned = normalizeGraph({
-    schema: SCHEMA, commit: head, resolver: 2, files: { 'src/a.ts': { hash: '1', imports: [] } },
+    schema: SCHEMA, commit: head, resolver: RESOLVER, files: { 'src/a.ts': { hash: '1', imports: [] } },
   });
   assert.equal(pinned.commit, head);
   assert.equal(graphCoversCommit(pinned, head), true);
   assert.equal(graphCoversCommit(pinned, 'b'.repeat(40)), false);
+  const oldResolver = normalizeGraph({
+    schema: SCHEMA, commit: head, resolver: RESOLVER - 1, files: { 'src/a.ts': { hash: '1', imports: [] } },
+  });
+  assert.equal(oldResolver.resolver, undefined);
+  assert.equal(graphCoversCommit(oldResolver, head), false);
   const published = normalizeGraph({ schema: SCHEMA, commit: head, files: { 'src/a.ts': { hash: '1', imports: [] } } });
   assert.equal(published.resolver, undefined);
   assert.equal(graphCoversCommit(published, head), false);
@@ -127,7 +132,7 @@ test('update stamps HEAD and rebuilds edges from a graph outside this history', 
   run();
   const first = JSON.parse(readFileSync(out, 'utf8'));
   assert.equal(first.commit, git('rev-parse', 'HEAD'));
-  assert.equal(first.resolver, 2);
+  assert.equal(first.resolver, RESOLVER);
   assert.deepEqual(first.files['src/a.ts'].imports, ['src/b.ts']);
   assert.match(run(), /reused 2 files at /);
   first.commit = 'b'.repeat(40);
@@ -136,6 +141,58 @@ test('update stamps HEAD and rebuilds edges from a graph outside this history', 
   const logged = execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: dir, encoding: 'utf8' });
   const rebuilt = JSON.parse(readFileSync(out, 'utf8'));
   assert.equal(rebuilt.commit, git('rev-parse', 'HEAD'));
+  // Stored content scans are history-free: the foreign graph's edges are
+  // re-resolved against this checkout (tampered edge discarded), no reparse.
   assert.deepEqual(rebuilt.files['src/a.ts'].imports, ['src/b.ts']);
-  assert.match(logged, /2 reparsed/);
+  assert.match(logged, /0 reparsed/);
+  // A legacy foreign node without a content scan is reparsed, not trusted.
+  rebuilt.commit = 'b'.repeat(40);
+  rebuilt.files['src/a.ts'].imports = ['src/missing.ts'];
+  delete rebuilt.files['src/a.ts'].scan;
+  writeFileSync(out, JSON.stringify(rebuilt));
+  const legacy = execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: dir, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).files['src/a.ts'].imports, ['src/b.ts']);
+  assert.match(legacy, /1 reparsed/);
+});
+
+test('lexical scanner ignores comments, strings, regexes, and method names while keeping real imports and package.json', () => {
+  const { graph } = updateGraph(null, [
+    { path: 'src/target.ts', hash: '1', text: 'export const t = 1;\n' },
+    {
+      path: 'src/clean.ts',
+      hash: '2',
+      text: [
+        "// lazy import() and import { nope } from './missing-line.js'",
+        "/* Example: component: lazy(() => import('./MissingPane.js')) */",
+        "const fixture = \"const { add } = require('./src/math.js');\";",
+        "const snippet = `import('./lazy.js'); await import(${JSON.stringify('x')});`;",
+        'const flagRe = /^(?:--import(?:=|$)|--require(?:=|$))/;',
+        'class Store { async import(doc: unknown) { return doc; } }',
+        'export async function run(store: Store) { return store.import({}); }',
+        "export type M = readonly import('./target.js').T[];",
+        "export const load = async () => import('./target.js' as string);",
+        "export { version } from '../package.json';",
+      ].join('\n'),
+    },
+    {
+      path: 'src/dynamic.ts',
+      hash: '3',
+      text: 'export const load = (p: string) => import(/* @vite-ignore */ p);\n',
+    },
+    {
+      path: 'src/concat.ts',
+      hash: '4',
+      text: "export const load = (name: string) => import('./' + name);\n",
+    },
+    { path: 'src/web-ui/app.ts', hash: '5', text: 'export const app = 1;\n' },
+  ]);
+  assert.equal(graph.unknown, undefined);
+  assert.equal(graph.files['src/clean.ts'].dynamic, undefined);
+  assert.equal(graph.files['src/clean.ts'].unresolved, undefined);
+  assert.deepEqual(graph.files['src/clean.ts'].imports, ['src/target.ts', 'src/target.ts']);
+  assert.equal(graph.files['src/dynamic.ts'].dynamic, true);
+  assert.equal(graph.files['src/concat.ts'].dynamic, true);
+  assert.equal(affectedProjects(['src/clean.ts'], graph), 'backend');
+  assert.equal(affectedProjects(['src/web-ui/app.ts'], graph), 'web');
+  assert.equal(affectedProjects(['docs/README.md'], graph), 'none');
 });

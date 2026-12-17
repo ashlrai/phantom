@@ -50,6 +50,7 @@ import {
   releaseLocalStoreLock,
 } from './local-store-lock.js';
 import { sha256Hex } from '../util/sha256.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_COMMIT_BYTES = 1024 * 1024;
 const MAX_TREE_BYTES = 1024 * 1024;
@@ -445,9 +446,6 @@ function sameFileIdentity(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function owned(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
-}
 
 function securePosixHierarchy(
   path: string,
@@ -522,7 +520,7 @@ function fsyncPinnedDirectory(pin: DirectoryPin): void {
 function secureSourceRoot(path: string): Stats | null {
   try {
     const stat = lstatSync(path);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat) ||
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) ||
       (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) ||
       !securePosixHierarchy(path, 'directory', true)) return null;
     for (const relative of [
@@ -595,7 +593,7 @@ function secureSourceObjectStore(path: string, checkDeadline: () => void): boole
         const child = join(directory, name);
         let stat: Stats;
         try { stat = lstatSync(child); } catch { return false; }
-        if (stat.isSymbolicLink() || !owned(stat) || (stat.mode & 0o022) !== 0) return false;
+        if (stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) || (stat.mode & 0o022) !== 0) return false;
         if (stat.isDirectory()) {
           if (!visit(child, depth + 1)) return false;
         } else if (!stat.isFile()) return false;
@@ -629,12 +627,12 @@ function secureDirectory(path: string, anchor: string): boolean {
         if (!existsSync(cursor)) mkdirSync(cursor, { mode: 0o700 });
       }
       const ancestor = lstatSync(cursor);
-      if (!ancestor.isDirectory() || ancestor.isSymbolicLink() || !owned(ancestor) ||
+      if (!ancestor.isDirectory() || ancestor.isSymbolicLink() || !ownedByCurrentUser(ancestor.uid) ||
         (process.platform !== 'win32' && (ancestor.mode & 0o022) !== 0)) return false;
     }
     if (process.platform !== 'win32') chmodSync(absolutePath, 0o700);
     const stat = lstatSync(absolutePath);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat) ||
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) ||
       (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o700)) return false;
     return assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: anchor }).ok;
   } catch { return false; }
@@ -794,7 +792,7 @@ export function captureExternalSkillGitObject(
   try {
     requestedSourceStat = lstatSync(input.repoPath);
     if (!requestedSourceStat.isDirectory() || requestedSourceStat.isSymbolicLink() ||
-      !owned(requestedSourceStat)) return withheld('source-unsafe');
+      !ownedByCurrentUser(requestedSourceStat.uid)) return withheld('source-unsafe');
   } catch { return withheld('source-unavailable'); }
   let sourceRepoPath: string;
   try {

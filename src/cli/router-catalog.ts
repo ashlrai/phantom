@@ -1,9 +1,8 @@
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { refreshCatalog } from '../core/routing/catalog-refresh.js';
 import { catalogSchedule } from '../core/routing/catalog-schedule.js';
 import { catalogStatus, catalogStatusText } from '../core/run/model-catalog-status.js';
-import { installScheduleUnits } from './steward.js';
+import { assertScheduleInstallable, compiledCliBuilt, installScheduleUnits } from './steward.js';
 
 export const ROUTER_CATALOG_USAGE = `Usage: phm router catalog refresh [--json] [--apply] [--include-seats] [--out-dir DIR] [--catalog FILE]
        phm router catalog schedule [--install] [--hour 0-23]
@@ -44,7 +43,7 @@ export async function cmdRouterCatalog(args: string[], overrides: Partial<Deps> 
   const deps: Deps = {
     out: console.log, err: console.error,
     phmPath: fileURLToPath(new URL('../../bin/ashlr', import.meta.url)), platform: process.platform,
-    built: () => existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url))),
+    built: compiledCliBuilt,
     installUnits: installScheduleUnits, refresh: refreshCatalog, ...overrides,
   };
   if (args.includes('--help') || args.includes('-h')) { deps.out(ROUTER_CATALOG_USAGE); return 0; }
@@ -70,8 +69,7 @@ export async function cmdRouterCatalog(args: string[], overrides: Partial<Deps> 
     if (verb === 'schedule') {
       const units = catalogSchedule({ phmPath: deps.phmPath, platform: deps.platform, hour: flags.has('--hour') ? Number(flags.get('--hour')) : undefined });
       if (!flags.has('--install')) { for (const u of units) deps.out(`# ${u.path}\n${u.contents}`); return 0; }
-      if (process.getuid?.() === 0) throw new Error('Install the schedule as a regular user, not root.');
-      if (!deps.built()) throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
+      assertScheduleInstallable(deps.built);
       return deps.installUnits(units, { logName: 'router-catalog.jsonl' });
     }
     if (verb === 'status') {
@@ -82,5 +80,9 @@ export async function cmdRouterCatalog(args: string[], overrides: Partial<Deps> 
     const report = await deps.refresh({ apply: flags.has('--apply'), includeSeats: flags.has('--include-seats'), outDir: flags.get('--out-dir'), catalog: flags.get('--catalog') });
     deps.out(flags.has('--json') ? JSON.stringify(report) : `Catalog ${report.dryRun ? 'dry run' : 'applied'}: ${report.additions.length} additions, ${report.unseen.length} unseen, ${report.unknown.length} unknown, ${report.rejectedRules.length} rejected rules.`);
     return 0;
-  } catch (error) { deps.err(`Catalog refresh failed: ${(error as Error).message}`); return 1; }
+  } catch (error) {
+    // `Catalog refresh failed:` is the prefix the improve loop parses from refresh logs; other verbs say plain `error:`.
+    deps.err(`${verb === 'refresh' ? 'Catalog refresh failed' : 'error'}: ${(error as Error).message}`);
+    return 1;
+  }
 }

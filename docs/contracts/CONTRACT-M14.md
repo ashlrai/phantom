@@ -102,6 +102,10 @@ import type { AshlrConfig } from '../types.js';
  *   - Content-Type: text/event-stream; bounded poll interval (e.g. 1000–2000ms)
  *     re-reads the run/swarm record files and pushes deltas (snapshot/run/swarm
  *     updates) so the page live-streams burndown without reload.
+ *   - Every open stream shares ONE poll (src/core/web/sse-poll-hub.ts): each
+ *     frame is read and serialised once for all clients, a client is not
+ *     re-sent an unchanged frame (except every 15 s), the poll backs off to
+ *     12 s while nothing changes, and it stops with the last client.
  *   - The poll timer is cleared on client disconnect AND on server close()
  *     (server.ts tracks open SSE responses so close() ends them — no leak).
  *

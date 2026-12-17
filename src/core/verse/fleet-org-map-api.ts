@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { buildFleetLiveSnapshot } from './fleet-live-api.js';
 import { getFleetSessions, type FleetSessionsV1 } from '../fleet/runs-sessions.js';
 import { readFleetEdges, type FleetEdges } from '../fleet/fleet-edges.js';

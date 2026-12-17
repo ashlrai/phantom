@@ -14,6 +14,10 @@
  * Reads retry transient GitHub failures a bounded number of times (see
  * `retry.ts`). If GitHub stays down the result is `deferred`: the pushed branch
  * is untouched, the reason is plain, and the same command is safe to run again.
+ *
+ * Before any write, `resolvePublishTarget` checks the target (upstream name,
+ * live default branch, the viewer's fork, found by owner if it was renamed). A
+ * bad target ends as `invalid-target` with one fix and the branch kept.
  */
 import { assertRepo, createPr, defaultGh, queuePrMerge, readViewer, type Gh } from '../autopilot/github.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -28,7 +32,13 @@ export const PUBLISH_REPOS = ['phantom', 'phantom-secrets', 'ashlr-plugin', 'loc
 export const ORPHAN_WINDOW_MS = 48 * 3_600_000;
 const BRANCH = /^codex-bridge\/[A-Za-z0-9._-]{1,80}$/;
 
-export type PublishResumeStatus = 'opened' | 'already-open' | 'already-merged' | 'already-on-main' | 'missing' | 'deferred';
+export type PublishResumeStatus = 'opened' | 'already-open' | 'already-merged' | 'already-on-main' | 'missing' | 'deferred' | 'invalid-target';
+
+/** Why the publish target failed preflight; every code leaves the pushed branch untouched. */
+export type PublishTargetProblem = 'upstream-missing' | 'upstream-moved' | 'no-default-branch' | 'fork-missing';
+
+/** A resolved, verified publish target: the PR head lives on `fork`, the PR base is `defaultBranch` of `upstream`. */
+export interface PublishTarget { upstream: string; owner: string; fork: string; defaultBranch: string; forkRenamed: boolean }
 
 export interface PublishResumeResult {
   schema: typeof PUBLISH_RESUME_SCHEMA;
@@ -40,6 +50,10 @@ export interface PublishResumeResult {
   auto_merge?: { on: boolean; detail: string };
   /** Only for `deferred`: why, how many tries were made, and the command to run later. The branch is kept. */
   deferred?: { reason: string; attempts: number; retry: string };
+  /** Only for `invalid-target`: what is wrong, the one fix, and the branch that was kept. Nothing was written. */
+  invalid_target?: { code: PublishTargetProblem; reason: string; fix: string; retry: string; retained: { branch: string } };
+  /** Set when the fork was found under a different name than the upstream's (a renamed fork). */
+  fork?: string;
 }
 
 export interface PublishOrphan { branch: string; sha: string; pushed_at: string; age_hours: number }
@@ -70,6 +84,80 @@ export function resolveBranch(input: string): string {
   const branch = input.includes('/') ? input : `${PUBLISH_BRANCH_PREFIX}${input}`;
   if (!BRANCH.test(branch) || branch.includes('..')) throw new Error(`Branch must look like ${PUBLISH_BRANCH_PREFIX}<job>.`);
   return branch;
+}
+
+/** Thrown by `resolvePublishTarget` when the upstream, its default branch or the fork cannot be used. */
+export class PublishTargetError extends Error {
+  constructor(readonly code: PublishTargetProblem, reason: string, readonly fix: string) {
+    super(reason);
+    this.name = 'PublishTargetError';
+  }
+}
+
+/** Same ref shape git accepts for a branch name, minus anything that could break a URL path segment. */
+const DEFAULT_BRANCH = /^(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9._/-]{1,100}$/;
+const isNotFound = (error: unknown): boolean => /\bHTTP 404\b|\bNot Found\b/i.test(error instanceof Error ? error.message : String(error));
+const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** GET that answers null for a 404 and rethrows everything else (auth errors and deferred outages stay loud). */
+async function getOrNull(gh: Gh, path: string): Promise<unknown> {
+  try { return await get(gh, path); } catch (error) {
+    if (error instanceof FetchDeferredError || !isNotFound(error)) throw error;
+    return null;
+  }
+}
+
+/** A repo payload counts as `owner`'s fork of `upstream` only when GitHub says so (parent or source). */
+function isForkOf(repo: Json, upstream: string, owner: string): boolean {
+  return repo['fork'] === true
+    && sameRepo(str(obj(repo['owner'])['login']), owner)
+    && [obj(repo['parent']), obj(repo['source'])].some((r) => sameRepo(str(r['full_name']), upstream));
+}
+
+/**
+ * Read-only preflight for a publish target. Verifies, before anything is written:
+ * the upstream still exists under its allowlisted name (a moved or renamed
+ * upstream is refused, never followed), its live default branch (a renamed
+ * default such as master → main is used as-is, never guessed), and the signed-in
+ * user's fork. A fork renamed away from the upstream's name is recovered by
+ * looking it up in the upstream's fork list by owner; only a real fork of this
+ * upstream owned by the viewer qualifies. The upstream owner publishing from the
+ * upstream itself keeps working as before. Transient outages surface as
+ * `FetchDeferredError`; auth and permission errors rethrow unchanged.
+ */
+export async function resolvePublishTarget(gh: Gh, owner: string, name: string): Promise<PublishTarget> {
+  const upstream = assertRepo(`${PUBLISH_UPSTREAM_OWNER}/${name}`);
+  const up = await getOrNull(gh, `repos/${upstream}`);
+  if (up === null) {
+    throw new PublishTargetError('upstream-missing', `${upstream} was not found, or this GitHub login cannot see it.`, `Check access with: gh repo view ${upstream}`);
+  }
+  const upName = str(obj(up)['full_name']);
+  if (upName && !sameRepo(upName, upstream)) {
+    throw new PublishTargetError('upstream-moved', `${upstream} now resolves to ${upName}; publishing only targets the allowlisted name.`, 'Update the publish allowlist through a reviewed change before publishing to the new name.');
+  }
+  const defaultBranch = str(obj(up)['default_branch']);
+  if (!DEFAULT_BRANCH.test(defaultBranch)) {
+    throw new PublishTargetError('no-default-branch', `${upstream} did not report a usable default branch.`, `Check the default branch with: gh repo view ${upstream} --json defaultBranchRef`);
+  }
+  const base = { upstream, owner, defaultBranch };
+  const named = assertRepo(`${owner}/${name}`);
+  if (sameRepo(named, upstream)) return { ...base, fork: upstream, forkRenamed: false };
+  const direct = await getOrNull(gh, `repos/${named}`);
+  if (direct !== null && isForkOf(obj(direct), upstream, owner)) {
+    // GitHub follows the redirect of a renamed fork, so trust the returned name over the guessed one.
+    const fork = assertRepo(str(obj(direct)['full_name']) || named);
+    return { ...base, fork, forkRenamed: !sameRepo(fork, named) };
+  }
+  // Renamed fork (or `owner/name` is some unrelated repo): look for the viewer's fork among the upstream's
+  // direct forks. Entries there carry no `parent`, but being in this list is what makes them its forks.
+  const forks = await getOrNull(gh, `repos/${upstream}/forks?per_page=100&sort=newest`);
+  const hit = (Array.isArray(forks) ? forks : []).map(obj)
+    .find((f) => f['fork'] === true && sameRepo(str(obj(f['owner'])['login']), owner) && str(f['full_name']).includes('/'));
+  if (hit) {
+    const fork = assertRepo(str(hit['full_name']));
+    return { ...base, fork, forkRenamed: !sameRepo(fork, named) };
+  }
+  throw new PublishTargetError('fork-missing', `${owner} has no fork of ${upstream}, so there is nothing to open a PR from.`, `Create the fork with: gh repo fork ${upstream} --clone=false, then push the branch again.`);
 }
 
 interface PrHit { number: number; url: string; state: 'open' | 'closed'; merged: boolean }
@@ -112,22 +200,33 @@ export async function resumePublish(
   const upstream = assertRepo(`${PUBLISH_UPSTREAM_OWNER}/${name}`);
   const base = (result: PublishResumeStatus, pr_url: string | null): PublishResumeResult =>
     ({ schema: PUBLISH_RESUME_SCHEMA, status: result, pr_url, branch, repo: upstream });
+  const retry = `phm publish resume --branch ${branch}`;
   try {
     const owner = await readViewer(gh);
-    return await resumeChecked(gh, { owner, fork: assertRepo(`${owner}/${name}`), upstream, branch, armAutoMerge: opts.armAutoMerge !== false, base });
+    const target = await resolvePublishTarget(gh, owner, name);
+    const result = await resumeChecked(gh, { target, branch, armAutoMerge: opts.armAutoMerge !== false, base });
+    if (target.forkRenamed) result.fork = target.fork;
+    return result;
   } catch (error) {
+    if (error instanceof PublishTargetError) {
+      // Abort before any write: the pushed branch (and any local worktree) is kept exactly as it was.
+      const result = base('invalid-target', null);
+      result.invalid_target = { code: error.code, reason: scrubSecrets(error.message), fix: error.fix, retry, retained: { branch } };
+      return result;
+    }
     if (!(error instanceof FetchDeferredError)) throw error;
     const result = base('deferred', null);
-    result.deferred = { reason: scrubSecrets(error.reason), attempts: error.attempts, retry: `phm publish resume --branch ${branch}` };
+    result.deferred = { reason: scrubSecrets(error.reason), attempts: error.attempts, retry };
     return result;
   }
 }
 
 async function resumeChecked(
   gh: Gh,
-  c: { owner: string; fork: string; upstream: string; branch: string; armAutoMerge: boolean; base: (s: PublishResumeStatus, url: string | null) => PublishResumeResult },
+  c: { target: PublishTarget; branch: string; armAutoMerge: boolean; base: (s: PublishResumeStatus, url: string | null) => PublishResumeResult },
 ): Promise<PublishResumeResult> {
-  const { owner, fork, upstream, branch, armAutoMerge, base } = c;
+  const { branch, armAutoMerge, base } = c;
+  const { owner, fork, upstream, defaultBranch } = c.target;
 
   // 1. The branch must still be on the fork, and must not already have a live PR.
   const headSha = await forkRef(gh, fork, branch);
@@ -138,8 +237,7 @@ async function resumeChecked(
   const merged = prs.find((p) => p.merged);
   if (merged) return base('already-merged', merged.url);
 
-  // 2. Is anything on the branch still missing from the default branch?
-  const defaultBranch = str(obj(await get(gh, `repos/${upstream}`))['default_branch']) || 'master';
+  // 2. Is anything on the branch still missing from the (live, preflighted) default branch?
   const compare = obj(await get(gh, `repos/${upstream}/compare/${encodeURIComponent(defaultBranch)}...${encodeURIComponent(`${owner}:${branch}`)}`));
   const files = Array.isArray(compare['files']) ? compare['files'] : null;
   if (Number(compare['ahead_by']) === 0 || (files !== null && files.length === 0)) return base('already-on-main', null);
@@ -175,9 +273,9 @@ export async function listPublishOrphans(
 ): Promise<PublishOrphansResult> {
   const gh = retryReads(rawGh, opts.retry);
   const name = resolveRepoName(opts.repo);
-  const upstream = assertRepo(`${PUBLISH_UPSTREAM_OWNER}/${name}`);
   const owner = await readViewer(gh);
-  const fork = assertRepo(`${owner}/${name}`);
+  // An invalid target throws PublishTargetError with a plain reason; the CLI prints it and exits 1.
+  const { upstream, fork } = await resolvePublishTarget(gh, owner, name);
   const now = (opts.now ?? (() => new Date()))().getTime();
   const refs = await get(gh, `repos/${fork}/git/matching-refs/heads/${PUBLISH_BRANCH_PREFIX}`);
   if (!Array.isArray(refs)) throw new Error('GitHub returned an unexpected branch list.');

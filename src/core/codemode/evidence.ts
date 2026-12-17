@@ -2,7 +2,7 @@
  * Compile evidence and baselines from real dispatch history: metrics/jobs.jsonl
  * finish rows plus each run's own log under the runs dir. Read-only.
  */
-import { existsSync, openSync, readFileSync, readSync, closeSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { CompileEvidence, FamilyBaseline, ScriptTemplate } from './types.js';
@@ -73,18 +73,22 @@ export function baselineFor(rows: readonly FinishRow[]): FamilyBaseline {
   };
 }
 
-/** Last maxBytes of a run log (agent logs can be large; the probes we look for are not at the end only, so read the head too). */
+/** Read the bounded prefix of a regular run log. Rotated or unavailable logs supply no evidence. */
 function readLog(path: string, maxBytes = 1_500_000): string | null {
-  if (!existsSync(path)) return null;
-  const size = statSync(path).size;
-  if (size <= maxBytes) return readFileSync(path, 'utf8');
-  const fd = openSync(path, 'r');
+  let fd: number | undefined;
   try {
-    const buf = Buffer.alloc(maxBytes);
-    readSync(fd, buf, 0, maxBytes, 0);
-    return buf.toString('utf8');
+    const entry = lstatSync(path);
+    if (!entry.isFile()) return null;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = fstatSync(fd);
+    if (!file.isFile() || file.dev !== entry.dev || file.ino !== entry.ino) return null;
+    const buf = Buffer.alloc(Math.min(file.size, maxBytes));
+    const bytes = readSync(fd, buf, 0, buf.length, 0);
+    return buf.toString('utf8', 0, bytes);
+  } catch {
+    return null;
   } finally {
-    closeSync(fd);
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -130,18 +134,25 @@ export function sinceIso(now: Date, days: number): string {
 
 export function gatherEvidence(t: ScriptTemplate, o: EvidenceOptions): CompileEvidence {
   const now = o.now ?? new Date();
+  const family = new RegExp(t.match);
   const rows = (o.finishes ?? readFinishes(join(o.runsDir, 'metrics', 'jobs.jsonl'), sinceIso(now, o.windowDays)))
-    .filter((r) => new RegExp(t.match).test(r.job));
+    .filter((r) => family.test(r.job) && !/[^A-Za-z0-9._-]/.test(r.job));
   const sigs = t.steps.map((s) => [s.id, new RegExp(s.signature)] as const);
   const hits: Record<string, number> = Object.fromEntries(t.steps.map((s) => [s.id, 0]));
   const jobs: string[] = [];
   let logsRead = 0;
-  const ok = rows.filter((r) => r.exit === 0).slice(-(o.maxLogs ?? 60));
-  for (const r of ok) {
-    const log = readLog(join(o.runsDir, r.job + '.log'));
+  // Retries share a log path. Attribute that log only to the latest finish.
+  const successfulJobs = new Set<string>();
+  for (const row of rows) {
+    successfulJobs.delete(row.job);
+    if (row.exit === 0) successfulJobs.add(row.job);
+  }
+  const start = Math.max(0, successfulJobs.size - (o.maxLogs ?? 60));
+  for (const job of [...successfulJobs].slice(start)) {
+    const log = readLog(join(o.runsDir, job + '.log'));
     if (log === null) continue;
     logsRead += 1;
-    const text = extractCommands(log).join('\n') + '\n' + log.slice(-200_000);
+    const text = extractCommands(log).join('\n');
     let first = false;
     sigs.forEach(([id, re], i) => {
       if (re.test(text)) {
@@ -149,7 +160,7 @@ export function gatherEvidence(t: ScriptTemplate, o: EvidenceOptions): CompileEv
         if (i === 0) first = true;
       }
     });
-    if (first) jobs.push(r.job);
+    if (first) jobs.push(job);
   }
   return {
     windowDays: o.windowDays,

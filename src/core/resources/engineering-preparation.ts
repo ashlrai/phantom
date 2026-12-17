@@ -26,9 +26,10 @@ import { decodeResourceConsoleState, previewResourceConsoleProjects } from './po
 import { prepareResourceConsoleEngineeringEnrollments, type ResourceConsoleEngineeringCatalog } from './console-engineering.js';
 import { checkResourceConsoleEngineering } from './console-engineering-check.js';
 import { validateResourceConsoleEngineeringSupervisionConfig } from './console-engineering-supervisor.js';
+import { pathExistsStrict as present } from '../util/fs-probes.js';
 import { cloneCanonicalEngineeringData, containsPath as contains, engineeringDigest as sha,
   failResourceSupervisor as fail, hasExactEngineeringKeys as exact, isCanonicalEngineeringPath as path,
-  isEngineeringHash, pathExistsStrict as present, pathsOverlap as overlaps,
+  isEngineeringHash, pathsOverlap as overlaps,
   writeExclusivePrivateJson as writePrivate } from './engineering-shared.js';
 import type { ResourceEngineeringPreparationOptions, ResourceEngineeringPreparationPlan, ResourceEngineeringPreparationReport,
   ResourceEngineeringRecipe, ResourceEngineeringSuccessorPreparationOptions, ResourceEngineeringSuccessorPreparationPlan,

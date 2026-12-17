@@ -13,6 +13,7 @@ import { readReadyText, parseReadyRowsReport, rewriteReadyRows, type RewriteRead
 import { readStrandedBranches, type StrandedBranch } from './stranded-branches.js';
 import { needsGh } from './job-gaps.js';
 import type { LandedFromGit } from './landed-from-git.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const REQUEUE_SCHEMA = 'jobs.stranded.requeue.v1';
 /** Recovery ids are `<job>R2` then `<job>R3`; an R3 that is spent means gave up. */
@@ -83,7 +84,7 @@ export async function readGhLaneSlots(): Promise<number | null> {
   } catch { return null; }
 }
 
-const idPattern = (id: string): RegExp => new RegExp(`(?<![A-Za-z0-9._-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9._-])`);
+const idPattern = (id: string): RegExp => new RegExp(`(?<![A-Za-z0-9._-])${escapeRegExp(id)}(?![A-Za-z0-9._-])`);
 export const baseJob = (job: string): string => job.replace(RECOVERY_SUFFIX, '');
 /** `RQ-BURNPACEN22QQ8` -> `RQ-BURNPACE`: a recovery may be queued under a new tail (`RQ-BURNPACER2N22SQ8`). */
 const familyPrefix = (base: string): string => { const p = base.replace(/N\d+[A-Z]+\d+$/, ''); return p.length >= 6 ? p : base; };
@@ -158,7 +159,7 @@ export async function planStrandedRequeue(runsDir: string, opts: RequeueOptions 
   const knownIds = new Set<string>([...readyIds, ...[...files].filter(f => /\.(?:publish|md)$/.test(f)).map(f => f.replace(/\.(?:publish|md)$/, '')), ...(routerText.match(ID_TOKEN) ?? [])]);
   const readyHeads = await Promise.all(readyParsed.rows.map(async row => ({ id: row.id, head: await readHead(row.promptPath) })));
   const recoveredBy = (job: string, strandedIds: ReadonlySet<string>): string | null => {
-    const named = new RegExp(`(?:recover finished job |codex-bridge/)${job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9._-])`);
+    const named = new RegExp(`(?:recover finished job |codex-bridge/)${escapeRegExp(job)}(?![A-Za-z0-9._-])`);
     const ready = readyHeads.find(r => r.id !== job && named.test(r.head));
     if (ready) return ready.id;
     const line = routerText.split('\n').find(l => named.test(l));

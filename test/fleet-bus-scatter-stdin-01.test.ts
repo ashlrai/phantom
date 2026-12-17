@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { PassThrough, Readable } from 'node:stream';
@@ -14,7 +14,7 @@ const envelope = (id: string) => ({ id, from: 'planner', to: `agent-${id}`, prio
 const batch = JSON.stringify({ version: 1, requests: [envelope('a'), envelope('b')] });
 const stream = (data: Buffer | string) => Readable.from([Buffer.from(data)]);
 function setup() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'scatter-stdin-'))); roots.push(root);
+  const root = realpathSync(mkdtempSync(join(homedir(), 'scatter-stdin-'))); roots.push(root);
   const options = { root: join(root, 'bus') }, output = vi.fn(), append = vi.fn(appendBusInbox);
   const run = async (input: Readable, args: string[] = [], deps: Parameters<typeof cmdFleetBusScatter>[2] = {}) => {
     output.mockClear();

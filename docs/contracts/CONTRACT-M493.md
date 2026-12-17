@@ -57,8 +57,6 @@ file paths, or model output. A receipt:
 - `verifyMissionObservationReceipt(value): MissionObservationReceiptV1 | null`
 - `recordMissionObservationReceipt(input, options): MissionObservationReceiptRecordResult`
 - `readMissionObservationReceipts(...)`, `readMissionObservationReceiptPoint(...)`
-- `recoverMissionObservationReceiptStore()` — reader-only recovery, creates
-  and mutates nothing beyond what M463-style immutable-store recovery permits
 - `missionObservationReceiptRootPath()` (`mission-receipt.ts:797`)
 
 ## Verification

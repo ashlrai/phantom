@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { realHome } from '../src/core/real-home.js';
 import { readUnifiedBusStatus, type UnifiedBusStatusOptions } from '../src/core/agents/bus-status.js';
+// `phm agents bus status` loads this on first use; load it outside any test's timer.
+import '../src/core/agents/bus-status-channels.js';
 import { busDeadLetterReason, busDeadLetterReport } from '../src/core/agents/bus-dead-letter.js';
 import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
 import { announceWork, sendDirectMessage, sendHandoff, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';

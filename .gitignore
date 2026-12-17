@@ -5,6 +5,7 @@ src/raycast/node_modules/
 # Build output
 # bun build --compile temp output
 *.bun-build
+*.tsbuildinfo
 dist/
 
 # Test coverage
@@ -48,6 +49,7 @@ undefined/
 
 # Local release gate output (scripts/gate.mjs): logs, caches, scratch web build
 .ashlr-gate/
+/fast-gate-plan.json
 
 # Fleet runtime artifacts
 .ashlr/
@@ -82,8 +84,10 @@ site/docs/
 # Evidence belongs in the PR body or ~/.ashlr-runs, never in the tree.
 .bridge-evidence/
 /BRIDGE_NOTES.md
+/INCIDENTS.md
 /RESULT.md
 /*-RESULT.md
+handoff/**/RESULT.md
 /ROLLOUT-*.md
 /*-result.md
 /*-result.json
