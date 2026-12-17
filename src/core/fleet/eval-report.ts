@@ -481,10 +481,16 @@ const prUrlOf = (row: Row): ReturnType<typeof prKeyOf> =>
 // ---------------------------------------------------------------------------
 
 export interface RoutingRow { atMs: number; lane: string | null; tier: string | null; repo: string | null; model: string | null }
-export interface FinishRow { atMs: number; failed: boolean; empty: boolean }
+/**
+ * `failed`/`empty` are null when the finish row did not say (no numeric
+ * exit code / no boolean `empty` flag): missing evidence is not a clean run.
+ */
+export interface FinishRow { atMs: number; failed: boolean | null; empty: boolean | null }
 export interface JobFold {
   routes: RoutingRow[];
   finishes: FinishRow[];
+  /** Finish rows with no usable timestamp: evidence of a finish, but not of when. */
+  undatedFinishes: Omit<FinishRow, 'atMs'>[];
   urls: Set<string>;
   /**
    * The job's standing recorded batch source-area label — the `area`
@@ -516,8 +522,8 @@ export interface ActivityEvent {
   model: string | null;
   /** The producing job's standing recorded batch area label; null when none. */
   area: string | null;
-  failed: boolean;
-  empty: boolean;
+  failed: boolean | null;
+  empty: boolean | null;
 }
 
 export interface LedgerFold {
@@ -566,7 +572,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
   const batchAreas = new Map<string, string>();
   const jobFold = (id: string): JobFold => {
     let fold = jobs.get(id);
-    if (!fold) { fold = { routes: [], finishes: [], urls: new Set(), area: null }; jobs.set(id, fold); }
+    if (!fold) { fold = { routes: [], finishes: [], undatedFinishes: [], urls: new Set(), area: null }; jobs.set(id, fold); }
     return fold;
   };
   const recordActivity = (atMs: number, event: ActivityEvent): void => {
@@ -616,9 +622,12 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       counts.events++;
       const code = row['exit_code'] ?? row['exitCode'];
       const failed = typeof code === 'number' && Number.isFinite(code) ? code !== 0
-        : typeof row['pool_error'] === 'string' && row['pool_error'] !== '';
-      const empty = row['empty'] === true;
-      if (job && atMs !== null) jobFold(job).finishes.push({ atMs, failed, empty });
+        : typeof row['pool_error'] === 'string' && row['pool_error'] !== '' ? true : null;
+      const empty = typeof row['empty'] === 'boolean' ? row['empty'] : null;
+      if (job) {
+        if (atMs !== null) jobFold(job).finishes.push({ atMs, failed, empty });
+        else jobFold(job).undatedFinishes.push({ failed, empty });
+      }
       if (inWindow) {
         recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), area: null, failed, empty });
       }

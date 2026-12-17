@@ -50,7 +50,7 @@ function formatAppsStatusResult(view: FleetAppsStatusView, json: boolean): void 
         checkedAt: app.checkedAt,
       })),
     };
-    if (view.degraded !== undefined) (out as unknown as Record<string, unknown>).degraded = view.degraded;
+    if (view.degraded !== undefined) out.degraded = view.degraded;
     process.stdout.write(JSON.stringify(out, null, 2));
     return;
   }

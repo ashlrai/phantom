@@ -87,7 +87,8 @@ function runDoctor(status: 'ready' | 'protected' | 'unsafe', json: boolean) {
   expect(events.filter(event => event.kind === 'pin').map(event => event.credentialPresent)).toEqual([true]);
   expect(events.filter(event => event.kind === 'locus').map(event => event.argv))
     .toEqual([['agent', 'report', '--json']]);
-  expect(events.some(event => event.kind === 'spawnSync' && event.argv[0] === process.execPath &&
+  // The doctor probe reads Locus asynchronously (execFile); a synchronous spawn is equally bounded.
+  expect(events.some(event => ['spawnSync', 'execFile'].includes(event.kind) && event.argv[0] === process.execPath &&
     event.argv.slice(1).join(' ') === 'agent report --json')).toBe(true);
   return result;
 }

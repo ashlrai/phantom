@@ -66,7 +66,7 @@ function listRecord(f) { return f.answers.get(`repos/${f.inputs.GITHUB_REPOSITOR
 test('prepares one exact immutable producer plus all five Mac lanes as inert inputs', { skip: process.platform === 'win32' }, () => withFixture(f => {
   const result = prepare({ env: f.inputs, read: f.read });
   assert.deepEqual(result.map.producer, { id: 301, name: 'ashlr-build-101-2', digest: `sha256:${'a'.repeat(64)}` });
-  assert.equal(result.map.lanes.length, 5); assert.equal(new Set(result.map.lanes.map(row => row.id)).size, 5);
+  assert.equal(result.map.lanes.length, 17); assert.equal(new Set(result.map.lanes.map(row => row.id)).size, 17);
   assert.equal(lstatSync(result.directory).mode & 0o777, 0o700);
   assert.equal(lstatSync(join(result.directory, 'artifact-map.json')).mode & 0o777, 0o600);
   assert.equal(f.git('-C', join(result.directory, 'candidate'), 'rev-parse', 'HEAD'), f.trusted);
@@ -147,7 +147,7 @@ test('refuses incomplete artifact enumeration even when every expected name appe
 }));
 test('reads all artifact pages and refuses a duplicated expected name in a later page', { skip: process.platform === 'win32' }, () => withFixture(f => {
   const list = listRecord(f); const producer = list.artifacts[0];
-  list.artifacts.push(...Array.from({ length: 94 }, (_, i) => ({ id: 500 + i, name: `unrelated-${i}` })));
+  list.artifacts.push(...Array.from({ length: 82 }, (_, i) => ({ id: 500 + i, name: `unrelated-${i}` })));
   list.total_count = 101;
   f.answers.set('repos/ashlrai/ashlr-hub/actions/runs/101/artifacts?per_page=100&page=2', {
     total_count: 101, artifacts: [{ ...producer, id: 999 }],
@@ -291,5 +291,5 @@ for (const mutation of ['missing', 'skipped', 'failed', 'ambiguous', 'wrong sha'
 test('skipped nightly smoke preserves the exhaustive artifact contract', { skip: process.platform === 'win32' }, () => withFixture(f => {
   fastJobs(f).conclusion = 'skipped';
   const result = prepare({ env: f.inputs, read: f.read });
-  assert.equal(result.map.profile, undefined); assert.equal(result.map.lanes.length, 5);
+  assert.equal(result.map.profile, undefined); assert.equal(result.map.lanes.length, 17);
 }));

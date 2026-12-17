@@ -29,6 +29,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fsyncDirectory } from '../util/durability.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock, verifiedProcessStartRef } from '../fleet/local-store-lock.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_PARTITION_BYTES = 2 * 1024 * 1024;
 const MAX_ROWS = 5_000;
@@ -96,17 +97,14 @@ export function daemonActivityPath(day = new Date().toISOString().slice(0, 10)):
   return join(daemonActivityDirectory(), `${day}.jsonl`);
 }
 
-function privateOwner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && privateOwner(stat.uid) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && privateOwner(stat.uid) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
@@ -191,7 +189,7 @@ function pidState(pid: number, expectedStartRef: string | null): DaemonActivityO
 function verifyOrCreatePrivateDirectory(path: string): Stats {
   if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
   const before = lstatSync(path);
-  if (before.isSymbolicLink() || !before.isDirectory() || !privateOwner(before.uid)) {
+  if (before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid)) {
     throw new Error('unsafe daemon activity directory');
   }
   chmodSync(path, 0o700);

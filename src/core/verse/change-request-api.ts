@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { listChangeRequests, submitChangeRequest, type ChangeRequestDeps } from './change-request.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 
 export const CHANGE_REQUEST_PATH = '/api/verse/change-request';
 export const CHANGE_REQUESTS_PATH = '/api/verse/change-requests';

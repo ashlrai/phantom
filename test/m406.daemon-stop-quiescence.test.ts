@@ -32,6 +32,7 @@ describe('M406 daemon stop quiescence', () => {
     await expect(cmdDaemon(['stop'])).resolves.toBe(1);
 
     expect(errors.join('\n')).toMatch(/could not confirm quiescence/i);
+    expect(errors.join('\n')).toContain('`phm daemon status`, then retry `phm daemon stop`');
     expect(logs.join('\n')).not.toMatch(/daemon stop requested/i);
   });
 

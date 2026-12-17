@@ -8,8 +8,8 @@ import { KNOWN_FAST_SPAWN_FILES } from '../scripts/realio-lane-known-fast-spawns
 import { canonicalTestPath, realIoLaneInventory } from '../scripts/realio-lane-inventory.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const realIo = REAL_IO_TEST_FILES.map(canonicalTestPath);
-const fast = KNOWN_FAST_SPAWN_FILES.map(canonicalTestPath);
+const realIo: string[] = REAL_IO_TEST_FILES.map(canonicalTestPath);
+const fast: string[] = KNOWN_FAST_SPAWN_FILES.map(canonicalTestPath);
 
 function discoverTests(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -45,6 +45,15 @@ describe('real-I/O lane guard', () => {
       encoding: 'utf8',
       stdio: 'pipe',
     });
+    expect(output).toContain('[check-realio-lane-membership] ok');
+  });
+
+  it('matches disk-mode classification when reading committed blobs via --git-ref', () => {
+    const output = execFileSync(
+      process.execPath,
+      ['scripts/check-realio-lane-membership.mjs', '--git-ref', 'HEAD', '--repo', root],
+      { cwd: root, encoding: 'utf8', stdio: 'pipe' },
+    );
     expect(output).toContain('[check-realio-lane-membership] ok');
   });
 });

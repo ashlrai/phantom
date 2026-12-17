@@ -15,8 +15,6 @@ import { readFleetReplica, refreshFleetReplicaOnRead } from '../core/fleet/fleet
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameFleetLeaderBoard } from '../core/agents/bus-cli-adapters.js';
 
-export const FLEET_BOARD_USAGE = 'Usage: ashlr fleet board [--json] | --leader [--json] [--runs-dir DIR] [--frame <cli>]';
-
 const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR] [--frame <cli>]
   --runs-dir DIR  Read DIR/coordination/leader-board.json (default: ASHLR_RUNS_DIR or ~/.ashlr-runs).
   --frame <cli>   (${BUS_CLIS.join(', ')}) Print the board as one bounded block marked untrusted under

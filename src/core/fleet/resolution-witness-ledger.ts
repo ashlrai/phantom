@@ -25,6 +25,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { loadOrCreateKey } from '../foundry/provenance.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_ROWS = 25_000;
@@ -103,9 +104,6 @@ function resolutionWitnessLockPath(): string {
   return `${resolutionWitnessLedgerPath()}.lock`;
 }
 
-function privateOwner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function noControlCharacters(value: string): boolean {
   for (const char of value) {
@@ -265,12 +263,12 @@ function sameNode(left: Stats, right: Stats): boolean {
 }
 
 function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && privateOwner(stat.uid)
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateLedger(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && privateOwner(stat.uid) && stat.nlink === 1
+  return !stat.isSymbolicLink() && stat.isFile() && ownedByCurrentUser(stat.uid) && stat.nlink === 1
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 

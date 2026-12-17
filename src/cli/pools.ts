@@ -1,4 +1,4 @@
-/** `phm pools`: thin argv layer over core/fleet/pools-view.ts. Read-only. */
+/** `phm pools`: thin argv layer over the fleet view and connector commands. */
 export const POOLS_USAGE = `Usage: phm pools [--text]
 One row per resource: used percent, reset time, hours left, burn per hour
 (slope of the last 6 h of readings, with its reading count), the burn target
@@ -25,10 +25,23 @@ Usage: phm pools waste [--json]
 Which pool is about to waste included usage, and the one fix, in plain words: "Gemini: 85% will go unused in 5 h.
 Sign in to Gemini once: run gemini in a terminal." Flags a pool that resets within 12 h and has waste risk high or
 at least 25% projected unused. A pool with no current reading is listed as unknown, never flagged. When the fix needs
-you (a one-time sign-in) it is also put on the phone Asks card. People text by default; --json is pools.waste.v1.`;
+you (a one-time sign-in) it is also put on the phone Asks card. People text by default; --json is pools.waste.v1.
+
+Usage: phm pools discover [--json]
+       phm pools nodes [--sync <ssh-alias>] [--json]
+       phm pools add <id|file> [--json]
+       phm pools test <id> [--json]
+       phm pools remove <id> [--json]
+Discover verifies logins in the headless usage browser and refreshes this node.
+Run it on each node holding a login, then sync its trusted SSH alias.
+Add registers a reader manifest. Remove deletes its local registration.
+Test runs every configured reader and reports its readings and selection.`;
 
 export async function cmdPools(args: string[]): Promise<number> {
   if (args.some(a => a === '--help' || a === '-h' || a === 'help')) { console.log(POOLS_USAGE); return 0; }
+  if (['discover', 'nodes', 'add', 'test', 'remove'].some(verb => verb === args[0])) {
+    return (await import('./pools-connectors.js')).cmdPoolConnectors(args);
+  }
   const spenddown = args[0] === 'spenddown';
   if (args[0] === 'waste') {
     const flags = args.slice(1);

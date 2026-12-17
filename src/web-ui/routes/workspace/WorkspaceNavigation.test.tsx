@@ -18,6 +18,7 @@ afterEach(() => {
 function setup() {
   const f = resourceFixture();
   const request = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/app/codemode' && init?.method === 'GET') return Response.json({ schema: 'codemode.v1', generatedAt: f.snapshot.sampledAt, families: [], totals: { replays: 0, settled: 0, wallSavedS: 0, tokensSaved: null } });
     if (path === '/api/app/fleet-usage' && init?.method === 'GET') return Response.json({ schema: 'fleet-usage.v1', generatedAt: f.snapshot.sampledAt, lanes: [] });
     if (path === '/api/resources' && init?.method === 'GET') return new Response(JSON.stringify(f.snapshot), { status: 200 });
     throw new Error(`Unexpected workspace navigation request: ${path}`);
@@ -42,7 +43,7 @@ describe('workspace navigation uses the existing scoped resource session', () =>
     await user.click(navigation.getByRole('button', { name: 'Workspace' }));
     expect(screen.getByLabelText('Task prompt')).toHaveValue('Workspace draft');
     expect(f.request.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
-      ['/api/resources', 'GET'], ['/api/app/fleet-usage', 'GET'],
+      ['/api/resources', 'GET'], ['/api/app/fleet-usage', 'GET'], ['/api/app/codemode', 'GET'],
     ]);
     expect(EventSource).not.toHaveBeenCalled();
   });

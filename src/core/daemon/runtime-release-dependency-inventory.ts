@@ -448,6 +448,7 @@ function rootPackageIsPortable(
     'docs/lanes/zai.md',
     'docs/MEMORY-FOUNDATION.md',
     'docs/MEMORY-EVALUATION.md',
+    'docs/MODEL-INVENTORY.md',
     'docs/QUICKSTART.md',
     'docs/SELF-HOSTING.md',
     'docs/AUTOMATIC-OUTCOMES.md',

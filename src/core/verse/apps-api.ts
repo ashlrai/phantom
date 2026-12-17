@@ -28,7 +28,7 @@
  * GETs only, and Launch/toggle open a visible Terminal the operator drives.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { resolveLlamaServerOrigin } from '../local-runtime/llama/config.js';
 import type { AshlrConfig } from '../types.js';
 import type { ApiModule } from './api-modules.js';

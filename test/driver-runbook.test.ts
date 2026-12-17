@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-// @ts-expect-error Standalone Node documentation checker has no declaration output.
 import { checkDocumentation } from '../scripts/check-documentation.mjs';
+import { parseDriveOptions } from '../src/cli/drive.js';
 
 const runbook = readFileSync('docs/DRIVER.md', 'utf8');
 const cli = readFileSync('src/cli/index.ts', 'utf8');
@@ -20,8 +20,14 @@ describe('driver runbook operating boundary', () => {
     const commands = [...runbook.matchAll(/`phm ([^`]+)`/g)];
     expect(commands.length).toBeGreaterThan(0);
     for (const match of commands) {
-      const command = match[1].split(/\s/)[0];
-      if (cli.includes(`case '${command}':`)) continue;
+      const tokens = match[1].trim().split(/\s+/);
+      const command = tokens[0];
+      if (cli.includes(`case '${command}':`)) {
+        if (command === 'drive') {
+          expect(() => parseDriveOptions(tokens.slice(1)), match[0]).not.toThrow();
+        }
+        continue;
+      }
       const lineStart = runbook.lastIndexOf('\n', match.index) + 1;
       const preceding = runbook.slice(lineStart, match.index);
       expect(preceding, match[0]).toMatch(/planned/i);
@@ -31,6 +37,7 @@ describe('driver runbook operating boundary', () => {
     // command example is purely planned. The `cli` check verifies the
     // implementation exists so the runbook can document it.
     expect(cli).toMatch(/case ['"]drive['"]\s*:/);
+    expect(runbook).not.toContain('phm drive stop');
     expect(runbook).not.toContain('\u2014');
   });
 });

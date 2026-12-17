@@ -47,8 +47,8 @@ describe('planPaceRows (numbers from the runway report)', () => {
     expect(r!.even_pace_points_per_hour).toBe(1.5);
   });
   it('a slow plan is too slow with the unspent share', () => {
-    const [r] = planPaceRows([poolUsageSeries('zai', [reading('zai', 3, 20, 45), reading('zai', 1, 21, 45)], NOW)]);
-    expect(r).toMatchObject({ verdict: 'too slow', points_per_hour: 0.5, unspent_percent: 56.5 });
+    const [r] = planPaceRows([poolUsageSeries('zai', [reading('zai', 3, 20, 2), reading('zai', 1, 21, 2)], NOW)]);
+    expect(r).toMatchObject({ verdict: 'too slow', points_per_hour: 0.5, hours_to_reset: 2, unspent_percent: 78 });
     expect(r!.hours_early).toBeLessThan(0);
   });
   it('a single reading is unknown with a reason, nulls and no verdict guess', () => {

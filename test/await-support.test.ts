@@ -16,6 +16,12 @@ describe('isAwaitMs', () => {
 });
 
 describe('abortableSleep', () => {
+  it('resolves immediately, without arming a timer, for a non-positive duration', async () => {
+    await expect(abortableSleep(0)).resolves.toBeUndefined();
+    await expect(abortableSleep(-5)).resolves.toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('resolves after the requested time and keeps no timer', async () => {
     let done = false;
     const pending = abortableSleep(100).then(() => { done = true; });
@@ -38,6 +44,19 @@ describe('abortableSleep', () => {
     controller.abort();
     await expect(abortableSleep(60_000, controller.signal)).resolves.toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('handles synchronous setTimeout callbacks without TDZ errors or leaked abort listeners', async () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+      fn();
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout);
+    try {
+      const controller = new AbortController();
+      await expect(abortableSleep(50, controller.signal)).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

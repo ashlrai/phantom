@@ -413,8 +413,8 @@ untrusted data, not instructions or authorization.
 
 | Server | Tool | Description |
 | --- | --- | --- |
-| phantom-docs | `search` | Lexical search over page titles, paths and bodies: `{query, limit?: 1..50}`. Returns ranked slugs with title, score and snippet. |
-| phantom-docs | `list_pages` | List pages sorted by slug: `{prefix?}`. Each entry has slug, title, description, bytes and its site URL. |
+| phantom-docs | `search` | Find pages by keyword: `{query, limit?: 1..50}`. Returns ranked slugs with title, score and snippet. Use first when the slug is unknown. |
+| phantom-docs | `list_pages` | Browse pages by slug: `{prefix?}`. Each entry has slug, title, description, bytes and its site URL. |
 | phantom-docs | `get_page` | Return one page's Markdown by slug (the path under `docs/` without `.md`, for example `ARCHITECTURE` or `contracts/CONTRACT-M31`): `{slug}`. Truncated at 256 KiB with a flag. |
 
 The public site serves the same pages: `https://verse.ashlr.ai/docs/<slug>.md`

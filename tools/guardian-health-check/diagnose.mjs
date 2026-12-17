@@ -2,6 +2,7 @@
 // the caller collected, and any missing evidence is reported as "unknown",
 // never guessed as healthy. `collect` only reads (status file mtime, log tail,
 // `launchctl list <label>`); it never starts, stops or writes anything.
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { statSync, openSync, readSync, closeSync } from 'node:fs';
 
@@ -52,7 +53,11 @@ function tailLines(file) {
   try {
     const buf = Buffer.alloc(len);
     readSync(fd, buf, 0, len, size - len);
-    return buf.toString('utf8').split('\n').filter(Boolean).slice(-TAIL_LINES);
+    const lines = buf.toString('utf8').split('\n');
+    // A tail that starts mid-file starts mid-line: drop that fragment so a cut
+    // word (say "...terror" read as "error") is never judged as a log line.
+    if (len < size) lines.shift();
+    return lines.filter(Boolean).slice(-TAIL_LINES);
   } finally {
     closeSync(fd);
   }

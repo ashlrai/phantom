@@ -32,7 +32,7 @@ export async function cmdFleetSlackEvidence(args: string[], deps: Deps = {}): Pr
         console.log(usage); return 2;
       }
       maxAgeSeconds = Number(value);
-    } else if (arg === '--help' && args.length === 1) {
+    } else if ((arg === '--help' || arg === '-h') && args.length === 1) {
       console.log(usage); return 0;
     } else if (arg === '--json' && !json) {
       json = true;

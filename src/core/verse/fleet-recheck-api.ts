@@ -11,7 +11,7 @@
  * authority; the only write is the existing local recheck log. */
 import { homedir } from 'node:os';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { ashlrHome } from '../cloud/store.js';
 import { formatRecheckReply } from '../fleet/fleet-recheck-reply.js';
 import { readFleetRecheck, type FleetRecheck } from '../fleet/fleet-recheck.js';

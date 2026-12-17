@@ -283,7 +283,7 @@ test('unchanged attestation selector excludes separately named shadow artifacts 
       if (endpoint.includes('/attempts/')) return { id: 100, run_attempt: 2, head_sha: revision, repository: repositoryMetadata(), path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' };
       throw new Error('Unexpected API lookup');
     } });
-    assert.equal(result.map.lanes.length, 5); assert.equal(result.map.producer.id, 301);
+    assert.equal(result.map.lanes.length, 17); assert.equal(result.map.producer.id, 301);
     assert.deepEqual(jobLookups, [`repos/${hub.legacyName}/actions/runs/100/attempts/2/jobs?per_page=100&page=1`]);
     assert.equal(result.map.profile, undefined, 'skipped smoke does not qualify the fast profile');
     assert.equal(JSON.stringify(result.map).includes('phantom-impact-shadow'), false);

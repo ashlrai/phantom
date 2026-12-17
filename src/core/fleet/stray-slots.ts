@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import { scrubSecrets } from '../util/scrub.js';
 import { parseEtime, parsePsTable } from './runs-live-workers.js';
 import { ledgerEventName, ledgerJobId, ledgerLane } from './empty-cause.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH = '/api/verse/fleet/control/stray-slots';
 
@@ -54,7 +55,7 @@ function inside(path: string, root: string): boolean {
 
 function commandInside(command: string, root: string): boolean {
   // Quoted paths, executable paths and --flag=/path all have explicit boundaries.
-  const escaped = normalize(root).replace(/\/$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(normalize(root).replace(/\/$/, ''));
   const matches = command.matchAll(new RegExp(`(?:^|[\\s="'])(${escaped}(?:/[^\\s"']*)?)(?=$|[\\s"'])`, 'g'));
   return [...matches].some(match => inside(match[1], root));
 }

@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { auditAutonomy, formatAutonomy, GitHubNotFoundError } from '../src/core/release/autonomy-audit.js';
 import { cmdReleaseAutonomy } from '../src/cli/release-autonomy.js';
+import { cmdRelease } from '../src/cli/release.js';
 
 interface FixtureRepo {
   name: string; branch: string; mergeQueue: boolean; tagRulesets: string[];
@@ -108,5 +109,26 @@ describe('release autonomy fixture', () => {
     expect(output.join()).toContain('--json');
     expect(await cmdReleaseAutonomy(['autonomy', '--json', '--md'], { emit })).toBe(2);
     expect(await cmdReleaseAutonomy(['autonomy', '--repo'], { emit })).toBe(2);
+  });
+
+  // `phm release autonomy` is documented in docs/RELEASE-AUTONOMY.md, the docs
+  // index and llms.txt; the release command must route to it rather than
+  // printing its own usage.
+  test('phm release dispatches autonomy and lists it in release usage', async () => {
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(await cmdRelease(['--help'])).toBe(0);
+      expect(stdout.mock.calls.map(c => String(c[0])).join('')).toContain('phm release autonomy [--json | --md] [--repo <name>]');
+      // An unknown repository is refused before any GitHub read.
+      expect(await cmdRelease(['autonomy', '--repo', '../bad'])).toBe(2);
+      expect(stderr.mock.calls.map(c => String(c[0])).join('')).toContain('release autonomy: unknown enrolled repository');
+      stderr.mockClear();
+      expect(await cmdRelease(['autonomy', '--json', '--md'])).toBe(2);
+      expect(stderr.mock.calls.map(c => String(c[0])).join('')).toContain('Usage: phm release autonomy');
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
   });
 });

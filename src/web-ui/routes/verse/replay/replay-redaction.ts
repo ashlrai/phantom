@@ -1,5 +1,6 @@
 import { stripAnsi } from '../chat/ansi.js';
 import { scrubReplayTokens } from './replay-token-patterns.js';
+import { escapeRegExp } from '../../../../core/util/escape-regexp.js';
 
 export const MAX_RECORDING_BYTES = 2_000_000;
 const MAX_FIELD = 32_000;
@@ -109,7 +110,7 @@ export function createReplaySanitizer(raw: unknown, supplied: unknown) {
   // A stable single pass makes overlapping credentials independent of arrival order.
   const known = [...new Set([...secrets].flatMap((s) => [s, encodeURIComponent(s)]))]
     .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
-  const knownPattern = known.length ? new RegExp(known.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : null;
+  const knownPattern = known.length ? new RegExp(known.map((s) => escapeRegExp(s)).join('|'), 'g') : null;
   const text = (value: string): string => {
     let out = stripAnsi(value);
     // Free-form nested credential objects have no safe textual boundary.

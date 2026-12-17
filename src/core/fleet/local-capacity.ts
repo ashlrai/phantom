@@ -13,7 +13,8 @@
 import { totalmem } from 'node:os';
 import { parseVmStat } from '../run/host-headroom.js';
 import { createConfigReader } from './dynconfig.js';
-import { defaultRunsDir, runRead } from './host-top.js';
+import { runRead } from './host-top.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import { readLaneTargets } from './runs-lane-targets.js';
 
 export const LOCAL_CAPACITY_SCHEMA = 'local.capacity.v1';

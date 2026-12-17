@@ -23,7 +23,6 @@ const requestSchema = z.object({
   planId: z.string().regex(/^[a-f0-9]{64}$/),
   selected: z.array(z.string().min(1).max(120)).min(1).max(256),
 }).strict();
-export type EcosystemGrant = z.infer<typeof requestSchema>;
 export interface EcosystemGrantOptions extends EcosystemOptions {
   /** Test seam for capability operations. The grant validates the full selection first. */
   wire?: (capability: EcosystemCapability) => Promise<CapabilityReceipt>;

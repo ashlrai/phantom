@@ -12,7 +12,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFleetLeaderHealth, type FleetLeaderHealth } from '../../cli/fleet-leader-health.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { VerseApiContext } from './verse-api.js';
 
 export const VERSE_LEADER_HEALTH_PATH = '/api/verse/leader/health';
