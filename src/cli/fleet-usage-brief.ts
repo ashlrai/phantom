@@ -148,7 +148,7 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
 // Convention export is deliberately non-async so the generated fleet registry
 // (scripts/gen-fleet-registry.mjs) leaves this verb unlisted until a registry
 // owner regenerates it; the contract — cmdFleetUsageBrief(args): Promise<number>
-// — matches the loader convention (see fleet-tick-cost.ts, fleet-retry-empty.ts).
+// — matches the loader convention.
 export function cmdFleetUsageBrief(args: string[], read: UsageBriefReader = (pool, storedOnly) => storedOnly
   ? readStoredUsageBrief(pool === undefined ? {} : { pool })
   : readUsageHistory(pool === undefined ? {} : { pool })): Promise<number> {
