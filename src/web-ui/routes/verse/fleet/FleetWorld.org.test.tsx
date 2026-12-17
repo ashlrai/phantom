@@ -8,7 +8,12 @@ import { mockViewport, type ViewportMock } from '../shell/viewport.test-support.
 import FleetWorld from './FleetWorld.js';
 
 const read = vi.hoisted(() => ({ data: undefined as FleetOrgMap | undefined, status: 'loading' }));
-vi.mock('../../../data/hooks.js', () => ({ useQuery: () => read, useRefetch: () => () => {} }));
+vi.mock('../../../data/hooks.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/hooks.js')>()),
+  useQuery: () => read,
+  useRefetch: () => () => {},
+  usePollRefetch: () => () => {},
+}));
 vi.mock('./JobDetailSheet.js', () => ({ JobDetailSheet: ({ job, repo, onClose }: { job: string; repo?: string | null; onClose: () => void }) =>
   <div role="dialog">{job} in {repo ?? 'unknown'}<button onClick={onClose}>Close</button></div> }));
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 describe('unified inbox apps-recovery install', () => {
   let runsDir: string;
   beforeEach(() => { vi.resetModules(); runsDir = mkdtempSync(join(tmpdir(), 'inbox-apps-')); });
-  afterEach(() => { rmSync(runsDir, { recursive: true, force: true }); });
+  afterEach(() => { vi.unstubAllEnvs(); rmSync(runsDir, { recursive: true, force: true }); });
 
   const read = async () => {
     const { readUnifiedInbox } = await import('../src/core/comms/unified-inbox.js');
@@ -24,5 +24,19 @@ describe('unified inbox apps-recovery install', () => {
     await import('../src/core/comms/unified-inbox-apps-recovery.js');
     const inbox = await read();
     expect(inbox.sources['apps-recovery']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  // The MCP gateway registers the fleet tools at startup; loading the inbox
+  // graph there cost every `phm mcp` start about 250 modules.
+  it('is installed by the gateway on the first native tool call, not at registration', { timeout: 120_000 }, async () => {
+    vi.stubEnv('ASHLR_RUNS_DIR', runsDir);
+    const { registerFleetNativeTools } = await import('../src/core/mcp-native-fleet.js');
+    const { callNativeTool, listNativeTools } = await import('../src/core/mcp-native.js');
+    registerFleetNativeTools();
+    expect(listNativeTools().some(tool => tool.name === 'phantom_fleet_apps_history')).toBe(true);
+    expect((await read()).sources['apps-recovery']).toEqual({ state: 'unavailable', pending: null });
+
+    expect((await callNativeTool('phantom_fleet_apps_history', {})).isError).toBeFalsy();
+    expect((await read()).sources['apps-recovery']).toEqual({ state: 'healthy', pending: 0 });
   });
 });

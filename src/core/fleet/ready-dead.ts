@@ -34,6 +34,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The reason codes the dead-supply fold records, in dispatchd's check order. */
 export const DEAD_SUPPLY_RECOVERY_PARENT = 'recovery_superseded';
@@ -48,15 +50,10 @@ const PUBLISH_MAX_BYTES = 256 * 1024;
 const RETIRED_MAX_BYTES = 1024 * 1024;
 const CLAUDE_RECOVERIES_MAX_BYTES = 1024 * 1024;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const parseJson = (text: string | null): unknown => {
   if (text === null) return null;
   try { return JSON.parse(text); } catch { return null; }
 };
-
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Job ids owning a `.batched` lease in a queue/run listing; other entries are ignored. */
 export function batchedJobIds(entryNames: readonly string[]): Set<string> {
@@ -105,7 +102,7 @@ export function publishResultPr(text: string): boolean {
 export function drainTargetPr(job: string, repo: string | null | undefined): string | null {
   if (!repo) return null;
   const base = job.endsWith('-CR1') ? job.slice(0, -'-CR1'.length) : job;
-  const match = new RegExp(`^RQ-DRAIN-${escapeRe(repo)}-([1-9][0-9]*)-[0-9a-fA-F]{7}$`).exec(base);
+  const match = new RegExp(`^RQ-DRAIN-${escapeRegExp(repo)}-([1-9][0-9]*)-[0-9a-fA-F]{7}$`).exec(base);
   return match === null ? null : match[1]!;
 }
 
@@ -146,7 +143,7 @@ export function retiredJobIds(
       continue;
     }
     if (retiredText.length > 0
-        && new RegExp(`^- RETIRED (?:\\S+ )*?${escapeRe(job)}[ \\[(]`, 'm').test(retiredText)) {
+        && new RegExp(`^- RETIRED (?:\\S+ )*?${escapeRegExp(job)}[ \\[(]`, 'm').test(retiredText)) {
       out.add(job);
     }
   }

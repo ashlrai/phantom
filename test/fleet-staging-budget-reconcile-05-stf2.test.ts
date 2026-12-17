@@ -174,16 +174,20 @@ describe('staging inventory scan budget (async reconcile)', () => {
       await writeFile(join(bin, 'du'), script, { mode: 0o755 });
       const originalPath = process.env.PATH;
       process.env.PATH = bin;
-      // Write the release file immediately so the async du finishes quickly.
-      await writeFile(release, 'go');
-      const child = (name: string) => ({ name, modifiedAt: '2026-11-05T00:00:00.000Z' });
-      const report = await (await import('../src/core/fleet/staging-inventory.js')).inventoryStaging(root, {
-        list: async () => ({ state: 'ok', children: [child('a'), child('b')], skippedSymlinks: 0, truncated: false }),
-      });
-      expect(report.entries.map((e: { bytes: unknown }) => e.bytes)).toEqual([1024, 1024]);
-      expect(report.measurements.measured).toBe(2);
-      expect(report.budget.exhausted).toBe(false);
-      process.env.PATH = originalPath;
+      try {
+        // Write the release file immediately so the async du finishes quickly.
+        await writeFile(release, 'go');
+        const child = (name: string) => ({ name, modifiedAt: '2026-11-05T00:00:00.000Z' });
+        const report = await (await import('../src/core/fleet/staging-inventory.js')).inventoryStaging(root, {
+          list: async () => ({ state: 'ok', children: [child('a'), child('b')], skippedSymlinks: 0, truncated: false }),
+        });
+        expect(report.entries.map((e: { bytes: unknown }) => e.bytes)).toEqual([1024, 1024]);
+        expect(report.measurements.measured).toBe(2);
+        expect(report.budget.exhausted).toBe(false);
+      } finally {
+        if (originalPath === undefined) delete process.env.PATH;
+        else process.env.PATH = originalPath;
+      }
     } finally { await rm(base, { recursive: true, force: true }); }
   });
 });

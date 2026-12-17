@@ -94,7 +94,7 @@ export function smokeCommit() {
   const tarball = readdirSync(dest).find((name) => name.endsWith('.tgz'));
   if (!tarball) throw new Error('npm pack produced no tarball');
   const prefix = installPrefix('commit');
-  run('npm', ['install', '-g', '--prefix', prefix, join(dest, tarball)]);
+  run('npm', ['install', '-g', '--no-audit', '--no-fund', '--prefix', prefix, join(dest, tarball)]);
   return assertVersion(findPhm(prefix), expected);
 }
 
@@ -138,7 +138,7 @@ export async function smokeRelease() {
   writeFileSync(tarball, bytes);
   console.log(`published ${PACKAGE}@${meta.version} checksum ok`);
   const prefix = installPrefix('release');
-  run('npm', ['install', '-g', '--prefix', prefix, tarball]);
+  run('npm', ['install', '-g', '--no-audit', '--no-fund', '--prefix', prefix, tarball]);
   return assertVersion(findPhm(prefix), meta.version);
 }
 

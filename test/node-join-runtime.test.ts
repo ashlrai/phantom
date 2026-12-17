@@ -98,6 +98,8 @@ describe('phm node join runtime floor', () => {
     expect(out.error.message).toContain('v20.19.0');
     expect(out.error.message).toContain(NODE_RUNTIME_MIN);
     expect(out.error.fix).toContain('https://nodejs.org');
+    expect(out.error.fix).toContain(`nvm install ${NODE_RUNTIME_MIN.split('.')[0]}`);
+    expect(out.error.fix).toContain('node --version');
     // The refused join still names the same first-run pointers a successful
     // one carries — this floor refusal is the common outside-machine case.
     expect(out).toMatchObject(REFUSAL_POINTERS);

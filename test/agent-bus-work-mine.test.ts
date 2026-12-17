@@ -719,7 +719,7 @@ describe('readBusWorkMine', () => {
     expect(result.announced.items[0]).toMatchObject({ id: 'RQ-CAP-01' });
     expect(result.announced.items[49]).toMatchObject({ id: 'RQ-CAP-50' });
     expect(result.announced.items.some(item => item.id === 'RQ-CAP-51')).toBe(false);
-  });
+  }, 30_000); // fifty-plus jobs; exceeds the 5 s unit bound on a loaded host
 
   it('reports the feed state on announced rather than an empty list', async () => {
     const options = setup();

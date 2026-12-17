@@ -5,7 +5,7 @@ import Foundation
 import Security
 
 public enum CustodyLegacyAccess {
-  static let partitionIDAuthorization = "partition_id"
+  static let partitionIDAuthorization = kSecACLAuthorizationPartitionID as String
 
   static func refuse(_ code: String = "reauthorization-refused") -> CustodyFailure {
     CustodyFailure(code, "cannot safely reauthorize this existing item; nothing was changed", exit: .refused)

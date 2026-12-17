@@ -1,6 +1,14 @@
 /** Read-only yield of author-filler jobs per repo from the host jobs ledger. Exit 1 when any repo is red. */
 import { readTaskCheckJobs, type TaskCheckReader } from './fleet-task-check.js';
-import { isPrecheckSkipRow } from '../core/fleet/jobs-ledger-dialect.js';
+import {
+  isNodePoolLedgerRow,
+  isPrecheckSkipRow,
+  ledgerEventTs,
+  ledgerJobId,
+  ledgerLifecycleEvent,
+  ledgerRowOutcome,
+} from '../core/fleet/jobs-ledger-dialect.js';
+import { ledgerPhase } from '../core/fleet/empty-cause.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = 'Usage: ashlr fleet filler-yield [--hours 6] [--json]';
@@ -39,36 +47,42 @@ export async function fleetFillerYield(read: TaskCheckReader = readTaskCheckJobs
   let raw: string | null;
   try { raw = await read(); } catch { raw = null; }
   if (raw === null) return report;
-  const parsed: { row: Record<string, unknown>; id: string; at: number }[] = [];
+  const parsed: { row: Record<string, unknown>; id: string; at: number; event: string | null; outcome: string | null }[] = [];
   const launchRepo = new Map<string, string>();
   for (const line of raw.split(/\r?\n/)) {
     let row: unknown;
     try { row = JSON.parse(line); } catch { continue; }
     if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
     const r = row as Record<string, unknown>;
-    const id = text(r.job ?? r.job_id ?? r.id);
-    const at = typeof r.ts === 'string' ? Date.parse(r.ts) : NaN;
-    if (id === null || !FILLER_ID.test(id) || !Number.isFinite(at)) continue;
+    if (isNodePoolLedgerRow(r)) continue;
+    const id = ledgerJobId(r);
+    if (id === null || !FILLER_ID.test(id)) continue;
+    const phase = ledgerPhase(r);
+    const outcome = ledgerRowOutcome(r);
+    const event = ledgerLifecycleEvent(r, phase);
+    const at = ledgerEventTs(r, outcome ?? phase);
+    if (at === null) continue;
     const repo = text(r.repo);
-    if (r.event === 'launch' && repo !== null) launchRepo.set(id, repo);
-    parsed.push({ row: r, id, at });
+    if (event === 'launch' && repo !== null) launchRepo.set(id, repo);
+    parsed.push({ row: r, id, at, event, outcome });
   }
   const repos = new Map<string, FillerYieldRow>();
   const mergedJobs = new Set<string>();
-  for (const { row, id, at } of parsed) {
+  for (const { row, id, at, event, outcome } of parsed) {
     if (at > now || at < now - hours * 3_600_000) continue;
     const name = text(row.repo) ?? launchRepo.get(id) ?? 'unknown';
     const entry = repos.get(name) ?? { repo: name, launches: 0, skips: 0, empty_finishes: 0, merged: 0, rows: 0, yield: null, red: false };
     repos.set(name, entry);
     entry.rows++;
-    if (row.event === 'launch') entry.launches++;
+    if (event === 'launch') entry.launches++;
     // Code 13 is the covered-work verdict: precheck_skip is the candidate
     // spelling, skipped_empty+code the live decline spelling, and
     // precheck_parked the live park the dispatcher writes instead of a skip.
     else if (Number(row.code) === SKIP_CODE
-      && (isPrecheckSkipRow(row) || row.event === 'precheck_parked')) entry.skips++;
-    else if (row.event === 'finish' && row.empty === true) entry.empty_finishes++;
-    else if (row.event === 'outcome' && row.state === 'MERGED' && !mergedJobs.has(id)) { mergedJobs.add(id); entry.merged++; }
+      && (isPrecheckSkipRow(row) || event === 'precheck_parked')) entry.skips++;
+    else if (outcome === 'MERGED') {
+      if (!mergedJobs.has(id)) { mergedJobs.add(id); entry.merged++; }
+    } else if (event === 'finish' && row.empty === true) entry.empty_finishes++;
   }
   for (const entry of repos.values()) {
     const attempts = entry.launches + entry.skips;

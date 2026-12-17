@@ -3841,6 +3841,7 @@ export function getGitStatus(repoPath: string): GitStatus | null;
 // its branch with lastCommit null.
 
 export function getRemoteOrg(repoPath: string): { remote: string | null; org: string | null };
+export function getRemoteOrgAsync(repoPath: string): Promise<{ remote: string | null; org: string | null }>;
 // Parse `origin` remote URL; extract org from ashlrai/*, masonwyatt23/*, evero-consulting/* style paths.
 ```
 
@@ -3880,6 +3881,8 @@ Must detect symlinks and NOT double-count symlink targets that point into `githu
 ```ts
 export function buildIndex(cfg: AshlrConfig, opts?: BuildIndexOptions): AshlrIndex;
 // Scan cfg.roots, classify each entry, attach GitStatus for repos, compute `active` from staleDays.
+export function buildIndexAsync(cfg: AshlrConfig, opts?: BuildIndexOptions): Promise<AshlrIndex>;
+// Same index, but repos' git reads run off the event loop, 8 repos at a time (CLI/onboard/doctor use this).
 
 export function loadIndex(): AshlrIndex | null;   // read INDEX_PATH; null if absent/invalid
 export function writeIndex(i: AshlrIndex): void;   // write INDEX_PATH (mkdir -p CONFIG_DIR)
@@ -5085,7 +5088,11 @@ observations, fenced job placement and dispatcher lane hard caps. All missing
 measurements are null and source failures are explicit. No parameters or writes
 are accepted. Node beats may carry the closed numeric `HostStats` schema defined
 in `src/core/drive/nodes/state.ts`; legacy beats remain valid. This telemetry
-never changes routing authority. See [machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
+never changes routing authority. Node `state` is cadence-based: `ready` within
+max(90 s, 3 × the heartbeat cadence), `stale` until max(300 s, twice that),
+`offline` after. The additive `machines` array groups nodes per physical Mac,
+and lane `quotaOk` falls back to the pools-balance gate for promo lanes. See
+[machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
 
 ## Fleet session map (`fleet.sessions.v1`)
 
@@ -8445,7 +8452,7 @@ label `agentLabels` reports or its display name, a participant when it is
 a substring of its participantId or displayName; the CLI narrows the
 channels section by channel name under the same `channel list --contains`
 rule, and a rejected needle answers `invalid` before the store is read),
-`agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
+`agentIdentityKeys(options?)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
 `from`/`excludeFrom`, `comms bus read|watch` `--to`/`--from`/`--exclude-from`,
@@ -10424,8 +10431,7 @@ its own flag-specific line for a non-ok result (`invalid: <reason>` or
 `<status>: <reason>`).
 
 `src/core/fleet/bus-transport-host.ts` is the host wiring that makes the bus
-transport router (`bus-transport.ts`, `bus-transport-file.ts`,
-`bus-transport-external.ts` — docs/AGENT-BUS.md "Transports and routing")
+transport router (`bus-transport.ts`, `bus-transport-file.ts` — docs/AGENT-BUS.md "Transports and routing")
 runnable: `createHostBusRouter(options?)` builds the one route table this
 host serves — a single file-bus transport claiming every role (`*`) at
 priority 0, dead letters recorded back into the same store by

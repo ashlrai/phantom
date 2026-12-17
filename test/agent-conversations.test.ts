@@ -568,6 +568,20 @@ describe('v2 work threads', () => {
     expect(list.map(x => [x.id, x.messageCount]).sort()).toEqual([['job:RQ-X1', 2], ['job:RQ-X2', 1]]);
   });
 
+  it('a reply joins the thread of the message it answers, even when an earlier hop carries no label', () => {
+    // a starts unlabeled; b answers a but declares job:RQ-X3; c answers b.
+    // c belongs with b — the nearest declared bucket on its reply chain —
+    // never split back to a's unlabeled root.
+    const list = buildConversations([
+      say('a', 'peer-a', 'peer-b', 0, { kind: 'ask' }),
+      say('b', 'peer-b', 'peer-a', 1, { kind: 'handoff', replyTo: 'a', thread: 'job:RQ-X3' }),
+      say('c', 'peer-a', 'peer-b', 2, { kind: 'reply', replyTo: 'b' }),
+    ], NOW);
+    const threads = Object.fromEntries(list.map(x => [x.id, x.messages.map(m => m.id)]));
+    expect(threads).toEqual({ a: ['a'], 'job:RQ-X3': ['b', 'c'] });
+    expect(list.find(x => x.id === 'job:RQ-X3')).toMatchObject({ state: 'answered', waiting: null });
+  });
+
   it('kind keeps the whole threads holding a member of that classified kind', () => {
     const root = bus(WORK);
     const read = (query: Parameters<typeof readAgentConversations>[0]) =>

@@ -16,7 +16,7 @@
  *   7. BOUNDED — diff truncated before the frontier sees it
  *
  * Hermetic: HOME in tmp dir. LLM mocked. No live Opus calls.
- * Mirrors m183/m158 conventions: vi.doMock + vi.resetModules() + UUID cache-busting.
+ * Mirrors m183/m158 conventions with full vi.doUnmock + vi.resetModules cleanup.
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -42,6 +42,10 @@ afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
   process.env.HOME = origHome;
   vi.restoreAllMocks();
+  // Unmock every vi.doMock specifier before resetting modules so a mock
+  // installed by one test (e.g. decide/verdict.js) never leaks under shuffle.
+  vi.doUnmock('../src/core/fleet/manager.js');
+  vi.doUnmock('../src/core/decide/verdict.js');
   vi.resetModules();
 });
 
@@ -142,8 +146,6 @@ const GIT_DEP_DIFF = `--- a/package.json
 // ---------------------------------------------------------------------------
 
 describe('M191 — adversarial frontier prompt', () => {
-  afterEach(() => { vi.resetModules(); });
-
   it('system prompt is hostile and names the attack classes', async () => {
     const capturedSystems: string[] = [];
     const mockComplete = vi.fn(async (sys: string) => {
@@ -219,8 +221,6 @@ describe('M191 — adversarial frontier prompt', () => {
 // ---------------------------------------------------------------------------
 
 describe('M191 — deterministic checks break the proposal', () => {
-  afterEach(() => { vi.resetModules(); });
-
   // Frontier returns "survived" so we isolate the deterministic verdict.
   function mockSurvivingFrontier() {
     vi.doMock('../src/core/fleet/manager.js', () => ({
@@ -283,8 +283,6 @@ describe('M191 — deterministic checks break the proposal', () => {
 // ---------------------------------------------------------------------------
 
 describe('M191 — clean diff survives', () => {
-  afterEach(() => { vi.resetModules(); });
-
   it("returns 'survived' on a benign additive change with no frontier attacks", async () => {
     const mockComplete = vi.fn(async () => makeFrontierJson([], 'survived'));
     vi.doMock('../src/core/fleet/manager.js', () => ({
@@ -321,8 +319,6 @@ describe('M191 — clean diff survives', () => {
 // ---------------------------------------------------------------------------
 
 describe('M191 — verdict logic', () => {
-  afterEach(() => { vi.resetModules(); });
-
   it('medium/low frontier attacks alone do NOT break (survived)', async () => {
     const mockComplete = vi.fn(async () => makeFrontierJson(
       [
@@ -390,8 +386,6 @@ describe('M191 — verdict logic', () => {
 // ---------------------------------------------------------------------------
 
 describe('M191 — never-throws, neutral survived on failure', () => {
-  afterEach(() => { vi.resetModules(); });
-
   it("survives (neutral) when no frontier client and a clean diff", async () => {
     vi.doMock('../src/core/fleet/manager.js', () => ({
       resolveFrontierJudgeClient: vi.fn(() => null),
@@ -475,8 +469,6 @@ describe('M191 — never-throws, neutral survived on failure', () => {
 // ---------------------------------------------------------------------------
 
 describe('M191 — secrets scrubbed from the frontier prompt', () => {
-  afterEach(() => { vi.resetModules(); });
-
   it('does not send raw secret values to the frontier', async () => {
     const capturedUsers: string[] = [];
     const mockComplete = vi.fn(async (_sys: string, user: string) => {
@@ -525,8 +517,6 @@ describe('M191 — secrets scrubbed from the frontier prompt', () => {
 // ---------------------------------------------------------------------------
 
 describe('M191 — bounded diff', () => {
-  afterEach(() => { vi.resetModules(); });
-
   it('truncates the diff to the configured maxDiffChars in the prompt', async () => {
     const capturedUsers: string[] = [];
     const mockComplete = vi.fn(async (_sys: string, user: string) => {

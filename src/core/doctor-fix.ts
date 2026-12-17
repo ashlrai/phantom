@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import type { AshlrConfig, FixAction } from './types.js';
 import { runDoctor } from './doctor.js';
 import { firstRunConfig, saveConfig } from './config.js';
-import { buildIndex, writeIndex } from './index-engine.js';
+import { buildIndexAsync, writeIndex } from './index-engine.js';
 import { detectEditors, wireEditor } from './integrations/editors.js';
 
 // ---------------------------------------------------------------------------
@@ -93,7 +93,7 @@ async function fixConfig(_cfg: AshlrConfig, checkDetail: string): Promise<FixAct
 
 /**
  * Fix: index — rebuild a stale/missing ~/.ashlr/index.json.
- * buildIndex + writeIndex is non-destructive (regenerates derived data only).
+ * buildIndexAsync + writeIndex is non-destructive (regenerates derived data only).
  */
 async function fixIndex(cfg: AshlrConfig): Promise<FixAction> {
   const base: Omit<FixAction, 'applied' | 'detail' | 'manual'> = {
@@ -102,7 +102,7 @@ async function fixIndex(cfg: AshlrConfig): Promise<FixAction> {
   };
 
   try {
-    const index = buildIndex(cfg);
+    const index = await buildIndexAsync(cfg);
     writeIndex(index);
     return {
       ...base,

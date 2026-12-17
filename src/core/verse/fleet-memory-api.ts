@@ -1,6 +1,6 @@
 /** Read-only host memory + memguard projection. No repair or dispatch authority. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readFleetStartStatus } from '../fleet/admission-status.js';
 import { readFamilyYield } from '../fleet/family-yield.js';
 import type { YieldLineReader } from '../fleet/ledger-lines.js';
@@ -14,7 +14,7 @@ import type { DiskPlanReportV1 } from '../disk-maint/removal-plan.js';
 import { readHostTopReport, type HostTopReport } from '../fleet/host-top.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_DISK_FORECAST_PATH = '/api/verse/fleet/memory/disk-forecast';
@@ -49,10 +49,6 @@ export interface FleetMemoryApiDeps {
 }
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention fleet-runs-api uses. */
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
-
 async function readDiskSources(root: string): Promise<[string | null, string | null]> {
   const read = async (path: string) => {
     const source = await readSource(path, 5 * 1024 * 1024, false);

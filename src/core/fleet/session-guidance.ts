@@ -1,3 +1,4 @@
+import { isRecord } from '../util/is-record.js';
 /**
  * session-guidance.ts — per-session operator guidance contract
  * (RQ-PHX-SESSIONINTERJECT: observe, communicate and interject on every
@@ -234,8 +235,6 @@ export function guidanceAckTransition(
   return ack.state;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const field = (value: unknown, max = FIELD_MAX_CHARS): string | null =>
   typeof value === 'string' && value.length <= max ? value : null;
 

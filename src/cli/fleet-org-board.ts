@@ -1,10 +1,10 @@
 import {
   orgBoardView,
-  orgRunsRoot,
   orgStoreErrorMessage,
   parseOrgPlaneCliArgs,
   readAgentPlane,
 } from '../core/org/agent-plane-reader.js';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameOrgBoard } from '../core/agents/bus-cli-adapters.js';
@@ -78,7 +78,7 @@ export async function cmdFleetOrgBoard(args: string[], deps: FleetOrgBoardDeps =
 
   let plane;
   try {
-    plane = readAgentPlane(parsed.runsDir ?? (deps.defaultRunsRoot ?? orgRunsRoot)());
+    plane = readAgentPlane(parsed.runsDir ?? (deps.defaultRunsRoot ?? defaultRunsDir)());
   } catch (error) {
     // Only OrgStoreError messages are fixed and safe; anything else gets a generic line.
     const reason = orgStoreErrorMessage(error, 'Org board unavailable.');

@@ -15,7 +15,9 @@ export function captureQuotaEvidenceRejectPins(scope: SharedQuotaScope): QuotaEv
     try { s = lstatSync(path, { bigint: true }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') { entries.set(path, null); return false; } throw error; }
     if (s.isSymbolicLink() || (directory ? !s.isDirectory() : !s.isFile())) throw new Error('Quota publication inputs unavailable');
-    entries.set(path, [s.dev, s.ino, s.mode, s.uid, s.gid, s.nlink, s.birthtimeNs,
+    // APFS counts every directory entry in st_nlink, so a sibling temp file created or
+    // removed during publication changes a directory's nlink; the member list already pins names.
+    entries.set(path, [s.dev, s.ino, s.mode, s.uid, s.gid, ...(directory ? [] : [s.nlink]), s.birthtimeNs,
       // A sibling metadata refresh may change directory mtime without replacing it.
       ...(directory ? [] : [s.size, s.mtimeNs, s.ctimeNs])].map(String));
     return true;

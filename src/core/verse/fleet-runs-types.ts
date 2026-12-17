@@ -25,4 +25,3 @@ export interface FleetRunsV1 {
   /** Additive: launched or staffed but not actually running (`phm fleet held --json` prints the same rows). */
   notRunning?: import('../fleet/fleet-held.js').NotRunningRow[];
 }
-export interface FleetRunsInboxBody { text: string; source?: string }

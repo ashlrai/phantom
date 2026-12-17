@@ -1,16 +1,21 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
 import { ashlrHome } from '../src/core/cloud/store.js';
 
-const root = mkdtempSync(join(tmpdir(), 'channel-bus-default-31-'));
+let root: string;
 const previousHome = process.env.HOME;
 const previousAshlr = process.env.ASHLR_HOME;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'channel-bus-default-31-'));
+});
 afterEach(() => {
-  process.env.HOME = previousHome;
-  process.env.ASHLR_HOME = previousAshlr;
+  if (previousHome === undefined) delete process.env.HOME;
+  else process.env.HOME = previousHome;
+  if (previousAshlr === undefined) delete process.env.ASHLR_HOME;
+  else process.env.ASHLR_HOME = previousAshlr;
   rmSync(root, { recursive: true, force: true });
 });
 

@@ -27,6 +27,7 @@ import {
 import { formatContextWindow, formatRelative } from '../verse-model.js';
 import { asClause, percentText, tidyProse } from '../autonomy/format.js';
 import { formatTokens } from '../verse-readouts.js';
+import { escapeRegExp } from '../../../../core/util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Handoff
@@ -396,10 +397,6 @@ export function searchTerms(query: string): string[] {
 export interface HighlightSegment {
   text: string;
   match: boolean;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

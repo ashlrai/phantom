@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { Agent, request, type Server } from 'node:http';
+import { Agent, createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Duplex } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
-import { loadConfig } from '../src/core/config.js';
+import { loadConfig, saveConfig } from '../src/core/config.js';
 import { createAutomation } from '../src/core/automations/index.js';
 import type { OnboardStatusReport } from '../src/core/onboard.js';
 import { RESOURCE_CATALOG } from '../src/core/onboard/catalog.js';
@@ -56,11 +57,25 @@ it('walks Connect Resources from the public page through the local dashboard', a
     const url = new URL(input instanceof Request ? input.url : input);
     if ((init?.method ?? 'GET') !== 'GET') throw new Error('Connect probes must be read-only');
     if (url.href === 'https://phm.dev/connect') return new Response(html, { headers: { 'Content-Type': 'text/html' } });
-    if (url.href === 'http://127.0.0.1:8000/v1/models') return Response.json({ data: [{ id: 'fixture-model' }] });
     if (url.hostname === '127.0.0.1') return new Response(null, { status: 404 });
     unexpected.push(url.origin);
     throw new Error('Unexpected outbound request in Connect fixture');
   });
+
+  // ONB-4's probe uses node:http, so the model server is a real loopback listener.
+  // Created before the console server so the transport capture keeps the console.
+  const modelRequests: string[] = [];
+  const modelServer = createServer((req, res) => {
+    modelRequests.push(`${req.method} ${req.url}`);
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'fixture-model' }] }));
+    } else res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => modelServer.listen(0, '127.0.0.1', resolve));
+  onTestFinished(() => new Promise<void>((resolve) => modelServer.close(() => resolve())));
+  const cfg = loadConfig();
+  cfg.models = { ...cfg.models, omlx: `http://127.0.0.1:${(modelServer.address() as AddressInfo).port}/v1` };
+  saveConfig(cfg);
 
   const agent = await createAutomation({
     name: 'Connect fixture schedule', enabled: true,
@@ -108,6 +123,10 @@ it('walks Connect Resources from the public page through the local dashboard', a
     .toContainEqual(expect.objectContaining({ path: new URL(link!).hash.slice(1), implemented: true }));
   expect((await call(statusPath)).status).toBe(401);
 
+  const optIn = await post('/api/onboard/local-models', { enabled: true });
+  expect(optIn.status, 'ONB-4 opts in to local model probes').toBe(200);
+  expect(loadConfig().onboard?.localModels?.enabled).toBe(true);
+
   const initial = await status();
   const resource = (id: string) => initial.resources.find((row) => row.id === id);
   const balance = (id: string) => initial.balance.resources.find((row) => row.id === id);
@@ -116,6 +135,8 @@ it('walks Connect Resources from the public page through the local dashboard', a
     .toMatchObject({ installed: true, loginState: 'logged-in', selectedPlanTier: null });
   expect(resource('openai')?.keyPresent, 'ONB-3 reports API key presence locally').toBe(true);
   expect(resource('omlx')?.endpointUp, 'ONB-4 probes the local model server').toBe(true);
+  expect(modelRequests, 'ONB-4 probes only the read-only models endpoint').toContain('GET /v1/models');
+  expect(modelRequests.every((line) => line === 'GET /v1/models')).toBe(true);
   expect(balance('this-computer')?.evidence, 'ONB-5 identifies the current computer').toBe('self');
   expect(balance('cloud-computer')?.connected, 'ONB-6 reports an unconfigured cloud computer').toBe(false);
   expect(initial.agents.agents, 'ONB-7 surfaces the local schedule')

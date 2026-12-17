@@ -14,6 +14,7 @@
  */
 
 import { loadConfig, saveConfig } from '../core/config.js';
+import type { AshlrConfig } from '../core/types.js';
 import { noColorRequested } from './ui.js';
 import { setupWizard } from '../core/onboard.js';
 import { enroll, listEnrolled } from '../core/sandbox/policy.js';
@@ -44,11 +45,13 @@ function makeColors(enabled: boolean) {
 
 // ─── Worker setup ─────────────────────────────────────────────────────────────
 
-function sharedQueueLabel(sharedQueue: unknown, dim: (s: string) => string): string {
-  const sq = sharedQueue as { mode?: string; path?: string } | undefined;
-  if (!sq?.path) return dim('standalone (repo-partition)');
-  const mode = sq.mode === 'filesystem' ? 'filesystem' : 'legacy';
-  return dim(`${sq.path} (${mode})`);
+function sharedQueueLabel(
+  sharedQueue: NonNullable<AshlrConfig['fleet']>['sharedQueue'],
+  dim: (s: string) => string,
+): string {
+  if (!sharedQueue?.path) return dim('standalone (repo-partition)');
+  const mode = sharedQueue.mode === 'filesystem' ? 'filesystem' : 'legacy';
+  return dim(`${sharedQueue.path} (${mode})`);
 }
 
 async function cmdWorkerSetup(args: string[]): Promise<number> {
@@ -120,21 +123,18 @@ async function cmdWorkerSetup(args: string[]): Promise<number> {
 
   // ── 3. Register shared queue path ────────────────────────────────────────
   if (queuePath) {
-    const cfgAny = cfg as unknown as Record<string, unknown>;
-    const fleet = (cfgAny.fleet as Record<string, unknown> | undefined) ?? {};
-    const existingSharedQueue = (fleet.sharedQueue as Record<string, unknown> | undefined) ?? {};
-    const updated = {
+    const updated: AshlrConfig = {
       ...cfg,
       fleet: {
-        ...fleet,
+        ...cfg.fleet,
         sharedQueue: {
-          ...existingSharedQueue,
+          ...cfg.fleet?.sharedQueue,
           mode: 'filesystem',
           path: queuePath,
         },
       },
     };
-    saveConfig(updated as typeof cfg);
+    saveConfig(updated);
     cfg = loadConfig();
   }
 
@@ -151,12 +151,11 @@ async function cmdWorkerSetup(args: string[]): Promise<number> {
   // ── 5. Print worker summary ───────────────────────────────────────────────
   const workerName = cfg.user?.name ?? userName ?? 'unnamed';
   const enrolled   = listEnrolled();
-  const fleet      = ((cfg as unknown as Record<string, unknown>).fleet) as Record<string, unknown> | undefined;
 
   console.log('\n' + green('  this Mac is now worker') + ' ' + bold(cyan(workerName)) + '\n');
 
   console.log('  repos   : ' + (enrolled.length ? enrolled.map((r) => dim(r)).join(', ') : dim('(none enrolled)')));
-  console.log('  queue   : ' + sharedQueueLabel(fleet?.sharedQueue, dim));
+  console.log('  queue   : ' + sharedQueueLabel(cfg.fleet?.sharedQueue, dim));
   console.log('  keepAwake: ' + green('on') + dim('  (caffeinate -i -s — daemon ticks while plugged in)'));
   console.log('');
 
@@ -191,7 +190,6 @@ async function cmdWorkerStatus(_args: string[]): Promise<number> {
   const name   = cfg.user?.name ?? dim('(not set)');
   const userId = cfg.user?.id   ?? dim('(not set)');
   const enrolled = listEnrolled();
-  const fleet  = ((cfg as unknown as Record<string, unknown>).fleet) as Record<string, unknown> | undefined;
 
   const svc = serviceStatus();
   const activity = serviceActivity(svc);
@@ -209,7 +207,7 @@ async function cmdWorkerStatus(_args: string[]): Promise<number> {
   console.log('\n' + bold('ashlr worker status') + '\n');
   console.log('  identity   : ' + bold(cyan(String(name))) + '  ' + dim(String(userId)));
   console.log('  repos      : ' + (enrolled.length ? enrolled.map((r) => dim(r)).join(', ') : dim('(none)')));
-  console.log('  queue      : ' + sharedQueueLabel(fleet?.sharedQueue, dim));
+  console.log('  queue      : ' + sharedQueueLabel(cfg.fleet?.sharedQueue, dim));
   console.log('  daemon     : ' + runningLabel + dim('  [' + svc.platformSpec + ']'));
   if (svc.serviceFilePath) {
     console.log('  svc file   : ' + dim(svc.serviceFilePath));

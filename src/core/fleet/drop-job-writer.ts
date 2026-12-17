@@ -42,7 +42,6 @@ import {
   validateDropJob,
   type DropJobInput,
 } from './drop-job-contract.js';
-import { pausedFamily, readLaunchFamilies } from './family-yield.js';
 
 export * from './drop-job-contract.js';
 
@@ -223,9 +222,13 @@ export async function writeDropJob(
 ): Promise<DropJobWritten> {
   const validation = validateDropJob(input);
   if (!validation.ok) throw new DropJobValidationError(validation.reasons);
-  if (/(?:LAND|BACKLOG|RECUT|RED(?:TYPE|TEST)?FIX|GREEN)/.test(input.id)
-    && pausedFamily(await readLaunchFamilies(root, now().getTime()), `${DROP_JOB_FILE_PREFIX}${input.id}`)) {
-    throw new DropJobValidationError(['family paused: recent workers found no source or made no changes']);
+  if (/(?:LAND|BACKLOG|RECUT|RED(?:TYPE|TEST)?FIX|GREEN)/.test(input.id)) {
+    // Loaded only for a family-named write: importers that want the drop-job
+    // constants and validators should not pay for the yield and loop-metrics graph.
+    const { pausedFamily, readLaunchFamilies } = await import('./family-yield.js');
+    if (pausedFamily(await readLaunchFamilies(root, now().getTime()), `${DROP_JOB_FILE_PREFIX}${input.id}`)) {
+      throw new DropJobValidationError(['family paused: recent workers found no source or made no changes']);
+    }
   }
   const name = `${DROP_JOB_FILE_PREFIX}${input.id}.md`;
   const dir = await realInside(root, 'leader', 'drop', 'claude');

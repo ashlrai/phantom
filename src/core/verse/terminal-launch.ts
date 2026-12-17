@@ -40,6 +40,7 @@ import {
   type VerseTerminalLaunchPane,
   type VerseTerminalLaunchTab,
 } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 export const LAUNCH_FILE_MAX_BYTES = 64 * 1024;
 export const LAUNCH_NAME_MAX_CHARS = 60;
@@ -59,10 +60,6 @@ class LaunchFileError extends Error {}
 
 function fail(message: string): never {
   throw new LaunchFileError(message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], where: string): void {

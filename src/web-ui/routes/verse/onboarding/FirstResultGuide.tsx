@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useQuery, useRefresh } from '../../../data/hooks.js';
 import { agentsBoardQuery } from '../agents/agents-queries.js';
 import { Button } from '../../../components/primitives/Button.js';
-import { requestAgentsFocus } from '../agents/agents-focus.js';
+import { requestAgentsFocus } from '../section-focus.js';
 import { setVerseSection } from '../verse-ui-store.js';
 import styles from './onboarding.module.css';
 

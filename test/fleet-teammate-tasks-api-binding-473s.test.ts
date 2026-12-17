@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 const sendJson = vi.hoisted(() => vi.fn());
-vi.mock('../src/core/web/api.js', () => ({ sendJson }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson }));
 import { defaultConfig } from '../src/core/config.js';
 import { enqueueTeammateTask } from '../src/core/comms/imessage-teammate-tasks.js';
 import { imessageStateDir } from '../src/core/integrations/imessage.js';

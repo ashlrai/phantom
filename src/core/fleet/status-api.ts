@@ -49,6 +49,3 @@ export async function fleetStatusApi(runsDir = defaultRunsDir(), now: () => numb
     publishedLastHour: runs.sources.metrics === 'healthy' && runs.publishesLastHour.length < 50 ? runs.publishesLastHour.length : null,
   };
 }
-
-/** Shared JSON contract for `phm fleet status-api --json`. */
-export type FleetStatusApi = Awaited<ReturnType<typeof fleetStatusApi>>;

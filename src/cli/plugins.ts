@@ -330,8 +330,8 @@ async function cmdPluginsDisable(name: string | undefined, jsonMode: boolean, dr
 function initEntrySource(name: string, capability: PluginCapability): string {
   const header =
     `// ${name} — an ashlr plugin (capability: ${capability}).\n` +
-    `// Typed authoring: npm i -D @ashlr/hub, then import { definePlugin } from '@ashlr/hub/plugin'.\n` +
-    `// Docs + trust model: docs/PLUGINS.md in the ashlr-hub repo.\n\n`;
+    `// Typed authoring: npm i -D @ashlr/phantom, then import { definePlugin } from '@ashlr/phantom/plugin'.\n` +
+    `// Docs + trust model: docs/PLUGINS.md in the ashlrai/phantom repo.\n\n`;
   switch (capability) {
     case 'scanner':
       return header + `export default {

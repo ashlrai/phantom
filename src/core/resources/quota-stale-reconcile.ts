@@ -50,6 +50,11 @@ export function reconcileStaleQuotaPending(opts: { apply?: boolean; root?: strin
 
 export async function cmdQuota(args: string[]): Promise<number> {
   const [sub, ...rest] = args;
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('usage: phm quota reconcile [--stale] [--apply] [--json]');
+    console.log('Reports a stale resource-quota refresh marker; --apply moves it aside.');
+    return 0;
+  }
   if (sub !== 'reconcile') {
     console.error('usage: phm quota reconcile [--stale] [--apply] [--json]');
     return 2;

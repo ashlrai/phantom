@@ -1,6 +1,6 @@
 {
   "name": "@ashlr/phantom",
-  "version": "4.0.3",
+  "version": "4.0.10",
   "description": "Phantom by AshlrAI: the open-source engineering agent workbench for CLI accounts, local models and autonomous fleets.",
   "publishConfig": {
     "access": "public"
@@ -196,8 +196,9 @@
     "gate": "node scripts/gate.mjs",
     "gate:full": "node scripts/gate.mjs --full",
     "ship:local": "node scripts/ship-local.mjs",
-    "lint": "eslint . && npm run lint:realio-lane && npm run lint:verse-sync-io",
+    "lint": "eslint --concurrency=auto --cache --cache-strategy content --cache-location node_modules/.cache/eslintcache . && npm run lint:realio-lane && npm run lint:verse-sync-io && npm run lint:mac-test-fixtures",
     "lint:realio-lane": "node scripts/check-realio-lane-membership.mjs",
+    "lint:mac-test-fixtures": "node scripts/check-mac-test-fixtures.mjs",
     "lint:verse-sync-io": "node scripts/check-verse-sync-io.mjs",
     "typecheck": "tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop",
     "typecheck:web": "tsgo --noEmit -p src/web-ui/tsconfig.json",
@@ -242,14 +243,14 @@
     "tsx": "^4.0.0",
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.61.0",
-    "vite": "8.2.4",
+    "vite": "8.2.6",
     "vitest": "4.1.12"
   },
   "overrides": {
     "fast-uri": "3.1.9",
     "hono": "4.13.18",
     "ip-address": "10.7.4",
-    "vite": "8.2.4",
+    "vite": "8.2.6",
     "js-yaml": "4.3.2",
     "minimatch": "11.0.10",
     "nanoid": "3.3.18",

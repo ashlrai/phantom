@@ -8,6 +8,7 @@ import {
   validateWindowsFileAuthority,
   type WindowsFileAuthorityKind,
 } from './windows-file-authority.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const PRIVATE_FILE_MODE = 0o600;
 const ROLLBACK_RETENTION = 5;
@@ -166,9 +167,6 @@ export interface ServiceFileTransactionLockOptions {
   lockWaitMs?: number;
 }
 
-function owned(stat: fs.BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function trustedBigIntDirectory(stat: fs.BigIntStats): boolean {
   const ownedByCurrentUser = typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
@@ -202,7 +200,7 @@ function validateRegularTarget(
 ): fs.BigIntStats | undefined {
   try {
     const stat = fs.lstatSync(filePath, { bigint: true });
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1n || !owned(stat)) {
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1n || !ownedByCurrentUser(stat.uid)) {
       throw new Error(`unsafe ${label}: expected a regular, singly-linked file at ${filePath}`);
     }
     if (trustedRoot) assertWindowsFileAuthority(filePath, 'file', trustedRoot);
@@ -385,7 +383,7 @@ function retainRecentRollbacks(
       return { filePath, stat };
     })
   const usable = entries
-    .filter((entry) => entry.stat.isFile() && !entry.stat.isSymbolicLink() && entry.stat.nlink === 1n && owned(entry.stat))
+    .filter((entry) => entry.stat.isFile() && !entry.stat.isSymbolicLink() && entry.stat.nlink === 1n && ownedByCurrentUser(entry.stat.uid))
     .sort((left, right) => left.stat.mtimeMs === right.stat.mtimeMs
       ? right.filePath.localeCompare(left.filePath)
       : left.stat.mtimeMs > right.stat.mtimeMs ? -1 : 1);
@@ -397,7 +395,7 @@ function retainRecentRollbacks(
     try {
       fd = fs.openSync(entry.filePath, fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW);
       const opened = fs.fstatSync(fd, { bigint: true });
-      if (!opened.isFile() || opened.nlink !== 1n || !owned(opened) ||
+      if (!opened.isFile() || opened.nlink !== 1n || !ownedByCurrentUser(opened.uid) ||
           opened.dev !== entry.stat.dev || opened.ino !== entry.stat.ino) {
         throw new Error(`rollback artifact changed during retention: ${entry.filePath}`);
       }

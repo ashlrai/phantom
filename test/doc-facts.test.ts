@@ -68,20 +68,37 @@ const DOCS = [
   // Pages CONTRIBUTING.md, the contributor guide, AGENT-OPERATIONS.md and
   // AGENT-TOOLCHAIN.md link a contributor to next. Linked pages still missing:
   // CLI-REFERENCE is generated from src/cli/help.ts, so a branch can carry a
-  // stale copy; RESIDENT-RUNTIME names deleted commands on purpose;
-  // desktop/README.md documents its own package.json scripts.
+  // stale copy; RESIDENT-RUNTIME names deleted commands on purpose.
+  // desktop/README.md and DESKTOP.md are in DESKTOP_DOCS below.
+  'ARCHITECTURE.md',
   'docs/ARCHITECTURE.md',
+  'docs/BETS-LANE.md',
   'docs/BUN-SHARDS.md',
   'docs/CLOUD.md',
+  'docs/CLOUD-AGENT-ROUTES.md',
+  'docs/COORDINATION.md',
   'docs/DELETION-SWEEP.md',
   'docs/DEPENDENCY-SECURITY.md',
   'docs/DEVIN.md',
+  'docs/DOCS-DRIFT.md',
+  'docs/FLEET-MCP-TOOLS.md',
+  'docs/FLEET-VERBS.md',
   'docs/FOUNDRY-CONFIG.md',
+  'docs/GRAPH-CONTEXT-CHOICES.md',
+  'docs/HARNESS-DIGEST-FORMAT.md',
+  'docs/LEADER-NETWORK.md',
   'docs/LOCAL-FLEET.md',
+  'docs/MCP-TOOLS.md',
+  'docs/OBSERVE.md',
   'docs/OWNER-ASSIST.md',
   'docs/RELIABILITY.md',
+  'docs/RESET-AWARE-SCHEDULING.md',
   'docs/RESOURCE-POOLS.md',
   'docs/POOLS-BALANCE.md',
+  'docs/SECURITY-REPIN-QUEUE.md',
+  'docs/WORK-ORDERS.md',
+  'docs/architecture/metrics.md',
+  'docs/ci/FRICTIONLESS-PATH.md',
   'docs/contracts/CONTRACT-SELECTOR.md',
   'docs/verify-changed.md',
   // Operating guides AGENTS.md and README.md link to. A linked guide stays
@@ -209,10 +226,57 @@ const DOCS = [
   'docs/RUN-THE-FLEET.md',
   'docs/SESSIONS.md',
   'docs/daemon-tick-phases.md',
-  // The hand-written source of docs/llms.txt, the agent map the docs index
-  // links to. The generated docs/llms.txt adds every doc's first line, so the
-  // source is checked instead.
+  'docs/CODE-MODE.md',
+  'docs/CROSS-PLATFORM.md',
+  // The hand-written source of docs/llms.txt, the root llms.txt index, and
+  // the copy-paste agent guide docs/llms-full.txt. The generated docs/llms.txt
+  // adds every doc's first line, so the source is checked instead.
+  'llms.txt',
   'docs/llms-source.txt',
+  'docs/llms-full.txt',
+  // Additional active operator and contributor guides linked from docs/README.md.
+  'docs/AGENT-CHAT.md',
+  'docs/AGENT-CHECKPOINT.md',
+  'docs/AGENT-CLI-CONTRACTS.md',
+  'docs/AGENT-ROSTER.md',
+  'docs/APPEARANCE.md',
+  'docs/CHAIN-VERIFY.md',
+  'docs/DEMO.md',
+  'docs/DESKTOP-UPDATE-CHANNEL.md',
+  'docs/EMPTY-JOBS.md',
+  'docs/FLEET-CONFIG.md',
+  'docs/HOST-HEADROOM.md',
+  'docs/IDLE-ALLOWANCE.md',
+  'docs/INSTALL-TOOLS.md',
+  'docs/INTENT.md',
+  'docs/LANE-FIT.md',
+  'docs/LANE-HOLDS.md',
+  'docs/MACHINE-TELEMETRY.md',
+  'docs/MERGE-IDENTITY.md',
+  'docs/MODEL-INVENTORY.md',
+  'docs/NEEDS-YOU.md',
+  'docs/OPERATOR-GLANCE.md',
+  'docs/OUTPUT-EVAL.md',
+  'docs/PARITY.md',
+  'docs/PRODUCTION-METRICS.md',
+  'docs/PROMPT-TO-PR.md',
+  'docs/QUARANTINE-LEDGER.md',
+  'docs/QUEUE-STATS.md',
+  'docs/RESOURCE-LEDGER.md',
+  'docs/SESSION-HANDOFF.md',
+  'docs/SHIPPED.md',
+  'docs/SIGNALS.md',
+  'docs/SYSTEM-MAP.md',
+  'docs/TEST-CHANGED.md',
+  'docs/TEST-SUPPLY.md',
+  'docs/TUNE.md',
+  'docs/VERIFY-CHANGE.md',
+  'docs/ZERO-WASTE.md',
+  'docs/main-guardian.md',
+  'docs/router/calibration.md',
+  'docs/router/eval.md',
+  'docs/router/prompt-ab.md',
+  'docs/router/tune.md',
   // The website's maintainer notes (regeneration commands for its pages).
   'site/README.md',
   // The examples/ quickstart is the only examples page that walks a reader
@@ -240,6 +304,15 @@ const SITE_PAGES = [
   'site/use-cases/review-agent-work.html',
   'site/use-cases/signed-autonomy.html',
 ];
+
+/**
+ * The desktop app guides. Their `npm run` and `node scripts/…` lines run from
+ * desktop/ against desktop/package.json, so they skip the root npm-script and
+ * node-path checks; their `phm`/`ashlr` commands, verbs and flags are held to
+ * the CLI like every other doc. desktop/README.md named a removed
+ * `ashlr resource-console` command until it joined this list.
+ */
+const DESKTOP_DOCS = ['DESKTOP.md', 'desktop/README.md'];
 
 const PRE_LINE = '\u0001';
 
@@ -442,7 +515,7 @@ afterEach(() => {
 });
 
 describe('agent docs name only real CLI commands, verbs and flags', () => {
-  const all = [...DOCS, ...SITE_PAGES].flatMap(invocations);
+  const all = [...DOCS, ...SITE_PAGES, ...DESKTOP_DOCS].flatMap(invocations);
   const scriptRefs = [...DOCS, ...SITE_PAGES].flatMap(nodeScriptRefs);
 
   it('keeps companion server lists aligned with repo configuration', () => {

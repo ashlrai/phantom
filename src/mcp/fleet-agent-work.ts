@@ -12,5 +12,4 @@ export {
 } from '../core/agents/bus-work-mcp.js';
 export type {
   AgentBusWorkArgs as FleetAgentWorkArgs,
-  AgentBusWorkDeps as FleetAgentWorkDeps,
 } from '../core/agents/bus-work-mcp.js';

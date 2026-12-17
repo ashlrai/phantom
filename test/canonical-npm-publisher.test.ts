@@ -129,6 +129,7 @@ describe('canonical npm publication admission', () => {
   });
   it('allows publication only for confirmed absence and verifies the archive before the consumer', () => {
     const workflow = parse(readFileSync(new URL('../.github/workflows/publish-canonical-npm.yml', import.meta.url), 'utf8'));
+    expect(workflow.jobs.publish['timeout-minutes']).toBe(30);
     const steps: {name?: string; run?: string}[] = workflow.jobs.publish.steps;
     const publish = steps.findIndex(step => step.name === 'Publish original archive once or reconcile public presence');
     expect(steps[publish].run).toMatch(/publication-status[^\n]*\nif \[\[ "\$status" == 'absent' \]\]; then\n(?: *#[^\n]*\n)? *npm publish[^\n]*\nelif \[\[ "\$status" != 'present' \]\]; then/);
@@ -197,6 +198,7 @@ describe('canonical publication recovery', () => {
 
 describe('public registry processing', () => {
   const accepted = acceptPackageIdentity(input, pkg, receipt, bytes);
+  const registryBudget = 20 * 60_000;
   const packument = (latest: string) => ({name: accepted.name, 'dist-tags': {latest}});
   const versionMetadata = () => ({name: accepted.name, version: accepted.version,
     dist: {tarball: `https://registry.npmjs.org/@ashlr/phantom/-/phantom-${accepted.version}.tgz`, integrity: accepted.integrity,
@@ -316,6 +318,29 @@ describe('public registry processing', () => {
       expect(read).toHaveBeenCalledTimes(4);
     } finally {vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
   });
+  it('verifies the original archive after the registry lag observed for v4.0.5', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-test-'));
+    const metadata = versionMetadata();
+    vi.useFakeTimers();
+    const started = Date.now();
+    const visibleAfter = 19 * 60_000 + 28_000;
+    const read = vi.fn(async (url: string | URL) => {
+      if (String(url) === metadata.dist.tarball) return new Response(bytes);
+      if (String(url).endsWith(`/${accepted.version}`)) {
+        return Date.now() - started < visibleAfter ? new Response('', {status: 404}) : Response.json(metadata);
+      }
+      expect(url).toBe('https://registry.npmjs.org/@ashlr%2Fphantom');
+      return Response.json(installCatalog(metadata));
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.stubGlobal('fetch', read);
+    try {
+      const verification = reconcileRegistry(accepted, dir);
+      await Promise.all([vi.runAllTimersAsync(), verification]);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(visibleAfter);
+      expect(JSON.parse(readFileSync(join(dir, 'registry-metadata.json'), 'utf8'))).toEqual(metadata);
+    } finally {log.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
+  });
   it('caps registry backoff at five seconds and logs every attempt without changing tarball requests', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-test-'));
     const metadata = {name: accepted.name, version: accepted.version, dist: {tarball: `https://registry.npmjs.org/@ashlr/phantom/-/phantom-${accepted.version}.tgz`, integrity: accepted.integrity, attestations: {provenance: {predicateType: 'https://slsa.dev/provenance/v1'}}}};
@@ -416,7 +441,7 @@ describe('public registry processing', () => {
       expect(existsSync(join(dir, 'registry-metadata.json'))).toBe(false);
     } finally {vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
   });
-  it('keeps the same fifteen-minute deadline when only the install catalog is stale', async () => {
+  it('keeps the twenty-minute deadline when only the install catalog is stale', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-catalog-')); const metadata = versionMetadata();
     vi.useFakeTimers(); const started = Date.now(); const versionTimes: number[] = []; const catalogTimes: number[] = [];
     const read = vi.fn(async (url: string | URL) => {
@@ -428,8 +453,8 @@ describe('public registry processing', () => {
     try {
       const rejected = expect(reconcileRegistry(accepted, dir)).rejects.toThrow('Public install catalog is still processing');
       await vi.runAllTimersAsync(); await rejected;
-      expect(Date.now() - started).toBe(900_000);
-      const attempts = [0, 2000, 6000, ...Array.from({length: 178}, (_, index) => 11000 + index * 5000)];
+      expect(Date.now() - started).toBe(registryBudget);
+      const attempts = [0, 2000, 6000, ...Array.from({length: 238}, (_, index) => 11000 + index * 5000)];
       expect(catalogTimes).toEqual(attempts); expect(versionTimes).toEqual(attempts);
       expect(existsSync(join(dir, 'registry-metadata.json'))).toBe(false); expect(vi.getTimerCount()).toBe(0);
     } finally {log.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
@@ -437,7 +462,7 @@ describe('public registry processing', () => {
   it('refuses an exact catalog that arrives at the existing deadline without fetching an archive', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-catalog-')); vi.useFakeTimers(); const started = Date.now();
     const read = vi.fn().mockResolvedValueOnce(Response.json(versionMetadata())).mockImplementationOnce(async () => {
-      vi.setSystemTime(started + 900_000); return Response.json(installCatalog());
+      vi.setSystemTime(started + registryBudget); return Response.json(installCatalog());
     });
     vi.stubGlobal('fetch', read);
     try {
@@ -449,7 +474,7 @@ describe('public registry processing', () => {
   it('caps the new catalog request by the remaining original deadline', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'phantom-registry-catalog-')); vi.useFakeTimers(); const started = Date.now();
     const timeout = vi.spyOn(AbortSignal, 'timeout');
-    const read = vi.fn().mockImplementationOnce(async () => {vi.setSystemTime(started + 899_990); return Response.json(versionMetadata());})
+    const read = vi.fn().mockImplementationOnce(async () => {vi.setSystemTime(started + registryBudget - 10); return Response.json(versionMetadata());})
       .mockResolvedValueOnce(Response.json(installCatalog())).mockResolvedValueOnce(new Response(bytes));
     vi.stubGlobal('fetch', read);
     try {
@@ -463,7 +488,7 @@ describe('public registry processing', () => {
     vi.useFakeTimers(); const started = Date.now();
     const read = vi.fn().mockResolvedValueOnce(Response.json(versionMetadata()))
       .mockResolvedValueOnce(Response.json(installCatalog()))
-      .mockImplementationOnce(async () => {vi.setSystemTime(started + 900_000); return new Response(bytes);});
+      .mockImplementationOnce(async () => {vi.setSystemTime(started + registryBudget); return new Response(bytes);});
     vi.stubGlobal('fetch', read);
     try {
       await expect(reconcileRegistry(accepted, dir)).rejects.toThrow('Public registry');
@@ -510,7 +535,7 @@ describe('public registry processing', () => {
     } finally {vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir, {recursive: true, force: true});}
   });
 
-  it('keeps the fifteen-minute registry deadline without reading again at expiry', async () => {
+  it('keeps the twenty-minute registry deadline without reading again at expiry', async () => {
     vi.useFakeTimers();
     const started = Date.now();
     const times: number[] = [];
@@ -523,10 +548,10 @@ describe('public registry processing', () => {
     try {
       const rejected = expect(reconcileRegistry(accepted, 'unused')).rejects.toThrow('Public registry is still processing or unavailable');
       await vi.runAllTimersAsync(); await rejected;
-      expect(Date.now() - started).toBe(900_000);
-      expect(times).toEqual([0, 2000, 6000, ...Array.from({length: 178}, (_, index) => 11000 + index * 5000)]);
+      expect(Date.now() - started).toBe(registryBudget);
+      expect(times).toEqual([0, 2000, 6000, ...Array.from({length: 238}, (_, index) => 11000 + index * 5000)]);
       expect(log).toHaveBeenCalledTimes(times.length);
-      expect(log).toHaveBeenLastCalledWith(`Registry verification attempt ${times.length}: elapsed=896000ms HTTP status=404`);
+      expect(log).toHaveBeenLastCalledWith(`Registry verification attempt ${times.length}: elapsed=1196000ms HTTP status=404`);
       expect(vi.getTimerCount()).toBe(0);
     } finally {log.mockRestore(); vi.useRealTimers(); vi.unstubAllGlobals();}
   });

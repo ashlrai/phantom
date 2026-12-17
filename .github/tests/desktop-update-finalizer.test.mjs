@@ -44,7 +44,8 @@ test('native bundle uses actual HEAD icon bytes and leaves its qualified source 
     assert.equal(f.status(), '');
     const target = join(f.root, 'desktop/src-tauri/target'); fs.mkdirSync(target);
     fs.writeFileSync(join(target, 'test-only-compiled-output'), 'compiler output');
-  });
+  // An idle-host load sample keeps the 30-minute base deadline independent of the test runner's own load.
+  }, () => {}, {avg: 1, cpus: 4});
   assert.equal(builds, 1); assert.equal(f.status(), '');
 });
 test('native bundle refuses changed tracked icons before invoking the compiler', t => {
