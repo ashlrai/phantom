@@ -37,10 +37,13 @@ import { commsReplyLabel, commsReplyPrefill } from './comms-reply.js';
 import { awaitingReply } from './comms-await.js';
 import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
+import { incidentWhen } from './incident-when.js';
 import { incidentTellPrefill } from './incident-tell.js';
 import { laneRows } from './lane-rows.js';
+import { laneStarveSummary, laneStarveTellLabel, laneStarveTellPrefill, starvedText } from './lane-starve.js';
 import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
 import { overflowText } from './list-overflow.js';
+import { mergeJobId } from './merge-job.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
@@ -85,6 +88,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   const sessions = useMemo(() => readSessions(snapshot), [snapshot]);
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
   const rows = useMemo(() => laneRows(lanes), [lanes]);
+  const starveSummary = useMemo(() => laneStarveSummary(lanes), [lanes]);
   const [laneFilter, setLaneFilter] = useState<string | null>(null);
   const [copyLabel, setCopyLabel] = useState<'Copy summary' | 'Copied' | 'Copy failed'>('Copy summary');
   // A filtered lane that left the snapshot no longer filters (derived, no effect).
@@ -162,14 +166,15 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Lanes">
       <h3 className={styles.title}>Lanes</h3>
+      {starveSummary.text !== null ? <p className={styles.meta} role="status" data-starved="true">{starveSummary.text}</p> : null}
       {rows.length === 0 ? <p className={styles.quiet}>No active lanes.</p> : <table className={styles.table}>
         <thead><tr><th>Lane</th><th className={styles.num}>Running</th><th className={styles.num}>Queued</th><th>State</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.lane} data-tone={row.tone}>
+        <tbody>{rows.map((row) => { const starved = lanes.find((l) => l.lane === row.lane); const starvedNote = starved ? starvedText(starved) : null; return <tr key={row.lane} data-tone={row.tone ?? (starvedNote ? 'warn' : undefined)}>
           <td><button type="button" className={styles.job} aria-pressed={activeLane === row.lane} aria-label={`Show sessions for ${row.lane}`} onClick={() => setLaneFilter(activeLane === row.lane ? null : row.lane)}>{row.lane}</button></td>
           <td className={styles.num}>{row.load}</td>
           <td className={styles.num}>{row.queued}</td>
-          <td>{row.stateText}</td>
-        </tr>)}</tbody>
+          <td>{row.stateText}{starved && starvedNote ? <> · {starvedNote} <button type="button" className={styles.job} aria-label={laneStarveTellLabel(starved)} onClick={() => openInterjectDialog({ prefill: laneStarveTellPrefill(starved) })}>Tell the leaders</button></> : null}</td>
+        </tr>; })}</tbody>
       </table>}
     </section>
 
@@ -213,13 +218,16 @@ export function ObservePane({ visible, host }: PaneProps) {
     <section className={styles.region} aria-label="Merge ticker">
       <h3 className={styles.title}>Merges</h3>
       {revertText ? <span className={styles.meta}>{revertText}</span> : null}
-      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, LIST_ROW_LIMIT).map((m) =>
-        <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
+      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, LIST_ROW_LIMIT).map((m) => {
+        const job = mergeJobId(m.title);
+        return <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
           <span className={styles.meta}>{m.mergedAt ? formatRelative(m.mergedAt, nowMs) : '—'}</span>
           {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{m.repo} #{m.number}</a> : <span>{m.repo} #{m.number}</span>}
           {m.revert === 'revert' ? <Tag>Revert</Tag> : m.revert === 'reverted' ? <Tag>Reverted</Tag> : null}
           <span className={styles.text}>{m.revert === 'reverted' ? <s>{m.title}</s> : m.title}</span>
-        </li>)}</ul>}
+          {job !== null ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
+        </li>;
+      })}</ul>}
       {mergeOverflow !== null ? <p className={styles.meta}>{mergeOverflow}</p> : null}
     </section>
 
@@ -258,8 +266,10 @@ export function ObservePane({ visible, host }: PaneProps) {
         {incidents.slice(0, LIST_ROW_LIMIT).map((i, index, shown) => {
           const subject = shown.findIndex((incident) => incident.text === i.text) === index
             ? i.text : `${i.text} (incident ${index + 1})`;
+          const w = incidentWhen(i, nowMs);
           return <li key={i.id} className={styles.row} data-tone="danger">
             <span className={styles.text}>{i.text}</span>
+            {w.when !== null ? <time className={styles.meta} dateTime={w.dateTime ?? undefined} title={w.title ?? undefined}>{w.when}</time> : null}
             {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}
             <Button size="sm" variant="ghost" aria-label={`Tell the leaders about ${subject}`}
               onClick={() => openInterjectDialog({ prefill: incidentTellPrefill({ kind: 'ci', text: i.text, url: i.url }) })}>Tell the leaders</Button>
