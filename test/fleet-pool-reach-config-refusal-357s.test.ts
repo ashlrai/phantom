@@ -34,14 +34,14 @@ it('pool-reach CLI prints a fixed unreadable reason for a throwing config reader
   const deps: PoolReachDeps = { readConfig, peers: { now: () => new Date(now), homeDir: () => HOME, exec } };
 
   const first = capture();
-  expect(await cmdFleetPoolReach(['--json'], deps)).toBe(0);
+  expect(await cmdFleetPoolReach(['--json'], deps)).toBe(1);
   const parsed = JSON.parse(first.out.join('\n')) as { role: string; hosts: unknown[]; reasons: string[] };
   expect(parsed).toMatchObject({ role: 'unknown', hosts: [], reasons: ['pool config: pool config unreadable'] });
   const shown = first.out.join('\n') + first.err.join('\n');
   for (const leak of [MARKER, 'pool parse failed', HOME, 'mac-primary', 'mac-backup']) expect(shown).not.toContain(leak);
 
   const second = capture();
-  expect(await cmdFleetPoolReach([], deps)).toBe(0);
+  expect(await cmdFleetPoolReach([], deps)).toBe(1);
   const human = second.out.join('\n');
   expect(human).toContain('role unknown');
   expect(human).toContain('reason: pool config: pool config unreadable');
@@ -51,7 +51,7 @@ it('pool-reach CLI prints a fixed unreadable reason for a throwing config reader
   failing = false;
   now = T2;
   const third = capture();
-  expect(await cmdFleetPoolReach(['--json'], deps)).toBe(0);
+  expect(await cmdFleetPoolReach(['--json'], deps)).toBe(1);
   const recovered = JSON.parse(third.out.join('\n')) as {
     asOf: string; role: string; reasons: string[]; hosts: { slot: string; matched: string; online: unknown }[];
   };
