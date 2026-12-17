@@ -277,6 +277,8 @@ export async function sweepPublishResumes(opts: SweepPublishResumesOptions): Pro
       const r = await resumePublish({ branch: strand.branch, repo: strand.repo, armAutoMerge: false, retry: opts.retry }, opts.gh ?? defaultGh);
       row.status = r.status; row.pr_url = r.pr_url;
       if (r.status === 'deferred' && r.deferred) row.error = r.deferred.reason;
+      // Not terminal: the branch is kept and the strand retries after the backoff once the target is fixed.
+      if (r.status === 'invalid-target' && r.invalid_target) row.error = `${r.invalid_target.code}: ${r.invalid_target.fix}`.slice(0, 200);
     } catch (error) {
       row.status = 'error';
       row.error = (error instanceof Error ? error.message : 'resume failed').slice(0, 200);

@@ -2672,6 +2672,7 @@
     "src/core/util/escape-regexp.ts",
     "src/core/util/execution-lease.ts",
     "src/core/util/format-tokens.ts",
+    "src/core/util/fs-probes.ts",
     "src/core/util/github-installation-token.ts",
     "src/core/util/immutable-private-record-store.ts",
     "src/core/util/is-finite-number.ts",

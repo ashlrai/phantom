@@ -29,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true });
   process.env.HOME = origHome;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -78,9 +79,13 @@ describe('getProviderRegistry with sparse config', () => {
     // regression. llama-server — the local fleet's serving runtime — is always
     // probed at its resolved endpoint whether or not anyone wrote one into the
     // config, because a fleet runtime that is silently missing from this
-    // registry is exactly the failure the registry exists to surface. `fetch`
-    // is stubbed healthy above, so the probe succeeds and a real, free, local
-    // provider is reported as active.
+    // registry is exactly the failure the registry exists to surface. Stub
+    // `fetch` healthy in this test (rather than depending on an earlier test's
+    // leaked global) so the probe succeeds regardless of execution order.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ models: [{ name: 'qwen2.5:72b-instruct-q4_K_M' }] }),
+    }));
     const emptyCfg = {
       user: { id: 'test', name: 'Test' },
       models: { providerChain: [] },

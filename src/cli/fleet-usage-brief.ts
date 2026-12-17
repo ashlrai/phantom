@@ -8,7 +8,7 @@ const USAGE_BRIEF_MAX_POOLS = 40;
 const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
-const usage = `Usage: phm fleet usage-brief [--pool <name>] [--json]
+const usage = `Usage: phm fleet usage-brief [--pool <name>] [--json] [--max-age-seconds <positive integer>]
 One compact, public-safe usage runway briefing from the measured history (phm fleet usage-history is the full series).
 Prints the generated time and source state, then one line per pool: used share, reset time, runway verdict,
 measured pace and target pace when known. Unknown stays unknown; nothing is estimated.
@@ -16,6 +16,8 @@ This read may record fresh observations locally (metrics/usage-history.json). Re
 authorize dispatch and does not certify any provider balance.
 At most ${USAGE_BRIEF_MAX_POOLS} pools are shown; the report names the total and the omitted count, and a
 truncated briefing exits 1. --pool narrows the read to one pool; a selection with no matching observation exits 1.
+--max-age-seconds requires every listed observation to be no older than the budget (inclusive);
+missing, invalid or future observations and empty results fail. Freshness failure exits 1.
 --json prints ${USAGE_BRIEF_SCHEMA} {schema,v,generated_at,source_state,selection?,pools:[{pool,used_pct,
 observed_at,reset_at,verdict,pace_per_hour,pace_6h_per_hour,runway_hours,hours_to_reset,hours_early,
 unspent_pct,target_pace_per_hour}],pools_total,pools_omitted,truncated}: an allowlisted summary, never the
@@ -59,6 +61,7 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
   let json = false;
   let pool: string | undefined;
+  let maxAgeSeconds: number | undefined;
   // --json can sit after the flag that fails, so the usage refusal reads it
   // off raw argv; the refusal is one parseable sanitized document on stdout.
   const usageFail = (): number => {
@@ -69,7 +72,11 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
     const arg = args[i]!;
     if (arg === '--json' && !json) json = true;
     else if (arg === '--pool' && pool === undefined && POOL.test(args[i + 1] ?? '')) pool = args[++i]!;
-    else return usageFail();
+    else if (arg === '--max-age-seconds' && maxAgeSeconds === undefined && /^[0-9]+$/.test(args[i + 1] ?? '')) {
+      const value = Number(args[++i]);
+      if (!Number.isSafeInteger(value) || value <= 0) return usageFail();
+      maxAgeSeconds = value;
+    } else return usageFail();
   }
   let history: UsageHistoryV1;
   try {
@@ -89,10 +96,21 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
   const state = text(history?.source_state);
   const degraded = state !== 'healthy' && state !== 'missing';
   const selection = pool === undefined ? undefined : { pool, matched: selected.length > 0 };
+  const evaluatedMs = maxAgeSeconds === undefined ? undefined : Date.now();
+  const freshnessPools = evaluatedMs === undefined ? undefined : shown.map(row => {
+    const observed = row.observed_at === null ? NaN : Date.parse(row.observed_at);
+    const ageSeconds = Number.isFinite(observed) && observed <= evaluatedMs ? (evaluatedMs - observed) / 1000 : null;
+    return { pool: row.pool, ageSeconds, satisfied: ageSeconds !== null && ageSeconds <= maxAgeSeconds! };
+  });
+  const freshness = freshnessPools === undefined ? undefined : {
+    maxAgeSeconds: maxAgeSeconds!, evaluatedAt: new Date(evaluatedMs!).toISOString(),
+    satisfied: freshnessPools.length > 0 && freshnessPools.every(row => row.satisfied), pools: freshnessPools,
+  };
   const brief = {
     schema: USAGE_BRIEF_SCHEMA, v: 1, generated_at: text(history?.generated_at),
     source_state: state ?? 'degraded',
     ...(selection ? { selection } : {}),
+    ...(freshness ? { freshness } : {}),
     pools: shown, pools_total: selected.length, pools_omitted: omitted, truncated: omitted > 0,
   };
   const publicBrief = sanitizePublicJson(brief) as typeof brief;
@@ -108,10 +126,15 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
         ? `Pool ${publicBrief.selection.pool}: matched.` : `Pool ${publicBrief.selection.pool}: unknown (no matching observation).`] : []),
       ...(publicBrief.truncated ? [`Showing ${publicBrief.pools.length} of ${publicBrief.pools_total} pools; ${publicBrief.pools_omitted} omitted.`] : []),
       ...(publicBrief.pools.length ? publicBrief.pools.map(row => briefLine(row, nowMs)) : ['No readings yet.']),
+      ...(publicBrief.freshness ? [
+        `Freshness budget ${publicBrief.freshness.maxAgeSeconds}s: ${publicBrief.freshness.satisfied ? 'satisfied' : 'not satisfied'}.`,
+        ...publicBrief.freshness.pools.filter(row => !row.satisfied).map(row =>
+          `Pool ${row.pool}: freshness ${row.ageSeconds === null ? 'unknown' : 'stale'}.`),
+      ] : []),
     ];
     for (const line of lines) console.log(line.replace(CONTROL, ' '));
   }
-  return degraded || omitted > 0 || selection?.matched === false ? 1 : 0;
+  return degraded || omitted > 0 || selection?.matched === false || freshness?.satisfied === false ? 1 : 0;
 }
 
 // Convention export is deliberately non-async so the generated fleet registry

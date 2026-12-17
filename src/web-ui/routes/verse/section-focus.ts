@@ -66,7 +66,6 @@ export function createSectionFocus<Target extends object>(
 
 export type AgentsFocusKind = 'new' | 'new-multi' | 'board';
 export type AgentsFocusTarget = { kind: AgentsFocusKind; cardId?: string };
-export type AgentsFocusRequest = SectionFocusRequest<AgentsFocusTarget>;
 
 const agentsFocus = createSectionFocus<AgentsFocusTarget>('agents');
 export function requestAgentsFocus(kind: AgentsFocusKind, cardId?: string): void {
@@ -81,7 +80,6 @@ export const resetAgentsFocus = agentsFocus.reset;
 // --- Automations ---
 
 export type AutomationsFocusKind = 'list' | 'new';
-export type AutomationsFocusRequest = SectionFocusRequest<{ kind: AutomationsFocusKind }>;
 
 const automationsFocus = createSectionFocus<{ kind: AutomationsFocusKind }>('automations');
 export function requestAutomationsFocus(kind: AutomationsFocusKind): void {
@@ -105,8 +103,6 @@ export type LeaderFocusTarget =
       /** The question's words (a fallback when the thread has no question message for it). */
       text: string | null;
     };
-export type LeaderFocusRequest = SectionFocusRequest<LeaderFocusTarget>;
-
 const leaderFocus = createSectionFocus<LeaderFocusTarget>('mind');
 export const requestLeaderFocus = leaderFocus.request;
 export const getLeaderFocus = leaderFocus.get;
@@ -118,7 +114,6 @@ export const resetLeaderFocus = leaderFocus.reset;
 // --- Playbooks ---
 
 export type PlaybookFocusTarget = { kind: 'run' } | { kind: 'workflows' };
-export type PlaybookFocusRequest = SectionFocusRequest<PlaybookFocusTarget>;
 
 const playbookFocus = createSectionFocus<PlaybookFocusTarget>('playbooks');
 export const requestPlaybookFocus = playbookFocus.request;
@@ -131,7 +126,6 @@ export const resetPlaybookFocus = playbookFocus.reset;
 // --- Wiki ---
 
 export type WikiFocusTarget = { kind: 'repo' | 'ask'; projectPath: string | null };
-export type WikiFocusRequest = SectionFocusRequest<WikiFocusTarget>;
 
 const wikiFocus = createSectionFocus<WikiFocusTarget>('wiki');
 export const requestWikiFocus = wikiFocus.request;
