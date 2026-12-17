@@ -16,7 +16,7 @@ export async function handleTeamInvites(req: IncomingMessage, res: ServerRespons
   try { input = JSON.parse(await readBody(req)); }
   catch { sendJson(res, 400, { error: 'Invalid JSON body.' }); return true; }
   if (!input || typeof input !== 'object' || Array.isArray(input)) { sendJson(res, 400, { error: 'Expected an object.' }); return true; }
-  const body: Record<string, unknown> = input;
+  const body = input as Record<string, unknown>;
   const { token, ttlMs, assertion } = body;
   const accept = !!match[2];
   const allowed = accept ? ['token', 'assertion'] : ['ttlMs', 'assertion'];

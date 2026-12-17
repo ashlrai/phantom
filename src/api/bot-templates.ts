@@ -32,7 +32,7 @@ export async function handleBotTemplates(req: IncomingMessage, res: ServerRespon
   try { input = JSON.parse(await readBody(req)); }
   catch { sendJson(res, 400, { error: 'Invalid JSON body.' }); return true; }
   if (!input || typeof input !== 'object' || Array.isArray(input)) { sendJson(res, 400, { error: 'Expected an object.' }); return true; }
-  const body: Record<string, unknown> = input;
+  const body = input as Record<string, unknown>;
   const { templateId, id, name } = body;
   if (Object.keys(body).some(k => !['templateId', 'id', 'name'].includes(k)) || typeof templateId !== 'string' || typeof id !== 'string' ||
       (name !== undefined && typeof name !== 'string')) {
