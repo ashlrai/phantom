@@ -1097,8 +1097,8 @@ export function agentDocsText(): string {
   lines.push('Agent bus trail write: ashlr_agent_bus_trail_write — the `phm');
   lines.push('trail claim|beat|release` marker writes (op per verb) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
-  lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
-  lines.push('(`phm agentnet peers read`/`phm fleet peer-inbox`) admitted');
+  lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox and fleet_peer_inbox');
+  lines.push('serve the (`phm agentnet peers read`/`phm fleet peer-inbox`) admitted');
   lines.push('peer-mail page over MCP and the fleet CLI; read-only, required');
   lines.push('agent ref, the full peers read filter set, matched stays null');
   lines.push('when unproven, peer labels never identities.');
