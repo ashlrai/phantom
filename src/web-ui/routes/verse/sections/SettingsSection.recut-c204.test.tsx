@@ -12,7 +12,7 @@
  * onto current master without its duplicate UI-settings API import.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ToastProvider } from '../../../components/primitives/Toast.js';
 import { evictAll } from '../../../data/cache.js';
 import { resetAppearance } from '../../../data/appearance-store.js';
@@ -45,7 +45,11 @@ describe('SettingsSection — ui-settings recut (c204)', () => {
     );
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Settings lazy-mounts panes that import panes/index.js. Let it settle
+    // before the environment is torn down, or it rejects as an unhandled
+    // EnvironmentTeardownError and fails the web console run.
+    await act(async () => { await import('../panes/index.js'); });
     vi.unstubAllGlobals();
     clearMutationToken();
     localStorage.clear();

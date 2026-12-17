@@ -21,7 +21,7 @@ import LeaderQuestionForm, { type QuestionFormStore } from './LeaderQuestionForm
 import type { LeaderQuestionProjection, LeaderQuestionForm as QuestionForm } from './thread-types.js';
 import { LeaderComposer, type LeaderComposerProps } from './LeaderComposer.js';
 import { LeaderConversation } from './LeaderConversation.js';
-import { getLeaderFocus, requestLeaderFocus, resetLeaderFocus } from './leader-focus.js';
+import { getLeaderFocus, requestLeaderFocus, resetLeaderFocus } from '../section-focus.js';
 import { directive, directives, msg, QUESTION_TEXT, threadMessages } from './thread-fixtures.test-support.js';
 import type { LeaderThreadMessage, OperatorDirective } from './thread-types.js';
 

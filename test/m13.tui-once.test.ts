@@ -366,3 +366,15 @@ describe('runTui({ once: true }) — terminal state', () => {
     expect(capturedOutput()).not.toContain('\x1b[?25l');
   });
 });
+
+describe('runTui({ once: true }) — plain output on non-TTY', () => {
+  it.skipIf(moduleUnavailable)('emits no ANSI escapes and no trailing padding when piped', async () => {
+    await runTui!(makeConfig(), { once: true });
+    const out = capturedOutput();
+    // eslint-disable-next-line no-control-regex
+    expect(out).not.toMatch(/\x1b\[/);
+    expect(out.split('\n').every((l) => l === l.trimEnd())).toBe(true);
+    expect(out).toContain('q quit');
+    expect(out).not.toContain('enter detail');
+  });
+});

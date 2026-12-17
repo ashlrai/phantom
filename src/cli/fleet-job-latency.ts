@@ -56,6 +56,7 @@ function gitDiagnosticsOutput(report: ReturnType<typeof jobLatency>, json: boole
   if (!repositories) return 'Git diagnostics: unknown (no git_operation rows).';
   const ms = (n: number | null) => n === null ? 'unknown' : `${n}ms`;
   return [`Git diagnostics (slow fetch = ${slow_fetch_ms}ms or more):`, ...repositories.map(r =>
-    `${r.repo ?? '(unknown repository)'}: ${r.fetches} fetches, ${r.slow_fetches ?? 'unknown'} slow, slowest ${ms(r.fetch_max_ms)}, total ${ms(r.fetch_total_ms)}; `
+    `${r.repo ?? '(unknown repository)'}: ${r.fetches} fetches, ${r.slow_fetches ?? 'unknown'} slow, ${r.repeated_fetch_timeouts} repeated fetch timeouts, `
+    + `${r.fetch_timeout_events} timed-out fetches, ${r.slow_operations} slow operations, slowest ${ms(r.fetch_max_ms)}, total ${ms(r.fetch_total_ms)}; `
     + `${r.index_lock_failures} index.lock failures (${r.concurrent_index_lock_failures ?? 0} at the same time as another lane).`)].join('\n');
 }

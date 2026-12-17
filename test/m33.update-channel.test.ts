@@ -141,7 +141,7 @@ describe('npm channel command fidelity', () => {
     mocks.read.mockReturnValue(JSON.stringify({ name, version: '3.25.3' }));
     expect(await cmdUpdate(['--channel', 'npm', '--yes'])).toBe(0);
     expect(mocks.spawn.mock.calls.map(call => call.slice(0, 2))).toEqual([
-      ['npm', ['install', '-g', `${name}@latest`]],
+      ['npm', ['install', '-g', `${name}@3.25.4`]],
     ]);
     expect(mocks.spawn.mock.calls[0]?.[2]).toMatchObject({ timeout: 300_000, stdio: 'inherit' });
     expect(mocks.read).toHaveBeenCalledTimes(2);
@@ -155,12 +155,31 @@ describe('npm channel command fidelity', () => {
     expect(JSON.parse(output)).toMatchObject({ upToDate: true, updated: false });
   });
 
+  it('keeps a newer installed npm version when latest points to an older release', async () => {
+    mocks.read.mockReturnValue(JSON.stringify({ name: '@ashlr/phantom', version: '3.25.10' }));
+    expect(await cmdUpdate(['--channel', 'npm', '--yes', '--json'])).toBe(0);
+    expect(JSON.parse(output)).toMatchObject({
+      upToDate: true, updated: false, message: 'installed version 3.25.10 is newer than the registry version 3.25.4',
+    });
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
   it('keeps an offline registry unknown and never installs', async () => {
     mocks.fetch.mockRejectedValueOnce(new Error('offline'));
     expect(await cmdUpdate(['--channel', 'npm', '--yes', '--json'])).toBe(0);
     expect(mocks.spawn).not.toHaveBeenCalled();
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(output)).toMatchObject({ versionLatest: null, upToDate: null, updated: false });
+    expect(JSON.parse(output)).toMatchObject({ versionLatest: null, upToDate: null, updated: false,
+      message: expect.stringContaining('npm ping --registry https://registry.npmjs.org') });
+  });
+
+  it('reports unusable release metadata without blaming the connection', async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response('{}'));
+    expect(await cmdUpdate(['--channel', 'npm', '--check'])).toBe(0);
+    expect(output).toContain('npm did not return a usable release version');
+    expect(output).toContain('npm view @ashlr/hub@latest version --registry https://registry.npmjs.org');
+    expect(output).not.toContain('registry unreachable');
+    expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
   it.each(['not JSON', 'null', '[]', '{}', '{"name":"@other/phantom"}'])('refuses invalid own metadata before any effect %#', async raw => {

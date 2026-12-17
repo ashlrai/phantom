@@ -351,6 +351,28 @@ function printDaemonUsageError(message: string, subcommand?: DaemonSubcommand): 
   return 2;
 }
 
+/** The one fix for a module that failed to import: the install is partial or stale. */
+const REINSTALL_FIX =
+  'Run `phm update` (from a source checkout: `npm ci && npm run build`), then retry.';
+
+/**
+ * A lazily imported core module failed to load. Say which command could not
+ * run and how to repair the install, instead of naming source files and
+ * internal milestone numbers. No state was touched before this point.
+ */
+function reportModuleUnavailable(col: ReturnType<typeof makeColors>, command: string): number {
+  console.error(
+    col.red('error: ') +
+      `\`phm daemon ${command}\` could not load part of Phantom, so this install looks incomplete or out of date. ` +
+      `No state was changed. ${REINSTALL_FIX}`,
+  );
+  return 1;
+}
+
+/** Where config lives and how to check it, for config read failures. */
+const CONFIG_FIX =
+  'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then check it loads with `phm config list`.';
+
 interface StartFlags {
   once: boolean;
   dryRun: boolean;
@@ -706,30 +728,26 @@ async function cmdDaemonStart(flags: StartFlags): Promise<number> {
     const which = process.env['ASHLR_IN_DAEMON'] ? 'ASHLR_IN_DAEMON' : 'ASHLR_IN_SWARM';
     console.error(
       col.red('error: ') +
-        `daemon start refused: ${which} is set — no daemon-inside-daemon / daemon-inside-swarm.`,
+        `daemon start refused: ${which} is set, so this shell is already inside a daemon or swarm run ` +
+        `and a nested daemon is not allowed. Start it from a normal terminal, or run \`unset ${which}\` first.`,
     );
     return 1;
   }
 
   const loadConfig = await importConfig(true, true);
-  if (!loadConfig) {
-    console.error(col.red('error: ') + 'daemon requires src/core/config.ts.');
-    return 1;
-  }
+  if (!loadConfig) return reportModuleUnavailable(col, 'start');
 
   const loop = await importLoop();
-  if (!loop) {
-    console.error(
-      col.red('error: ') + 'daemon requires src/core/daemon/loop.ts (M24 module not yet built).',
-    );
-    return 1;
-  }
+  if (!loop) return reportModuleUnavailable(col, 'start');
 
   let cfg: AshlrConfig;
   try {
     cfg = loadConfig();
   } catch (e) {
-    console.error(col.red('error: ') + 'Failed to load config: ' + (e instanceof Error ? e.message : String(e)));
+    console.error(
+      col.red('error: ') + 'Failed to load config: ' + (e instanceof Error ? e.message : String(e)).replace(/\.\s*$/, '') +
+        `. The daemon was not started. ${CONFIG_FIX}`,
+    );
     return 1;
   }
 
@@ -771,11 +789,14 @@ async function cmdDaemonStart(flags: StartFlags): Promise<number> {
   });
 
   if (finalState.startRefusal) {
-    console.error(col.red('error: ') + `daemon start refused: ${finalState.startRefusal}`);
+    const { explainDaemonRefusal } = await import('./errors.js');
+    const { why, fix } = explainDaemonRefusal(finalState.startRefusal);
+    console.error(col.red('error: ') + `daemon start refused: ${finalState.startRefusal}\nWhy: ${why}\nFix: ${fix}`);
     return 1;
   }
   if (finalState.terminalFailure) {
     console.error(col.red('error: ') + `daemon stopped after terminal failure: ${finalState.terminalFailure}`);
+    console.error(col.dim('Run `phm daemon doctor` to check the daemon record, then `phm daemon start` to restart it.'));
     return 1;
   }
 
@@ -815,18 +836,14 @@ async function cmdDaemonStop(): Promise<number> {
   const col = makeColors(tty);
 
   const loop = await importLoop();
-  if (!loop) {
-    console.error(
-      col.red('error: ') + 'daemon requires src/core/daemon/loop.ts (M24 module not yet built).',
-    );
-    return 1;
-  }
+  if (!loop) return reportModuleUnavailable(col, 'stop');
 
   const stopped = loop.stopDaemon();
   if (stopped !== undefined && (!stopped.ok || !stopped.quiesced)) {
     console.error(
       col.red('error: ') +
-      `daemon stop could not confirm quiescence (${stopped.reason}); inspect kill state and reconcile active work before retrying.`,
+      `daemon stop could not confirm quiescence (${stopped.reason}): Phantom could not prove that running work has stopped. ` +
+      'Check what is still active with `phm daemon status`, then retry `phm daemon stop`.',
     );
     return 1;
   }
@@ -866,7 +883,8 @@ async function cmdDaemonPause(on: boolean): Promise<number> {
   if (!result.ok) {
     console.error(
       col.red('error: ') +
-      `daemon ${on ? 'pause' : 'resume'} failed (${result.reason}); dispatch is treated as PAUSED until the sentinel reads cleanly.`,
+      `daemon ${on ? 'pause' : 'resume'} failed (${result.reason}); dispatch is treated as PAUSED until the pause file ${result.state.path} reads cleanly. ` +
+      `Check its owner and permissions with \`ls -l ${result.state.path}\`, then retry \`phm daemon ${on ? 'pause' : 'resume'}\`.`,
     );
     return 1;
   }
@@ -900,12 +918,7 @@ async function cmdDaemonStatus(jsonMode: boolean): Promise<number> {
   const col = makeColors(tty);
 
   const stateMod = await importState();
-  if (!stateMod) {
-    console.error(
-      col.red('error: ') + 'daemon requires src/core/daemon/state.ts (M24 module not yet built).',
-    );
-    return 1;
-  }
+  if (!stateMod) return reportModuleUnavailable(col, 'status');
 
   const strictState = stateMod.loadDaemonStateStrict();
   const state = strictState.ok ? strictState.state : stateMod.loadDaemonState();
@@ -1554,16 +1567,10 @@ async function cmdDaemonInstall(autostart: boolean): Promise<number> {
   }
 
   const svcMod = await importServiceManager();
-  if (!svcMod) {
-    console.error(col.red('error: ') + 'daemon service manager not available (M93 module not built).');
-    return 1;
-  }
+  if (!svcMod) return reportModuleUnavailable(col, 'install');
 
   const daemonServiceInstallOptions = await importServiceConfig();
-  if (!daemonServiceInstallOptions) {
-    console.error(col.red('error: ') + 'daemon service config not available (M93 module not built).');
-    return 1;
-  }
+  if (!daemonServiceInstallOptions) return reportModuleUnavailable(col, 'install');
 
   // Pull budget/interval/parallel from config for the service args.
   const loadConfig = await importConfig();
@@ -1582,6 +1589,7 @@ async function cmdDaemonInstall(autostart: boolean): Promise<number> {
     else await svcMod.install(opts);
   } catch (e) {
     console.error(col.red('error: ') + 'Service installation failed: ' + (e instanceof Error ? e.message : String(e)));
+    console.error(col.dim('Check what the OS registered with `phm daemon service-status`, then retry `phm daemon install`.'));
     return 1;
   }
 
@@ -1622,15 +1630,13 @@ async function cmdDaemonUninstall(): Promise<number> {
   const col = makeColors(tty);
 
   const svcMod = await importServiceManager();
-  if (!svcMod) {
-    console.error(col.red('error: ') + 'daemon service manager not available (M93 module not built).');
-    return 1;
-  }
+  if (!svcMod) return reportModuleUnavailable(col, 'uninstall');
 
   try {
     await svcMod.uninstall({});
   } catch (e) {
     console.error(col.red('error: ') + 'Service uninstall failed: ' + (e instanceof Error ? e.message : String(e)));
+    console.error(col.dim('Check what is still registered with `phm daemon service-status`, then retry `phm daemon uninstall`.'));
     return 1;
   }
 
@@ -1649,20 +1655,11 @@ async function cmdDaemonServiceStatus(jsonMode: boolean): Promise<number> {
   const col = makeColors(tty);
 
   const svcMod = await importServiceManager();
-  if (!svcMod) {
-    console.error(col.red('error: ') + 'daemon service manager not available (M93 module not built).');
-    return 1;
-  }
+  if (!svcMod) return reportModuleUnavailable(col, 'service-status');
 
   const daemonServiceInstallOptions = await importServiceConfig();
   const loadConfig = await importConfig(true, true);
-  if (!daemonServiceInstallOptions || !loadConfig) {
-    console.error(
-      col.red('error: ')
-      + 'daemon service configuration is unavailable; configured service arguments cannot be verified.',
-    );
-    return 1;
-  }
+  if (!daemonServiceInstallOptions || !loadConfig) return reportModuleUnavailable(col, 'service-status');
 
   let opts: ServiceInstallOptions;
   try {
@@ -1671,7 +1668,8 @@ async function cmdDaemonServiceStatus(jsonMode: boolean): Promise<number> {
     console.error(
       col.red('error: ')
       + 'daemon service configuration is unreadable; configured service arguments cannot be verified: '
-      + (error instanceof Error ? error.message : String(error)),
+      + (error instanceof Error ? error.message : String(error)).replace(/\.\s*$/, '')
+      + `. ${CONFIG_FIX}`,
     );
     return 1;
   }

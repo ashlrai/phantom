@@ -30,7 +30,7 @@
  * Pure: no I/O, no DNS. Reads env only where a caller passes it.
  */
 
-import { isRecord } from './tool-calls.js';
+import { isRecord } from '../util/is-record.js';
 
 export type LocalInferenceProvider = 'ollama' | 'omlx' | 'openai-compat';
 const LOCAL_INFERENCE_PROVIDERS: readonly LocalInferenceProvider[] = ['ollama', 'omlx', 'openai-compat'];
@@ -79,11 +79,6 @@ function splitAuthority(authority: string): { host: string; port?: string } | nu
   const idx = authority.lastIndexOf(':');
   if (idx < 0) return { host: authority };
   return { host: authority.slice(0, idx), port: authority.slice(idx + 1) };
-}
-
-/** True for the loopback hosts this gate accepts: 127.0.0.1, [::1], localhost. */
-export function isLoopbackHost(host: string): boolean {
-  return LOOPBACK_HOSTS.has(host.toLowerCase());
 }
 
 /** Pin localhost to a loopback literal so local endpoints never need DNS. */

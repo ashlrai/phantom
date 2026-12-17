@@ -12,7 +12,7 @@
  *   503 the session list could not be read
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { SESSION_FILTER_RE } from '../fleet/live-sessions.js';
 import { buildSessionFind, FIND_QUERY_CHARS, findWords, type SessionFindV1 } from '../fleet/session-find.js';
 import { readSessionFindParts, type SessionThreadsPartsRead } from '../fleet/session-threads-read.js';

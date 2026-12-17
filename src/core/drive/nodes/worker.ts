@@ -120,6 +120,25 @@ function poolSessionLive(config: PoolConfig): boolean {
   } catch { return false; }
 }
 
+/** One log line per cycle: every attempt that claimed a job keeps its own
+ * entry; identical job-less outcomes (`{held:'attempt-unavailable'}` x 64,
+ * `{pulled:false}` x 63) collapse into one entry with a `count`. */
+export function collapseAttempts(attempts: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const counts = new Map<string, { entry: Record<string, unknown>; count: number }>();
+  for (const entry of attempts) {
+    if (typeof entry['jobId'] === 'string') { out.push(entry); continue; }
+    const key = JSON.stringify(entry);
+    const prior = counts.get(key);
+    if (prior) { prior.count++; continue; }
+    const group = { entry: { ...entry }, count: 1 };
+    counts.set(key, group);
+    out.push(group.entry);
+  }
+  for (const group of counts.values()) if (group.count > 1) group.entry['count'] = group.count;
+  return out;
+}
+
 /** Trusted host runner receives references, never arbitrary commands from queue records.
  * Runner must sandbox provider work and fence any effects; it cannot publish. Diagnostics are
  * discarded. Only a bounded result reference is returned to primary custody.
@@ -162,7 +181,7 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
       return isHostStats(sample) && json.length <= 64 * 1024 ? ['--host-stats', json] : [];
     } catch { return []; }
   };
-  let active = 0;
+  let active = 0, skipped = 0;
   const activeClaims = new Map<string, string>();
   const syncReplica = () => {
     void import('../../fleet/fleet-replica.js')
@@ -179,21 +198,43 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     return report.sample ? ['--capacity', JSON.stringify(report.sample)] : [];
   };
   const usage = () => String(Math.min(1000, Math.round(active / capacity.slots * 1000)));
-  const attempt = async (): Promise<Record<string, unknown>> => {
-    const admission = capacityNow();
-    const advertised = routerSlots(admission);
-    callPool(config, 'beat', [...identity, ...telemetry(), ...capacityReport(admission, advertised), '--usage', usage(), '--slots', String(advertised), ...(auth ? ['--auth', auth] : [])]);
-    if (admission.held) return { held: admission.held };
+  // The batch fans out one attempt per slot, and each attempt's pool calls are
+  // synchronous SSH round trips (each one boots `phm node rpc` on the witness).
+  // When the first attempt learns something that holds for every sibling (the
+  // queue is empty, the host is under pressure, it has no free host slot, or the
+  // pool is unreachable), the remaining initial attempts reuse that answer instead
+  // of repeating the round trips: a 64-slot host used to spend 64 to 128 SSH
+  // spawns per cycle to learn one fact. It is set synchronously, before the
+  // attempt's first await, so siblings started in the same tick see it.
+  let batchHold: Record<string, unknown> | null = null;
+  const holdBatch = (initial: boolean, result: Record<string, unknown>): Record<string, unknown> => {
+    if (initial && batchHold === null) batchHold = result;
+    return { ...result };
+  };
+  const attempt = async (initial: boolean): Promise<Record<string, unknown>> => {
+    if (initial && batchHold !== null) { skipped++; return { ...batchHold }; }
+    let admission: NodeCapacity;
+    try {
+      admission = capacityNow();
+      const advertised = routerSlots(admission);
+      callPool(config, 'beat', [...identity, ...telemetry(), ...capacityReport(admission, advertised), '--usage', usage(), '--slots', String(advertised), ...(auth ? ['--auth', auth] : [])]);
+    } catch (error) {
+      holdBatch(initial, { held: 'attempt-unavailable' });
+      throw error;
+    }
+    if (admission.held) return holdBatch(initial, { held: admission.held });
     let hostLease: HostSlotLease | null;
     try { hostLease = hostSlots().acquire(nodeRamSlots(admission.ramBytes)); }
-    catch { return { slots: 0, held: 'host-slots-unmeasured' }; }
-    if (!hostLease) return { slots: 0, held: 'host-slots-exhausted' };
-    try { return await runAttempt(hostLease); }
+    catch { return holdBatch(initial, { slots: 0, held: 'host-slots-unmeasured' }); }
+    if (!hostLease) return holdBatch(initial, { slots: 0, held: 'host-slots-exhausted' });
+    try { return await runAttempt(hostLease, initial); }
     finally { hostLease.release(); }
   };
-  const runAttempt = async (hostLease: HostSlotLease): Promise<Record<string, unknown>> => {
-    const pulled = callPool(config, 'pull', identity);
-    if (pulled.demoted || !pulled.result['pulled']) return { pulled: false };
+  const runAttempt = async (hostLease: HostSlotLease, initial: boolean): Promise<Record<string, unknown>> => {
+    let pulled: ReturnType<typeof callPool>;
+    try { pulled = callPool(config, 'pull', identity); }
+    catch (error) { holdBatch(initial, { held: 'attempt-unavailable' }); throw error; }
+    if (pulled.demoted || !pulled.result['pulled']) return holdBatch(initial, { pulled: false });
     const claim = pulled.result['claim'] as JobClaim;
     const job = pulled.result['job'] as JobView;
     const jobCapacity = () => readNodeCapacity(light, { ...(job.pack ? { pack: job.pack } : {}), lease: hostLease });
@@ -305,13 +346,14 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     // Keep one fenced node session until every slot settles; never leave while a sibling runs.
     // A retryable runner error gets one more pull in this session, so a repeat failure can decline.
     const slot = async (): Promise<Record<string, unknown>> => {
-      const first = await attempt();
+      const first = await attempt(true);
       if (first['held'] !== 'runner-error' || first['declined'] === true || first['released'] !== true) return first;
-      return { ...await attempt(), previous: first };
+      return { ...await attempt(false), previous: first };
     };
     const settled = await Promise.allSettled(Array.from({ length: capacity.slots }, () => slot()));
     const attempts = settled.map(result => result.status === 'fulfilled' ? result.value : { held: 'attempt-unavailable' });
-    return attempts.length === 1 ? attempts[0]! : { slots: capacity.slots, attempts };
+    return attempts.length === 1 ? attempts[0]! : { slots: capacity.slots, attempts: collapseAttempts(attempts),
+      ...(skipped ? { skipped } : {}) };
   } finally {
     clearInterval(replicaTimer);
     try { callPool(config, 'leave', identity); } catch { /* expiry fences uncertain sessions */ }

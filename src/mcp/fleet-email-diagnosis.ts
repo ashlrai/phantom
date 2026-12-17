@@ -18,10 +18,9 @@ import {
   parseCommsEmailDiagnosisArgs, readCommsEmailDiagnosis,
 } from '../core/comms/email-diagnosis-mcp.js';
 import type {
-  CommsEmailDiagnosisDeps, CommsEmailDiagnosisReport, CommsEmailDiagnosisSourceState,
+  CommsEmailDiagnosisDeps, CommsEmailDiagnosisReport,
 } from '../core/comms/email-diagnosis-mcp.js';
 
-export type FleetEmailDiagnosisSourceState = CommsEmailDiagnosisSourceState;
 export type FleetEmailDiagnosisReport = CommsEmailDiagnosisReport;
 export type FleetEmailDiagnosisDeps = CommsEmailDiagnosisDeps;
 

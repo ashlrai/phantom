@@ -39,6 +39,7 @@ import {
   type VerseAttachment,
   type VerseAttachmentUpload,
 } from './workbench-types.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 /** Files one chat may hold at once; the oldest must be removed first. */
 export const VERSE_ATTACHMENTS_PER_SESSION = 24;
@@ -331,10 +332,6 @@ export interface ResolvedAttachments {
   dirs: string[];
 }
 
-function escapeRe(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /**
  * Find `@<this chat's attachment dir>/<stored name>` tokens in the message —
  * written with the absolute path or the `~` spelling the API showed — and
@@ -347,7 +344,7 @@ export function resolveAttachmentRefs(text: string, dir: string, home: string = 
   if (home && (dir.startsWith(`${home}/`) || dir.startsWith(`${home}\\`))) {
     spellings.push(`~${dir.slice(home.length)}`);
   }
-  const pattern = new RegExp(`@(${spellings.map(escapeRe).join('|')})[/\\\\]([0-9a-f]{8}-[A-Za-z0-9._-]{1,140})`, 'g');
+  const pattern = new RegExp(`@(${spellings.map(escapeRegExp).join('|')})[/\\\\]([0-9a-f]{8}-[A-Za-z0-9._-]{1,140})`, 'g');
   const files: string[] = [];
   const out = text.replace(pattern, (whole, _prefix: string, stored: string) => {
     // A trailing sentence period is punctuation, not part of the name.

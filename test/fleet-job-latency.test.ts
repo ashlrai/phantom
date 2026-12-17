@@ -862,29 +862,32 @@ it('excludes non-launch receipts from the attempt population and timing boundari
 });
 
 const gitRow = (o: Record<string, unknown>) => JSON.stringify({ event: 'git_operation', machine: 'mac-a', lane: 'work', ...o });
-it('reports per-repository slow fetches, index.lock failures and concurrent failures', async () => {
+it('reports per-repository slow fetches, repeated fetch timeouts, and concurrent failures', async () => {
   const text = [
     gitRow({ operation: 'fetch', repo: 'phantom', ts: '2026-01-01T00:00:10Z', elapsed_ms: 6000, retries: 0 }),
     gitRow({ operation: 'fetch', repo: 'phantom', ts: '2026-01-01T00:01:10Z', elapsed_ms: 400, retries: 0 }),
     gitRow({ operation: 'fetch', repo: 'phantom', ts: '2026-01-01T00:02:10Z', retries: 0 }),
+    gitRow({ operation: 'fetch', repo: 'phantom', ts: '2026-01-01T00:04:10Z', elapsed_ms: 5100, retries: 2, timed_out: true }),
+    gitRow({ operation: 'push', repo: 'phantom', ts: '2026-01-01T00:05:10Z', elapsed_ms: 5200, retries: 0 }),
     // Another lane's lock failures land inside the 6s fetch window, and two lanes fail together.
     gitRow({ lane: 'fast', operation: 'index.lock', repo: 'phantom', ts: '2026-01-01T00:00:08Z', failed: true }),
     gitRow({ lane: 'fast', operation: 'index.lock', repo: 'phantom', ts: '2026-01-01T00:03:00Z', failed: true }),
     gitRow({ lane: 'mid', operation: 'index.lock', repo: 'phantom', ts: '2026-01-01T00:03:00Z', failed: true }),
     gitRow({ lane: 'fast', operation: 'index.lock', repo: 'phantom', ts: '2026-01-01T00:09:00Z', failed: true }),
     gitRow({ operation: 'fetch', repo: 'other', ts: '2026-01-01T00:00:10Z', elapsed_ms: 100, retries: 0 }),
+    gitRow({ operation: 'fetch', repo: 'other', ts: '2026-01-01T00:00:20Z', elapsed_ms: 5200, retries: 1, timed_out: true }),
     // Missing repo and missing timing fold into one unknown bucket without inventing numbers.
     gitRow({ operation: 'fetch', ts: '2026-01-01T00:00:10Z', retries: 0 }),
     gitRow({ operation: 'index.lock', ts: '2026-01-01T00:00:11Z', failed: false }),
   ].join('\n');
   const repos = jobLatency(text).git_contention?.repositories;
   expect(repos).toEqual([
-    { repo: 'other', fetches: 1, timed_fetches: 1, slow_fetches: 0, fetch_total_ms: 100, fetch_p90_ms: 100, fetch_max_ms: 100,
-      index_lock_failures: 0, concurrent_index_lock_failures: null },
-    { repo: 'phantom', fetches: 3, timed_fetches: 2, slow_fetches: 1, fetch_total_ms: 6400, fetch_p90_ms: 6000, fetch_max_ms: 6000,
-      index_lock_failures: 4, concurrent_index_lock_failures: 3 },
-    { repo: null, fetches: 1, timed_fetches: null, slow_fetches: null, fetch_total_ms: null, fetch_p90_ms: null, fetch_max_ms: null,
-      index_lock_failures: 0, concurrent_index_lock_failures: null },
+    { repo: 'other', fetches: 2, timed_fetches: 2, slow_fetches: 1, repeated_fetch_timeouts: 1, fetch_timeout_events: 1, slow_operations: 1,
+      fetch_total_ms: 5300, fetch_p90_ms: 5200, fetch_max_ms: 5200, index_lock_failures: 0, concurrent_index_lock_failures: null },
+    { repo: 'phantom', fetches: 4, timed_fetches: 3, slow_fetches: 2, repeated_fetch_timeouts: 2, fetch_timeout_events: 1, slow_operations: 3,
+      fetch_total_ms: 11500, fetch_p90_ms: 6000, fetch_max_ms: 6000, index_lock_failures: 4, concurrent_index_lock_failures: 3 },
+    { repo: null, fetches: 1, timed_fetches: null, slow_fetches: null, repeated_fetch_timeouts: 0, fetch_timeout_events: 0, slow_operations: 0,
+      fetch_total_ms: null, fetch_p90_ms: null, fetch_max_ms: null, index_lock_failures: 0, concurrent_index_lock_failures: null },
   ]);
 });
 
@@ -893,15 +896,16 @@ it('prints git diagnostics only, as one JSON line or plain words', async () => {
   try {
     const path = join(dir, 'jobs.jsonl');
     await writeFile(path, [
-      gitRow({ operation: 'fetch', repo: 'phantom', ts: '2026-01-01T00:00:10Z', elapsed_ms: 7000, retries: 0 }),
+      gitRow({ operation: 'fetch', repo: 'phantom', ts: '2026-01-01T00:00:10Z', elapsed_ms: 7000, retries: 2, timed_out: true }),
+      gitRow({ operation: 'push', repo: 'phantom', ts: '2026-01-01T00:00:11Z', elapsed_ms: 5100, retries: 0 }),
       gitRow({ operation: 'index.lock', repo: 'phantom', ts: '2026-01-01T00:00:12Z', failed: true }),
     ].join('\n'));
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetJobLatency(['--git', '--json', '--jobs', path])).toBe(0);
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.git-diagnostics.v1', known: true, slow_fetch_ms: 5000,
-      repositories: [{ repo: 'phantom', fetches: 1, slow_fetches: 1, fetch_max_ms: 7000, index_lock_failures: 1 }] });
+      repositories: [{ repo: 'phantom', fetches: 1, slow_fetches: 1, repeated_fetch_timeouts: 2, fetch_timeout_events: 1, slow_operations: 2, fetch_max_ms: 7000, index_lock_failures: 1 }] });
     expect(await cmdFleetJobLatency(['--git', '--jobs', path])).toBe(0);
-    expect(log.mock.calls[1]![0]).toContain('phantom: 1 fetches, 1 slow, slowest 7000ms');
+    expect(log.mock.calls[1]![0]).toContain('phantom: 1 fetches, 1 slow, 2 repeated fetch timeouts, 1 timed-out fetches, 2 slow operations, slowest 7000ms');
     expect(await cmdFleetJobLatency(['--git', '--json', '--jobs', join(dir, 'missing')])).toBe(1);
     expect(JSON.parse(log.mock.calls[2]![0] as string)).toMatchObject({ schema: 'fleet.git-diagnostics.v1', known: false, repositories: null });
     expect(await cmdFleetJobLatency(['--git', '--git'])).toBe(2);
@@ -910,16 +914,18 @@ it('prints git diagnostics only, as one JSON line or plain words', async () => {
   }
 });
 
-it('records the repository folder name on Git observations', async () => {
+it('records the repository folder name and timeout metadata on Git observations', async () => {
   const { observeGit } = await import('../src/core/fleet/git-observations.js');
   const home = await mkdtemp(join(tmpdir(), 'phantom-git-repo-home-'));
   vi.stubEnv('HOME', home);
   try {
-    observeGit('t', ['-C', '/tmp/some/phantom/', 'fetch'])();
+    observeGit('t', ['-C', '/tmp/some/phantom/', 'fetch'])({ timedOut: true, retries: 3 });
     observeGit('t', ['fetch'], '/tmp/other')();
     observeGit('t', ['fetch'])();
     const rows = (await readFile(join(home, '.ashlr-runs', 'metrics', 'jobs.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
     expect(rows.map(r => r.repo)).toEqual(['phantom', 'other', undefined]);
+    expect(rows[0]).toMatchObject({ repo: 'phantom', operation: 'fetch', timed_out: true, retries: 3 });
+    expect(rows[1]).not.toHaveProperty('timed_out');
   } finally {
     vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true });

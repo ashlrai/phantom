@@ -28,6 +28,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import type { AshlrConfig, SpecArtifact } from '../types.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // Bounds (defensive — a spec/diff is never trusted to be small)
@@ -363,9 +364,9 @@ function exportPresent(
 ): boolean {
   if (!symbol) return false;
   const re = new RegExp(
-    `export\\s+(?:async\\s+)?(?:default\\s+)?(?:function|class|const|let|var|interface|type|enum)\\s+${escapeRe(symbol)}\\b` +
-      `|export\\s*\\{[^}]*\\b${escapeRe(symbol)}\\b[^}]*\\}` +
-      `|export\\s+(?:default\\s+)?${escapeRe(symbol)}\\b`,
+    `export\\s+(?:async\\s+)?(?:default\\s+)?(?:function|class|const|let|var|interface|type|enum)\\s+${escapeRegExp(symbol)}\\b` +
+      `|export\\s*\\{[^}]*\\b${escapeRegExp(symbol)}\\b[^}]*\\}` +
+      `|export\\s+(?:default\\s+)?${escapeRegExp(symbol)}\\b`,
   );
   if (re.test(view.addedText)) return true;
   // Fall back to touched repo files.
@@ -382,10 +383,6 @@ function exportPresent(
     }
   }
   return false;
-}
-
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // ---------------------------------------------------------------------------

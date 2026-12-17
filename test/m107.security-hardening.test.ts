@@ -323,8 +323,9 @@ describe('P1: provenance key — refuses group/world-readable key', () => {
     const keyDir = path.join(tmpHome, '.ashlr', 'foundry');
     fs.mkdirSync(keyDir, { recursive: true });
     const keyPath = path.join(keyDir, 'provenance.key');
-    // Write with 0644 — group/world readable.
+    // Write with 0644 — group/world readable. Explicit chmodSync avoids host umask masking.
     fs.writeFileSync(keyPath, Buffer.from('a'.repeat(32)), { mode: 0o644 });
+    fs.chmodSync(keyPath, 0o644);
 
     expect(() => loadOrCreateKey()).toThrow(/unsafe permissions/);
     expect(() => loadOrCreateKey()).toThrow(/0600/);
@@ -335,6 +336,7 @@ describe('P1: provenance key — refuses group/world-readable key', () => {
     fs.mkdirSync(keyDir, { recursive: true });
     const keyPath = path.join(keyDir, 'provenance.key');
     fs.writeFileSync(keyPath, Buffer.from('b'.repeat(32)), { mode: 0o640 });
+    fs.chmodSync(keyPath, 0o640);
 
     expect(() => loadOrCreateKey()).toThrow(/unsafe permissions/);
   });

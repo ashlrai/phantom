@@ -13,6 +13,7 @@
  *   verify <id> --source <url>
  *                    Mark one model verified after its official doc page confirms the id.
  *   routing          Inspect recorded routing evidence without probing providers.
+ *   pools            Live per-pool model catalog, routing, outcomes and pacing.
  *   pull <name>      Confirm then pull a model via `ollama pull` (EXPLICIT
  *                    only — large download; honors --yes to skip prompt).
  *   start            Best-effort start a locally-installed Ollama daemon.
@@ -30,7 +31,6 @@
  */
 
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { AshlrConfig, LocalModelInfo } from '../core/types.js';
 import { ansi as C, pad, makeColors, isTty } from './ui.js';
@@ -108,7 +108,7 @@ async function loadConfig(): Promise<AshlrConfig> {
 // ---------------------------------------------------------------------------
 
 interface ParsedModelsArgs {
-  subcommand: 'list' | 'pull' | 'start' | 'inventory' | 'routing' | 'verify' | 'check' | 'radar';
+  subcommand: 'list' | 'pull' | 'start' | 'inventory' | 'routing' | 'verify' | 'check' | 'radar' | 'pools';
   /** `radar --from <folder>`: saved release notes, one file per provider. */
   from?: string;
   /** `radar --fetch`: save today's pages into the folder first. */
@@ -192,13 +192,16 @@ function parseModelsArgs(args: string[]): ParsedModelsArgs {
   } else if (sub === 'routing') {
     result.subcommand = 'routing';
     if (positional.length > 1 || result.yes) result.usageError = 'Usage: phm models routing [--json]';
+  } else if (sub === 'pools') {
+    result.subcommand = 'pools';
+    if (positional.length > 1 || result.yes) result.usageError = 'Usage: phm models pools [--json]';
   } else if (sub === 'inventory') {
     result.subcommand = 'inventory';
     if (positional.length > 1 || result.yes) result.usageError = 'Usage: phm models inventory [--json]';
   } else if (sub === 'start') {
     result.subcommand = 'start';
   } else {
-    result.usageError = `unknown subcommand: ${sub}. Use list, check, radar, routing, inventory, verify, pull <name>, or start.`;
+    result.usageError = `unknown subcommand: ${sub}. Use list, check, radar, routing, pools, inventory, verify, pull <name>, or start.`;
   }
 
   if ((result.provider || result.lanes.length) && !result.verifyId) result.usageError = '--provider and --lane are only for models verify <id> --source <url>.';
@@ -640,6 +643,7 @@ function printModelsHelp(): void {
     ['verify', 'Show model status, evidence age and configured choices (JSON by default; --text for people).'],
     ['verify <id> --source <url>', 'Mark one model verified once its official doc page names the exact id (--provider adds a new model).'],
     ['routing', 'Inspect recorded task fit, latency availability and execution feedback (read-only).'],
+    ['pools', 'Every model each compute pool offers now, live routing, per-model outcomes and spend-down pacing.'],
     ['inventory', 'Measure opt-in loopback models and write fleet.json resources.models.'],
     ['(none) / list',    'List the model registry (verified, unverified, stale), then local models.'],
     ['pull <name>',      'Pull a model by name via `ollama pull` (confirms first; large download).'],
@@ -718,11 +722,8 @@ async function cmdModelRadarSchedule(args: string[]): Promise<number> {
       for (const unit of units) console.log(`# ${unit.path}\n${unit.contents}`);
       return 0;
     }
-    if (process.getuid?.() === 0) throw new Error('Install the schedule as a regular user, not root.');
-    if (!existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url)))) {
-      throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
-    }
-    const { installScheduleUnits } = await import('./steward.js');
+    const { assertScheduleInstallable, installScheduleUnits } = await import('./steward.js');
+    assertScheduleInstallable();
     return installScheduleUnits(units, { logName: 'model-radar.jsonl' });
   } catch (error) {
     console.error(`Model radar schedule failed: ${(error as Error).message}`);
@@ -823,6 +824,11 @@ export async function cmdModels(args: string[], verifyOptions: ModelVerifyOption
   if (parsed.subcommand === 'routing') {
     const { cmdRoutingObservation } = await import('./telemetry.js');
     return cmdRoutingObservation(parsed.json);
+  }
+
+  if (parsed.subcommand === 'pools') {
+    const { cmdModelPools } = await import('./model-pools.js');
+    return cmdModelPools(parsed.json);
   }
 
   if (parsed.subcommand === 'inventory') {

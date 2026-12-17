@@ -50,8 +50,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFLIGHT_CAUSE: ${{ github.event_name }}
         run: node .github/scripts/preflight-fixer.mjs plan
-      - name: Install dependencies
+      - name: Restore node_modules
+        id: modules
         if: steps.plan.outputs.run_tests == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: steps.plan.outputs.run_tests == 'true' && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run predicted tests
         if: steps.plan.outputs.run_tests == 'true'

@@ -48,6 +48,7 @@ DEFAULT = {"omlx": {"target": OMLX_CAP, "floor": 0, "ceiling": OMLX_CAP, "hard_c
            "claude-api": {"target": 4, "floor": 0, "ceiling": 8, "hard_cap": 8},   # target is re-paced every tick by claude-api.py
            "codex-local": {"target": 6, "floor": 0, "ceiling": 6, "hard_cap": 6}}   # RQ-LOCAL-LANE: oMLX on this Mac, 6 total
 import concurrency, batcher, batch_sessions, work_market, postrun_pr, rebase_order
+import work_market_bandit
 from session_handoff import handoff_advice
 from launch_precheck import classify_empty, admission_history, admission_rank, terminal_target, repair_target, repair_freshness, merged_jobs, request_hash, update_launch_state, RecutAdmission
 from launch_precheck import is_land_job, land_freshness
@@ -2456,6 +2457,14 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
     market_allowance = dict(_BUDGET_OV)
     market_allowance.pop("zai", None)   # GLM Lite ranks on its five-hour reading.
     market_allowance["devin"] = dict(weekly_acu=work_market.read_devin_allowance(H, os.environ.get("ASHLR_HOME")))
+    bandit_mode = work_market_bandit.mode(os.environ.get("PHM_ROUTER_BANDIT_MODE"))
+    bandit = None
+    if cand and bandit_mode != "off":
+        reward_path = os.path.join(os.environ.get("ASHLR_HOME") or H + "/.ashlr", "metrics", "reward-signals.jsonl")
+        _, reward_rows = work_market_bandit.read_tail(reward_path)
+        observations, _ = work_market_bandit.observations(JOBS_RAW, reward_rows, NOW)
+        bandit = work_market_bandit.train(observations)
+        credit_claims = work_market_bandit.reservations_by_lane(JOBS_RAW, NOW)
     market_view = work_market.lane_view(LANES, slots, running, {l: tgt(l) for l in LANES},
                                         hold, market_models, BUS["quota"], JOBS_RAW,
                                         jload(Q + "/adaptive.json", {}), NOW, allowance=market_allowance)
@@ -2558,7 +2567,14 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
                 if not local_ok: view[dest]["unavailable"] = "local_unhealthy"
                 elif _size_hint(j, pf) > 60 or (tier == "mid" and local_mid >= LOCAL_MID_CAP):
                     view[dest]["unavailable"] = "local_scope_unavailable"
-        decision, receipt = work_market.choose(j, spec, tier, view, route_state.get(j), NOW, route_decision)
+        if bandit is not None:
+            pace = "critical" if j in urgent_jobs else "routine"
+            for dest, executor in view.items():
+                reading = market_allowance["devin"]["weekly_acu"] if dest == "devin" else usage_rows.get(dest)
+                executor["bandit_credit_safe"] = lane_admission[dest][pace]["admit"] and work_market_bandit.credit_safe(
+                    dest, executor, reading if isinstance(reading, dict) else {}, credit_claims[dest], NOW)
+        decision, receipt = work_market.choose(j, spec, tier, view, route_state.get(j), NOW, route_decision,
+                                               bandit=bandit, mode=bandit_mode, size_lines=_size_hint(j, pf))
         market_rejects[j] = {} if decision["chosen_lane"] else {r["lane"]: r["reason_codes"] for r in decision["rejected_lanes"]}
         if len(launched) >= GATE["claim_limit"] or sum(running.values()) >= GCAP:
             decision["chosen_lane"] = None; decision["reason_codes"].append("global_admission")
@@ -2621,7 +2637,7 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
                             reason=reason, launched=False))
                 ev("DONE-NOOP %s [%s]" % (j, reason)); continue
         if empty_gate(j, repo, pf, lane): continue
-        batch = form_batch(f)
+        batch = None if bandit_mode == "enforce" else form_batch(f)
         if desktop_update_interlock.held(H):
             rest.append(line)
             continue
@@ -2693,7 +2709,7 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
             except FileNotFoundError: pass
         identity = claim_identity(j, repo, pf)
         risk = waste_risk(UIA.get(lane), lane) if not batch else None
-        boost = waste_boost(UIA.get(lane), lane, tier, view[lane], spec.get("max_tier")) if not batch else None
+        boost = waste_boost(UIA.get(lane), lane, tier, view[lane], spec.get("max_tier")) if not batch and bandit_mode != "enforce" else None
         if boost and lane == "devin" and (market_models.get("devin." + boost[0]) or market_models.get("devin")) != (market_models.get("devin." + tier) or market_models.get("devin")):
             boost = None   # The cost receipt binds the selected model, not a differently priced tier.
         reason = boost[1] if boost else ("use-it-all %s waste risk: pool preferred" % risk if risk else None)
@@ -2726,6 +2742,8 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         metric(dict(identity, event="claim", job=j, repo=repo, lane=lane, tier=tier, request_hashes=hashes, launch_dedupe=True,
                     **({"lane_hint": override["from"], "lane_override": override["reason"],
                         "lane_hint_blocked_by": override["preferred_lane_blocked_by"]} if override else {})))
+        if bandit is not None:
+            credit_claims[lane].append(NOW)
         env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG") if k in os.environ}
         launch_cmd = (["/usr/bin/python3", "-I", R + "/bin/local_job.py"] if lane in ("codex-local", "omlx")
                       else ["/bin/bash", BATCH_LAUNCH] if batch else ["/bin/bash", R + "/bin/launch.sh"])
@@ -2754,7 +2772,8 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         fam = "codex" if lane.startswith("codex") and lane != "codex-local" else lane
         mj = jload(R + "/models.json", {}); model = mj.get(fam + "." + tier) or mj.get(fam)
         metric({"event": "launch", "job": j, "repo": repo, "lane": lane, "tier": tier, "model": model, "mem_free_pct": free, "swap_gb": swap,
-                "batch_size": len(batch[0]) if batch else None})
+                "batch_size": len(batch[0]) if batch else None,
+                **({"lane_bandit": decision["lane_bandit"]} if not batch and "lane_bandit" in decision else {})})
         running[lane] += 1; local_mid += lane == "codex-local" and tier == "mid"; launched.append(j); ev("LAUNCH %s %s %s %s" % (j, repo, lane, tier))
     _waiting = [(market_specs[f[0]].get("preferred_lane"), market_rejects.get(f[0]))
                 for f in (l.split("\t") for l in rest if not parked_row(l)) if f[0] in market_specs]

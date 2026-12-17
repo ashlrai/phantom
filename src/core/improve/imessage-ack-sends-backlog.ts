@@ -66,16 +66,17 @@ import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
+import {
+  IMESSAGE_ACK_SENDS_FILE, IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS, IMESSAGE_ACK_SENDS_WINDOW_MS, parseImessageAckSendJournal,
+} from '../comms/imessage-ack-evidence.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLedgerTail } from '../router/outcomes.js';
+
+export { IMESSAGE_ACK_SENDS_WINDOW_MS, parseImessageAckSendJournal, parseImessageAckSendJournalEntry, type ImessageAckSendRow } from '../comms/imessage-ack-evidence.js';
 
 /** Items one call may emit; the cell space is a single kind. */
 export const IMESSAGE_ACK_SENDS_BACKLOG_MAX_ITEMS = 2;
 const IMESSAGE_ACK_SENDS_ITEM_HARD_MAX = 10;
-/** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const IMESSAGE_ACK_SENDS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-/** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
-const IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows the failed cell needs inside the window before its recurrence counts. */
 export const IMESSAGE_ACK_SENDS_MIN_ROWS = 3;
 /** Distinct UTC days those rows must span — recurring means recorded across days. */
@@ -90,13 +91,6 @@ export const ACK_SENDS_TAIL_BYTES = 8 * 1024 * 1024;
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The journal filename inside imessageStateDir — the bridge's ACK_SENDS_FILE. */
-const JOURNAL_FILE = 'ack-sends.jsonl';
-/** The channel dedupeKey is a sha256 hex minted by the channel receiver. */
-const RECEIPT_RE = /^[a-f0-9]{64}$/;
-
-const SENDS = new Set(['sent', 'failed']);
-type AckSend = 'sent' | 'failed';
 
 export interface ImessageAckSendsItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
@@ -111,68 +105,6 @@ export interface ImessageAckSendsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** One validated journal row. */
-export interface ImessageAckSendRow {
-  atMs: number;
-  utcDay: string;
-  /** chat.db ROWID of the receipted message — counted, never emitted. */
-  rowid: number;
-  /** The channel dedupeKey — counted, never emitted. */
-  receipt: string;
-  send: AckSend;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
-const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-/**
- * Pure: validate one parsed journal line against the writer's record
- * contract — recordAckSend emits exactly {at, rowid, receipt, send}: a
- * parseable ISO `at`, a positive safe-integer `rowid`, a 64-hex receipt
- * and the closed send vocabulary. Anything else is not a journal row;
- * extra fields are ignored for forward compatibility.
- */
-export function parseImessageAckSendJournalEntry(value: unknown): ImessageAckSendRow | null {
-  if (!isRecord(value)) return null;
-  const at = value['at'];
-  const atMs = typeof at === 'string' ? Date.parse(at) : NaN;
-  if (!Number.isFinite(atMs)) return null;
-  const rowid = value['rowid'];
-  if (typeof rowid !== 'number' || !Number.isSafeInteger(rowid) || rowid <= 0) return null;
-  const receipt = value['receipt'];
-  if (typeof receipt !== 'string' || !RECEIPT_RE.test(receipt)) return null;
-  const send = value['send'];
-  if (typeof send !== 'string' || !SENDS.has(send)) return null;
-  return { atMs, utcDay: utcDayOf(atMs), rowid, receipt, send: send as AckSend };
-}
-
-/**
- * Pure: parse one journal file's text into validated rows plus the count
- * of lines that were not on-contract records — malformed JSON and
- * off-contract rows are counted, never guessed.
- */
-export function parseImessageAckSendJournal(text: string): { rows: ImessageAckSendRow[]; invalidRows: number } {
-  const rows: ImessageAckSendRow[] = [];
-  let invalidRows = 0;
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed === '') continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(trimmed);
-    } catch {
-      invalidRows += 1;
-      continue;
-    }
-    const row = parseImessageAckSendJournalEntry(value);
-    if (row === null) { invalidRows += 1; continue; }
-    rows.push(row);
-  }
-  return { rows, invalidRows };
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +292,7 @@ export async function imessageAckSendsBacklogItems(opts: ImessageAckSendsItemsOp
     if (fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const nowMs = (opts.now ?? new Date()).getTime();
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(opts.homeDir ?? homedir(), '.ashlr-runs');
-    const journalPath = opts.journalPath ?? join(imessageStateDir(runsDir), JOURNAL_FILE);
+    const journalPath = opts.journalPath ?? join(imessageStateDir(runsDir), IMESSAGE_ACK_SENDS_FILE);
     // A missing journal is the clean empty state — the send-outcome
     // writer ships with this fold, so no rows yet means no attempted
     // sends recorded, not blindness. An unreadable one yields no items,

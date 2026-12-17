@@ -9,26 +9,26 @@ vi.mock('../src/core/web/server.js', () => ({ startServer: (...a: unknown[]) => 
 
 describe('parsePortArg', () => {
   it('accepts 1..65535', () => {
-    expect(parsePortArg('1')).toEqual({ n: 1 });
-    expect(parsePortArg('4317')).toEqual({ n: 4317 });
-    expect(parsePortArg('65535')).toEqual({ n: 65535 });
+    expect(parsePortArg('1', 'serve')).toEqual({ n: 1 });
+    expect(parsePortArg('4317', 'serve')).toEqual({ n: 4317 });
+    expect(parsePortArg('65535', 'serve')).toEqual({ n: 65535 });
   });
 
   it.each(['0', '65536', '99999', 'abc', '12abc', '-1', '1.5', ''])('rejects %j', (raw) => {
-    expect(parsePortArg(raw)).toEqual({
-      error: `Invalid --port "${raw}": expected a number between 1 and 65535`,
+    expect(parsePortArg(raw, 'serve')).toEqual({
+      error: 'Invalid --port value. Use a whole number from 1 to 65535. Run `phm serve --port 7878`.',
     });
   });
 
   it('reports a missing value', () => {
-    expect(parsePortArg(undefined)).toEqual({
-      error: 'Invalid --port "(missing)": expected a number between 1 and 65535',
+    expect(parsePortArg(undefined, 'console')).toEqual({
+      error: 'The --port flag is missing its value. Use a port from 1 to 65535. Run `phm console --port 7878`.',
     });
   });
 
   it('verse parser returns a usage error (exit 2) for an out-of-range port', () => {
     expect(parseVerseArgs(['--port', '99999'])).toEqual({
-      error: 'Invalid --port "99999": expected a number between 1 and 65535',
+      error: 'Invalid --port value. Use a whole number from 1 to 65535. Run `phm verse --port 7878`.',
       code: 2,
     });
   });
@@ -50,17 +50,17 @@ describe('describeListenError', () => {
       second.once('error', resolve);
       second.listen(port, '127.0.0.1');
     });
-    expect(describeListenError(err, port)).toBe(
-      `Port ${port} is already in use. Pass --port <other> or stop the process using it.`,
+    expect(describeListenError(err, port, 'verse')).toBe(
+      `Phantom could not start on port ${port} because another process is using it. Run \`phm verse --port ${port === 7878 ? 7879 : 7878}\` to try another port.`,
     );
   });
 
   it('maps EACCES and ignores unknown errors', () => {
-    expect(describeListenError(Object.assign(new Error('x'), { code: 'EACCES' }), 80)).toMatch(
-      /^Permission denied binding port 80\./,
+    expect(describeListenError(Object.assign(new Error('x'), { code: 'EACCES' }), 80, 'console')).toBe(
+      'Phantom could not start on port 80 because the operating system denied access. Run `phm console --port 7878` to try another port.',
     );
-    expect(describeListenError(new Error('boom'), 80)).toBeNull();
-    expect(describeListenError(undefined, 80)).toBeNull();
+    expect(describeListenError(new Error('boom'), 80, 'serve')).toBeNull();
+    expect(describeListenError(undefined, 80, 'serve')).toBeNull();
   });
 });
 
@@ -84,7 +84,7 @@ describe('serve/verse startup failures', () => {
       const code = await run(cmd === 'serve' ? ['--port', '4555'] : ['--port', '4555', '--no-open', '--no-accounts']);
       expect(code).toBe(1);
       expect(errors.join('\n')).toContain(
-        'Port 4555 is already in use. Pass --port <other> or stop the process using it.',
+        `Phantom could not start on port 4555 because another process is using it. Run \`phm ${cmd} --port 7878\` to try another port.`,
       );
       expect(errors.join('\n')).not.toContain('EADDRINUSE');
     });
@@ -96,8 +96,19 @@ describe('serve/verse startup failures', () => {
         ? (await import('../src/cli/serve.js')).cmdServe
         : (await import('../src/cli/verse.js')).cmdVerse;
       expect(await run(['--port', '99999'])).toBe(2);
-      expect(errors.join('\n')).toContain('Invalid --port "99999": expected a number between 1 and 65535');
+      expect(errors.join('\n')).toContain(`Invalid --port value. Use a whole number from 1 to 65535. Run \`phm ${cmd} --port 7878\`.`);
       expect(startServerMock).not.toHaveBeenCalled();
     });
   }
+
+  it('prints the startup error and exact debug invocation without stack frames', async () => {
+    startServerMock.mockRejectedValue(new Error('unexpected failure\n    at child-process.js:1:2'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { cmdConsole } = await import('../src/cli/verse.js');
+    expect(await cmdConsole(['--port', '4555'])).toBe(1);
+    const message = errors.mock.lastCall?.[0];
+    expect(message).toContain('unexpected failure');
+    expect(message).toContain('phm --debug console --port 4555');
+    expect(message).not.toContain('child-process.js');
+  });
 });

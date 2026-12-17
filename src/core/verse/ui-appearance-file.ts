@@ -25,6 +25,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BRAND_ASSET_ID, type BrandMark } from '../brand/sidebar-upload.js';
+import { isRecord } from '../util/is-record.js';
 
 export const UI_THEMES = ['system', 'light', 'dark', 'high-contrast'] as const;
 export const UI_DENSITIES = ['comfortable', 'compact'] as const;
@@ -159,10 +160,6 @@ function runsDir(): string {
 /** `<runs dir>/ui/appearance.json` — the ONE shared appearance record. */
 export function uiAppearancePath(): string {
   return join(runsDir(), 'ui', 'appearance.json');
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
 function parseFile(value: unknown): UiAppearanceFile | null {
