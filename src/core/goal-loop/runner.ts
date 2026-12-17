@@ -31,6 +31,7 @@ import { buildEngineCommand, engineInstalled, spawnEngine } from '../run/engines
 import { resolveEngineSpec } from '../run/engine-registry.js';
 import { parseMilestone, parseRoadmap, tickSteps } from './parse.js';
 import { parseMilestoneResult } from './result.js';
+import { ambitionSectionFor } from '../ambition/contract.js';
 import {
   isMilestoneComplete,
   loadState,
@@ -228,7 +229,7 @@ export const defaultRunMilestone: RunMilestoneFn = async (doc, ctx) => {
     return blocked(doc.id, `engine "${engine}" not found on PATH`);
   }
 
-  const prompt = buildMilestonePrompt(doc, ctx.dryRun);
+  const prompt = buildMilestonePrompt(doc, ctx.dryRun, ambitionSectionFor(`${doc.id} — ${doc.title}`));
   const cmd = buildEngineCommand(engine, prompt, ctx.cfg, { cwd: ctx.dir, model });
   if (!cmd) {
     return blocked(doc.id, `engine "${engine}" produced no command`);
@@ -249,7 +250,7 @@ export const defaultRunMilestone: RunMilestoneFn = async (doc, ctx) => {
 // ---------------------------------------------------------------------------
 
 /** Build the single-milestone agent prompt: the file, what's done, the strict contract. */
-export function buildMilestonePrompt(doc: MilestoneDoc, dryRun: boolean): string {
+export function buildMilestonePrompt(doc: MilestoneDoc, dryRun: boolean, ambitionSection = ''): string {
   const alreadyDone = doc.steps.filter((s) => s.checked).map((s) => s.id);
   const fileBody = doc.lines.join('\n');
 
@@ -283,6 +284,9 @@ export function buildMilestonePrompt(doc: MilestoneDoc, dryRun: boolean): string
       '',
     );
   }
+
+  // MAS-54: native ambition contract on real runs only ('' at 'standard').
+  if (!dryRun && ambitionSection) lines.push(ambitionSection, '');
 
   lines.push(
     '--- MILESTONE FILE ---',
