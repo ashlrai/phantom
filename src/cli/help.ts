@@ -402,6 +402,12 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: '{schemaVersion:1, command, readOnly?, ...result} | {schemaVersion:1, command, readOnly?, error:{code,message,fix}} (readOnly:true on measure and task-digest replies, on capacity replies whose argv names no --out, and on lanes replies whose argv names no --init)',
   },
   {
+    usage: 'phm node readiness [--json] [--write]',
+    description: 'This computer\'s versioned readiness snapshot (phantom.node-readiness v1): grants, pool CLI versions, capacity and concrete blockers with fixes, plus lane-stall triage when lanes are supplied. Read-only by default; --write saves it atomically to ~/.ashlr/node/readiness.json (mode 0600). Advisory only: never changes admission, leases or authority. Exit 0 ready/degraded, 1 blocked or write failed, 2 invalid arguments.',
+    safety: 'read',
+    jsonShape: '{schemaVersion:1, command:"node readiness", readOnly, written?, readiness:{schema,schemaVersion,generatedAt,node,status,grants,cli,pools,capacity,blockers,laneTriage?}} | {schemaVersion:1, command, readOnly, error:{code,message,fix}}',
+  },
+  {
     usage: 'phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json] | phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]',
     description: 'Read-only planning: route scores (node, provider, model) placements per job from capacity documents, a cost file and lane outcomes, and reports fleet-wide runnable sessions per harness; self-update prints per-node phm version drift against a target (default this machine). Neither launches nor changes anything.',
     safety: 'read',
@@ -1951,6 +1957,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'nodes dispatch <job-id> --node <name> [--dry-run] [--json]', desc: 'Hand one queued job the plan assigns to another computer to that computer, behind the kill switch, self, plan and probe gates. No remote runner is connected yet, so a passing dispatch answers dry-run with the steps it would run; exit 0 dry-run or started, 1 refused, 2 bad usage.', topic: 'safety' },
   { cmd: 'node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave [--json]', desc: 'Join this computer to the node router: caps, owner-scoped jobs, fenced per-job leases; withdraw, release, result and leave manage the lease lifecycle. See docs/add-a-computer.md.', topic: 'safety' },
   { cmd: 'node capacity|measure|lanes|task-digest [--json]', desc: 'Measured reads for this computer: agents runnable now per harness, the --capacity sample for beat, the local oMLX lane plan, and the --task-sha256 digest helper. capacity --out is the only write.', topic: 'safety' },
+  { cmd: 'node readiness [--json] [--write]', desc: 'Versioned readiness snapshot for this computer: grants, pool CLI versions, capacity and blockers with fixes. --write saves ~/.ashlr/node/readiness.json.', topic: 'safety' },
   { cmd: 'node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json]', desc: 'Score node, provider and model placements for queued jobs from capacity documents, a cost file and lane outcomes; reports fleet-wide runnable sessions per harness. Read-only.', topic: 'safety' },
   { cmd: 'node self-update [--owner <scope>] [--target <x.y.z>] [--json]', desc: 'Plan only: per-node phm version drift against a target (default this machine). Never updates anything.', topic: 'safety' },
   { cmd: 'node bridge [--owner <scope>] [--apply] [--json]', desc: 'Offload bridge: ready.tsv rows that would move to nodes and why; dry run by default, --apply runs one claim and reconcile pass.', topic: 'safety' },
