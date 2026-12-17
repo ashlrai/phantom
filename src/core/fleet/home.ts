@@ -113,6 +113,7 @@ export async function readHome(opts: { runsDir?: string; now?: number; leaderSee
 }
 /** Plain lines for a terminal: the headline, then one line per field. */
 export function homeText(home: HomeSummary): string[] {
+  const fleetHealth = home.fleetHealth;
   const show = <T>(field: HomeField<T>, text: (value: T) => string): string => field.state === 'ok' ? text(field.value) : `unknown (${field.reason})`;
   return [
     home.headline,
@@ -122,10 +123,10 @@ export function homeText(home: HomeSummary): string[] {
     `Main: ${show(home.main, repos => repos.map(repo => `${repo.repo} ${repo.state}`).join(', '))}`,
     `Running jobs: ${show(home.running, lanes => lanes.map(lane => `${lane.lane} ${lane.running}${lane.target === null ? '' : ` of ${lane.target}`}`).join(', '))}`,
     `Most at risk of going unused: ${show(home.atRisk, risk => risk ? `${risk.resource}. ${risk.reason}` : 'nothing')}`,
-    `Queue age: ${queueAgeText(home.fleetHealth.queueAge)}`,
-    `Guardian freshness: ${guardianFreshnessText(home.fleetHealth.guardianFreshness)}`,
-    `Disk trend: ${diskTrendText(home.fleetHealth.diskTrend)}`,
-    `Delivery: ${home.fleetHealth.delivery.summary}`,
+    `Queue age: ${fleetHealth ? queueAgeText(fleetHealth.queueAge) : 'unknown (Fleet health details were not reported.)'}`,
+    `Guardian freshness: ${fleetHealth ? guardianFreshnessText(fleetHealth.guardianFreshness) : 'unknown (Fleet health details were not reported.)'}`,
+    `Disk trend: ${fleetHealth ? diskTrendText(fleetHealth.diskTrend) : 'unknown (Fleet health details were not reported.)'}`,
+    `Delivery: ${(fleetHealth?.delivery.summary ?? 'unknown (Fleet health details were not reported.)')}`,
     `Unread Leader replies: ${show(home.unreadLeaderReplies, String)}`,
     `Needs you: ${show(home.needsYou, asks => asks.length ? asks.map(ask => `${ask.request} (${ask.answers.join(', ')} ${ask.shortId})`).join('; ') : 'nothing')}`,
     `Work log: ${show(home.worklog, rows => rows.length ? '' : 'nothing in the last 24 hours')}`.trimEnd(),

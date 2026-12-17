@@ -184,7 +184,7 @@ export function buildDeliveryReport(input: {
   return {
     state: 'unknown',
     summary: `No PR merged in the last hour, and queue age is unknown${queueAge.reason ? `: ${queueAge.reason}` : '.'}`,
-    mergesLastHour,
+    mergesLastHour: mergedLastHour,
     queuedJobs: queueAge.queuedJobs,
     oldestReadySeconds: queueAge.oldestReadySeconds,
     queueAgeState: queueAge.state,
