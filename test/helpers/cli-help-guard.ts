@@ -100,8 +100,6 @@ const STRICT_VERB_PARSER = 'its option parser turns every unrecognized flag, --h
 
 /** Intentionally strict: exit 2 with usage, no side effects (still asserted). */
 const HELP_STRICT_REFUSALS: Record<string, string> = {
-  improve: '`improve` only has the `propose` verb; anything else prints its Usage line and exits 2 (src/cli/improve.ts)',
-  'desktop install': 'release installer with an exact grammar; an unrecognized token is a usage error before any download or stage',
   'desktop-update inspect': 'release updater with an exact grammar; an unrecognized token is a usage error before any stage is read',
   'desktop-update prepare': 'release updater with an exact grammar; an unrecognized token is a usage error before any stage is prepared',
   'desktop-update apply': 'release updater with an exact grammar; an unrecognized token is a usage error before any stage is applied',
