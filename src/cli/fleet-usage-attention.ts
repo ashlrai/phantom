@@ -1,0 +1,77 @@
+/** Advisory projection of measured usage history; the default reader may record local observations. */
+import { readUsageHistory, type UsageHistoryV1 } from '../core/fleet/usage-history.js';
+import { sanitizePublicJson } from '../core/util/public-json.js';
+
+const SCHEMA = 'fleet.usage-attention.v1';
+const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const usage = `Usage: phm fleet usage-attention [--pool <exact-id>] [--json]
+Advisory measured runway attention. The default history read may record observations locally.
+This does not change routing or authorize dispatch. Target pace is measured advice, not admission authority.
+Exit 0: healthy evidence with no attention; 1: attention or incomplete evidence; 2: invalid arguments or unavailable reader.`;
+type Reader = (pool?: string) => Promise<UsageHistoryV1>;
+type Verdict = 'runs dry early' | 'will leave usage unspent' | 'unknown' | 'on pace';
+const rank: Record<Verdict, number> = { 'runs dry early': 0, 'will leave usage unspent': 1, unknown: 2, 'on pace': 3 };
+const number = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
+const timestamp = (v: unknown): string | null => typeof v === 'string' && v.length <= 40 && Number.isFinite(Date.parse(v)) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v) ? v : null;
+
+function project(row: UsageHistoryV1['pools'][number]) {
+  const runway = row?.runway;
+  const verdict: Verdict = runway && Object.hasOwn(rank, runway.verdict) ? runway.verdict : 'unknown';
+  return {
+    pool: typeof row?.pool === 'string' && POOL.test(row.pool) ? row.pool : 'unknown', verdict,
+    used_pct: number(row?.used_pct), observed_at: timestamp(row?.observed_at), reset_at: timestamp(row?.reset_at),
+    pace_per_hour: number(runway?.pace_per_hour), pace_6h_per_hour: number(runway?.pace_6h_per_hour),
+    runway_hours: number(runway?.runway_hours), hours_to_reset: number(runway?.hours_to_reset),
+    hours_early: number(runway?.hours_early), unspent_pct: number(runway?.unspent_pct),
+    target_pace_per_hour: number(runway?.target_pace_per_hour),
+  };
+}
+
+async function run(args: string[], read: Reader): Promise<number> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
+  const fail = (message: string): number => {
+    const receipt = sanitizePublicJson({ schema: SCHEMA, error: message });
+    if (args.includes('--json')) console.log(JSON.stringify(receipt)); else console.error(message);
+    return 2;
+  };
+  let json = false;
+  let pool: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--json' && !json) json = true;
+    else if (args[i] === '--pool' && pool === undefined && POOL.test(args[i + 1] ?? '')) pool = args[++i];
+    else return fail('Invalid arguments.');
+  }
+  let history: UsageHistoryV1;
+  try { history = await read(pool); } catch { return fail('Usage history unavailable.'); }
+  const rows = Array.isArray(history?.pools) ? history.pools.map(project) : [];
+  const selected = pool === undefined ? rows : rows.filter(row => row.pool === pool);
+  const counts = { dryEarly: 0, unspent: 0, unknown: 0, onPace: 0 };
+  for (const row of selected) {
+    if (row.verdict === 'runs dry early') counts.dryEarly++;
+    else if (row.verdict === 'will leave usage unspent') counts.unspent++;
+    else if (row.verdict === 'on pace') counts.onPace++;
+    else counts.unknown++;
+  }
+  const attention = selected.filter(row => row.verdict !== 'on pace').sort((a, b) => rank[a.verdict] - rank[b.verdict] || (a.pool < b.pool ? -1 : a.pool > b.pool ? 1 : 0));
+  const source_state = ['healthy', 'missing', 'degraded'].includes(history?.source_state) ? history.source_state : 'degraded';
+  const report = sanitizePublicJson({ schema: SCHEMA, generated_at: timestamp(history?.generated_at), source_state,
+    ...(pool === undefined ? {} : { selection: { pool, matched: selected.length > 0 } }), counts,
+    attention: attention.slice(0, 40), total: attention.length, omitted: Math.max(0, attention.length - 40),
+  }) as { counts: typeof counts; attention: typeof attention; total: number; omitted: number; source_state: string };
+  if (json) console.log(JSON.stringify(report));
+  else {
+    const lines = [`Usage attention: ${counts.dryEarly} dry early, ${counts.unspent} unspent, ${counts.unknown} unknown, ${counts.onPace} on pace; source ${report.source_state}.`,
+      ...report.attention.map(row => `${row.pool}: ${row.verdict}; measured target pace ${row.target_pace_per_hour === null ? 'unknown' : `${row.target_pace_per_hour} points/hour`}.`),
+      ...(report.omitted ? [`${report.omitted} attention rows omitted.`] : []),
+      ...(pool !== undefined && !selected.length ? ['Selected pool has no matching evidence.'] : []),
+      ...(!selected.length ? ['Usage evidence is unavailable.'] : [])];
+    console.log(String(sanitizePublicJson(lines.join('\n'))).replace(CONTROL, char => char === '\n' ? '\n' : ' '));
+  }
+  return source_state !== 'healthy' || !selected.length || attention.length > 0 ? 1 : 0;
+}
+
+// Non-async export follows the convention loader without changing generated registries.
+export function cmdFleetUsageAttention(args: string[], read: Reader = pool => readUsageHistory(pool === undefined ? {} : { pool })): Promise<number> {
+  return run(args, read);
+}
