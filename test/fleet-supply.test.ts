@@ -258,3 +258,29 @@ describe('cmdFleetSupply', () => {
     } finally { err.mockRestore(); }
   });
 });
+
+it('counts merges from metrics-outcomes reconciler rows without counting them as fresh opens', async () => {
+  const r = await fleetSupply(reader([
+    row('RQ-X-FILL01', 'launch', 1),
+    JSON.stringify({ outcome: 'MERGED', jobId: 'RQ-X-FILL01', prUrl: 'https://github.com/o/r/pull/9', source: 'metrics-outcomes-reconciler', ts: hoursAgo(0.5) }),
+    JSON.stringify({ event: 'publish', job: 'RQ-X-FILL02', url: 'https://github.com/o/r/pull/10', class: 'pr', outcome: 'MERGED', source: 'metrics-outcomes-reconciler', ts: hoursAgo(0.5) }),
+  ]), now);
+  const batches = r.batches as Exclude<typeof r.batches, 'unknown'>;
+  expect(batches).toHaveLength(1);
+  expect(batches[0]!.total).toEqual({ launch: 1, skipped_empty: 0, precheck_skip: 0, pr_opened: 0, merged: 2 });
+});
+
+it('prefers reconciler verdicts over copied publish state, keeps per-row counts, and treats bare publish claims as opens', async () => {
+  const r = await fleetSupply(reader([
+    // Reconciler MERGED beats copied state: PUBLISHED (counts as merged, not pr_opened; repeated rows retain per-row counts).
+    JSON.stringify({ event: 'publish', jobId: 'RQ-X-FILL01', prUrl: 'https://github.com/o/r/pull/20', state: 'PUBLISHED', outcome: 'MERGED', source: 'metrics-outcomes-reconciler', ts: hoursAgo(0.5) }),
+    JSON.stringify({ event: 'publish', jobId: 'RQ-X-FILL01', prUrl: 'https://github.com/o/r/pull/20', state: 'PUBLISHED', outcome: 'MERGED', source: 'metrics-outcomes-reconciler', ts: hoursAgo(0.4) }),
+    // Reconciler CLOSED beats copied state: MERGED (neither merged nor pr_opened).
+    JSON.stringify({ event: 'publish', jobId: 'RQ-X-FILL02', prUrl: 'https://github.com/o/r/pull/21', state: 'MERGED', status: 'CLOSED', source: 'metrics-outcomes-reconciler', ts: hoursAgo(0.5) }),
+    // Plain publish claim without reconciler source does not establish a merge; with a PR link it is a publish claim (pr_opened).
+    JSON.stringify({ event: 'publish', job: 'RQ-X-FILL03', url: 'https://github.com/o/r/pull/22', outcome: 'MERGED', ts: hoursAgo(0.5) }),
+  ]), now);
+  const batches = r.batches as Exclude<typeof r.batches, 'unknown'>;
+  expect(batches).toHaveLength(1);
+  expect(batches[0]!.total).toEqual({ launch: 0, skipped_empty: 0, precheck_skip: 0, pr_opened: 1, merged: 2 });
+});

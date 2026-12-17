@@ -13,7 +13,7 @@ export function restockPrecheck(runs: string, repos: string): RestockPrecheck {
       { timeout: 20_000, maxBuffer: 64 * 1024, env: {
         PATH: process.env.PATH, HOME: homedir(), GIT_TERMINAL_PROMPT: '0',
       } }, (error, stdout) => {
-        const code = error ? (error as unknown as { code?: number | string }).code : 0;
+        const code: number | string | undefined = error ? error.code : 0;
         if (typeof code !== 'number' || ![0, 10, 11, 12, 13, 64, 75].includes(code)) { reject(new Error('Precheck unavailable')); return; }
         resolve({ code, output: stdout });
       });
