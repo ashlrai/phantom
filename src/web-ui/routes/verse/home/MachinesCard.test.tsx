@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildNodesPool, poolText } from '../../../../core/fleet/nodes-pool.js';
 import type { NodeRow, NodesView } from '../../../../core/fleet/nodes-view.js';
 import { mockViewport, type ViewportMock } from '../shell/viewport.test-support.js';
-import { MachinesCard, narrowNodesPool } from './MachinesCard.js';
+import { MachinesCard, NodesPane, narrowNodesPool } from './MachinesCard.js';
 import { JOB_CHIPS, machinesSummary, macTiles } from './machines-card-model.js';
 
 const state = vi.hoisted(() => ({ read: { status: 'success', data: undefined as unknown, error: undefined as Error | undefined } }));
@@ -135,6 +135,23 @@ describe('machines card model', () => {
     expect(bytesOnly).toMatchObject({ memoryUsed: null, memoryWords: '12.0 GB free, share in use unknown' });
     expect(wild).toMatchObject({ memoryUsed: null, memoryWords: '12.0 GB free, share in use unknown' });
   });
+});
+
+it('shows node health and parity from the same pool report beside the Pools pane', () => {
+  const snapshot = pool([row('air', { phantom: 'busy', phmVersion: '4.0.2', drift: 'behind', health: {
+    sampledAt: AT, stale: false, daemon: 'busy', daemonReason: 'daemon status timed out after 5000 ms',
+    swapUsedGiB: 1.5, cpuCount: 8, diskFloorBytes: 20e9, admission: { verdict: 'held', reason: 'memory-pressure' },
+    apps: ['phantom'], runningApps: ['phantom'], clis: ['phm', 'codex'], signedIn: ['codex'],
+    parity: { apps: ['cursor'], clis: ['claude'], signIns: ['claude'] },
+  } })]);
+  state.read = { status: 'success', data: { ...snapshot, baseline: { name: 'main', phmVersion: '4.0.3' } }, error: undefined };
+  render(<NodesPane visible />);
+  const pane = within(screen.getByRole('region', { name: 'Nodes' }));
+  expect(pane.getByText('Parity against main · phm 4.0.3')).toBeTruthy();
+  expect(pane.getByText('busy · daemon status timed out after 5000 ms')).toBeTruthy();
+  expect(pane.getByText('1.5 / 8 CPUs')).toBeTruthy();
+  expect(pane.getByText('held · memory-pressure')).toBeTruthy();
+  expect(pane.getByText('Missing apps cursor · Missing CLIs claude · Missing sign-ins claude')).toBeTruthy();
 });
 
 describe('narrowNodesPool', () => {

@@ -136,6 +136,11 @@ for ALIAS in "${INSTALL_ALIASES[@]}"; do
   fi
 done
 
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  "$INSTALL_DIR/phm" node health install --if-enrolled --bin "$INSTALL_DIR/phm" --json ||
+    warn "Node health refresh could not be registered. Retry with phm node health install."
+fi
+
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
 printf "${green}${bold}Installation complete.${reset}\n"

@@ -23,6 +23,8 @@ import { compareReleaseVersions, isVersionCap, localPhmVersion, versionFromCaps,
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { aliasMatches } from './pool-reach.js';
+import { NODE_HEALTH_FRESH_MS, readNodeHealthInventory, type PoolNodeHealthSample } from './node-health-inventory.js';
+import type { NodeHealth, NodeParityGap } from './node-health-types.js';
 import { remoteLaneCap } from './unfed-market.js';
 import { sanitizeIdentityText, UNKNOWN } from './runtime-identity.js';
 import { defaultTailnetPeersDeps, readTailnetPeers, type TailnetPeers, type TailnetPeersDeps } from './tailnet-peers.js';
@@ -50,7 +52,8 @@ export interface NodeRow {
   /** Seconds since the newest Phantom heartbeat from that computer; "unknown" when none is on record. */
   heartbeatAgeSeconds: number | Unknown;
   /** A Phantom node on that computer has a live heartbeat in the registry. */
-  phantom: 'running' | 'not-running' | Unknown;
+  phantom: 'running' | 'not-running' | 'busy' | Unknown;
+  health?: NodeHealth;
   freeMemoryBytes: number | Unknown;
   /** Free memory as a whole percent of the total. */
   freeMemoryPercent: number | Unknown;
@@ -152,7 +155,7 @@ export interface NodeRow {
    * 'ahead' — so an absent field reads "not confirmed drift" (current,
    * unreported or unmeasurable), never a fabricated verdict; the same
    * absence-of-data rule contributor status's per-node `drift` follows. */
-  drift?: DriftStatus;
+  drift?: Extract<DriftStatus, 'behind' | 'ahead'>;
   /** Median wall-clock time of this computer's completed node jobs over the
    * trailing 24 h — the same startedAt→completedAt evidence `planRoutes`
    * scores pool placement with, folded per host by `nodeCapacityView` and
@@ -176,6 +179,7 @@ export interface NodesView {
   self: string;
   registry: NodesRegistrySource | Unknown;
   nodes: NodeRow[];
+  baseline?: { name: string; phmVersion: string | null };
   reasons: string[];
 }
 export interface NodesViewDeps {
@@ -185,6 +189,7 @@ export interface NodesViewDeps {
   /** This computer's own numeric sample; may throw. */
   localStats(): HostStats;
   hostName(): string;
+  healthInventory?: () => PoolNodeHealthSample[];
   /** IANA zone for the clock in `state`; defaults to the local zone. */
   timeZone?: string;
   /** This machine's running phm build — the drift target each node's
@@ -244,7 +249,30 @@ function headroom(stats: HostStats | undefined): Pick<NodeRow, 'freeMemoryBytes'
   };
 }
 
-interface Machine { name: string; isSelf: boolean; reachable: boolean | Unknown; lastSeen: string | Unknown; records: NodeRecord[] }
+interface Machine { name: string; isSelf: boolean; reachable: boolean | Unknown; lastSeen: string | Unknown; records: NodeRecord[]; sample?: PoolNodeHealthSample }
+
+const physicalName = (name: string) => name.toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]/g, '');
+const sameName = (a: string, b: string) => aliasMatches(a, b) || (physicalName(a) !== '' && physicalName(a) === physicalName(b));
+const namesOf = (sample: PoolNodeHealthSample) => [sample.node, ...sample.aliases];
+const sampleFresh = (sample: PoolNodeHealthSample | undefined, now: number): sample is PoolNodeHealthSample =>
+  sample !== undefined && Number.isFinite(now) && now - sample.stats.sampledAtMs >= -30_000 &&
+    now - sample.stats.sampledAtMs <= NODE_HEALTH_FRESH_MS;
+const signIns = (sample: PoolNodeHealthSample) => sample.logins.filter(login =>
+  sample.stats.sampledAtMs - Date.parse(login.verifiedAt) <= NODE_HEALTH_FRESH_MS &&
+  sample.stats.sampledAtMs >= Date.parse(login.verifiedAt)).map(login => login.site).sort();
+
+function parityGap(baseline: PoolNodeHealthSample, peer: PoolNodeHealthSample): NodeParityGap {
+  const missing = (expected: string[], present: string[]) => expected.filter(name => !present.includes(name)).sort();
+  const { apps } = baseline.health;
+  const currentApps = peer.health.apps;
+  const baselineSignIns = signIns(baseline), peerSignIns = signIns(peer);
+  const signInGap = missing(baselineSignIns, peerSignIns);
+  return {
+    apps: apps && currentApps ? missing(apps, currentApps) : null,
+    clis: missing(baseline.clis, peer.clis),
+    signIns: signInGap.every(site => peer.checkedLogins.includes(site)) ? signInGap : null,
+  };
+}
 
 /** How many per-record rejoin commands the self row names inline before it
  * counts the rest and points at `phm node status` — past a few the state
@@ -286,7 +314,7 @@ const laneCaps = (record: NodeRecord): string[] => (record.caps ?? []).filter(ca
 /** Pure join of the tailnet read, the registry snapshot and this computer's sample. */
 function buildNodesView(
   peers: TailnetPeers, registry: NodesRegistry | null, local: { name: string; stats: HostStats | null },
-  now: Date, options: { home?: string; timeZone?: string; runningVersion?: string | null } = {},
+  now: Date, options: { home?: string; timeZone?: string; runningVersion?: string | null; inventory?: PoolNodeHealthSample[] } = {},
 ): NodesView {
   const nowMs = now.getTime(), asOf = Number.isFinite(nowMs) ? now.toISOString() : UNKNOWN;
   const safe = (text: string) => sanitizeIdentityText(text, options.home ?? '').slice(0, 120);
@@ -300,28 +328,61 @@ function buildNodesView(
   if (mirrorStale) reasons.push(`pool mirror last updated ${clock(iso(state.observedAt), now, options.timeZone) ?? UNKNOWN}; newer node state unknown`);
 
   const selfName = peers.self !== UNKNOWN ? peers.self : safe(local.name.split('.')[0] ?? '') || UNKNOWN;
-  const machines: Machine[] = [{ name: selfName, isSelf: true, reachable: true, lastSeen: asOf, records: [] }];
+  const self: Machine = { name: selfName, isSelf: true, reachable: true, lastSeen: asOf, records: [] };
+  const machines: Machine[] = [self];
   for (const peer of peers.peers) {
     if (peer.name === UNKNOWN || MOBILE_OS.test(peer.os) || machines.some(m => m.name.toLowerCase() === peer.name.toLowerCase())) continue;
     machines.push({ name: peer.name, isSelf: false, reachable: peer.online, lastSeen: peer.online === true ? asOf : peer.lastSeen, records: [] });
   }
-  // The standalone registry (~/.ashlr/nodes) is single-host authority: every
-  // record in it is a node session on this computer, whatever id it joined
-  // under. Those records attach to this machine before any tailnet name is
-  // consulted, so a local id matching a peer's name cannot mark that peer
-  // as running Phantom — and this computer stops claiming it never joined.
+  const samples = new Map<string, PoolNodeHealthSample>();
+  for (const sample of options.inventory ?? []) {
+    const previous = samples.get(sample.hardwareId);
+    if (!previous || sample.stats.sampledAtMs > previous.stats.sampledAtMs) samples.set(sample.hardwareId, sample);
+  }
+  for (const sample of samples.values()) {
+    const aliases = namesOf(sample);
+    const matching = machines.filter(machine => machine.sample === undefined && aliases.some(name => sameName(name, machine.name)));
+    const isSelf = sample.reach === 'local' || (registry?.selfNode === sample.node && matching.includes(self));
+    const machine = isSelf ? self : matching.find(row => !row.isSelf)
+      ?? { name: safe(sample.node), isSelf: false, reachable: UNKNOWN, lastSeen: UNKNOWN, records: [] };
+    machine.sample = sample;
+    for (const other of matching) {
+      if (other === machine || other.isSelf) continue;
+      if (other.reachable === true || machine.reachable === UNKNOWN) machine.reachable = other.reachable;
+      machines.splice(machines.indexOf(other), 1);
+    }
+    if (sampleFresh(sample, nowMs)) machine.reachable = true;
+    if (machine.lastSeen === UNKNOWN || Date.parse(machine.lastSeen) < sample.stats.sampledAtMs) {
+      machine.lastSeen = iso(sample.stats.sampledAtMs);
+    }
+    if (!machines.includes(machine)) machines.push(machine);
+  }
+
+  // Group sessions by hardware inventory aliases or their measured host id.
+  // Old worker-only ids are retired from the view once they can no longer
+  // represent an active session. The router keeps its own fenced history.
   const localRegistry = registry?.source === 'local';
-  for (const record of state?.nodes ?? []) {
-    const ids = [record.nodeId, record.capacity?.hostId].filter((id): id is string => typeof id === 'string');
-    let machine = localRegistry ? machines.find(m => m.isSelf)
-      : machines.find(m => (m.isSelf && record.nodeId === registry?.selfNode) || ids.some(id => aliasMatches(id, m.name)));
+  const byMeasuredHost = new Map<string, Machine>();
+  const records = [...(state?.nodes ?? [])].sort((a, b) => Number(Boolean(b.capacity?.hostId)) - Number(Boolean(a.capacity?.hostId)));
+  for (const record of records) {
+    const host = record.capacity?.hostId;
+    const ids = [record.nodeId, host].filter((id): id is string => !!id);
+    let machine = localRegistry || record.nodeId === registry?.selfNode ? self
+      : machines.find(m => m.sample && ids.some(id => namesOf(m.sample!).some(name => sameName(id, name))))
+        ?? (host ? byMeasuredHost.get(host.toLowerCase()) : undefined)
+        ?? machines.find(m => ids.some(id => aliasMatches(id, m.name)));
     if (!machine) {
-      // Registered but not on the tailnet read: the heartbeat is the only sighting.
+      if (record.expiresAt <= nowMs && nowMs - record.heartbeatAt > HEARTBEAT_OFFLINE_MS && /-w\d+$/i.test(record.nodeId)) continue;
       machine = { name: safe(record.nodeId), isSelf: false, reachable: UNKNOWN, lastSeen: iso(record.heartbeatAt), records: [] };
       machines.push(machine);
     }
+    if (host) byMeasuredHost.set(host.toLowerCase(), machine);
     machine.records.push(record);
   }
+  const baselineSample = registry?.pool
+    ? [...samples.values()].find(sample => namesOf(sample).some(name => sameName(name, registry.pool!.primary)))
+    : self.sample;
+  const baseline = baselineSample ? { name: baselineSample.node, phmVersion: baselineSample.version } : undefined;
 
   // Per-machine execution latency: nodeCapacityView's completed-job fold
   // (the same evidence planRoutes scores pool placement with), keyed by the
@@ -383,7 +444,10 @@ function buildNodesView(
     // roster and cover every machine.
     const covered = registry?.source !== 'local' || machine.isSelf;
     const silenceKnown = covered && (state !== null ? !mirrorStale : machine.isSelf && registry?.source === 'none');
-    const phantom = live.length ? 'running' : silenceKnown ? 'not-running' : UNKNOWN;
+    const sample = machine.sample;
+    const fresh = sampleFresh(sample, nowMs);
+    const routePhantom = live.length ? 'running' : silenceKnown ? 'not-running' : UNKNOWN;
+    const phantom = fresh ? sample.health.daemon : sample ? (live.length ? 'running' : UNKNOWN) : routePhantom;
     // A claim counts only while the session that took it can still act on it:
     // unexpired claim, unexpired record on this machine, same node and session.
     // And only where this registry can hold the machine's claims at all — the
@@ -417,7 +481,7 @@ function buildNodesView(
       // slots are the tightest per-session remainder — the same rule pool
       // workers on one hostId follow — never the sum of advertised bounds.
       slots = Math.max(0, Math.min(...live.map(record => Math.max(0, (record.slots ?? 0) - claimsOn(record)))));
-    } else if (state?.pool === undefined) {
+    } else if (state?.pool === undefined && machine.sample === undefined) {
       slots = Math.max(0, live.reduce((sum, record) => sum + (record.slots ?? 0), 0) - jobs.length);
     } else {
       // Pool workers on one physical host share a single measured slot budget:
@@ -430,7 +494,7 @@ function buildNodesView(
       let total = 0;
       for (const record of live) {
         const remaining = Math.max(0, (record.slots ?? 0) - claimsOn(record));
-        const hostId = isNodeCapacity(record.capacity) ? record.capacity.hostId : null;
+        const hostId = machine.sample?.hardwareId ?? (isNodeCapacity(record.capacity) ? record.capacity.hostId : null);
         if (hostId === null) total += remaining;
         else byHost.set(hostId, Math.min(byHost.get(hostId) ?? remaining, remaining));
       }
@@ -500,7 +564,7 @@ function buildNodesView(
     const slotsUnbounded = localRegistry && live.length > 0 && live.every(record => record.slots === undefined);
     const held = live.map(record => record.capacity?.held).find(Boolean);
     const newest = [...live].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
-    const joined = machine.isSelf || machine.records.length > 0;
+    const joined = machine.isSelf || sample !== undefined || machine.records.length > 0;
     const newestBeat = machine.records.reduce((max, record) => Math.max(max, record.heartbeatAt), Number.NEGATIVE_INFINITY);
     const heartbeatAgeSeconds = Number.isFinite(newestBeat) && Number.isFinite(nowMs) ? Math.max(0, Math.round((nowMs - newestBeat) / 1000)) : UNKNOWN;
     // A remote computer seen only through the registry, whose last heartbeat is over 5 minutes old, is offline.
@@ -510,7 +574,11 @@ function buildNodesView(
       stateCode = 'offline';
       const since = machine.lastSeen === UNKNOWN ? null : clock(machine.lastSeen, now, options.timeZone);
       words = since === null ? 'offline' : `offline since ${since}`;
-    } else if (phantom === 'running') {
+    } else if (fresh && sample.health.admission.verdict === 'held') {
+      stateCode = 'held'; words = `holding (${sample.health.admission.reason ?? 'host admission'})`;
+    } else if (phantom === 'busy' && !live.length) {
+      stateCode = 'busy'; words = `Phantom busy (${sample?.health.daemonReason ?? 'daemon status timed out'})`;
+    } else if (routePhantom === 'running') {
       // A stale heartbeat means the router offers no NEW work even though
       // the session and its claims live on: 'ready for work' would certify
       // the one thing it cannot do, so that verdict demotes to unknown —
@@ -526,6 +594,9 @@ function buildNodesView(
       } else if (heartbeatStale) {
         stateCode = UNKNOWN; words = 'Phantom running; heartbeat stale — the router offers it no new work until it beats again';
       } else { stateCode = 'ready'; words = 'ready for work'; }
+    } else if (phantom === 'running') {
+      stateCode = UNKNOWN;
+      words = 'Phantom running; no live router session';
     } else if (phantom === 'not-running') {
       stateCode = machine.reachable === true ? 'not-running' : UNKNOWN;
       words = machine.reachable === true ? `reachable but Phantom not running${rejoinWords(machine)}` : 'not seen on the network; Phantom not running';
@@ -542,14 +613,19 @@ function buildNodesView(
     // per-node rule contributor status and self-update apply.
     const operative = live.length ? live : machine.records;
     const buildRecord = operative.reduce<NodeRecord | undefined>((a, b) => a === undefined || b.heartbeatAt > a.heartbeatAt ? b : a, undefined);
-    const phmVersion = buildRecord === undefined ? null : versionFromCaps(buildRecord.caps ?? []);
-    const order = phmVersion === null || options.runningVersion === null || options.runningVersion === undefined
-      ? null : compareReleaseVersions(phmVersion, options.runningVersion);
-    const drift: DriftStatus | undefined = order === null || order === 0 ? undefined : order < 0 ? 'behind' : 'ahead';
+    const phmVersion = (fresh ? sample.version : null) ?? (buildRecord ? versionFromCaps(buildRecord.caps ?? []) : null);
+    const targetVersion = baseline ? baseline.phmVersion : samples.size ? null : options.runningVersion;
+    const order = phmVersion === null || targetVersion === null || targetVersion === undefined
+      ? null : compareReleaseVersions(phmVersion, targetVersion);
+    const drift: NodeRow['drift'] = order === null || order === 0 ? undefined : order < 0 ? 'behind' : 'ahead';
     const latency = machineLatency(machine);
     return {
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
-      ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
+      ...headroom(fresh ? sample.stats : machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
+      ...(sample ? { health: { ...sample.health, daemon: phantom, daemonReason: fresh ? sample.health.daemonReason : null,
+        sampledAt: iso(sample.stats.sampledAtMs), stale: !fresh,
+        clis: sample.clis, signedIn: signIns(sample),
+        parity: fresh && sampleFresh(baselineSample, nowMs) ? parityGap(baselineSample, sample) : null } } : {}),
       lanes: machine.records.length ? [...new Set((live.length ? live : machine.records).flatMap(laneCaps))].sort() : UNKNOWN,
       // The gh fence routing applies is per live session: one 'ok' session
       // can take gh work even when a sibling session never probed, so the
@@ -568,7 +644,7 @@ function buildNodesView(
     };
   });
   nodes.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, reasons };
+  return { schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, ...(baseline ? { baseline } : {}), reasons };
 }
 
 /** The oMLX cap family a node advertises for local-model work: `omlx` plus
@@ -717,7 +793,8 @@ export function readNodesView(deps: NodesViewDeps): NodesView {
   // verdict — the advertised phmVersion still reports either way.
   const runningVersion = deps.phmVersion === undefined ? null : attempt(() => deps.phmVersion!());
   return buildNodesView(peers, attempt(() => deps.readRegistry()), { name: attempt(() => deps.hostName()) ?? '', stats: attempt(() => deps.localStats()) },
-    now, { home: attempt(() => deps.peers.homeDir()) ?? '', timeZone: deps.timeZone, runningVersion });
+    now, { home: attempt(() => deps.peers.homeDir()) ?? '', timeZone: deps.timeZone, runningVersion,
+      inventory: deps.healthInventory ? attempt(deps.healthInventory) ?? [] : [] });
 }
 
 /** The registry file this computer holds, read without a lock, a write or a mkdir. */
@@ -738,5 +815,5 @@ export function readNodesRegistry(): NodesRegistry {
 }
 
 export function defaultNodesViewDeps(): NodesViewDeps {
-  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, hostName: hostname, phmVersion: localPhmVersion };
+  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, hostName: hostname, phmVersion: localPhmVersion, healthInventory: readNodeHealthInventory };
 }

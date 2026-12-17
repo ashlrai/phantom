@@ -8,6 +8,7 @@ import { hostSlots, type HostSlotLease, type HostSlots } from './host-slots.js';
 import type { HostStats } from './state.js';
 
 const GIB = 1024 ** 3;
+export const NODE_DISK_FLOOR_BYTES = 20_000_000_000;
 export interface NodeCapacity {
   slots: number;
   ramBytes: number;
@@ -71,7 +72,7 @@ export function assessNodeCapacity(ramBytes: number, memory: HostHeadroom | null
   // budget — so a pack assessment reports remaining advertised capacity.
   else if (!nodeRamSlots(ramBytes, pack) || !headroom.allowed) held = 'memory-pressure';
   else if (freeDiskBytes === null || !Number.isFinite(freeDiskBytes) || freeDiskBytes < 0) held = 'disk-unmeasured';
-  else if (freeDiskBytes < 20_000_000_000) held = 'disk-pressure';
+  else if (freeDiskBytes < NODE_DISK_FLOOR_BYTES) held = 'disk-pressure';
   const hint = options.resourceHint ?? (Object.hasOwn(PACK_RESOURCE_HINTS, pack) ? PACK_RESOURCE_HINTS[pack] : 'memory-bound');
   if (!held && hint === 'cpu-bound') {
     let cpu = null;

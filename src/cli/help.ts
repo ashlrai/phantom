@@ -345,13 +345,19 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm nodes [--json] [--discover] [--can-take <lane>]',
     description: 'One row per known computer: reachable or not, whether Phantom is running there, free memory and disk, load, heartbeat age, CPU headroom, lanes, the gh-login verdict live sessions last reported (auth: ok, missing or unknown), free slots, running jobs and a plain-words state; a computer silent for over 5 minutes is offline. Prints "Only this computer." when no other computer is known. --can-take lists ready computers and recommends a remote computer, falling back to this computer when ready. Unknown facts stay unknown with a reason. --discover also lists Tailscale computers that have not joined, each with the one command to join it (phm node join, run on that computer). Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-view.v1", readOnly:true, schemaVersion:1, asOf, self, registry, nodes:[{name,isSelf,reachable,lastSeen,heartbeatAgeSeconds,phantom,freeMemoryBytes,freeMemoryPercent,diskFreeBytes,load,cpuHeadroomPercent,lanes,auth,jobsRunning,openJobs,fencedJobs:{jobs,caps,auth,declined,capsNeeded}|unknown,freeSlots,slotsUnbounded?,stateCode,state,joined,joinCommand,phmVersion?,drift?:behind|ahead,latency?:{samples,medianMs,windowMs}}], reasons, discovered?, canTake?, placement?:{lane,node,target,reason,explanation}}',
+    jsonShape: '{schema:"phantom.nodes-view.v1", readOnly:true, schemaVersion:1, asOf, self, registry, nodes:[{name,isSelf,reachable,lastSeen,heartbeatAgeSeconds,phantom,freeMemoryBytes,freeMemoryPercent,diskFreeBytes,load,cpuHeadroomPercent,lanes,auth,jobsRunning,openJobs,fencedJobs:{jobs,caps,auth,declined,capsNeeded}|unknown,freeSlots,slotsUnbounded?,stateCode,state,joined,joinCommand,health?,phmVersion?,drift?:behind|ahead,latency?:{samples,medianMs,windowMs}}], reasons, discovered?, canTake?, placement?:{lane,node,target,reason,explanation}}',
+  },
+  {
+    usage: 'phm nodes parity [--json]',
+    description: 'Compare each enrolled Mac against the primary for installed apps, CLIs and verified sign-ins.',
+    safety: 'read',
+    jsonShape: '{schema:"phantom.nodes-parity.v1", schemaVersion:1, readOnly:true, asOf, baseline, nodes, reasons}',
   },
   {
     usage: 'phm nodes pool [--json]',
     description: 'Your Macs as one pool, this Mac first: online, offline or unknown, free slots, running jobs, load, free memory and disk, whether offload is on, when it was last seen, and a total line such as "2 Macs, 11 free slots, 3 jobs running" that names any Macs not reporting their running count. Offload is known only for this Mac. The desktop and phone Home show the same as a Machines card. Unknown facts say unknown and stay out of the total. Read only. Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-pool.v1", readOnly:true, schemaVersion:1, asOf, nodes:[{name,isSelf,status:online|offline|unknown,freeSlots,jobsRunning,load,freeMemoryBytes,freeMemoryPercent,freeDiskGb,offload:on|off|unknown,lastSeen,state}], total:{macs,online,freeSlots,slotsUnknown,jobsRunning,jobsUnknown,line}, reasons}',
+    jsonShape: '{schema:"phantom.nodes-pool.v1", readOnly:true, schemaVersion:1, asOf, nodes:[{name,isSelf,status:online|offline|unknown,freeSlots,jobsRunning,load,freeMemoryBytes,freeMemoryPercent,freeDiskGb,offload:on|off|unknown,lastSeen,state,phantom?,phmVersion?,drift?,health?}], baseline?, total:{macs,online,freeSlots,slotsUnknown,jobsRunning,jobsUnknown,line}, reasons}',
   },
   {
     usage: 'phm nodes plan [--json]',
@@ -418,6 +424,12 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     description: 'Multi-Mac pool over explicit team SSH aliases: pool enrolls this Mac as primary or backup, watch and worker hold live node sessions, run-once and rpc are the reviewed runner stdin endpoints and light restocks or runs the bounded muse slice.',
     safety: 'append',
     jsonShape: '{schemaVersion:1, command, ...result} | {schemaVersion:1, command, error:{code,message,fix}}',
+  },
+  {
+    usage: 'phm node health install --bin <absolute-phm> [--json] | phm node health refresh [--json]',
+    description: 'Install or run the graphical-session inventory refresh for an enrolled Mac. Peer observations reach the primary over the configured SSH alias.',
+    safety: 'append',
+    jsonShape: '{schemaVersion:1, command:"node health", state?, reason?, local?, primary?, error?}',
   },
   {
     usage: 'phm node replica sync [--leader <alias>] [--json] | phm node replica status [--json]',
@@ -1945,6 +1957,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'disk-maint [--apply] [--json] [--inventory] [--only <class>] [--allow <class>]', desc: 'Standing disk maintenance: rotate/compress quiet logs, prune dead session leftovers, stale staging and recovery dirs, and remove merged worktrees. Dry run unless --apply; protect-list never touches ~/.codex*, model weights, Docker, client trees or secrets. --inventory is the read-only view: reclaimable artifacts with age, owner and size, plus the active worktrees and protected paths excluded.', topic: 'safety' },
   { cmd: 'autofix [--apply] [--dry-run] [--json] [--only <fixer>]', desc: 'Act on Eng Ops incident files (prefix a, b, d, e; g is detect-only). Dry run unless --apply. Refuses when ~/.ashlr/KILL exists. Never reads the incident body into a command. See docs/AUTOFIX.md.', topic: 'safety' },
   { cmd: 'nodes [--json] [--can-take <lane>]', desc: 'Your computers as one pool: which are reachable, running Phantom and ready for work. Read only.', topic: 'safety' },
+  { cmd: 'nodes parity [--json]', desc: 'Show installed apps, CLIs and sign-ins missing against the primary.', topic: 'safety' },
   { cmd: 'nodes pool [--json]', desc: 'Your Macs as one pool, this Mac first: online or not, free slots, running jobs, load, free memory and disk, offload on or off, last seen, and a total line such as "2 Macs, 11 free slots, 3 jobs running". Read only.', topic: 'safety' },
   { cmd: 'nodes plan [--json]', desc: 'Plan which queued job fits which computer, with suggested free slots per computer. Read only: it launches and moves nothing.', topic: 'safety' },
   { cmd: 'nodes offload [--dry-run] [--json]', desc: 'Opt-in: when this computer would hold a launch and another computer is ready for the lane (live heartbeat, advertised cap, no known doctor gap), choose that computer for a ready job the node router could claim and record why. --dry-run shows what would move; `nodes offload on|off` flips the setting.', topic: 'safety' },

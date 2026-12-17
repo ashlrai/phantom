@@ -1,3 +1,5 @@
+import type { NodeHealth } from './node-health-types.js';
+
 /** Shared by the server reader and the Verse UI. */
 type Unknown = 'unknown';
 export const NODES_POOL_SCHEMA = 'phantom.nodes-pool.v1';
@@ -21,6 +23,10 @@ export interface PoolNode {
   lastSeen: string | Unknown;
   /** The same state in plain words. */
   state: string;
+  phantom?: 'running' | 'not-running' | 'busy' | Unknown;
+  phmVersion?: string;
+  drift?: 'ahead' | 'behind';
+  health?: NodeHealth;
 }
 export interface PoolTotal {
   macs: number;
@@ -43,6 +49,7 @@ export interface NodesPool {
   asOf: string;
   nodes: PoolNode[];
   total: PoolTotal;
+  baseline?: { name: string; phmVersion: string | null };
   reasons: string[];
 }
 

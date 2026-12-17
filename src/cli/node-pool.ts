@@ -76,7 +76,7 @@ function poolNodeLive(config: PoolConfig): boolean {
       (entry as { live?: unknown }).live === true);
   } catch { return false; }
 }
-async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown } |
+async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown } | { kind: 'node-health'; sample?: unknown } |
   import('../core/pools/session-service.js').PoolSessionsRpc> {
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -88,7 +88,7 @@ async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function cmdNodePool(verb: string, args: string[], deps: { installedClis?: () => string[]; hostname?: () => string } = {}): Promise<number> {
+export async function cmdNodePool(verb: string, args: string[], deps: { installedClis?: () => string[]; hostname?: () => string; capacity?: typeof readNodeCapacity } = {}): Promise<number> {
   const json = args.includes('--json');
   const emit = (value: unknown) => console.log(json ? JSON.stringify(value) : JSON.stringify(value, null, 2));
   try {
@@ -209,6 +209,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
             return 1;
           }
         }
+        const healthRefresh = (await import('./node-health.js')).registerEnrolledNodeHealth();
         // A registered join that is not ready names why in the same note slot
         // the probe-release warning uses, so first-run operators are not left
         // reading bare `ready: false` with empty lanes or a held capacity.
@@ -231,6 +232,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         ];
         if (!rememberPoolNode(homedir(), config.node)) notes.push('Refresh the pool inventory with phm pools discover.');
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
+          ...(healthRefresh ? { healthRefresh } : {}),
           ready: !capacity.held && lanes.length > 0,
           // Same field name and meaning as the standalone join's reply:
           // installed agent CLIs --caps can advertise, never advertised lanes.
@@ -245,6 +247,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         return 0;
       }
       configurePool(config);
+      const healthRefresh = (await import('./node-health.js')).registerEnrolledNodeHealth();
       // `pool --role` accepts only primary|backup — the two witness hosts —
       // and writes this Mac's pool identity without enrolling it as a work
       // node. The documented next step on both hosts is the foreground watch
@@ -253,6 +256,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       // names its runner. `command` keeps the envelope every sibling emit
       // carries.
       emit({ schemaVersion: 1, command: verb, configured: true, role,
+        ...(healthRefresh ? { healthRefresh } : {}),
         approvalSteps: [sshApprovalStep(config.primary), sshApprovalStep(config.backup)],
         next: 'phm node watch --json' });
       return 0;
@@ -290,6 +294,13 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       }
       const config = readPoolConfig();
       if (!config) throw new PoolNotConfigured(poolConfigMissing());
+      if (request?.kind === 'node-health') {
+        if (config.role !== 'primary') throw new PoolUsageError('Node health reports are received by the pool primary.');
+        const { parseNodeHealthSample, saveNodeHealthSample } = await import('../core/fleet/node-health-inventory.js');
+        const sample = parseNodeHealthSample(request.sample);
+        emit({ accepted: sample !== null && sample.node !== config.node && saveNodeHealthSample(sample, 'ssh') });
+        return 0;
+      }
       emit(serveNodeRpc(config, request));
       return 0;
     }
@@ -399,6 +410,14 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       const slots = take('--slots');
       if (slots !== undefined && !slots.startsWith('--') && (!/^\d{1,15}$/.test(slots) || Number(slots) > 64)) {
         throw new PoolUsageError('--slots must be an integer from 0 to 64.');
+      }
+    }
+    if (verb === 'join') {
+      const capacity = (deps.capacity ?? readNodeCapacity)();
+      if (capacity.held) {
+        emit({ schemaVersion: 1, command: verb, registered: false, ready: false, capacity,
+          error: { code: 'held', message: `Node admission held (${capacity.held}).`, fix: 'Retry after host pressure clears.' } });
+        return 1;
       }
     }
     const result = callPool(config, verb, args);

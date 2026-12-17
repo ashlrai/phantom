@@ -1827,6 +1827,15 @@ describe('serviceStatus() — mocked OS query output', () => {
     expect(s.registrationState).toBe('unknown');
   });
 
+  it('keeps a macOS native status timeout distinct from a stopped service', () => {
+    spawnSyncMock.mockReturnValueOnce({
+      status: null, stdout: '', stderr: '', error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }),
+    });
+    expect(serviceStatus(baseOpts('darwin'))).toMatchObject({
+      registrationState: 'unknown', runtimeState: 'unknown', probeTimeoutMs: 5000,
+    });
+  });
+
   it('never throws when spawnSync throws', () => {
     existsSyncMock.mockReturnValue(false);
     spawnSyncMock.mockImplementation(() => { throw new Error('spawn failed'); });

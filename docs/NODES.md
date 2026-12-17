@@ -67,6 +67,31 @@ surfaces, not a second admission authority. No message sending is introduced.
 Child diagnostics and provider output are discarded. The reference runner below
 adds private result artifacts and metadata-only outcome rows.
 
+## Node health and parity
+
+Open **Nodes** beside **Pools** in the desktop app, or use the same report from
+the CLI.
+
+```sh
+phm nodes --json
+phm nodes pool --json
+phm nodes parity --json
+```
+
+The primary is the reference for app, CLI and sign-in parity. A Mac reports its
+own measurements once a minute through the `ai.ashlr.node-health` Aqua
+LaunchAgent. The refresh emits inventory and health metadata over the enrolled
+SSH alias, which can use Tailscale. Sign-in checks use the supported CLIs'
+status exit codes and discard their output. A timed-out daemon status reads
+as **busy**. Observations older than three minutes appear as stale and cannot
+establish parity.
+
+The CLI installers register the refresh for enrolled Macs. Enrollment with an
+installed CLI also registers it. To register it on an enrolled Mac, run
+`phm node health install --bin "$(command -v phm)" --json`. The job runs at
+graphical login. Keep the pool witness watch and any work runners managed
+through their existing commands. The witness and work runners manage job leases.
+
 ## Reference runner (Security review before installation)
 
 `phm node run-once [--json]` implements `phm-node-worker/v1`: it reads one JSON

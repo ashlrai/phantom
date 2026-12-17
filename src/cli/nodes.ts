@@ -10,6 +10,7 @@ import { defaultNodeProbe, doctorText, readNodesDoctor, type NodeProbe } from '.
 import { offloadText, readNodesOffload, writeOffloadEnabled, readOffloadEnabled, type NodesOffloadDeps } from '../core/fleet/nodes-offload.js';
 import { defaultRunsDir, dispatchNodeJob, planOnlyAdapter, type NodeDispatchDeps, type NodeDispatchResult } from '../core/fleet/nodes-dispatch.js';
 import { UNKNOWN } from '../core/fleet/runtime-identity.js';
+import { nodeHealthFacts, parityFacts } from '../core/fleet/node-health-types.js';
 import { poolText, readNodesPool } from '../core/fleet/nodes-pool.js';
 import { readHostLoad } from '../core/fleet/host-load.js';
 import { parseAdmissionCtl } from '../core/fleet/load-owners.js';
@@ -34,6 +35,7 @@ export interface NodesCliDeps extends NodesViewDeps {
 
 const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
        phm nodes pool [--json]
+       phm nodes parity [--json]
        phm nodes plan [--json]
        phm nodes doctor [--node <name>] [--json]
        phm nodes offload [--dry-run] [--json]
@@ -65,6 +67,7 @@ It recommends a ready remote computer, then this computer if no remote is ready.
 pool: your Macs as one pool (this Mac first): online, offline or unknown, free slots,
 running jobs, load, free memory and disk, whether offload is on, when it was last seen,
 and one total line such as "2 Macs, 11 free slots, 3 jobs running". Offload is known only for this Mac.
+parity: missing installed apps, CLIs and verified sign-ins against the pool primary.
 plan: how many more jobs each computer could take now, and which queued job fits
 which computer. Queued jobs no computer can take are grouped by lane with the
 reason ("waiting: 2 gemini jobs (no computer advertises the gemini lane)").
@@ -130,6 +133,7 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
   })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
+    ...(node.health ? [`reachability ${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : UNKNOWN}`] : []),
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `disk free ${unknownOr(node.diskFreeBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
@@ -171,18 +175,20 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // tag names the advertised version beside the verdict; a current,
     // unreported or unmeasurable build adds nothing, keeping same-build rows
     // quiet. A fleet operator reads this as "which computers need a rejoin".
-    ...(node.drift !== undefined && node.phmVersion !== undefined ? [`phm ${node.phmVersion} ${node.drift}`] : []),
+    ...(node.phmVersion && (node.drift || node.health) ? [`phm ${node.phmVersion}${node.drift ? ` ${node.drift}` : ''}`] : []),
     // The plan's slot rule, not the raw advertisement: an offline, not-running
     // or held computer reads 0 and an unconfirmed one reads unknown, the same
     // number `phm nodes plan` suggests and `phm nodes pool` totals.
     `free slots ${unknownOr(planNode(node).suggested_slots, String)}`,
     `jobs ${unknownOr(node.jobsRunning, jobs => String(jobs.length))}`,
+    ...(node.health ? [`used slots ${unknownOr(node.jobsRunning, jobs => String(jobs.length))}`] : []),
     // Open work this computer's live sessions could claim — shown only as a
     // real count: "open unknown" on every peer row the registry cannot see
     // would be noise, and a machine with no live session has nothing to
     // report, not a verified zero.
     ...(typeof node.openJobs === 'number' ? [`open ${node.openJobs}`] : []),
     ...(fencedTag === null ? [] : [fencedTag]),
+    ...(node.health ? nodeHealthFacts(node.health) : []),
   ].join(' | ');
 }
 
@@ -201,7 +207,7 @@ function planText(plan: NodesPlan): string {
  * report from an actionable reply without a verb table. `offload` can write
  * the setting or record move events and `dispatch` hands work to another
  * computer, so their replies stay unmarked. */
-const READ_ONLY_COMMANDS = new Set(['nodes', 'plan', 'doctor', 'pool']);
+const READ_ONLY_COMMANDS = new Set(['nodes', 'plan', 'doctor', 'pool', 'parity']);
 
 /** Argument-shape failures: exit 2. Under --json the caller gets the same error
  * envelope `phm node` emits — {"schemaVersion":1,"command","error":{"code",
@@ -291,6 +297,25 @@ function cmdNodesPool(args: string[], deps: NodesViewDeps): number {
   if (parsed.error) return nodesUsage(parsed.json, 'pool', parsed.error);
   const pool = readNodesPool({ view: deps });
   console.log(parsed.json ? JSON.stringify(pool, null, 2) : poolText(pool));
+  return 0;
+}
+
+function cmdNodesParity(args: string[], deps: NodesViewDeps): number {
+  const { json, error } = parseNodesArgs(args, 'nodes parity', {});
+  if (error) return nodesUsage(json, 'parity', error);
+  const view = readNodesView(deps);
+  const baseline = view.baseline ?? null;
+  const nodes = view.nodes.filter(node => node.joined).map(node => ({ name: node.name, reachable: node.reachable,
+    sampledAt: node.health?.sampledAt ?? null, stale: node.health?.stale ?? null,
+    phmVersion: node.phmVersion ?? null, drift: node.drift ?? null, missing: node.health?.parity ?? null }));
+  if (json) console.log(JSON.stringify({ schema: 'phantom.nodes-parity.v1', schemaVersion: 1, readOnly: true,
+    asOf: view.asOf, baseline, nodes, reasons: view.reasons }, null, 2));
+  else console.log([`Parity against ${baseline?.name ?? 'primary unavailable'}`, ...nodes.map(node => {
+    const facts = parityFacts(node.missing);
+    return [node.name, ...(node.phmVersion ? [`phm ${node.phmVersion}${node.drift ? ` ${node.drift}` : ''}`] : []),
+      ...(facts.length ? facts : ['Apps, CLIs and sign-ins match']),
+      ...(node.stale ? [`last sample ${node.sampledAt} (stale)`] : [])].join(' | ');
+  })].join('\n'));
   return 0;
 }
 
@@ -427,6 +452,7 @@ export async function cmdNodes(args: string[], deps: NodesCliDeps = defaultNodes
   const json = args.includes('--json');
   if (args[0] === 'offload') return cmdNodesOffload(args.slice(1), deps, readQueue, probe, offload);
   if (args[0] === 'dispatch') return cmdNodesDispatch(args.slice(1), deps, readQueue, dispatch);
+  if (args[0] === 'parity') return cmdNodesParity(args.slice(1), deps);
   if (args[0] === 'pool') return cmdNodesPool(args.slice(1), deps);
   if (args[0] === 'doctor') return cmdNodesDoctor(args.slice(1), deps, probe);
   if (args[0] === 'plan') return cmdNodesPlan(args.slice(1), deps, readQueue);

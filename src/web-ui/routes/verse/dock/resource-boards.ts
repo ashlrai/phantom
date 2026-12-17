@@ -22,6 +22,7 @@ export const RESOURCE_BOARD_GROUPS: Readonly<Record<ResourceBoardGroup, string>>
 
 export const RESOURCE_BOARDS: readonly { readonly id: string; readonly group: ResourceBoardGroup }[] = [
   { id: 'fleet-pools', group: 'have' },
+  { id: 'fleet-nodes', group: 'have' },
   { id: 'fleet-usage', group: 'have' },
   { id: 'fleet-router', group: 'route' },
   { id: 'models', group: 'route' },

@@ -20,6 +20,7 @@ export const poolNodeSchema = z.object({
   clis: safeNameList,
   secrets: safeNameList,
   load: z.object({ load1: z.number().nonnegative().nullable(), loadMax: z.number().positive() }).strict(),
+  health: z.unknown().optional(),
 }).strict();
 
 export type PoolNode = z.infer<typeof poolNodeSchema>;

@@ -190,5 +190,8 @@ if [ "$os_name" = linux ]; then
   fi
   printf 'Installed. Per-user daemon: systemctl --user status ashlr-daemon\n'
 else
+  if ! "$bin_dir/phm" node health install --if-enrolled --bin "$bin_dir/phm" --json; then
+    printf 'CLI installed. For enrolled Macs, retry GUI refresh registration with phm node health install --bin "%s/phm".\n' "$bin_dir"
+  fi
   printf 'Installed. On macOS, register the resident daemon with: phm authority resident start\n'
 fi
