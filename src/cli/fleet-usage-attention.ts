@@ -1,4 +1,5 @@
 /** Advisory projection of measured usage history; the default reader may record local observations. */
+import { isAbsolute } from 'node:path';
 import { readUsageHistory, type UsageHistoryV1 } from '../core/fleet/usage-history.js';
 import { readStoredUsageBrief } from '../core/fleet/usage-brief-stored.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -6,13 +7,14 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 const SCHEMA = 'fleet.usage-attention.v1';
 const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-const usage = `Usage: phm fleet usage-attention [--pool <exact-id>] [--json] [--max-age-seconds <positive integer>] [--stored-only]
+const usage = `Usage: phm fleet usage-attention [--pool <exact-id>] [--json] [--max-age-seconds <positive integer>] [--stored-only] [--runs-dir <absolute-path>]
 Advisory measured runway attention. The default history read may record observations locally.
 --stored-only reads stored history without probing providers or recording observations; generated_at is projection time.
+--runs-dir selects an existing snapshot and requires --stored-only.
 This does not change routing or authorize dispatch. Target pace is measured advice, not admission authority.
 --max-age-seconds requires every selected observation to be recent, including on-pace and omitted pools.
 Exit 0: healthy evidence with no attention; 1: attention or incomplete evidence; 2: invalid arguments or unavailable reader.`;
-type Reader = (pool?: string, storedOnly?: boolean) => Promise<UsageHistoryV1>;
+type Reader = (pool?: string, storedOnly?: boolean, runsDir?: string) => Promise<UsageHistoryV1>;
 type Verdict = 'runs dry early' | 'will leave usage unspent' | 'unknown' | 'on pace';
 const rank: Record<Verdict, number> = { 'runs dry early': 0, 'will leave usage unspent': 1, unknown: 2, 'on pace': 3 };
 const number = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -41,11 +43,17 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
   let json = false;
   let storedOnly = false;
   let pool: string | undefined;
+  let runsDir: string | undefined;
   let maxAgeSeconds: number | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--stored-only' && !storedOnly) storedOnly = true;
     else if (args[i] === '--pool' && pool === undefined && POOL.test(args[i + 1] ?? '')) pool = args[++i];
+    else if (args[i] === '--runs-dir' && runsDir === undefined) {
+      const value = args[i + 1];
+      if (!value || !value.trim() || value.startsWith('-') || !isAbsolute(value) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) return fail('Invalid arguments.');
+      runsDir = value; i++;
+    }
     else if (args[i] === '--max-age-seconds' && maxAgeSeconds === undefined && /^[0-9]+$/.test(args[i + 1] ?? '')) {
       const value = Number(args[++i]);
       if (!Number.isSafeInteger(value) || value <= 0) return fail('Invalid arguments.');
@@ -53,8 +61,9 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
     }
     else return fail('Invalid arguments.');
   }
+  if (runsDir !== undefined && !storedOnly) return fail('Invalid arguments.');
   let history: UsageHistoryV1;
-  try { history = storedOnly ? await read(pool, true) : await read(pool); } catch { return fail('Usage history unavailable.'); }
+  try { history = runsDir !== undefined ? await read(pool, true, runsDir) : storedOnly ? await read(pool, true) : await read(pool); } catch { return fail('Usage history unavailable.'); }
   const rows = Array.isArray(history?.pools) ? history.pools.map(project) : [];
   const selected = pool === undefined ? rows : rows.filter(row => row.pool === pool);
   const evaluatedMs = maxAgeSeconds === undefined ? undefined : now();
@@ -98,8 +107,8 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
 }
 
 // Non-async export follows the convention loader without changing generated registries.
-export function cmdFleetUsageAttention(args: string[], read: Reader = (pool, storedOnly) => storedOnly
-  ? readStoredUsageBrief(pool === undefined ? {} : { pool })
+export function cmdFleetUsageAttention(args: string[], read: Reader = (pool, storedOnly, runsDir) => storedOnly
+  ? readStoredUsageBrief({ ...(pool === undefined ? {} : { pool }), ...(runsDir === undefined ? {} : { runsDir }) })
   : readUsageHistory(pool === undefined ? {} : { pool }), now: () => number = Date.now): Promise<number> {
   return run(args, read, now);
 }
