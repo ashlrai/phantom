@@ -58,7 +58,7 @@ vi.mock('node:child_process', () => ({
   spawn: vi.fn(() => {
     const child = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(), stderr: new PassThrough(),
-      stdin: null, pid: undefined, unref: vi.fn(),
+      stdin: null, pid: undefined, unref: vi.fn(), kill: vi.fn(() => true),
     });
     queueMicrotask(() => {
       child.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }));

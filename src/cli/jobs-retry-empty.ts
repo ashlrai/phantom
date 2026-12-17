@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readEmptyJobs, type EmptyJobResult } from '../core/fleet/empty-jobs.js';
 import { guardianReceipt, planGuardianEmptyRecovery } from '../core/fleet/guardian-empty-recovery.js';
 import { loadRouteSources } from '../core/routing/decision-candidates.js';
+import { escapeRegExp } from '../core/util/escape-regexp.js';
 
 const usage = 'Usage: phm jobs retry-empty --dry-run|--apply [--json] [--file <router-queue.md>]';
 const receipt = (id: string): string => createHash('sha256').update(id).digest('hex');
@@ -19,7 +20,7 @@ export function planEmptyRetries(queue: string, jobs: EmptyJobResult[], receipts
     // A class a model picked is advisory; only a rule's class may queue a retry.
     if (/^(?:RQ-FIX-MAIN-|FIXUP-MAIN-)/.test(job.id) || job.source === 'decide' || !['too-broad', 'tests-timeout'].includes(job.class) || receipts.has(receipt(job.id)) || retried.has(job.id)) continue;
     if (job.outcome && ['already-implemented', 'duplicate', 'empty'].includes(job.outcome)) continue;
-    const id = job.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const id = escapeRegExp(job.id);
     const entries = lines.filter(line => new RegExp(`^\\s*-\\s+(?:\\S+\\s+)*${id}\\s*\\(`).test(line));
     if (entries.length !== 1 || /\bretry-empty-source=/.test(entries[0]!)) continue;
     const entry = entries[0]!;

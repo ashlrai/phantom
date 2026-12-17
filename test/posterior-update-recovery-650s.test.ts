@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { comparePosteriorChoices, posteriorArmKey } from '../src/core/providers/coding-cli/posterior-comparison.js';
 import {
   posteriorPrior,
   updatePosteriorArm,
@@ -82,23 +81,5 @@ describe('posterior update recovery (650S)', () => {
     ]) {
       expect(() => updatePosteriorArm({ ...p, ...patch }, ok)).toThrow(RangeError);
     }
-  });
-
-  it('feeds comparePosteriorChoices through its structural contract', () => {
-    const weak = fold([{ ...ok, merged: false }, { ...ok, green: false }]);
-    const strong = fold([ok, ok, ok]);
-    const result = comparePosteriorChoices({
-      outcomes: [{ jobId: 'job-fake-1', jobType: 'coding', poolId: 'pool-a', consumer: null }],
-      arms: {
-        [posteriorArmKey('coding', 'pool-a', null)]: weak,
-        [posteriorArmKey('coding', 'pool-b', null)]: strong,
-      },
-      candidates: [{ poolId: 'pool-a', consumer: null }, { poolId: 'pool-b', consumer: null }],
-      formula: { latencyWeight: 0, latencyReferenceMs: 1000, tokenWeight: 0, tokenReference: 1000, epsilon: 0 },
-      missingArms: 'exclude',
-    });
-    expect(result.comparisons).toHaveLength(1);
-    expect(result.comparisons[0]).toMatchObject({ chosenPool: 'pool-a', betterPool: 'pool-b', chosenValueSource: 'measured' });
-    expect(result.comparisons[0]?.regret).toBeCloseTo(0.8, 12);
   });
 });

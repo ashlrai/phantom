@@ -17,10 +17,12 @@
  * report — nonzero means some message lines may be missing.
  */
 import type { MapEdge, MapEdges } from './map-edges.js';
-import { LIVE_MAP_LEVEL, type FleetLiveMap, type LiveMapEdge, type LiveMapNode } from './live-map.js';
+import { LIVE_MAP_LEVEL } from './live-map-level.js';
+import type { FleetLiveMap, LiveMapEdge, LiveMapNode } from './live-map.js';
 import { orgLayoutOf } from './org-layout-3d.js';
 
-export const MAP_REPLAY_SCHEMA = 'fleet.map-replay.v1';
+export { MAP_REPLAY_SCHEMA } from './map-replay-schema.js';
+import { MAP_REPLAY_SCHEMA } from './map-replay-schema.js';
 export const MAP_REPLAY_DEFAULT_SINCE = '6h';
 export const MAP_REPLAY_DEFAULT_STEP = '5m';
 export const MAP_REPLAY_MAX_FRAMES = 288;

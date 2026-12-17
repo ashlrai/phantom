@@ -262,6 +262,34 @@ describe('fleet comms-requests', () => {
     listeners.get('SIGINT')?.();
   });
 
+  it('decorates every watch snapshot with the same framed block the single read prints', async () => {
+    seed([
+      { id: 'req-pending', status: 'pending', text: 'Ship phantom #1?', createdAt: iso(NOW - 100) },
+      { id: 'req-answered', status: 'answered', type: 'approval', createdAt: iso(NOW - 200),
+        answerIndex: 0, answerText: 'yes', answeredAt: iso(NOW - 150) },
+    ]);
+    const signals = { on: () => {}, off: () => {} };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdFleetCommsRequests(
+      ['--watch', '--max-samples', '2', '--frame', 'claude'],
+      { now: () => NOW, signals, wait: async () => {} },
+    );
+    expect(code).toBe(0);
+    const samples = log.mock.calls.map((c) => JSON.parse(String(c[0])) as { matched: number; framed?: string });
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.matched).toBe(2);
+      expect(sample.framed?.startsWith(COMMS_REQUESTS_FRAME_BEGIN)).toBe(true);
+      expect(sample.framed?.endsWith(COMMS_REQUESTS_FRAME_END)).toBe(true);
+      expect(sample.framed).toContain('Ship phantom #1?');
+      expect(sample.framed).toContain('2 requests');
+    }
+    // The framed block is byte-identical to the one the comms spelling's
+    // single --frame read prints for the same ledger view.
+    const { lines } = await runComms(['--frame', 'claude']);
+    expect(samples[0]!.framed).toBe(lines.at(-1));
+  });
+
   it('exits 1 when the last watch sample read the store as unavailable', async () => {
     mkdirSync(join(tmpHome, '.ashlr', 'comms', 'requests.jsonl'), { recursive: true });
     const listeners = new Map<string, () => void>();
@@ -302,7 +330,6 @@ describe('fleet comms-requests', () => {
       ['--max-samples', '2'],
       ['--frame', 'bogus'],
       ['--frame'],
-      ['--watch', '--frame', 'claude'],
       ['--bogus'],
       ['positional'],
       ['--root', '/tmp'],

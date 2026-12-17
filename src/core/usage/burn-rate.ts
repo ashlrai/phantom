@@ -33,7 +33,7 @@ export interface BurnSample {
   used_pct: number;
   reset_at?: string | null;
 }
-export interface BurnRead {
+interface BurnRead {
   /** Points of the pool used per hour; null when there are not enough readings. */
   points_per_hour: number | null;
   /** Readings the slope was fitted to (after the window and reset rules). */

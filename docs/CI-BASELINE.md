@@ -71,8 +71,11 @@ append is best-effort: a journal write failure never changes the command's
 result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
-Master evidence queries GitHub Actions by both branch and current commit SHA,
-so a newer run on another branch at the same commit cannot replace a master run.
+Master evidence queries GitHub Actions by both branch and current commit SHA
+and verifies each returned run's own head_branch, so a newer run on another
+branch at the same commit cannot replace a master run. Runs on other branches
+at that SHA are excluded before selecting one run per workflow; if no master
+runs remain, master evidence is unknown.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
@@ -403,7 +406,7 @@ repo-relative or through the same `/<repo>/<repo>/` checkout marker as
 TAP locations, so the group keys on the real source file whose import
 closure decides touched. Helper groups seed their direct data inputs as
 static inputs (authority-surface's toolchain manifests, copy-assets'
-web public assets and toolgraph manifest, build-preparation-builtin's
+web public assets, build-preparation-builtin's
 evaluator entries and trusted preparation sources, build-identity's
 package.json); the release-dependency-inventory script imports compiled
 dist modules so its closure cannot resolve and it uses a closed input
@@ -1312,8 +1315,9 @@ resolution; any other fetch failure, unresolvable spec, alias, or computed
 import prevents independence claims. Pass evidence comes in two shapes: a
 verbose per-test line (`✓ file > suite > test`) resolves only the named
 test, while the default reporter's green-module line (`✓ file (N tests)`)
-resolves any failure identity in that file because every test the module
-contains passed on that run. Other pass output does not establish a test
+clears a suite-load failure only when at least one case ran, and proves
+a named test passed only when the module has a positive test count and
+no result qualifiers. Other pass output does not establish a test
 pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
 listings up to 500 runs (five 100-run pages), since scheduled ops runs can
 put hundreds on one quiet tip. A run or job listing supplies evidence only

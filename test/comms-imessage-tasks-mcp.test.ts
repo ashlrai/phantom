@@ -316,7 +316,7 @@ describe('handleCommsImessageTasksTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-imessage-tasks-mcp]', () => {
   it('validates arguments identically on both surfaces', () => {
     expect(parseFleetImessageTasksArgs({})).toEqual({ limit: 20 });
     expect(parseFleetImessageTasksArgs({ jobId: 'RQ-1', peer: 'instinct', state: 'expired', kind: 'rebase', limit: 50 }))

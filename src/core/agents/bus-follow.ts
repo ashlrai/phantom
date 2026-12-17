@@ -7,6 +7,7 @@
  * observation; routing labels are data, never authenticated identity, and
  * bodies are never executed.
  */
+import { abortableSleep } from '../util/await-support.js';
 import { performance } from 'node:perf_hooks';
 import {
   BUS_FOLLOW_DEFAULT_INTERVAL_MS, BUS_FOLLOW_MAX_DURATION_MS,
@@ -146,15 +147,6 @@ export function validAgentBusFollowRequest(request: AgentBusFollowRequest): bool
     (request.untilReply !== true || request.inReplyTo !== undefined);
 }
 
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    if (signal?.aborted || ms <= 0) { resolve(); return; }
-    const done = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener('abort', done, { once: true });
-  });
-}
-
 /**
  * Polls `readAgentInbox` until the duration expires, emitting each matching
  * row once in the page's own priority-then-cursor order and a checkpoint
@@ -184,7 +176,7 @@ export async function followAgentBus(
   const deadline = started + request.durationMs;
   const interval = request.intervalMs ?? BUS_FOLLOW_DEFAULT_INTERVAL_MS;
   const read = deps.read ?? readAgentInbox;
-  const sleep = deps.sleep ?? wait;
+  const sleep = deps.sleep ?? abortableSleep;
   const emit = async (record: AgentBusFollowRecord): Promise<boolean> => {
     try { await deps.emit(record); return true; } catch { return false; }
   };

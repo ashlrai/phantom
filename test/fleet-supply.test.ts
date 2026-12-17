@@ -70,7 +70,8 @@ describe('fleetSupply', () => {
       expect(r).toMatchObject({ known: false, batches: 'unknown' });
       // The unknown verdict stays honest — and names the --contributor mode
       // that lists pickable work on a machine with no fleet to report, in
-      // the workDiscovery field a --json consumer reads.
+      // text and in the workDiscovery field a --json consumer reads.
+      expect(formatSupply(r)).toBe('Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
       expect(r.workDiscovery).toBe(CONTRIBUTOR_WORK_COMMAND);
       // The rest of the contributor pointer set rides the same fleetless
       // verdict — the same fields the contributor plan, verb answers and
@@ -212,6 +213,22 @@ describe('cmdFleetSupply', () => {
       const out = JSON.parse(log.mock.calls[0]![0]);
       expect(out.error.message).toContain('--skip pages the --contributor');
       expect(err).not.toHaveBeenCalled();
+    } finally { err.mockRestore(); log.mockRestore(); }
+  });
+
+  it('routes an orphaned --good-first to the work mode that names its mode', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = logs();
+    try {
+      for (const args of [['--good-first'], ['--good-first=x']]) {
+        err.mockClear();
+        expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
+        expect(err.mock.calls[0]![0]).toContain('phm fleet supply --lane <lane>');
+        expect(err.mock.calls[0]![0]).not.toContain('invalid fleet supply arguments');
+      }
+      err.mockClear();
+      expect(await cmdFleetSupply(['--good-first'], reader([]), now)).toBe(2);
+      expect(err.mock.calls[0]![0]).toContain('--good-first limits the --contributor');
     } finally { err.mockRestore(); log.mockRestore(); }
   });
 

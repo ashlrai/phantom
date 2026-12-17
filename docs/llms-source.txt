@@ -113,7 +113,7 @@ Outside contributors and their agents follow the same path as the fleet: one foc
 
 - [Connector profiles](CONNECTORS.md): `phm connectors add|list|remove|show|import --json`; metadata and Phantom Secrets references. `phm connectors exec <id> --tool <tool> --lane <lane> -- <command>` starts a `cli` or `mcp-stdio` connector through `phantom exec`, so the child sees session tokens, never values; `phm connectors config --client claude|cursor|codex --lane <lane> --json` prints client MCP entries that launch through exec. `phm connectors mesh --json` and `phm connectors tool list --json` show the lane tool view and shared tool registry. The older `run` verb is still denied pending Security review.
 - [Chief-of-staff intake](COS.md): Durable channel jobs, JSON command contracts and approved result delivery.
-- [Release autonomy audit](RELEASE-AUTONOMY.md): Once wired into the CLI, `phm release autonomy --json` inventories release gates with read-only GitHub calls. Use `--repo locus --md` for a single Markdown report.
+- [Release autonomy audit](RELEASE-AUTONOMY.md): `phm release autonomy --json` inventories release gates with read-only GitHub calls. Use `--repo locus --md` for a single Markdown report.
 
 - [Desktop update status](../DESKTOP.md#background-update-discovery-and-local-status): `phm app update status --json` reports the inspected local stage, host deferral and lease counts; unknown identities remain null.
 

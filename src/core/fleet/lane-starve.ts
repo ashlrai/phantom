@@ -32,6 +32,7 @@ import {
   admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView, readyMarketLine,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Filler ids end in A, six or more digits, then Q8. */
 export const FILLER_ID = /A\d{6,}Q8$/;
@@ -150,9 +151,6 @@ export interface StarvedLanes {
    */
   admissionClosed: boolean;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

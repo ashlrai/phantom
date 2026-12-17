@@ -13,6 +13,8 @@
 .stage { border: 1px solid var(--border-subtle); border-radius: var(--radius-sm, 4px); padding: 2px 6px; }
 .stage[data-state='blocked'] { border-color: var(--status-danger-solid); }
 .stage[data-state='ok'] { border-color: var(--status-success-solid, var(--accent-500)); }
-.bars { display: flex; align-items: flex-end; gap: 2px; height: 36px; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 36px; overflow: hidden; }
 .bar { width: 8px; background: var(--accent-500); }
+.bar[data-unknown="true"] { background: transparent; outline: 1px dashed var(--accent-500); outline-offset: -1px; }
 .job { all: unset; cursor: pointer; color: var(--accent-500); }
+[data-tone='blocked'] { color: var(--status-danger-solid); }

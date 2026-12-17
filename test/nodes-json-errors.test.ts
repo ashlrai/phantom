@@ -101,7 +101,9 @@ describe('phm nodes --json error envelope', () => {
   it('doctor --node with an unknown name is a not-found envelope, exit 1', async () => {
     const { log, err } = logged();
     expect(await cmdNodes(['doctor', '--node', 'nope', '--json'], deps(), noQueue, noProbe)).toBe(1);
-    expect(envelope(log)).toMatchObject({ schemaVersion: 1, command: 'doctor',
+    // doctor only reads, so even this refusal keeps the readOnly marker the
+    // report and the usage envelopes carry.
+    expect(envelope(log)).toMatchObject({ schemaVersion: 1, command: 'doctor', readOnly: true,
       error: { code: 'not-found', message: 'No computer named nope.', fix: 'Run: phm nodes to list them.' } });
     expect(err).not.toHaveBeenCalled();
   });

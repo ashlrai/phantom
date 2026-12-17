@@ -134,7 +134,7 @@ describe('notify route is a dry-run owner-thread plan', () => {
     ['approval', '--available', 'email', '--available', 'email'],
     ['approval', '--available', 'email', '--unavailable', 'email'],
     ['approval', '--unavailable', 'email', '--unavailable', 'email'],
-  ])('rejects invalid route arguments %j without effects', async (...args: string[]) => {
+  ])('rejects invalid route arguments %j without effects (row %#)', async (...args: string[]) => {
     expect(await cmdNotify(['route', ...args])).toBe(2);
     expect(stderr).not.toBe('');
   });

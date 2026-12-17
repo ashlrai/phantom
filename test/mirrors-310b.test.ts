@@ -8,7 +8,7 @@
  * custody helper, isolated tmp HOME. REAL-IO: real git (see
  * test/helpers/throughput-310b.ts).
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +21,7 @@ import {
   type BareOrigin,
 } from './helpers/throughput-310b.js';
 import {
+  MIRROR_ABANDONED_LOCK_MS,
   MIRROR_DEPS_RETRY_MS,
   ensureMirror,
   fleetMirrorsRoot,
@@ -193,6 +194,40 @@ describe('ensureMirror', () => {
     expect(fixtureGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('main');
     expect(existsSync(join(path, 'nested'))).toBe(false);
     expect(readFileSync(join(path, 'README.md'), 'utf8')).toBe('# acme/widget\n');
+  }, REAL_IO_TIMEOUT);
+
+  it('a lock left by a killed git no longer pins the mirror stale: old locks are cleared, a young one is not', async () => {
+    const remote = origin('acme/widget');
+    await ensureMirror({ nameWithOwner: 'acme/widget' }, deps());
+    const path = mirrorPathFor('acme/widget');
+    const next = remote.push({ 'src/next.ts': 'export const next = 2;\n' }, 'advance');
+    const locks = ['index.lock', 'HEAD.lock', 'refs/heads/main.lock'].map((name) => join(path, '.git', name));
+    const plant = (ageMs: number): void => {
+      const at = new Date(Date.now() - ageMs);
+      for (const lock of locks) {
+        writeFileSync(lock, '');
+        utimesSync(lock, at, at);
+      }
+    };
+
+    // Younger than the bound: a git may still own it, so the sync fails and deletes nothing.
+    plant(MIRROR_ABANDONED_LOCK_MS - 60_000);
+    const busy = await ensureMirror({ nameWithOwner: 'acme/widget' }, deps());
+    expect(busy.ok).toBe(false);
+    expect(busy.reason).toContain('reset to origin/main failed');
+    expect(locks.map((lock) => existsSync(lock))).toEqual([true, true, true]);
+
+    // Past the bound no mirror git can still be running: cleared, and the mirror is current again.
+    plant(MIRROR_ABANDONED_LOCK_MS + 60_000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const synced = await ensureMirror({ nameWithOwner: 'acme/widget' }, deps());
+      expect(synced).toMatchObject({ ok: true, changed: true, headSha: next });
+      expect(locks.map((lock) => existsSync(lock))).toEqual([false, false, false]);
+      expect(warn.mock.calls.flat().join(' ')).toContain('index.lock, HEAD.lock, refs/heads/main.lock');
+    } finally {
+      warn.mockRestore();
+    }
   }, REAL_IO_TIMEOUT);
 
   it('planted config, filters and hooks never execute and are wiped', async () => {

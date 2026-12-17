@@ -15,7 +15,7 @@ import { configuredDeployWindowOpen } from '../authority/grant-bounds.js';
 import {standingGrantEnvelopeDigest} from '../authority/standing-grant.js';
 import type {SignedDesktopUpdateApproval} from '../authority/custody-client.js';
 import type {ConsumerApprovalAuthority, ConsumerApprovalRequest} from './consumer-approval.js';
-import { runningPackageRoot, verifyAuthoritySurfaceAt } from '../authority/surface.js';
+import { recordReleaseAttestation, runningPackageRoot, verifyAuthoritySurfaceAt } from '../authority/surface.js';
 import { loadConfigReadOnly } from '../config.js';
 import { censusExecutionLeases } from '../sandbox/execution-leases.js';
 import { readKillSwitch } from '../sandbox/policy.js';
@@ -29,7 +29,7 @@ import { inspectManagedResidentRuntime } from './managed-resident-runtime.js';
 import { beginDesktopUpdateInterlock, beginDesktopUpdateLocalReleasePause, desktopUpdateInterlockPresent, ownsDesktopUpdateInterlock, releaseDesktopUpdateInterlock, type DesktopUpdateInterlock } from './update-interlock.js';
 import { getDesktopUpdateTrust, getDesktopUpdateTrustForProfile } from './update-trust.js';
 import { readDesktopHostInterlockCensus, type DesktopHostInterlockCensus } from './host-update-interlock.js';
-import { verifyCompatibleUpdateManifest, desktopUpdateProfileForPackage, verifyMinisign, verifyUpdateBundleRecord, type UpdateTrust, type CompatibleUpdateManifest, type UpdateArtifact } from './update-manifest.js';
+import { verifyCompatibleUpdateManifest, desktopUpdateProfileForPackage, verifyMinisign, verifyUpdateBundleRecord, type UpdateTrust, type CompatibleUpdateManifest, type UpdateArtifact, type UpdateEnvelope } from './update-manifest.js';
 
 export type DesktopUpdateState = 'waiting-native-exit' | 'ready' | 'blocked' | 'applied' | 'rollback-held' | 'rolled-back';
 export interface DesktopUpdateResult {
@@ -40,6 +40,8 @@ export interface UpdateAdmission {
   grantId: string | null; envelopeDigest: string | null; surfaceDigest: string | null;
   active: boolean; stop: boolean; leaseCount: number; unknownLeases: number;
   grantState?: string;
+  /** The grant's surfacePolicy is `signed-release`: a publisher-signed candidate keeps it (no re-approval). */
+  carriesSignedReleases?: boolean;
 }
 export interface NativeUpdateParent { pid: number; ppid: number; started: string; executable: string }
 export interface DesktopUpdateDependencies {
@@ -137,11 +139,20 @@ function readOwnedBytes(path: string, maximum: number, allowEmpty: boolean, priv
 // executable0755, while ownership, no-follow, nonwritable and stability checks stay strict.
 const bytes = (path: string, maximum: number, allowEmpty = false) => readOwnedBytes(path, maximum, allowEmpty, true);
 const installedBytes = (path: string, maximum: number, allowEmpty = false) => readOwnedBytes(path, maximum, allowEmpty, false);
+/**
+ * Keep the signed manifest beside the release so a signed-release grant
+ * carries to it after the resident restarts. Best effort: without the record
+ * the grant pauses on the new release (fail closed), it never widens.
+ */
+export function keepReleaseRecord(destination: string, envelope: UpdateEnvelope | undefined):void {
+  if (!envelope) return;
+  try { recordReleaseAttestation(destination, envelope); } catch { /* fail closed: the grant pauses instead */ }
+}
 function validateArtifact(data: Buffer, artifact: UpdateArtifact, trust: UpdateTrust): void {
   if (data.length !== artifact.bytes || sha(data) !== artifact.sha256) hold('artifact-mismatch');
   verifyMinisign(data, artifact.signature, trust.publicKey);
 }
-function readStage(stageId: string, deps: DesktopUpdateDependencies, consumer = false): {stage: string; manifest: CompatibleUpdateManifest; digest: string; app: Buffer; entries: readonly AppEntry[]; identity: fs.Stats; consumer: boolean} {
+function readStage(stageId: string, deps: DesktopUpdateDependencies, consumer = false): {stage: string; manifest: CompatibleUpdateManifest; digest: string; envelope: UpdateEnvelope; app: Buffer; entries: readonly AppEntry[]; identity: fs.Stats; consumer: boolean} {
   if (!deps.trust) hold('trust-not-commissioned');
   if (deps.platform !== 'darwin' || deps.architecture !== 'arm64' || !deps.packageRoot) hold('unsupported-installed-runtime');
   const nativeStage = desktopUpdateStagePath(deps.home, stageId);
@@ -159,7 +170,7 @@ function readStage(stageId: string, deps: DesktopUpdateDependencies, consumer = 
   try {verifyUpdateBundleRecord(record.data.toString('utf8'), verified.manifest);} catch {hold('app-source-unverified');}
   safeAncestors(deps.home, stage);
   if (!same(identity, directory(stage))) hold('stage-changed');
-  return {stage, manifest: verified.manifest, digest: verified.digest, app, entries, identity, consumer};
+  return {stage, manifest: verified.manifest, digest: verified.digest, envelope: {manifestText: text, signature}, app, entries, identity, consumer};
 }
 /** The installed consumer rejects stale stages independently of native discovery. */
 function updateMode(deps: DesktopUpdateDependencies, candidate: CompatibleUpdateManifest): 'paired'|'app-only' {
@@ -191,7 +202,8 @@ function updateMode(deps: DesktopUpdateDependencies, candidate: CompatibleUpdate
 function deployAdmissionReason(a: UpdateAdmission, surface: string | undefined, windowOpen: boolean): string | null {
   if (surface === undefined) return null;
   if (!a.active || !a.grantId || !a.envelopeDigest || !a.surfaceDigest) return 'grant-unavailable';
-  const decision = decideDeploy({ candidateDigest: surface, grantDigest: a.surfaceDigest, windowOpen });
+  // Every candidate here comes from a publisher-signed, verified manifest (readStage).
+  const decision = decideDeploy({ candidateDigest: surface, grantDigest: a.surfaceDigest, windowOpen, carries: a.carriesSignedReleases === true });
   if (decision.action === 'queue') {
     recordDeployDeferral({ grantId: a.grantId, candidateDigest: surface, grantDigest: a.surfaceDigest });
     return 'authority-bump-queued';
@@ -262,7 +274,7 @@ export function inspectQualifiedDesktopUpdate(stageId: string, deps: DesktopUpda
     const reason = automatic ? ownedActivityReason(deps, staged, admission, host) :
       deployAdmissionReason(admission, surface, windowOpen)
         ?? (!admission.stop ? 'drain-interlock-unsupported' : workAdmissionReason(deps, admission, host));
-    const reapprove = windowOpen && admission.surfaceDigest !== surface;
+    const reapprove = windowOpen && admission.surfaceDigest !== surface && admission.carriesSignedReleases !== true;
     return result(reason ? 'blocked' : 'ready', version, reason, reason === 'authority-bump-queued' || reason === 'grant-unavailable' || reapprove);
   } catch (error) { return result('blocked', version, error instanceof Held ? error.reason : 'verification-failed'); }
 }
@@ -533,7 +545,7 @@ export function planConsumerOwnedUpdate(stageId: string, deps: DesktopUpdateDepe
   const staged = readStage(stageId, deps, true);
   updateMode(deps, staged.manifest);
   const admission = deps.admission();
-  if (admission.surfaceDigest !== staged.manifest.authoritySurfaceDigest || !supportsOwnedPause(deps, admission) ||
+  if ((admission.surfaceDigest !== staged.manifest.authoritySurfaceDigest && admission.carriesSignedReleases !== true) || !supportsOwnedPause(deps, admission) ||
       !deps.ownedResident?.()?.runtime.pid) return null;
   return Object.freeze({
     coveredBy: Object.freeze({grantId: admission.grantId!, surfaceDigest: admission.surfaceDigest!, transaction: stageId}),
@@ -630,6 +642,7 @@ async function installPairedUpdate(stageId: string, staged: ReturnType<typeof re
   }
   const surface = verifyAuthoritySurfaceAt(destination, 'installed', {fresh: true});
   if (!surface.ok || surface.digest !== staged.manifest.authoritySurfaceDigest) hold('candidate-surface-unverified');
+  keepReleaseRecord(destination, staged.envelope);
   const appStage = fs.mkdtempSync(join(staged.stage, 'verified-app-')); fs.chmodSync(appStage, 0o700);
   const appRoot = extractApp(entries, appStage); verifyAppReleaseRecord(appRoot, staged.manifest);
   const app = helper.inspectLocalApp(appRoot, staged.manifest.app.signer, io);
@@ -1080,6 +1093,7 @@ export function createDesktopUpdateDependencies(trust: UpdateTrust | null, coord
       return {grantId: evaluated.grant?.grantId ?? null, envelopeDigest: evaluated.envelopeDigest,
         surfaceDigest: evaluated.surface.ok ? evaluated.surface.digest : null,
         active: evaluated.grantState === 'active' && evaluated.ledger.chain === 'ok', grantState:evaluated.grantState, stop: readKillSwitch().state === 'active',
+        carriesSignedReleases: evaluated.grantState === 'active' && evaluated.grant?.surfacePolicy === 'signed-release',
         leaseCount: leases.leases.length, unknownLeases: leases.unknown};
     },
     currentPackageRoot: () => {try {return fs.realpathSync(join(userInfo().homedir, '.local', 'share', 'ashlr', 'current'));} catch {return null;}},

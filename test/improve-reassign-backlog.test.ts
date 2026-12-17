@@ -340,7 +340,7 @@ describe('reassignBacklogItems', () => {
   });
 });
 
-describe('discoverBacklog integration', () => {
+describe('discoverBacklog integration [improve-reassign-backlog]', () => {
   it('surfaces journal cells through discovery and dedupes on refresh', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);

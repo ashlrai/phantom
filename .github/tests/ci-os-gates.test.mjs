@@ -52,6 +52,9 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
   assert.equal(pathIsOsSensitive('test/improve-claim-notice-state-backlog.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/verse-composer-engine-310.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/pool-pace-stops.test.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/fleet/coordination.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/util/private-storage.ts'), true);
+  assert.equal(pathIsOsSensitive('test/fleet-coordination-windows-ledger.test.ts'), true);
   assert.equal(pathIsOsSensitive('package-lock.json'), true);
   assert.equal(pathIsOsSensitive('.github/workflows/ci.yml'), true);
   assert.equal(pathIsOsSensitive('.github/tests/release-train.test.mjs'), true);
@@ -82,6 +85,14 @@ test('changing the install smoke runner selects the cross-platform install jobs'
   const filter = readFileSync(new URL('../path-filters/phantom.yml', import.meta.url), 'utf8');
   const installBlock = /^xplat_install:\r?\n((?:^[ \t]+.*\r?\n|^\r?\n)*)/m.exec(filter)?.[1];
   assert.match(installBlock ?? '', /^ {2}- \.github\/scripts\/ci-install-smoke\.mjs\r?$/m);
+});
+
+test('pull-request install smokes skip the published release install on every OS', () => {
+  const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  for (const job of ['install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos']) {
+    const section = workflow.match(new RegExp(`^  ${job}:[\\s\\S]*?(?=^  [a-z0-9-]+:|\\Z)`, 'm'))?.[0] ?? '';
+    assert.match(section, /- name: Install the published release and run phm --version\r?\n {8}if: github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\r?\n {8}run: node \.github\/scripts\/ci-install-smoke\.mjs release/);
+  }
 });
 
 test('an OS gate passes on success or a path-gate skip and fails on failure or cancellation', () => {

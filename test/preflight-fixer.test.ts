@@ -12,6 +12,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pinned = new Set([
   'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
   'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+  'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
   'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
 ]);
 
@@ -29,6 +30,12 @@ describe('preflight and metrics workflows', () => {
     const { text, doc } = workflow('preflight-fixer.yml');
     expect(text).not.toMatch(/workflow_run/);
     expect(Object.keys(doc.on ?? {}).sort()).toEqual(['schedule', 'workflow_dispatch']);
+    const steps = doc.jobs.preflight!.steps;
+    const restoreIdx = steps.findIndex((step) => step.name === 'Restore node_modules');
+    const installIdx = steps.findIndex((step) => step.name === 'Install dependencies');
+    expect(restoreIdx).toBeGreaterThanOrEqual(0);
+    expect(installIdx).toBeGreaterThan(restoreIdx);
+    expect(steps[installIdx]?.if).toContain("steps.modules.outputs.cache-hit != 'true'");
   });
 
   it.each(['preflight-fixer.yml', 'release-flow-metrics.yml'])('%s is empty at the top and pinned per job', (name) => {

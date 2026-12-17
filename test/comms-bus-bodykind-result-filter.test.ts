@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir as tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
@@ -28,7 +28,7 @@ async function read(options: BusInboxOptions, args: string[]): Promise<string[]>
   return page.messages.map((row: { envelope: { id: string } }) => row.envelope.id);
 }
 
-it('keeps only envelopes whose body carries the exact kind discriminator', async () => {
+it('keeps only envelopes whose body carries the exact kind discriminator [comms-bus-bodykind-result-filter]', async () => {
   const { options } = setup();
   const rows: Array<[string, unknown, Record<string, unknown>?]> = [
     ['bk-post', { kind: 'work.post', jobId: 'RQ-A', title: 't', repo: 'o/n', claimKeys: [] }],
@@ -91,7 +91,7 @@ it('composes --body-kind and --result with the other page filters', async () => 
   expect(await read(options, ['--body-kind', 'note', '--result', 'failed'])).toEqual([]);
 });
 
-it('applies --body-kind and --result to watch pages', async () => {
+it('applies --body-kind and --result to watch pages [comms-bus-bodykind-result-filter]', async () => {
   const { options } = setup();
   post(options, 'wb-result', { kind: 'work.result', jobId: 'RQ-A', claimKey: 'k', queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' });
   post(options, 'wb-note', { kind: 'note', text: 'n' });
@@ -101,7 +101,7 @@ it('applies --body-kind and --result to watch pages', async () => {
   expect(page.messages.map((row: { envelope: { id: string } }) => row.envelope.id)).toEqual(['wb-result']);
 });
 
-it('rejects invalid --body-kind and --result values before reading', async () => {
+it('rejects invalid --body-kind and --result values before reading [comms-bus-bodykind-result-filter]', async () => {
   const { options } = setup();
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const list = vi.spyOn(inbox, 'listBusInboxAfter');
@@ -118,7 +118,7 @@ it('rejects invalid --body-kind and --result values before reading', async () =>
   expect(list).not.toHaveBeenCalled();
 });
 
-it('binds --body-kind and --result into checkpoint filter identity', async () => {
+it('binds --body-kind and --result into checkpoint filter identity [comms-bus-bodykind-result-filter]', async () => {
   const { dir, options } = setup();
   post(options, 'ck-result', { kind: 'work.result', jobId: 'RQ-A', claimKey: 'k', queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' });
   const checkpoint = join(dir, 'checkpoint.json');
@@ -138,7 +138,7 @@ it('binds --body-kind and --result into checkpoint filter identity', async () =>
   expect(errors.join('\n')).toContain('checkpoint filter mismatch');
 });
 
-it('advertises --body-kind and --result in bus help', async () => {
+it('advertises --body-kind and --result in bus help [comms-bus-bodykind-result-filter]', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdCommsBus(['--help'])).toBe(0);
   expect(await cmdCommsBus(['read', '--help'])).toBe(0);

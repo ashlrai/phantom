@@ -145,6 +145,45 @@ describe('foldExperimentArms', () => {
     expect(arms).toHaveLength(EXPERIMENT_ARMS_MAX_CELLS);
     expect(arms[0]).toMatchObject({ ab: 'EXP-big', arm: 'arm-big', jobs: 2 });
   });
+
+  it('keeps both review tallies null when the arm has no joined observations', () => {
+    expect(foldExperimentArms([outcome('A', { ab: 'EXP-1', arm: 'control' })])).toMatchObject([{
+      cross_review_known: 0, cross_review: null,
+      review_load_known: 0, review_load: null,
+    }]);
+  });
+
+  it('counts each cross-review verdict in its own arm', () => {
+    const reviews = ['approve', 'reject', 'failed', 'skipped'] as const;
+    const reviewed = reviews.map((verdict, index) => outcome(verdict, {
+      ab: 'EXP-1', arm: index < 2 ? 'candidate' : 'control',
+      cross_review: { outcome: verdict, at: null, reasons: null },
+    }));
+    const arms = foldExperimentArms([...reviewed, outcome('unreviewed', { ab: 'EXP-1', arm: 'control' })]);
+    expect(arms.find((a) => a.arm === 'candidate')).toMatchObject({
+      jobs: 2, cross_review_known: 2, cross_review: { approve: 1, reject: 1, failed: 0, skipped: 0 },
+    });
+    expect(arms.find((a) => a.arm === 'control')).toMatchObject({
+      jobs: 3, cross_review_known: 2, cross_review: { approve: 0, reject: 0, failed: 1, skipped: 1 },
+    });
+  });
+
+  it('averages recorded findings only, including a measured zero', () => {
+    const at = '2026-11-21T00:05:00Z';
+    const arms = foldExperimentArms([
+      outcome('A', { ab: 'EXP-1', arm: 'candidate', review_load: { state: 'triggered', findings: 4, sampled: 2, at } }),
+      outcome('B', { ab: 'EXP-1', arm: 'candidate', review_load: { state: 'triggered', findings: 0, sampled: 0, at } }),
+      outcome('C', { ab: 'EXP-1', arm: 'candidate', review_load: { state: 'refused', findings: null, sampled: 0, at } }),
+      outcome('D', { ab: 'EXP-1', arm: 'candidate', review_load: { state: 'triggered', findings: null, sampled: 0, at } }),
+      outcome('E', { ab: 'EXP-1', arm: 'control', review_load: { state: 'triggered', findings: null, sampled: 0, at } }),
+    ]);
+    expect(arms.find((a) => a.arm === 'candidate')).toMatchObject({
+      review_load_known: 4, review_load: { triggered: 3, refused: 1, findings_mean: 2 },
+    });
+    expect(arms.find((a) => a.arm === 'control')).toMatchObject({
+      review_load_known: 1, review_load: { triggered: 1, refused: 0, findings_mean: null },
+    });
+  });
 });
 
 describe('router outcomes arms block', () => {
@@ -175,13 +214,27 @@ describe('router outcomes arms block', () => {
     const lines = routerOutcomeLines(report);
     const armLines = lines.filter((l) => l.startsWith('ab='));
     expect(armLines).toEqual([
-      'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450',
+      'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 ' +
+      'cross_review=unknown review_load=unknown',
     ]);
     // Arm, model, lane, tier, wall-time, cost and token-mix lines precede the per-job outcome rows (header, ledger, arms, models, lanes, tiers, merge_signals, wall_times, costs, token_mix, outcomes).
     expect(lines[2]).toBe(armLines[0]);
     expect(lines[9]).toContain('merged=');
     // Arm summary lines are the only lines starting with 'ab=' (outcome rows lead with the job id).
     expect(lines.filter((l) => l.startsWith('ab='))).toHaveLength(1);
+  });
+
+  it('renders recorded review coverage on the arm line', () => {
+    const at = '2026-11-21T00:05:00Z';
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [outcome('A', {
+        ab: 'EXP-1', arm: 'control',
+        cross_review: { outcome: 'approve', at, reasons: null },
+        review_load: { state: 'triggered', findings: 4, sampled: 2, at },
+      })],
+    }), 1);
+    const line = routerOutcomeLines(report).find((l) => l.startsWith('ab='));
+    expect(line).toContain('cross_review=1(approve:1,reject:0,failed:0,skipped:0) review_load=1(triggered:1,refused:0,findings_mean:4)');
   });
 
   it('stays empty when no retained outcome carried an experiment label', () => {

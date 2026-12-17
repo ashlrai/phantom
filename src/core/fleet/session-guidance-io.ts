@@ -14,9 +14,9 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub-secrets.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 import {
   capGuidanceText,
   foldGuidanceLines,
@@ -33,13 +33,10 @@ import {
   type GuidanceDeliveryKind,
   type SessionGuidanceEntry,
 } from './session-guidance.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 const LANE_READ_BYTES = 16 * 1024;
 const owned = (stat: { uid: number }): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
-
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
 
 function guidanceFilePath(runsDir: string, job: string): string {
   return join(runsDir, GUIDANCE_DIR, `${job}.jsonl`);
@@ -92,7 +89,7 @@ export async function readJobLaneAndTier(job: string, runsDir?: string): Promise
   } catch { /* fall through to the launch record */ }
   try {
     const launch = await readSlice(join(root, `${job}.launch`), LANE_READ_BYTES);
-    const pattern = new RegExp(`\\blaunched\\s+${job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(\\S+)`);
+    const pattern = new RegExp(`\\blaunched\\s+${escapeRegExp(job)}\\s+(\\S+)`);
     const m = pattern.exec(launch);
     if (m && LANESHAPE.test(m[1]!)) return { lane: scrubSecrets(m[1]!), tier: null };
   } catch { /* stays unknown */ }

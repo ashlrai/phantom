@@ -30,6 +30,7 @@ import { appendLine } from './job-stop.js';
 import { parseReadyRows, readReadyText } from './ready-row-edit.js';
 import { listLiveWorkers } from './runs-live-workers.js';
 import { STRAY_ID_PATTERN } from './stray-slots.js';
+import { isEnoent } from '../util/errors.js';
 
 /** What this computer knows about a job: still taking notes, over, or not known at all. */
 export type JobNoteState = 'open' | 'finished' | 'unknown';
@@ -45,8 +46,6 @@ export interface JobNoteOptions {
   state?: (job: string) => Promise<JobNoteState>;
 }
 
-const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
-
 function resolveRunsDir(runsDir: string | undefined): string {
   const dir = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   if (!isAbsolute(dir)) throw new TypeError('runs directory must be absolute');
@@ -57,7 +56,7 @@ function resolveRunsDir(runsDir: string | undefined): string {
 async function readAll(runsDir: string, job: string): Promise<JobNoteV1[]> {
   let text: string;
   try { text = await readReadyText(join(runsDir, JOB_NOTES_FILE)); } catch (error) {
-    if (isMissing(error)) return [];
+    if (isEnoent(error)) return [];
     throw error;
   }
   const notes: JobNoteV1[] = [];

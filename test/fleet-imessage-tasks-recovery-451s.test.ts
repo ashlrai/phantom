@@ -56,7 +56,7 @@ describe('recovered fleet imessage-tasks operator commands', () => {
       enqueue.map((arg, index) => enqueue[index - 1] === key ? value : arg)),
     ...['0', '-1', '1.5', '01', '9007199254740992', '1e2'].map(pr => [...enqueue, '--pr', pr]),
     [...enqueue, '--pr', '1', '--pr', '1'], ['enqueue'], [...enqueue, '--job'],
-  ])('rejects malformed argv without config or ledger access: %j', async (...args) => {
+  ])('rejects malformed argv without config or ledger access: %j (row %#)', async (...args) => {
     const deps = fixture();
     expect(await command.cmdFleetImessageTasks(args, deps)).toBe(2);
     for (const name of ['config', 'enqueue', 'dispatch', 'list', 'peers'] as const)

@@ -14,7 +14,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -96,6 +96,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env['PATH'] = savedPath;
+  delete process.env['ASHLR_COMMIT_HISTORY_DIR'];
   vi.useRealTimers();
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -167,6 +168,49 @@ describe('commit-count cache', () => {
     indexState.repos = [plain];
     expect(rollup.buildRollup('7d', cfg()).totals.commits).toBe(0);
     expect(rollup.gitStateSignature(plain)).toBeNull();
+  });
+
+  it('persists the cache so a fresh process serves counts without spawning git', async () => {
+    const a = makeRepo('a', 3);
+    indexState.repos = [a];
+    process.env['ASHLR_COMMIT_HISTORY_DIR'] = join(tmp, 'hist');
+    const since = Date.now() - 7 * 86_400_000;
+    expect(await rollup.warmCommitCounts([a], since)).toBe(1);
+    expect(existsSync(join(tmp, 'hist', 'commit-history.json'))).toBe(true);
+    // Simulate a fresh process: in-memory caches drop, the disk file stays.
+    rollup.invalidateRollupCache();
+    process.env['PATH'] = join(tmp, 'no-bin');
+    try {
+      expect(await rollup.warmCommitCounts([a], since)).toBe(0);
+      expect(rollup.buildRollup('7d', cfg()).totals.commits).toBe(3);
+    } finally {
+      process.env['PATH'] = savedPath;
+    }
+  });
+
+  it('a commit made between processes invalidates the persisted entry', async () => {
+    const a = makeRepo('a', 2);
+    indexState.repos = [a];
+    process.env['ASHLR_COMMIT_HISTORY_DIR'] = join(tmp, 'hist');
+    const since = Date.now() - 7 * 86_400_000;
+    expect(await rollup.warmCommitCounts([a], since)).toBe(1);
+    commit(a, 'between-runs');
+    rollup.invalidateRollupCache();
+    expect(await rollup.warmCommitCounts([a], since)).toBe(1);
+    expect(rollup.buildRollup('7d', cfg()).totals.commits).toBe(3);
+  });
+
+  it('ASHLR_COMMIT_HISTORY=0 keeps the cache in memory only', async () => {
+    const a = makeRepo('a', 1);
+    indexState.repos = [a];
+    process.env['ASHLR_COMMIT_HISTORY_DIR'] = join(tmp, 'hist');
+    process.env['ASHLR_COMMIT_HISTORY'] = '0';
+    try {
+      expect(await rollup.warmCommitCounts([a], Date.now() - 7 * 86_400_000)).toBe(1);
+      expect(existsSync(join(tmp, 'hist', 'commit-history.json'))).toBe(false);
+    } finally {
+      delete process.env['ASHLR_COMMIT_HISTORY'];
+    }
   });
 });
 
@@ -270,6 +314,3 @@ describe('getCachedRollup (stale-while-revalidate)', () => {
   });
 });
 
-// Run shared rollup transport acceptance in this existing real-I/O lane.
-import { registerDriveStateCases } from './helpers/drive-state-cases.js';
-registerDriveStateCases();

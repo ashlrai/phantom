@@ -1,7 +1,8 @@
 import {
-  canonical, digest, isDataObject as data, isFiniteNumber as finite, isPlainObject as object,
+  canonical, digest, isDataObject as data, isPlainObject as object,
   UNIVERSE_ID_RE as ID, UNIVERSE_SHA256_RE as HASH,
 } from './artifacts.js';
+import { isFiniteNumber as finite } from '../util/is-finite-number.js';
 import { validateDiagnostics } from './feedback.js';
 import type { UniverseSeedContext, UniverseSeedContextReceipt } from './types.js';
 

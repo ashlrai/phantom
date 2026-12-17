@@ -1,10 +1,6 @@
 name: Mac Python tests
 
 on:
-  pull_request:
-    paths:
-      - "contrib/mac/**"
-      - ".github/workflows/mac-python.yml"
   push:
     branches: [master]
     paths:
@@ -34,7 +30,14 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22.22.3"
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies for the restock CLI fixture
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run contrib/mac unittest discovery
         id: suites

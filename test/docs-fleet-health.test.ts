@@ -19,7 +19,7 @@ describe('fleet health guide', () => {
     expect(page).toContain('`nextStep`');
     expect(page).toContain('over 30 minutes old');
     expect(examples).toEqual([
-      'fleet doctor --json', 'fleet status --json', 'fleet lanes --json',
+      'fleet doctor --json', 'fleet status --json', 'fleet health --json', 'fleet lanes --json',
       'fleet idle-lanes --json', 'fleet api-pools --json', 'fleet load --json',
       'fleet admission --json', 'fleet admission --details --json', 'fleet lane-share --json', 'fleet leader-health --json',
       'fleet heartbeat --json', 'fleet main-health --json', 'fleet health-age --json',

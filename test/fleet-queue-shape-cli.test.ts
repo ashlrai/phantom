@@ -217,7 +217,7 @@ it('loads through the fleet subcommand registry', async () => {
   expect(mod['queueShape']).toBe(queueShape);
 });
 
-it('answers --json usage refusals with the report envelope on stdout', async () => {
+it('answers --json usage refusals with the report envelope on stdout [fleet-queue-shape-cli]', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   // --json can sit after the flag that fails, so the envelope reads it off

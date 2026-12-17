@@ -311,7 +311,7 @@ phm status
 These were read and left unchanged.
 
 - `config get` prints a raw scalar, or `<redacted>` for a sensitive leaf. It has no `--json` object. `config set` has no `--dry-run`.
-- `index`, `go`, `status`, `ls`, and `open` write a missing index. They have no `--dry-run`. `go`, `ls`, and `open` have no `--json`. `index`, `go`, `status`, `ls`, `open`, `tidy`, and `config` still run when given `--help`. The pinned list is `KNOWN_HELP_ACTS` in `test/cli-help-no-side-effects.test.ts`.
+- `index`, `go`, `status`, `ls`, and `open` write a missing index. They have no `--dry-run`. `go`, `ls`, and `open` have no `--json`. (`index`, `go`, `status`, `ls`, `open`, `tidy`, and `config` now honor `--help` / `-h` without side effects; `KNOWN_HELP_ACTS` in `test/helpers/cli-help-guard.ts` is empty.)
 - `plugins init` exits 1 when the scaffold already exists, so the plugins idempotent score stays 1.
 - A declined `plugins enable` prompt exits 0.
 - `stack add` and `stack apply` exit 2 when stdout is not a terminal and `--yes` is absent. When stdout is a terminal and stdin is not, `promptConfirm` returns false without reading stdin and the command exits 0 with `Aborted`.

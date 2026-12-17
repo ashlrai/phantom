@@ -193,6 +193,44 @@ final class StandingGrantTests: XCTestCase {
     }
   }
 
+  // MARK: durable, signed-release grants (helper 1.4.0)
+
+  func testDurableSignedReleaseGrantIsExplicitAndClosed() throws {
+    let durable = fx.payload
+      .replacing([.key("expiresAt")], with: .null)
+      .replacing([.key("surfacePolicy")], with: .string("signed-release"))
+    let g = try StandingGrantValidator.validate(durable, context: fixtureContext)
+    XCTAssertNil(g.expiresAt)
+    XCTAssertNil(g.expiresAtDate)
+    XCTAssertEqual(g.surfacePolicy, "signed-release")
+    XCTAssertTrue(g.canonical.contains("\"expiresAt\":null"))
+    XCTAssertTrue(g.canonical.contains("\"surfacePolicy\":\"signed-release\""))
+    // A durable grant never expires on the helper's clock either.
+    let muchLater = GrantValidationContext(now: ISOInstant.parse("2030-01-01T00:00:00.000Z")!)
+    XCTAssertNoThrow(try StandingGrantValidator.validate(durable, context: muchLater))
+    let prompt = GrantPromptRenderer.render(g)
+    XCTAssertTrue(prompt.reason.hasPrefix("approve Phantom standing grant #1 until you revoke it (no expiry)."))
+    XCTAssertTrue(prompt.reason.contains("publisher-signed Phantom updates"))
+    XCTAssertTrue(prompt.fullScope.contains("→ until revoked"))
+    XCTAssertTrue(prompt.fullScope.contains("policy=signed-release"))
+    XCTAssertLessThanOrEqual(prompt.reason.count, GrantPromptRenderer.maxReasonLength)
+    // Absent policy stays surface-bound and says so.
+    let bound = try StandingGrantValidator.validate(fx.payload, context: fixtureContext)
+    XCTAssertNil(bound.surfacePolicy)
+    XCTAssertTrue(GrantPromptRenderer.render(bound).reason.contains("Bound to this release's authority code"))
+    // Anything else is refused, never coerced.
+    assertRefused(durable.replacing([.key("surfacePolicy")], with: .string("any-release")), path: "surfacePolicy")
+    assertRefused(durable.replacing([.key("surfacePolicy")], with: .null), path: "surfacePolicy")
+    assertRefused(fx.payload.replacing([.key("expiresAt")], with: .integer(0)), path: "expiresAt")
+    assertRefused(fx.payload.replacing([.key("expiresAt")], with: .string("")), path: "expiresAt")
+  }
+
+  func testStatusReportsTheDurableGrantFeatures() {
+    XCTAssertEqual(GrantContract.grantFeatures, ["durable", "signed-release"])
+    XCTAssertEqual(GrantContract.grantSurfacePolicies, ["signed-release"])
+    XCTAssertTrue(GrantContract.optionalKeysGrant.contains("surfacePolicy"))
+  }
+
   func testRefusesNonIntegerAndMistypedValues() {
     let p = fx.payload
     assertRefused(p.replacing([.key("merge"), .key("maxFiles")], with: .number(4.5)), path: "merge.maxFiles")

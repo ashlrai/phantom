@@ -30,7 +30,7 @@ function deps(io: ProcessVitalsIo) {
 }
 const json = (log: ReturnType<typeof vi.fn>) => JSON.parse(log.mock.calls.at(-1)![0] as string);
 
-it('is registered as a fleet subcommand', () => {
+it('is registered as a fleet subcommand [fleet-processes]', () => {
   expect(typeof FLEET_SUBCOMMAND_LOADERS['processes']).toBe('function');
 });
 

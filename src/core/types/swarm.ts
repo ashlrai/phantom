@@ -248,6 +248,8 @@ export interface SwarmOptions {
   allowCloud?: boolean;
   /** Disable post-swarm and nested-run genome capture. */
   noCapture?: boolean;
+  /** Allow starting a swarm when spend governance is over-cap and govAction==='block' (M19). */
+  overBudget?: boolean;
   /**
    * Non-serializable, caller-owned authority shared by swarm planning and all
    * nested builtin runs. It is deliberately excluded from persisted resume

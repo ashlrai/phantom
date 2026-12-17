@@ -18,7 +18,7 @@ test('independent coverage refuses coherent duplicate or isolated general report
   const f = qualifiedFixture(t);
   for (const file of ['test/general-1.test.ts', isolatedScope(f.root).suites[0]]) {
     const lanes = structuredClone(f.qualification.lanes);
-    const ref = lanes.find((lane) => lane.role === 'mac-general-2');
+    const ref = lanes.find((lane) => lane.role === 'linux-general-2');
     const lanePath = join(f.out, ref.path); const lane = JSON.parse(fs.readFileSync(lanePath));
     const report = lane.reports[0]; const path = join(f.out, 'coverage', ref.role, 'reports', report.file);
     const raw = JSON.parse(fs.readFileSync(path)); raw.testResults[0].name = join(f.root, file);
@@ -104,7 +104,7 @@ for (const kind of ['failed official job', 'raw report changed', 'qualification 
   test(`complete verification refuses ${kind}`, (t) => {
     const f = qualifiedFixture(t);
     if (kind === 'failed official job') f.jobs[0].conclusion = 'failure';
-    if (kind === 'raw report changed') fs.appendFileSync(join(f.out, 'coverage/mac-general-1/reports/general-1-of-4.json'), ' ');
+    if (kind === 'raw report changed') fs.appendFileSync(join(f.out, 'coverage/mac-general-1/reports/darwin-1-of-4.json'), ' ');
     if (kind === 'qualification changed') { const q = { ...f.qualification, subjects: { ...f.qualification.subjects, packageSha256: '0'.repeat(64) } }; fs.chmodSync(join(f.out, 'qualification.json'), 0o600); fs.writeFileSync(join(f.out, 'qualification.json'), JSON.stringify(q)); }
     if (kind === 'source changed') fs.writeFileSync(join(f.root, 'package-lock.json'), 'changed');
     if (kind === 'signature refused') f.options.attestRun = () => { throw new Error('signature unavailable'); };
@@ -206,18 +206,22 @@ test('legacy exhaustive qualification still requires all fifteen source-owned ga
   const { jobs: workflowJobs } = parse(fs.readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
   const names = Object.values(workflowJobs).flatMap((job) => {
     const matrix = job.strategy?.matrix;
-    if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label));
+    if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label).replace('${{ matrix.name }}', row.name));
     if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
     return [job.name];
   });
   const required = requiredJobPolicy(fileURLToPath(root));
-  assert.equal(required.length, 15);
+  assert.equal(required.length, 27);
   // Lane selection and the stable merge result are ancillary to release
   // authority. The fast profile combines its build and smoke job; all fifteen
   // source-owned qualification jobs remain required by the legacy profile.
-  const laneNames = ['Secret-shape scan', 'Secret scan (diff)', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)', 'Fast gate (typecheck + affected tests)', 'Classify PR site lane', 'Site PR (ecosystem)', 'Docs PR (docs-only)', 'Merge Gate', 'Daily fixup queue', 'Desktop release smoke', 'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Master full qualification'];
-  assert.equal(names.length, 30);
-  assert.equal(new Set(names).size, 30);
+  const laneNames = ['Secret-shape scan', 'Secret scan (diff)', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)', 'Fast gate (typecheck + affected tests)', 'Classify PR site lane', 'Site PR (ecosystem)', 'Docs PR (docs-only)', 'Merge Gate', 'Daily fixup queue', 'Desktop release smoke', 'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Master full qualification',
+    // Native fast-gate, install-smoke and merge-queue gate legs, the aggregate Security Gate and the auto-revert jobs.
+    'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)', 'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)', 'Security Gate', 'Auto-revert red master', 'Auto-revert selftest',
+    // The complete isolated set runs as two Mac shards plus the POSIX Linux shard; the isolated lane job combines them.
+    'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)', 'Linux exhaustive (isolated POSIX)'];
+  assert.equal(names.length, 59);
+  assert.equal(new Set(names).size, 59);
   assert.deepEqual([...required.map((job) => job.name), ...laneNames].sort(), names.sort());
   const f = official();
   const completed = required.map((job, index) => ({ ...f.job, id: index + 10, name: job.name, labels: job.labels,
@@ -225,7 +229,7 @@ test('legacy exhaustive qualification still requires all fifteen source-owned ga
   let observed = completed;
   const input = { ...f.input, requiredJobs: required, read: (endpoint) => endpoint.includes('/jobs?')
     ? { total_count: observed.length, jobs: observed } : f.input.read(endpoint) };
-  assert.equal(auditGithub(input).jobs.length, 15);
+  assert.equal(auditGithub(input).jobs.length, 27);
   // Even a completed-success run summary and successful short gates cannot
   // substitute for each general lane, or for any other required named gate.
   for (const job of completed) {

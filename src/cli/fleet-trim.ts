@@ -2,7 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText, queueStatusFailureMessage, queueStatusFreshnessAt, readQueueStatusReport,
+  statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+} from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_TRIM_SCHEMA = 'fleet.trim.v1';
@@ -10,8 +13,6 @@ export const FLEET_TRIM_SCHEMA = 'fleet.trim.v1';
 export const FLEET_TRIM_MIN_JOBS = 10;
 export const FLEET_TRIM_MERGE_RATE_MIN = 0.3;
 export const FLEET_TRIM_EMPTY_RATE_MAX = 0.5;
-/** Same freshness window `phm fleet unfed`, `starved`, `lane-share`, `idle-lanes` and `lane-idle` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
 
 export type FleetTrimFlag = 'starved' | 'wastes';
 
@@ -37,7 +38,7 @@ export interface FleetTrimReport {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * clock; null when the caller supplies no clock (freshness unknown).
    */
   statusFresh: boolean | null;
@@ -55,21 +56,6 @@ Related: ashlr fleet admission, ashlr fleet lane-idle.`;
 
 const COMMAND = 'phm fleet trim';
 
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
 function rate(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) throw new Error('Invalid rate');
   return value;
@@ -77,19 +63,13 @@ function rate(value: unknown): number {
 
 /** Drop control characters so a lane name stays one plain token. */
 function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim().replace(/\s+/g, '_');
+  return plainQueueText(value).replace(/\s+/g, '_');
 }
 
 /** Project only the fields the trim rules need. Never copies the rest of the status file. */
 export function trimFleet(value: unknown, now?: number): FleetTrimReport {
   const status = record(value);
-  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const statusFresh = now === undefined || !Number.isFinite(now) ? null
-    : status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && now >= tickMs && now - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(status, now);
   const admission = record(status.admission);
   const atCap = count(admission.running) >= count(admission.cap);
   // A status file without a rollup has no waste evidence, so no lane can be called wasteful.

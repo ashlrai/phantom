@@ -17,6 +17,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+// Static import: oversight-export resolves homedir() lazily at call time, so
+// loading once at file import avoids consuming the 5s unit timeout on a cold
+// dynamic import inside whichever test runs first.
+import { buildOversightSnapshot, exportOversight } from '../src/core/fleet/oversight-export.js';
 
 // ---------------------------------------------------------------------------
 // HOME isolation
@@ -107,21 +111,16 @@ afterEach(() => {
   if (existsSync(tmpHome)) {
     rmSync(tmpHome, { recursive: true, force: true });
   }
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
-// Dynamic import helper (picks up patched HOME at call time)
-async function getOversightExport() {
-  return import('../src/core/fleet/oversight-export.js');
-}
 
 // ---------------------------------------------------------------------------
 // 1. buildOversightSnapshot — empty HOME
 // ---------------------------------------------------------------------------
 
 describe('buildOversightSnapshot — empty HOME', () => {
-  it('returns a valid snapshot with zeroed scorecard, null manager, null vision', async () => {
-    const { buildOversightSnapshot } = await getOversightExport();
+  it('returns a valid snapshot with zeroed scorecard, null manager, null vision', () => {
     const snapshot = buildOversightSnapshot({});
 
     expect(snapshot).toHaveProperty('generatedAt');
@@ -141,9 +140,8 @@ describe('buildOversightSnapshot — empty HOME', () => {
 // ---------------------------------------------------------------------------
 
 describe('buildOversightSnapshot — manager report', () => {
-  it('counts ship/review/noise/harmful from verdicts array', async () => {
+  it('counts ship/review/noise/harmful from verdicts array', () => {
     seedManagerReport();
-    const { buildOversightSnapshot } = await getOversightExport();
     const snapshot = buildOversightSnapshot({});
 
     expect(snapshot.manager).not.toBeNull();
@@ -155,10 +153,9 @@ describe('buildOversightSnapshot — manager report', () => {
     expect(snapshot.manager!.generatedAt).toBe('2026-06-01T00:00:00.000Z');
   });
 
-  it('handles a report with no verdicts array gracefully', async () => {
+  it('handles a report with no verdicts array gracefully', () => {
     const badReport = { generatedAt: '2026-06-02T00:00:00.000Z', recommendations: [] };
     seedManagerReport(badReport as typeof MANAGER_REPORT);
-    const { buildOversightSnapshot } = await getOversightExport();
     const snapshot = buildOversightSnapshot({});
 
     expect(snapshot.manager).not.toBeNull();
@@ -172,9 +169,8 @@ describe('buildOversightSnapshot — manager report', () => {
 // ---------------------------------------------------------------------------
 
 describe('buildOversightSnapshot — goals', () => {
-  it('counts active goals and computes progressPct from milestones', async () => {
+  it('counts active goals and computes progressPct from milestones', () => {
     seedGoal('test-goal-abc123');
-    const { buildOversightSnapshot } = await getOversightExport();
     const snapshot = buildOversightSnapshot({});
 
     expect(snapshot.goals.active).toBe(1);
@@ -183,10 +179,9 @@ describe('buildOversightSnapshot — goals', () => {
     expect(snapshot.goals.progressPct).toBe(50);
   });
 
-  it('counts done goals correctly', async () => {
+  it('counts done goals correctly', () => {
     seedGoal('active-goal-000001', { status: 'active' });
     seedGoal('done-goal-000002', { status: 'done' });
-    const { buildOversightSnapshot } = await getOversightExport();
     const snapshot = buildOversightSnapshot({});
 
     expect(snapshot.goals.active).toBe(1);
@@ -199,9 +194,8 @@ describe('buildOversightSnapshot — goals', () => {
 // ---------------------------------------------------------------------------
 
 describe('buildOversightSnapshot — vision', () => {
-  it('populates vision from the most recent vision file', async () => {
+  it('populates vision from the most recent vision file', () => {
     seedVision();
-    const { buildOversightSnapshot } = await getOversightExport();
     const snapshot = buildOversightSnapshot({});
 
     expect(snapshot.vision).not.toBeNull();
@@ -210,8 +204,7 @@ describe('buildOversightSnapshot — vision', () => {
     expect(typeof snapshot.vision!.progressPct).toBe('number');
   });
 
-  it('returns null vision when no vision files exist', async () => {
-    const { buildOversightSnapshot } = await getOversightExport();
+  it('returns null vision when no vision files exist', () => {
     const snapshot = buildOversightSnapshot({});
     expect(snapshot.vision).toBeNull();
   });
@@ -223,20 +216,17 @@ describe('buildOversightSnapshot — vision', () => {
 
 describe('exportOversight — no-op safety', () => {
   it('returns false when cfg.pulse.enabled is false', async () => {
-    const { exportOversight } = await getOversightExport();
     const result = await exportOversight({ pulse: { enabled: false, endpoint: 'http://localhost:9999' } });
     expect(result).toBe(false);
   });
 
   it('returns false when cfg.pulse is absent', async () => {
-    const { exportOversight } = await getOversightExport();
     const result = await exportOversight({});
     expect(result).toBe(false);
   });
 
   it('returns false when ASHLR_PULSE_PAT is absent', async () => {
     delete process.env['ASHLR_PULSE_PAT'];
-    const { exportOversight } = await getOversightExport();
     const result = await exportOversight({ pulse: { enabled: true, endpoint: 'http://localhost:9999' } });
     expect(result).toBe(false);
   });
@@ -246,7 +236,6 @@ describe('exportOversight — no-op safety', () => {
     const mockFetch = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
     vi.stubGlobal('fetch', mockFetch);
 
-    const { exportOversight } = await getOversightExport();
     await expect(
       exportOversight({ pulse: { enabled: true, endpoint: 'http://localhost:9999' } }),
     ).resolves.toBe(false);
@@ -263,7 +252,6 @@ describe('exportOversight — POST to /api/oversight', () => {
     const mockFetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', mockFetch);
 
-    const { exportOversight } = await getOversightExport();
     const result = await exportOversight({ pulse: { enabled: true, endpoint: 'http://localhost:9999' } });
 
     expect(result).toBe(true);
@@ -290,7 +278,6 @@ describe('exportOversight — POST to /api/oversight', () => {
     const mockFetch = vi.fn().mockResolvedValue(new Response('Unauthorized', { status: 401 }));
     vi.stubGlobal('fetch', mockFetch);
 
-    const { exportOversight } = await getOversightExport();
     const result = await exportOversight({ pulse: { enabled: true, endpoint: 'http://localhost:9999' } });
     expect(result).toBe(false);
   });

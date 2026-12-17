@@ -44,7 +44,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { createBoundedReadWorker, type BoundedReadWorker } from '../web/bounded-read-worker.js';
 import { decisionsDir } from '../fleet/decisions-ledger.js';
@@ -78,6 +78,7 @@ import {
   type FleetSwimlane,
   type FleetSwimlaneItem,
 } from './fleet-history-types.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 export * from './fleet-history-types.js';
 
@@ -160,9 +161,6 @@ async function mapPool<T>(items: readonly T[], limit: number, fn: (item: T) => P
 // Guarded async file reads (mirrors decisions-ledger.ts readDecisionFile)
 // ---------------------------------------------------------------------------
 
-function ownedByCurrentUser(stat: { uid: number | bigint }): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 function notWritableByOthers(stat: { mode: number | bigint }): boolean {
   return process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0;
@@ -170,7 +168,7 @@ function notWritableByOthers(stat: { mode: number | bigint }): boolean {
 
 function safeFileStat(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 &&
-    ownedByCurrentUser(stat) && notWritableByOthers(stat);
+    ownedByCurrentUser(stat.uid) && notWritableByOthers(stat);
 }
 
 type FileReadFailure = 'oversized-file' | 'unsafe-file' | 'io-error';
@@ -269,7 +267,7 @@ class IncrementalDirectory<T> {
       }
       return degradedScan(['io-error']);
     }
-    if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || !ownedByCurrentUser(dirStat) || !notWritableByOthers(dirStat)) {
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || !ownedByCurrentUser(dirStat.uid) || !notWritableByOthers(dirStat)) {
       return degradedScan(['unsafe-directory']);
     }
 

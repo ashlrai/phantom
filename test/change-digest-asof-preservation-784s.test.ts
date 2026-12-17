@@ -24,7 +24,7 @@ it('uses the supplied observation time for the collected and rendered load evide
 });
 
 it.each([() => null, () => { throw new Error('unavailable'); }])(
-  'keeps other facts when load evidence is unavailable', async (loadLine) => {
+  'keeps other facts when load evidence is unavailable (row %#)', async (loadLine) => {
     const facts = await collectDigestFacts(now - 60_000, { ...sources, loadLine }, now);
     expect(facts.loadLine).toBeNull();
     expect(facts.events).toHaveLength(1);

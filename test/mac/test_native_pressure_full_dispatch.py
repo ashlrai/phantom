@@ -57,7 +57,8 @@ class FullDispatch(unittest.TestCase):
         (self.queue/'slots.json').write_text(json.dumps(slots))
         (self.runs/'models.json').write_text(json.dumps({'devin.work': 'synthetic'}))
         metrics = self.runs/'metrics'; metrics.mkdir(); (metrics/'.outcomes.stamp').touch()
-        for name in ['host_pressure_admission.py','host_session_observation.py','host_session_runtime.py','host_session_disk_cache.py','host_session_tick.py']:
+        for name in ['host_pressure_admission.py','host_session_observation.py','host_session_runtime.py','host_session_disk_cache.py','host_session_tick.py',
+                     'job_process_group.py']:
             shutil.copy2(SOURCE/'contrib/mac'/name,self.bins/name)
         # Pure current source reader and router, not a new controller implementation.
         # Routing is explicitly OFF in this fixture. Only pure metadata dependencies

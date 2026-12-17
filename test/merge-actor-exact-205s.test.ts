@@ -92,7 +92,7 @@ describe('summarizeMerges window and ordering', () => {
   });
 });
 
-describe('readMerges pagination', () => {
+describe('readMerges pagination [merge-actor-exact-205s]', () => {
   it('follows cursors across pages and skips non-PR nodes', async () => {
     const calls: string[][] = [];
     const runner = pagedGh([records.slice(0, 3), records.slice(3, 5), records.slice(5)]);

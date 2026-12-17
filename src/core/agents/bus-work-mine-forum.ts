@@ -56,6 +56,7 @@
  */
 import { agentLabels, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
 import { busBodyForumMention } from './bus-unified.js';
+import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed } from './bus-work-feed-read.js';
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { agentName } from '../fleet/agent-messages.js';
 import { FORUM_PENDING_ID, forumMentionRowOwnedElsewhere, forumPendingFields, forumThreadActivity, pendingForumPosts } from '../fleet/forum/pending.js';
@@ -97,11 +98,10 @@ interface ForumSectionFilters {
   /** Stored pending-capable rows `pendingForumPosts` already counted as
    * unclassifiable — added to this shape's own malformed-row count. */
   skipped?: number;
-  /** Present under a `--key`/`--repo` read: no forum item kind carries a
-   * claim-key or repo citation its payload schema defines, so every item
-   * drops — the same honest-empty rule `job` already gives proposals,
-   * review-requests and mentions. */
+  /** Claim-key query and the feed job IDs it matches. Missing evidence excludes the item. */
   key?: string;
+  keyJobIds?: ReadonlySet<string>;
+  /** Forum items have no direct repo citation for `--repo`. */
   repo?: string;
 }
 
@@ -114,15 +114,11 @@ function forumItemListed(
   item: BusWorkMineForumItem,
   createdMs: number,
   needle: string | undefined,
-  filters: { job?: string; since?: number; before?: number; key?: string; repo?: string },
+  filters: ForumSectionFilters,
 ): boolean {
-  const { job, since, before, key, repo } = filters;
-  // A forum post's payload schema defines no claim-key or repo field — a
-  // commitment cites job ids, a proposal/review-request/mention cites
-  // none — so under `--key`/`--repo` every item provably names no scope
-  // and drops, the same honest-empty rule `job` gives the kinds
-  // carrying no job citation.
-  if (key !== undefined || repo !== undefined) return false;
+  const { job, since, before, key, keyJobIds, repo } = filters;
+  if (repo !== undefined) return false;
+  if (key !== undefined && !item.jobIds.some(id => keyJobIds?.has(id))) return false;
   if (job !== undefined && !item.jobIds.includes(job)) return false;
   if (needle !== undefined && needle !== '') {
     const haystack = [item.text, item.deadline ?? ''].join(' ').toLowerCase();
@@ -150,7 +146,6 @@ function pendingForumSectionItems(
   denotes: (forumId: string) => boolean,
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
-  const { job, since, before, key, repo } = filters;
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
@@ -182,7 +177,7 @@ function pendingForumSectionItems(
         authorId: fields.authorId, decision: 'open', jobIds: [], createdAt: post.createdAt,
       };
     } else continue;
-    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before, key, repo })) continue;
+    if (!forumItemListed(item, fields.createdMs, needle, filters)) continue;
     matched.push(item);
   }
   return { items: matched, skipped };
@@ -447,8 +442,16 @@ export async function readBusWorkMineForum(agent: string, options: BusWorkMineOp
   names.add(agentName(agent).toLowerCase());
   const denotes = (forumId: string): boolean => isAgentId(forumId) && names.has(agentName(forumId).toLowerCase());
 
-  const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before,
+  const filters: ForumSectionFilters = { job: options.job, contains: options.contains, since: options.since, before: options.before,
     key: options.key, repo: busWorkMineRepoKey(options) };
+  if (filters.key !== undefined && filters.repo === undefined) {
+    try {
+      const feed = readBusWorkFeed({ root: options.root, now: () => nowMs });
+      if (feed.status === 'ok') filters.keyJobIds = new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, filters.key));
+    } catch {
+      // An unreadable feed leaves the cited job's claim scope unproven.
+    }
+  }
   const pending = pendingForumSectionItems(cut.posts, denotes, filters);
   const requests = reviewRequestForumItems(loaded.state.posts, denotes, filters);
   const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes,

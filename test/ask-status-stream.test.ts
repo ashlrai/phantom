@@ -159,12 +159,22 @@ describe('phm ask status', () => {
     expect(out).toContain('RQ-ASK-20261027-7K2Q-A');
   });
 
-  it('exits 1 when the ledger is missing and 2 on bad usage', async () => {
+  it('makes missing ledgers actionable and returns 2 on bad usage', async () => {
     const missing = await run(['status', '--jobs', 'test/fixtures/ask-status/absent.jsonl']);
     expect(missing.code).toBe(1);
     expect(missing.err).toContain('absent.jsonl');
-    expect((await run(['status', '--jobs'])) .code).toBe(2);
-    expect((await run(['status', '--bogus'])).code).toBe(2);
+    expect(missing.err).toContain('why: The ask status stream is derived from the jobs ledger');
+    expect(missing.err).toContain('fix: Run `phm ask` first');
+
+    const noPath = await run(['status', '--jobs']);
+    expect(noPath.code).toBe(2);
+    expect(noPath.err).toContain('why: The status command reads one jobs ledger file');
+    expect(noPath.err).toContain('fix: Run `Usage: ashlr ask status [--jobs <path>] [--json]`');
+
+    const badFlag = await run(['status', '--bogus']);
+    expect(badFlag.code).toBe(2);
+    expect(badFlag.err).toContain('why: The status subcommand accepts only `--jobs`, `--json`, and `--help`.');
+    expect(badFlag.err).toContain('fix: Run `Usage: ashlr ask status [--jobs <path>] [--json]` to see the supported flags.');
   });
 
   it('shows status in ask --help without breaking the question path', async () => {

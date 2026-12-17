@@ -118,6 +118,10 @@ export function grantChip(status: AuthorityStatusV1 | null, now: number): GrantC
   const g = status.grant;
   switch (g.state) {
     case 'active': {
+      if (g.expiresAt === null && g.grantSeq !== null) {
+        const carries = g.surfacePolicy === 'signed-release' ? '; it carries to publisher-signed updates' : '';
+        return { label: 'Active', tone: 'success', detail: `Grant active until you revoke it${carries}.`, action: null };
+      }
       const expires = g.expiresAt ? Date.parse(g.expiresAt) : NaN;
       if (!Number.isFinite(expires)) return { label: 'Active', tone: 'success', detail: 'A grant is active; its expiry could not be read.', action: null };
       const left = expires - now;

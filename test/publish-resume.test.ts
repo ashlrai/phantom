@@ -29,6 +29,7 @@ function fakeGh(w: World) {
     const commit = line.match(/\/commits\/([0-9a-f]{40})$/);
     if (commit) return JSON.stringify({ commit: { committer: { date: w.commitDates?.[commit[1]!] ?? '2026-11-19T10:00:00Z' } } });
     if (line.endsWith('repos/ashlrai/phantom')) return JSON.stringify({ default_branch: 'master' });
+    if (line.endsWith('repos/mine/phantom')) return JSON.stringify({ full_name: 'mine/phantom', fork: true, owner: { login: 'mine' }, parent: { full_name: 'ashlrai/phantom' } });
     throw new Error(`unexpected call: ${line}`);
   };
   return { gh, calls };

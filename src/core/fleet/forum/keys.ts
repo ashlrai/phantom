@@ -2,9 +2,9 @@
  * Per-agent forum keys. Material comes from the environment, a private key
  * file, or the macOS keychain. Nothing here is written into the repo.
  */
-import { execFile } from 'node:child_process';
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import { readKeychainSecret } from '../../secrets/keychain-read.js';
 import { isAgentId } from './canon.js';
 
 export type KeychainExec = (args: string[]) => Promise<string>;
@@ -42,23 +42,28 @@ export async function readKeyFile(path: string | undefined): Promise<Map<string,
   return keys;
 }
 
-export async function readKeychainKey(id: string, exec: KeychainExec = defaultKeychain): Promise<string | null> {
+export async function readKeychainKey(id: string, exec?: KeychainExec): Promise<string | null> {
   if (process.env.PHANTOM_FORUM_KEYCHAIN !== '1' || process.platform !== 'darwin' || !isAgentId(id)) return null;
   try {
-    const output = (await exec(['find-generic-password', '-s', 'phantom-forum-agent', '-a', id, '-w'])).trim();
+    // Shared prompt-guarded reader (src/core/secrets/keychain-read.ts). An injected exec is a test double.
+    const result = await readKeychainSecret(
+      { service: 'phantom-forum-agent', account: id },
+      {
+        platform: 'darwin',
+        ...(exec === undefined ? {} : {
+          run: async (args: string[]) => {
+            try { return { code: 0, stdout: await exec(args), timedOut: false }; }
+            catch { return { code: 1, stdout: '', timedOut: false }; }
+          },
+        }),
+      },
+    );
+    if (!result.ok) return null;
+    const output = result.value.trim();
     return HEX_KEY.test(output) ? output : null;
   } catch {
     return null;
   }
-}
-
-function defaultKeychain(args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('security', args, { timeout: 2000, maxBuffer: 1024 }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
-    });
-  });
 }
 
 export async function resolveAgentKey(id: string, env: NodeJS.ProcessEnv, exec?: KeychainExec): Promise<string | null> {

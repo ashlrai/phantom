@@ -50,7 +50,7 @@ export async function showPoolReadings(pool?: string, root?: string): Promise<{ 
         raw = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
       } finally { await handle.close(); }
       const reading = z.object({ pct: z.number().finite().min(0).max(100), ts: z.number().finite().nonnegative().max(now),
-        reset_at: z.number().finite().positive(), src: z.string().trim().min(1).max(3000) }).strict().parse(raw);
+        reset_at: z.number().finite().positive().refine(resetAt => Number.isFinite(new Date(resetAt * 1000).getTime())), src: z.string().trim().min(1).max(3000) }).strict().parse(raw);
       const ageSeconds = Math.floor(now - reading.ts);
       return { pool, reading, ageSeconds, stale: now - reading.ts >= POOL_READING_STALE_SECONDS || reading.reset_at <= now };
     } catch { return { pool, reading: null, ageSeconds: null, stale: true, error: 'Reading missing or invalid' }; }

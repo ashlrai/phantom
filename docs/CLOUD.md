@@ -2665,7 +2665,7 @@ There are two ways to launch backlog items:
 **From the CLI.**
 
 ```sh
-ashlr cloud launch "Fix the flaky retry test" --repo ashlrai/ashlr-hub --base master
+ashlr cloud launch "Fix the flaky retry test" --repo ashlrai/phantom --base master
 ashlr cloud list [--all] [--json]
 ashlr cloud refresh                        # ask GitHub for PRs now
 ashlr cloud improve [--count N]            # launch backlog items now

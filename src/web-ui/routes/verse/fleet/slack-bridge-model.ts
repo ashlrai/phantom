@@ -3,7 +3,7 @@ import { relativeTime } from '../../../lib/relative-time.js';
 export interface SlackBridgeView {
   v: 1; at: string; configState: string; slackSection: 'ok' | 'invalid' | 'absent'; ready: boolean;
   botTokenRefSet: boolean; appTokenRefSet: boolean; topics: string[]; slackIdentities: number; confirmedByMason: boolean;
-  journal: { state: string; ingested: number; ignored: number; lastAt: string | null };
+  journal: { state: string; ingested: number; ignored: number; lastAt: string | null; projectionOmitted?: true; skipped?: number };
   transport: 'unknown'; next: string | null;
 }
 
@@ -22,7 +22,11 @@ export function narrowSlackBridge(value: unknown): SlackBridgeView | null {
     v: 1, at: value.at, configState: value.configState, slackSection: value.slackSection as SlackBridgeView['slackSection'],
     ready: value.ready, botTokenRefSet: value.botTokenRefSet, appTokenRefSet: value.appTokenRefSet,
     topics: value.topics as string[], slackIdentities: value.slackIdentities, confirmedByMason: value.confirmedByMason,
-    journal: { state: j.state, ingested: j.ingested, ignored: j.ignored, lastAt: j.lastAt as string | null },
+    journal: {
+      state: j.state, ingested: j.ingested, ignored: j.ignored, lastAt: j.lastAt as string | null,
+      ...(j.projectionOmitted === true ? { projectionOmitted: true as const } : {}),
+      ...(typeof j.skipped === 'number' && Number.isInteger(j.skipped) && j.skipped >= 0 ? { skipped: j.skipped } : {}),
+    },
     transport: 'unknown', next: value.next as string | null,
   };
 }

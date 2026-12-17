@@ -150,18 +150,6 @@ export const LEADER_GOAL_HYGIENE_KINDS: ReadonlySet<LeaderActionKind> = new Set<
   'goal.archive',
 ]);
 
-/** 3.15: the founder-mode kinds (vision/leader-powers.ts classifies and applies them). */
-export const LEADER_POWER_KINDS = [
-  'cloud.launch',
-  'devin.launch',
-  'backlog.add',
-  'playbook.upsert',
-  'automation.upsert',
-  'directive.self',
-] as const satisfies readonly LeaderActionKind[];
-
-export type LeaderPowerKind = (typeof LEADER_POWER_KINDS)[number];
-
 /**
  * What a launch is for. `self-improve` puts a cloud launch behind the cloud
  * budget's stricter self-improvement gate (reserve, per-day and open-PR caps)

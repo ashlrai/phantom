@@ -7,6 +7,7 @@
  * iMessage bodies stay in this private file. Their bus mirror is redacted.
  * KILL and the comms pause halt every adapter before a transport is called.
  */
+import { plainAge } from '../fleet/agent-conversation-model.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
 import { readReceiptsDetailed, recordDelivery, type DeliveryReceiptCoverage, type MessageReceipts } from '../leader/delivery-receipts.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -863,6 +864,26 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
 }
 
 /**
+ * The view shape `ownerThreadViewLines` renders — every member of the
+ * `readOwnerThread` union plus the `--new-only` watch snapshot's
+ * filtered-subset projection, whose rows, receipt join and
+ * awaiting/undelivered/mirror marks cover only the emitted selection while
+ * `matched`/`omitted` still report the whole filtered view (or stay null on
+ * the unavailable member).
+ */
+export interface OwnerThreadFrameView {
+  messages: readonly OwnerThreadMessage[];
+  receipts: OwnerThreadReceipts;
+  awaitingReply: readonly string[] | null;
+  undeliveredReplies: readonly string[] | null;
+  mirrorPending: readonly string[] | null;
+  matched: number | null;
+  omitted: number | null;
+  receiptsCoverage: DeliveryReceiptCoverage | null;
+  unavailable?: true;
+}
+
+/**
  * The one human rendering of a `comms.owner-thread.v1` view: each message as
  * `seq at channel direction text` with its `[awaiting reply]`,
  * `[undelivered]`, `[mirror pending]` and per-channel `channel:state`
@@ -875,7 +896,7 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
  * `(empty)` — never an invented conversation — and a view whose
  * `matched`/`omitted` are null (the unavailable member) prints no footer.
  */
-export function ownerThreadViewLines(view: ReturnType<typeof readOwnerThread>): string[] {
+export function ownerThreadViewLines(view: OwnerThreadFrameView): string[] {
   const awaiting = new Set(view.awaitingReply ?? []);
   const undelivered = new Set(view.undeliveredReplies ?? []);
   const mirrorPending = new Set(view.mirrorPending ?? []);
@@ -1215,6 +1236,17 @@ export function ownerCommsStatusLines(status: OwnerCommsStatus): string[] {
   }
   if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
     lines.push('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
+  }
+  // The per-teammate reply-gap rollup --json embeds and the unified inbox
+  // itemizes: a proven 'late' row names its unanswered backlog and the
+  // synthetic 'unknown' row means the bounded teammate-store read could
+  // not prove coverage. 'ok' rows carry no debt, so a quiet read stays quiet.
+  for (const gap of status.replyGap) {
+    if (gap.state === 'late' && gap.unansweredCount > 0) {
+      lines.push(`${gap.teammate} replies: late — ${gap.unansweredCount} unanswered, oldest waiting ${plainAge(Math.max(0, gap.oldestUnansweredMs))}`);
+    } else if (gap.state === 'unknown') {
+      lines.push('teammate replies: unknown \u2014 bounded teammate-store read could not prove coverage');
+    }
   }
   for (const adapter of status.adapters) {
     lines.push(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);

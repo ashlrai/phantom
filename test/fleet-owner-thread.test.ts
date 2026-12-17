@@ -52,7 +52,7 @@ const SAMPLE = [
   inbound(4, 'key-in-0003', 'third ping', 'desktop', '2026-11-18T10:15:00.000Z'),
 ];
 
-it('resolves through the fleet dispatcher and answers --help', async () => {
+it('resolves through the fleet dispatcher and answers --help [fleet-owner-thread]', async () => {
   const log = console.log; const lines: string[] = [];
   console.log = (s?: unknown) => lines.push(String(s));
   try {
@@ -131,13 +131,13 @@ it('rejects unknown, duplicate and watch-misuse arguments', async () => {
   for (const args of [
     ['extra'], ['--bogus'], ['--json', '--json'], ['--awaiting', '--awaiting'],
     ['--channel=telegram'], ['--contains=-x'], ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
-    ['--watch', '--frame', 'claude'], ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
+    ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
     ['--watch', '--max-samples', '0'], ['--watch', '--max-samples', '10001'], ['--frame'], ['--frame', 'emacs'], ['--frame', '--json'],
     ['--limit', '--json'],
   ]) {
     expect(await cmdFleetOwnerThread(args, d), args.join(' ')).toBe(2);
   }
-  expect(d.errors.length).toBe(18);
+  expect(d.errors.length).toBe(17);
 });
 
 it('frames the live page as bounded untrusted data under --frame', async () => {
@@ -232,6 +232,32 @@ it('streams the same view as JSONL under --watch and diffs --new-only by message
   expect(second.matched).toBe(5);
   expect(second.omitted).toBe(4);
   expect(second.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+});
+
+it('decorates every watch snapshot with the same framed block the single read prints', async () => {
+  const { options } = fixture(SAMPLE);
+  const write = console.log;
+  const lines: string[] = [];
+  console.log = (s?: unknown) => lines.push(String(s));
+  try {
+    expect(await cmdFleetOwnerThread(['--watch', '--max-samples', '2', '--frame', 'devin'], { options, signals: { on: () => {}, off: () => {} }, wait: async () => {} })).toBe(0);
+  } finally { console.log = write; }
+  expect(lines).toHaveLength(2);
+  const framedSamples = lines.map(line => (JSON.parse(line) as { matched: number; framed?: string }));
+  for (const sample of framedSamples) {
+    expect(sample.matched).toBe(4);
+    expect(sample.framed?.startsWith(OWNER_THREAD_FRAME_BEGIN)).toBe(true);
+    expect(sample.framed?.endsWith(OWNER_THREAD_FRAME_END)).toBe(true);
+    expect(sample.framed).toContain('first question');
+    expect(sample.framed).toContain('matched=4 omitted=0');
+  }
+  // Byte-identical to the block the single --frame read prints.
+  lines.length = 0;
+  console.log = (s?: unknown) => lines.push(String(s));
+  try {
+    expect(await cmdFleetOwnerThread(['--frame', 'devin'], { options })).toBe(0);
+  } finally { console.log = write; }
+  expect(framedSamples[0]!.framed).toBe(lines[0]);
 });
 
 it('emits unavailable snapshots and exits 1 when a watched thread cannot be read', async () => {

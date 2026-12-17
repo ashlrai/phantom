@@ -209,6 +209,54 @@ signature field exists; selection for future runs still verifies it.
 An empty corpus is normal on a fresh install: the plain-text output says
 "No skills yet", and `--json` returns `"total": 0`.
 
+## Withdraw a skill
+
+```bash
+phm skills deprecate <skill-id> [--json]
+phm skills revoke <skill-id> [--json]
+```
+
+Cards are append-only revisions — nothing edits a row in place. Both verbs
+append ONE successor revision that preserves every content and provenance
+field and changes only `revision`, `ts` and `status` to `deprecated` or
+`revoked`. `deprecated` is the ordinary withdrawal; `revoked` is the
+stronger verdict. Retrieval keys on the newest revision, so the successor
+immediately takes the card out of verified selection — it never falls back
+to the older live revision.
+
+When the live revision verifies (a `verified` card retrieval can see), the
+successor is re-signed through the same attestation boundary the mint path
+uses, because an unsigned successor would be invisible to retrieval and the
+"withdrawal" would suppress nothing. If the successor cannot be attested —
+a verified card missing `proposalId` or `verification.diffHash` — the
+transition refuses and writes nothing. A live revision that never verified
+(candidate/imported drafts) was never retrieval-visible, so its successor
+is appended unsigned and the report says `attested: false`.
+
+```json
+{
+  "schemaVersion": 1,
+  "status": "deprecated",
+  "state": "applied",
+  "skillId": "skill.proposal.p-123",
+  "fromRevision": 1,
+  "fromStatus": "verified",
+  "toRevision": 2,
+  "attested": true,
+  "detail": "appended attested revision 2 with status 'deprecated'"
+}
+```
+
+`state` is `applied` (successor appended and confirmed by read-back),
+`unchanged` (the live revision already carries the target status — a
+repeat is a no-op), `not-found`, `corpus-missing`, `corpus-degraded`
+(refuses rather than supersede a revision it cannot prove), `unattestable`
+(see above), `write-unverified` (the append was attempted but the read-back
+could not confirm it — the write may or may not have landed) or `refused`.
+There is no path back: `deprecated`/`revoked` → `verified` would need the
+full verification and credit-release evidence chain re-proven, which is the
+mint path's job, not a status flip.
+
 ## Did a skill help?
 
 Eligible verified skills are consumed, not only observed. When the fleet
@@ -403,5 +451,8 @@ shorthand, matching case-insensitively.
 
 ## Exit codes
 
-`0` listed (including an empty list), `2` bad usage (unknown flag, bad
-`--status`, `--limit` outside 1-200). With `--json`, usage errors are JSON too.
+`0` listed or transitioned (`unchanged` counts as success), `1` a transition
+that could not be proven (`not-found`, `corpus-*`, `unattestable`,
+`write-unverified`, `refused`), `2` bad usage (unknown flag, bad
+`--status`, `--limit` outside 1-200, missing or extra `<skill-id>`). With
+`--json`, usage errors and transition reports are JSON too.

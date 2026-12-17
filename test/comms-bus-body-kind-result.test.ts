@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function setup(now = 100) {
-  const dir = mkdtempSync(join(tmpdir(), 'bus-body-kind-')); roots.push(dir);
+  const dir = mkdtempSync(join(homedir(), 'bus-body-kind-')); roots.push(dir);
   return { dir, options: { root: join(dir, 'store'), now: () => now } satisfies BusInboxOptions };
 }
 
@@ -76,7 +76,7 @@ it('scopes --result to the work.result kind and composes with --body-kind', asyn
   expect(await read(options, ['--body-kind', 'work.result', '--result', 'complete'])).toEqual(['bk-result-ok']);
 });
 
-it('applies --body-kind and --result to watch pages', async () => {
+it('applies --body-kind and --result to watch pages [comms-bus-body-kind-result]', async () => {
   const { options } = setup();
   seed(options);
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -100,7 +100,7 @@ it('rejects invalid --body-kind and --result values before reading', async () =>
   expect(await cmdCommsBus(['post', '--file', 'unused', '--result', 'complete'])).toBe(2);
 });
 
-it('binds --body-kind and --result into checkpoint filter identity', async () => {
+it('binds --body-kind and --result into checkpoint filter identity [comms-bus-body-kind-result]', async () => {
   const { dir, options } = setup();
   seed(options);
   const checkpoint = join(dir, 'checkpoint.json');
@@ -122,7 +122,7 @@ it('binds --body-kind and --result into checkpoint filter identity', async () =>
   expect(errors.join('\n')).toContain('checkpoint filter mismatch');
 });
 
-it('advertises --body-kind and --result in bus help', async () => {
+it('advertises --body-kind and --result in bus help [comms-bus-body-kind-result]', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdCommsBus(['--help'])).toBe(0);
   const help = String(log.mock.calls.at(-1)?.[0]);

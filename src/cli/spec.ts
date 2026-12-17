@@ -15,6 +15,8 @@
 
 import type { SpecArtifact, AshlrConfig } from '../core/types.js';
 import { pad, makeColors, isTty } from './ui.js';
+import { cliErrorMessage } from './errors.js';
+import { scrubSecrets } from '../core/util/scrub-secrets.js';
 
 // ---------------------------------------------------------------------------
 // Lazy imports — spec-store is built by another M12 agent
@@ -44,6 +46,25 @@ async function importConfig() {
 const cl = makeColors(isTty());
 const { bold, dim, red, green, yellow, cyan, gray, blue } = cl;
 
+const STACK_FRAME = /^\s+at /;
+
+function writeCliError(message: string, error?: unknown): void {
+  process.stderr.write(red('error: ') + message + '\n');
+  if (process.argv[2] === '--debug' && error instanceof Error) {
+    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
+    if (frames?.length) process.stderr.write(scrubSecrets(frames.join('\n')) + '\n');
+  }
+}
+
+function reportSpecFailure(action: string, subcommand: string, error: unknown): number {
+  writeCliError(
+    `Could not ${action} (${cliErrorMessage(error)}). ` +
+    `Run \`phm doctor\` to check provider/storage health, or \`phm --debug spec ${subcommand}\` for a stack trace.`,
+    error,
+  );
+  return 1;
+}
+
 // ---------------------------------------------------------------------------
 // Arg parsing
 // ---------------------------------------------------------------------------
@@ -72,121 +93,67 @@ function parseSpecArgs(args: string[]): SpecSubcmd {
     if (a === '--help' || a === '-h') return { sub: 'help' };
   }
 
-  // ── new ──────────────────────────────────────────────────────────────────
-  if (first === 'new') {
-    const rest = args.slice(1);
-    let goal: string | undefined;
-    let project: string | undefined;
-    let json = false;
-
-    let i = 0;
-    while (i < rest.length) {
-      const a = rest[i]!;
-      if (a === '--project' || a === '-p') {
-        project = rest[i + 1];
-        if (!project) return { sub: 'error', message: '--project requires a path argument' };
-        i += 2;
-      } else if (a === '--json') {
-        json = true;
-        i++;
-      } else if (!goal && !a.startsWith('--')) {
-        goal = a;
-        i++;
-      } else {
-        return { sub: 'error', message: `Unknown flag: ${a}` };
-      }
-    }
-
-    if (!goal) return { sub: 'error', message: 'Usage: ashlr spec new "<goal>" [--project <path>] [--json]' };
-    return { sub: 'new', goal, project, json };
-  }
-
-  // ── list ─────────────────────────────────────────────────────────────────
-  if (first === 'list') {
-    const rest = args.slice(1);
-    let project: string | undefined;
-    let json = false;
-
-    let i = 0;
-    while (i < rest.length) {
-      const a = rest[i]!;
-      if (a === '--project' || a === '-p') {
-        project = rest[i + 1];
-        if (!project) return { sub: 'error', message: '--project requires a path argument' };
-        i += 2;
-      } else if (a === '--json') {
-        json = true;
-        i++;
-      } else {
-        return { sub: 'error', message: `Unknown flag: ${a}` };
-      }
-    }
-
-    return { sub: 'list', project, json };
-  }
-
-  // ── show ─────────────────────────────────────────────────────────────────
-  if (first === 'show') {
-    const rest = args.slice(1);
-    let id: string | undefined;
-    let project: string | undefined;
-    let json = false;
-
-    let i = 0;
-    while (i < rest.length) {
-      const a = rest[i]!;
-      if (a === '--project' || a === '-p') {
-        project = rest[i + 1];
-        if (!project) return { sub: 'error', message: '--project requires a path argument' };
-        i += 2;
-      } else if (a === '--json') {
-        json = true;
-        i++;
-      } else if (!id && !a.startsWith('--')) {
-        id = a;
-        i++;
-      } else {
-        return { sub: 'error', message: `Unknown flag: ${a}` };
-      }
-    }
-
-    if (!id) return { sub: 'error', message: 'Usage: ashlr spec show <id> [--project <path>]' };
-    return { sub: 'show', id, project, json };
-  }
-
-  // ── refine ───────────────────────────────────────────────────────────────
-  if (first === 'refine') {
-    const rest = args.slice(1);
+  const parseFlags = (
+    rest: string[],
+    maxPositionals: number,
+  ): { positionals: string[]; project?: string; json: boolean } | { error: string } => {
     const positionals: string[] = [];
     let project: string | undefined;
     let json = false;
-
-    let i = 0;
-    while (i < rest.length) {
+    for (let i = 0; i < rest.length; i++) {
       const a = rest[i]!;
       if (a === '--project' || a === '-p') {
-        project = rest[i + 1];
-        if (!project) return { sub: 'error', message: '--project requires a path argument' };
-        i += 2;
+        project = rest[++i];
+        if (!project) {
+          return { error: '--project requires a directory path. Run `phm spec ' + first + ' --project <path>` or `phm spec help`.' };
+        }
       } else if (a === '--json') {
         json = true;
-        i++;
-      } else if (!a.startsWith('--')) {
+      } else if (positionals.length < maxPositionals && !a.startsWith('--')) {
         positionals.push(a);
-        i++;
       } else {
-        return { sub: 'error', message: `Unknown flag: ${a}` };
+        return { error: `Unknown flag or argument: ${a}. Run \`phm spec help\` to see valid options.` };
       }
     }
+    return { positionals, project, json };
+  };
 
-    const id = positionals[0];
-    const note = positionals[1];
-    if (!id)   return { sub: 'error', message: 'Usage: ashlr spec refine <id> "<note>" [--project <path>]' };
-    if (!note) return { sub: 'error', message: 'Usage: ashlr spec refine <id> "<note>" [--project <path>]' };
-    return { sub: 'refine', id, note, project, json };
+  if (first === 'new') {
+    const parsed = parseFlags(args.slice(1), 1);
+    if ('error' in parsed) return { sub: 'error', message: parsed.error };
+    const goal = parsed.positionals[0];
+    if (!goal) return { sub: 'error', message: '`phm spec new` requires a goal. Run `phm spec new "<goal>"` (or `phm spec help`).' };
+    return { sub: 'new', goal, project: parsed.project, json: parsed.json };
   }
 
-  return { sub: 'error', message: `Unknown subcommand: ${first}. Try 'ashlr spec help'.` };
+  if (first === 'list') {
+    const parsed = parseFlags(args.slice(1), 0);
+    if ('error' in parsed) return { sub: 'error', message: parsed.error };
+    return { sub: 'list', project: parsed.project, json: parsed.json };
+  }
+
+  if (first === 'show') {
+    const parsed = parseFlags(args.slice(1), 1);
+    if ('error' in parsed) return { sub: 'error', message: parsed.error };
+    const id = parsed.positionals[0];
+    if (!id) return { sub: 'error', message: '`phm spec show` requires a spec id. Run `phm spec list` to see ids, then `phm spec show <id>`.' };
+    return { sub: 'show', id, project: parsed.project, json: parsed.json };
+  }
+
+  if (first === 'refine') {
+    const parsed = parseFlags(args.slice(1), 2);
+    if ('error' in parsed) return { sub: 'error', message: parsed.error };
+    const [id, note] = parsed.positionals;
+    if (!id || !note) {
+      return { sub: 'error', message: '`phm spec refine` requires a spec id and refinement note. Run `phm spec list` to find an id, then `phm spec refine <id> "<note>"`.' };
+    }
+    return { sub: 'refine', id, note, project: parsed.project, json: parsed.json };
+  }
+
+  return {
+    sub: 'error',
+    message: `Unknown subcommand: ${first}. Valid subcommands are new, list, show, and refine. Run \`phm spec help\` for usage.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +360,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
 
   // ── usage error ──────────────────────────────────────────────────────────
   if (parsed.sub === 'error') {
-    process.stderr.write(red('error: ') + parsed.message + '\n');
+    writeCliError(parsed.message);
     return 2;
   }
 
@@ -403,9 +370,10 @@ export async function cmdSpec(args: string[]): Promise<number> {
     const { loadConfig } = await importConfig();
     cfg = loadConfig();
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not load Phantom configuration (${cliErrorMessage(err)}). ` +
+      'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then verify with `phm config list` or `phm doctor`.',
+      err,
     );
     return 1;
   }
@@ -415,9 +383,10 @@ export async function cmdSpec(args: string[]): Promise<number> {
   try {
     store = await importSpecStore();
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load spec-store (M12 module not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `\`phm spec ${parsed.sub}\` could not load the spec store, so this Phantom install looks incomplete or out of date. ` +
+      `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug spec ${parsed.sub}\` for a stack trace.`,
+      err,
     );
     return 1;
   }
@@ -430,11 +399,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     try {
       artifact = await store.authorSpec(parsed.goal, cfg, { project: parsed.project });
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + 'Failed to author spec: ' +
-        (err instanceof Error ? err.message : String(err)) + '\n',
-      );
-      return 1;
+      return reportSpecFailure('author spec', 'new', err);
     }
 
     if (parsed.json) {
@@ -443,7 +408,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     }
 
     // Human-readable summary — load body for section listing
-    const loaded = store.loadSpec(artifact.id);
+    const loaded = store.loadSpec(artifact.id, parsed.project);
     if (loaded) {
       printSpecSummary(loaded.meta, loaded.body);
     } else {
@@ -463,11 +428,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     try {
       specs = store.listSpecs(parsed.project);
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + 'Failed to list specs: ' +
-        (err instanceof Error ? err.message : String(err)) + '\n',
-      );
-      return 1;
+      return reportSpecFailure('list specs', 'list', err);
     }
 
     if (parsed.json) {
@@ -485,11 +446,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     try {
       loaded = store.loadSpec(parsed.id, parsed.project);
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + 'Failed to load spec: ' +
-        (err instanceof Error ? err.message : String(err)) + '\n',
-      );
-      return 1;
+      return reportSpecFailure(`load spec "${parsed.id}"`, `show ${parsed.id}`, err);
     }
 
     if (!loaded) {
@@ -497,7 +454,8 @@ export async function cmdSpec(args: string[]): Promise<number> {
       if (parsed.json) {
         process.stdout.write(JSON.stringify({ error: msg }) + '\n');
       } else {
-        process.stderr.write(red('error: ') + msg + '\n');
+        const listCmd = parsed.project ? `phm spec list --project "${parsed.project}"` : 'phm spec list';
+        writeCliError(`${msg} (no matching spec in ${parsed.project ? `${parsed.project}/.ashlr/specs` : '~/.ashlr/specs'}). Run \`${listCmd}\` to list available specs.`);
       }
       return 1;
     }
@@ -518,15 +476,15 @@ export async function cmdSpec(args: string[]): Promise<number> {
     try {
       existing = store.loadSpec(parsed.id, parsed.project);
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + 'Failed to load spec: ' +
-        (err instanceof Error ? err.message : String(err)) + '\n',
-      );
-      return 1;
+      return reportSpecFailure(`load spec "${parsed.id}"`, `refine ${parsed.id}`, err);
     }
 
     if (!existing) {
-      process.stderr.write(red('error: ') + `Spec not found: ${parsed.id}\n`);
+      const listCmd = parsed.project ? `phm spec list --project "${parsed.project}"` : 'phm spec list';
+      writeCliError(
+        `Spec not found: ${parsed.id} (cannot refine a spec that does not exist in ${parsed.project ? `${parsed.project}/.ashlr/specs` : '~/.ashlr/specs'}). ` +
+        `Run \`${listCmd}\` to list available specs.`,
+      );
       return 1;
     }
 
@@ -538,11 +496,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     try {
       artifact = await store.refineSpec(parsed.id, parsed.note, cfg, parsed.project);
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + 'Failed to refine spec: ' +
-        (err instanceof Error ? err.message : String(err)) + '\n',
-      );
-      return 1;
+      return reportSpecFailure(`refine spec "${parsed.id}"`, `refine ${parsed.id}`, err);
     }
 
     if (parsed.json) {
@@ -550,7 +504,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
       return 0;
     }
 
-    const loaded = store.loadSpec(artifact.id);
+    const loaded = store.loadSpec(artifact.id, parsed.project);
     if (loaded) {
       printSpecSummary(loaded.meta, loaded.body);
     } else {

@@ -466,7 +466,7 @@ function runSafeGitOnce(opts: SafeGitOptions): Promise<SafeGitResult> {
       if (grace) clearTimeout(grace);
       opts.signal?.removeEventListener('abort', onAbort);
       const stderr = err.text();
-      observe(code === 0 ? undefined : stderr);
+      observe({ stderr: code === 0 ? undefined : stderr, timedOut });
       resolvePromise({
         ok: code === 0 && !timedOut && !overflow,
         code,
@@ -516,7 +516,7 @@ function runSafeGitSyncOnce(opts: SafeGitOptions): SafeGitResult {
     windowsHide: true,
   });
   const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-  observe(result.status === 0 ? undefined : result.stderr);
+  observe({ stderr: result.status === 0 ? undefined : result.stderr, timedOut });
   return {
     ok: result.status === 0 && !result.error,
     code: result.status,

@@ -38,19 +38,26 @@ import { createHash } from 'node:crypto';
 import {
   closeSync,
   constants as fsConstants,
+  fsyncSync,
   fstatSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readSync,
   realpathSync,
+  renameSync,
+  rmSync,
+  writeSync,
   type BigIntStats,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { probeAutonomousConfinement } from '../sandbox/confine.js';
+import { verifyCompatibleUpdateManifest, type UpdateEnvelope } from '../desktop/update-manifest.js';
+import { getDesktopUpdateTrustForProfile } from '../desktop/update-trust.js';
 import { canonicalJson } from './canonical-json.js';
 
 // ---------------------------------------------------------------------------
@@ -296,6 +303,19 @@ export function verifyAuthoritySurfaceAt(
   if (authoritySurfaceDigest(manifest) !== manifest.digest) {
     return fail('manifest-digest-mismatch', 'The authority-surface manifest was edited after the build (its digest does not match its contents).');
   }
+  const directoryVerdicts = new Map<string, 'inside' | 'missing' | 'outside'>();
+  const directoryInsideRelease = (directory: string): 'inside' | 'missing' | 'outside' => {
+    let verdict = directoryVerdicts.get(directory);
+    if (verdict === undefined) {
+      try {
+        verdict = within(packageRoot, realpathSync(directory)) ? 'inside' : 'outside';
+      } catch {
+        verdict = 'missing';
+      }
+      directoryVerdicts.set(directory, verdict);
+    }
+    return verdict;
+  };
   for (const file of manifest.files) {
     const absolute = join(packageRoot, ...file.path.split('/'));
     if (!within(packageRoot, absolute)) return fail('file-unsafe', `Surface path escapes the release: ${file.path}`);
@@ -308,11 +328,9 @@ export function verifyAuthoritySurfaceAt(
     if (!named.isFile() || named.isSymbolicLink()) return fail('file-unsafe', `Authority file is not a regular file: ${file.path}`);
     // A symlinked DIRECTORY on the way could point outside the release; the
     // O_NOFOLLOW open below only covers the last component.
-    try {
-      if (!within(packageRoot, realpathSync(absolute))) return fail('file-unsafe', `Authority file resolves outside the release: ${file.path}`);
-    } catch {
-      return fail('file-missing', `Authority file missing from the release: ${file.path}`);
-    }
+    const directory = directoryInsideRelease(dirname(absolute));
+    if (directory === 'missing') return fail('file-missing', `Authority file missing from the release: ${file.path}`);
+    if (directory === 'outside') return fail('file-unsafe', `Authority file resolves outside the release: ${file.path}`);
     const cached = hashCache.get(absolute);
     let sha256: string;
     if (!opts.fresh && cached && sameKey(cached.key, statKey(named))) {
@@ -376,11 +394,6 @@ export function installedPackageRoot(): string | null {
   }
 }
 
-/** Resolve a target to a package root, or explain why there is none. */
-export function surfacePackageRoot(target: SurfaceTarget): string | null {
-  return target === 'running' ? runningPackageRoot() : installedPackageRoot();
-}
-
 /**
  * Verify the authority surface for `target`. `installed` falls back to the
  * running release when no installed release exists (a dev machine that runs
@@ -417,6 +430,135 @@ export function verifyAuthoritySurface(
     };
   }
   return verifyAuthoritySurfaceAt(root, target, opts);
+}
+
+// ---------------------------------------------------------------------------
+// Release attestation (signed-release grants)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a publisher-signed release record says about one installed release.
+ * Produced only by verifyReleaseAttestation, after the minisign signature
+ * verified against the COMPILED updater key (desktop/update-trust.ts) and the
+ * record matched the release directory and its re-hashed authority surface.
+ */
+export interface ReleaseAttestation {
+  surfaceDigest: string;
+  /** The signed manifest's `x.y.z`, equal to the release's package.json version. */
+  version: string;
+  /** 40-hex source revision = the release directory name. */
+  revision: string;
+}
+
+const RELEASE_REVISION_RE = /^[a-f0-9]{40}$/u;
+const MAX_RELEASE_RECORD_BYTES = 128 * 1024;
+const RELEASE_RECORD_KEYS = ['manifestText', 'signature'] as const;
+
+/**
+ * Where the signed record of a managed release lives: beside the immutable
+ * release directory, never inside it (`<base>/releases/<rev>` →
+ * `<base>/release-records/<rev>.json`). null for anything that is not a
+ * managed release (an npm global install, a dev checkout): those can only
+ * ever match a grant's exact surface digest.
+ */
+export function releaseRecordPath(packageRoot: string): string | null {
+  const revision = basename(packageRoot);
+  const releases = dirname(packageRoot);
+  if (!RELEASE_REVISION_RE.test(revision) || basename(releases) !== 'releases') return null;
+  return join(dirname(releases), 'release-records', `${revision}.json`);
+}
+
+function parseReleaseRecord(text: string): UpdateEnvelope | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || !exactKeys(value, RELEASE_RECORD_KEYS)) return null;
+  const { manifestText, signature } = value;
+  return typeof manifestText === 'string' && typeof signature === 'string' ? { manifestText, signature } : null;
+}
+
+/** PURE apart from reading package.json: does a signed envelope attest this release and surface? */
+function attestationFor(packageRoot: string, envelope: UpdateEnvelope, surfaceDigest: string): ReleaseAttestation | null {
+  try {
+    const { manifest } = verifyCompatibleUpdateManifest(envelope, getDesktopUpdateTrustForProfile('canonical-v2'));
+    if (manifest.schemaVersion !== 2) return null;
+    if (manifest.source.revision !== basename(packageRoot)) return null;
+    if (manifest.authoritySurfaceDigest !== surfaceDigest) return null;
+    const pkgText = readSmallFile(join(packageRoot, 'package.json'), 1024 * 1024);
+    const pkg: unknown = pkgText === null ? null : JSON.parse(pkgText);
+    if (!isRecord(pkg) || pkg['version'] !== manifest.version) return null;
+    return { surfaceDigest, version: manifest.version, revision: manifest.source.revision };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The signed release record for `packageRoot`, when it attests exactly
+ * `surfaceDigest` (a digest the caller just re-derived from the files on
+ * disk). Anything missing, unreadable, unsigned, for another revision or
+ * for other authority code is null — never an error, never trust.
+ *
+ * NO TRUST FROM FILES still holds: the record is a signature over a
+ * statement, checked against a key compiled into this release. Copying,
+ * editing or replaying a record cannot make it name code it does not.
+ */
+export function verifyReleaseAttestation(packageRoot: string, surfaceDigest: string): ReleaseAttestation | null {
+  let root: string;
+  try {
+    root = realpathSync(packageRoot);
+  } catch {
+    return null;
+  }
+  const path = releaseRecordPath(root);
+  if (!path) return null;
+  const text = readSmallFile(path, MAX_RELEASE_RECORD_BYTES);
+  const envelope = text === null ? null : parseReleaseRecord(text);
+  return envelope ? attestationFor(root, envelope, surfaceDigest) : null;
+}
+
+/**
+ * Keep the signed update manifest of a release the updater just installed,
+ * so a `signed-release` grant can carry to it. Writes only a record that
+ * already verifies against the release's freshly re-hashed surface; returns
+ * what it recorded, or null (nothing written) when it would not verify.
+ */
+export function recordReleaseAttestation(packageRoot: string, envelope: UpdateEnvelope): ReleaseAttestation | null {
+  let root: string;
+  try {
+    root = realpathSync(packageRoot);
+  } catch {
+    return null;
+  }
+  const path = releaseRecordPath(root);
+  if (!path) return null;
+  const surface = verifyAuthoritySurfaceAt(root, 'installed', { fresh: true });
+  if (!surface.ok) return null;
+  const record = { manifestText: envelope.manifestText, signature: envelope.signature };
+  const attestation = attestationFor(root, record, surface.digest);
+  if (!attestation) return null;
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const temp = join(dir, `.${basename(path)}.${process.pid}.tmp`);
+  const fd = openSync(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC, 0o600);
+  try {
+    const bytes = Buffer.from(`${canonicalJson(record)}\n`, 'utf8');
+    let offset = 0;
+    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  return attestation;
 }
 
 // ---------------------------------------------------------------------------
@@ -503,9 +645,4 @@ export function confinementAvailable(): ConfinementProbe {
 export function resetSurfaceCachesForTest(): void {
   hashCache.clear();
   hostBindingCache = null;
-}
-
-/** For callers that want an absolute manifest path (diagnostics). */
-export function surfaceManifestPath(packageRoot: string): string {
-  return resolve(packageRoot, AUTHORITY_SURFACE_MANIFEST);
 }

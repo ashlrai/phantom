@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { runBusGather } from '../examples/agents/bus-gather.js';
-import { BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
 
 const manifest = { coordinator: 'fake-coordinator', requests: [
   { requestId: 'fake-request-1', worker: 'fake-worker-1' },
@@ -63,9 +63,11 @@ it('bounds continuously advancing pages before waiting and observes cancellation
   const f = setup([]);
   const read = vi.fn<typeof listBusInboxAfter>((after = 0) => ({ status: 'ok', nextCursor: after + 1, messages: [] }));
   expect(await runBusGather(['--file', 'fake', '--timeout-ms', '1'], { ...f.deps, read })).toBe(5);
-  expect(read).toHaveBeenCalledTimes(12);
+  // The per-round page bound follows BUS_INBOX_MAX_MESSAGES, raised from 1024 by #8608.
+  const maxPages = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
+  expect(read).toHaveBeenCalledTimes(maxPages);
   expect(f.deps.wait).toHaveBeenCalledTimes(1);
-  expect(f.result()).toMatchObject({ status: 'timeout', nextCursor: 12 });
+  expect(f.result()).toMatchObject({ status: 'timeout', nextCursor: maxPages });
   f.lines.length = 0;
   const controller = new AbortController(); controller.abort();
   read.mockClear();

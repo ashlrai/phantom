@@ -715,19 +715,6 @@ held-out task set are counted in their own buckets and stay OPEN (a
 cancelled or failed run stays re-queueable); `startExperiment` refusals
 are recorded verbatim. It is best-effort, never throws, and writes only
 through `startExperiment`'s own store mutation.
-A `judge-lessons` off-tick job on the same `selfImprove` cadence —
-launched only when `foundry.acePlaybook` is on, the flag that gates the
-judge playbook's render — folds the judge-trace store's qualified
-verdict→outcome pairs into ACE judge lessons
-(`src/core/vision/judge-lessons.ts`): a verdict class that keeps landing
-on its surprising outcome (a `ship` later reverted/rejected, a `noise` or
-`harmful` that merged anyway) earns one stable `addDelta('judge', ...)`
-lesson the manager's JUDGE_SYSTEM then renders, closing the
-judge-starved producer gap. Only systematic patterns clear the sample
-and share bars; unqualified or in-flight outcomes never fold, a missing
-or degraded trace source withholds every lesson, and stable lesson text
-lets addDelta's dedupe reinforce a recurring pattern through hits. It is
-best-effort, never throws, and writes only the playbook journal.
 An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
 the queue/dispatch writer `src/core/improve/activation.ts` names as the
 remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
@@ -1156,6 +1143,32 @@ maintenance tick — and no stall item, since the stage's gates (the
 outcomeWatcher flag, the maintenance cadence, the metered and shared
 ancillary budgets, a stopped daemon) are designed silences the fold cannot
 see.
+
+The same ancillary maintenance's counterfactual-replay stage
+(`foundry.counterfactual`-gated) runs `runCounterfactualReplay` — the
+fleet's judge-drift measurement that re-judges judged proposals carrying a
+realized outcome with the current frontier judge and persists a
+secret-scrubbed `CounterfactualReport` to `~/.ashlr/fleet/calibration.json`,
+on roughly a every-twentieth-tick cadence with a pending-flag retry after an
+interrupted pass. Every completed replay also journals one bounded row to
+`metrics/improve-counterfactual-replay.jsonl`
+(`src/core/improve/counterfactual-replay-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying the
+report's measured tallies (replayed/agreements/disagreements plus the
+per-engine and per-source cell counts) and, on an empty run, the
+`no-replay` signal (replayed=0 with explanatory notes); a pass that throws
+before reporting journals `pass-error` via `appendCounterfactualReplayPassError`.
+Until the journal the whole report was awaited and dropped, so a replay that
+ran but measured nothing — or threw — left no pass-level trace while the
+persisted report only reaches `improve discover` on a successful write.
+Recurring adverse rows fold into `improve discover` through
+`counterfactual-replay-pass-backlog.ts` at the sibling feeds' recurring bars
+with a 24-hour recency bound and no stall item, since the stage's gates (the
+counterfactual flag, the maintenance cadence, the metered and shared ancillary
+budgets, a stopped daemon) are designed silences the fold cannot see; the
+persisted report's own degraded kappa/source cells stay owned by
+`counterfactual-calibration-backlog.ts`, which this feed deliberately does
+not re-item.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -1252,7 +1265,6 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `hypothesis-promote` | 1 min        | `TICK_PHASE_HYPOTHESIS_PROMOTE_MS`; resident off-tick OPEN harness hypotheses → bounded experiment-queue drain |
-| `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer and 'routing'-arm → preferred_lane queue-surface hint writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |

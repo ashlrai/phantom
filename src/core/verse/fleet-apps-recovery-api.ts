@@ -2,7 +2,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fleetAppsRecoveryProviders } from '../fleet/app-recovery-providers.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { handleFleetAppsApi } from './fleet-apps-api.js';
 

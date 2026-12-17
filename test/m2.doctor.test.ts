@@ -195,6 +195,8 @@ vi.mock('../src/core/integrations/locus.js', async (importOriginal) => {
     ...actual,
     locusAvailable: () => _locusAvailable,
     locusAgentReport: () => _locusProbe,
+    locusAvailableAsync: async () => _locusAvailable,
+    locusAgentReportAsync: async () => _locusProbe,
   };
 });
 
@@ -833,7 +835,7 @@ describe('runDoctor — compatible CLI installation guidance', () => {
     isolateCommandPath();
     const check = (await runDoctor(makeConfig(tmpHome))).checks.find(c => c.id === 'local-bin');
     expect(check?.status).toBe('pass');
-    expect(check?.detail).toMatch(process.platform === 'win32' ? /^phm is on PATH at / : /^not needed: phm is on PATH at /);
+    expect(check?.detail).toMatch(/^not needed: phm is on PATH at /);
   });
 
   it('still warns about ~/.local/bin when phm is not on PATH either', async () => {

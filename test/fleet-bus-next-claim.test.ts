@@ -249,7 +249,7 @@ it('keeps channel work unmatched when the identity registry is unreadable', () =
   expect(claimNextBusWork(request())).toEqual({ status: 'empty', candidates: 1, held: 0 });
 });
 
-it('keeps exact-label matching when the identity registry is unreadable', () => {
+it('keeps exact-label matching when the identity registry is unreadable [fleet-bus-next-claim]', () => {
   expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
   post('exact', { to: 'agent:worker-a' });
   post('alias-work', { to: 'wa-alias', priority: 'P0' });

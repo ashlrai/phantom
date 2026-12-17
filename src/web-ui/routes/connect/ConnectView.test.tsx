@@ -27,6 +27,7 @@ function scheduledAgent(overrides: Partial<OnboardScheduledAgent> = {}): Onboard
 function report(overrides: Partial<OnboardStatusReport> = {}): OnboardStatusReport {
   return {
     generatedAt: '2026-10-28T00:00:00.000Z', dispatchEnabled: true,
+    localModels: { enabled: false, hardware: null },
     resources: [resourceStatus()],
     agents: { schedulerRunning: true, agents: [scheduledAgent()] },
     balance: { connected: ['codex'], scheduledAgents: { total: 1, enabled: 1 }, resources: [] },
@@ -88,10 +89,31 @@ describe('Connect Resources', () => {
     stubApi(200, report({ dispatchEnabled: false }));
     const { unmount } = render(<ConnectView />);
     expect(await screen.findByRole('combobox', { name: 'Codex plan tier' })).toBeDisabled();
+    expect(await screen.findByRole('switch', { name: 'Check local models' })).toBeDisabled();
     unmount();
     stubApi(503);
     render(<ConnectView />);
     expect(await screen.findByRole('status')).toHaveTextContent('Live detection is unavailable.');
+  });
+
+  it('enables local checks with one switch and shows machine and runtime status', async () => {
+    const local = report();
+    const posts: unknown[] = [];
+    stubApi(200, local, posts);
+    render(<ConnectView />);
+    const section = screen.getByRole('region', { name: 'Local models' });
+    const toggle = await within(section).findByRole('switch', { name: 'Check local models' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(within(section).queryByText('Running')).toBeNull();
+    local.localModels = { enabled: true, hardware: { chip: 'Example chip', memoryBytes: 16 * 2 ** 30, gpu: 'Example GPU', ane: true } };
+    local.resources = [resourceStatus({ id: 'omlx', endpointUp: true }), resourceStatus({ id: 'ollama', endpointUp: false })];
+    fireEvent.click(toggle);
+    expect(await within(section).findByText('Running')).toBeInTheDocument();
+    expect(within(section).getByText(/16\.0 GiB RAM.*Example GPU/)).toBeInTheDocument();
+    expect(within(section).getByText('Unavailable. Check the local server.')).toBeInTheDocument();
+    expect(within(section).getByText(/Check the base URL/)).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(posts).toEqual([{ path: '/api/onboard/local-models', body: '{"enabled":true}' }]);
   });
 
   it('lists scheduled agents on this computer and posts the toggle to the automations route', async () => {

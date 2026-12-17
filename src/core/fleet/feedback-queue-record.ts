@@ -28,6 +28,7 @@
  */
 import { appendFile, lstat, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isRecord } from '../util/is-record.js';
 
 const FEEDBACK_QUEUED_JOURNAL = 'feedback-queued.jsonl';
 /** Bounded tail read; one row is ~200 bytes, so 1 MiB covers thousands of admissions. */
@@ -58,9 +59,6 @@ export type FeedbackQueuedRead =
 
 const feedbackQueuedPath = (runsDir: string): string =>
   join(runsDir, 'feedback', FEEDBACK_QUEUED_JOURNAL);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Append one journal row per entry. Throws on any failure; callers treat a

@@ -27,8 +27,20 @@ public enum GrantPromptRenderer {
   }
 
   public static func render(_ g: ValidatedGrant, prefix: String = "") -> GrantPrompt {
-    let days = Int((g.expiresAtDate.timeIntervalSince(g.issuedAtDate) / 86_400).rounded())
-    let until = humanInstant(g.expiresAtDate)
+    // A durable grant has no end date: say so first, it is the widest choice.
+    let validity: String
+    let validLine: String
+    if let expiresAtDate = g.expiresAtDate, let expiresAt = g.expiresAt {
+      let days = Int((expiresAtDate.timeIntervalSince(g.issuedAtDate) / 86_400).rounded())
+      validity = "for \(days) days, until \(humanInstant(expiresAtDate))"
+      validLine = "\(g.issuedAt) → \(expiresAt)  (\(days) days)"
+    } else {
+      validity = "until you revoke it (no expiry)"
+      validLine = "\(g.issuedAt) → until revoked"
+    }
+    let releases = g.surfacePolicy == "signed-release"
+      ? "Keeps working across publisher-signed Phantom updates; local, unsigned or older builds need a new approval."
+      : "Bound to this release's authority code; an update that changes it needs a new approval."
     let shortDigest = String(g.digestHex.prefix(12))
     let merging = g.repos.filter { $0.stage == "merge" }.count
 
@@ -51,7 +63,8 @@ public enum GrantPromptRenderer {
       }
       var parts: [String] = []
       if let website = g.websitePublication { parts.append("Automatic publication of Phantom website / phm.dev. Profile \(website.profile), digest \(website.profileDigest.prefix(12)).") }
-      parts.append("approve Phantom standing grant #\(g.grantSeq) for \(days) days, until \(until).")
+      parts.append("approve Phantom standing grant #\(g.grantSeq) \(validity).")
+      parts.append(releases)
       parts.append("\(g.repos.count) repos, \(merging) may merge: \(repos).")
       parts.append("Rollout: \(ladder).")
       parts.append("Caps: \(volume(g.maxFiles)) files / \(volume(g.maxLines)) lines; ashlr-hub \(g.selfRepo).")
@@ -76,10 +89,10 @@ public enum GrantPromptRenderer {
     var lines: [String] = []
     lines.append("Phantom standing grant — review before Touch ID")
     lines.append("  grant       \(g.grantId)  #\(g.grantSeq)  key \(g.keyId)")
-    lines.append("  valid       \(g.issuedAt) → \(g.expiresAt)  (\(days) days)")
+    lines.append("  valid       \(validLine)")
     lines.append("  digest      \(g.digestHex)")
     lines.append("  host        \(g.hostBinding)")
-    lines.append("  surface     \(g.authoritySurfaceDigest)")
+    lines.append("  surface     \(g.authoritySurfaceDigest)  policy=\(g.surfacePolicy ?? "bound")")
     lines.append("  repos (\(g.repos.count)):")
     for r in g.repos {
       lines.append("    \(r.nameWithOwner)  stage=\(r.stage) enforcement=\(r.enforcement) maxRisk=\(r.maxRisk) maxMergesPerDay=\(volume(r.maxMergesPerDay))")

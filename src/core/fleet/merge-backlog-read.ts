@@ -13,15 +13,8 @@
  * or merges a pull request, and never reads a PR body — titles and refs are
  * bounded text fields only. A failed gh read is reported (`source:
  * 'gh-failed'`), never disguised as a healthy empty backlog.
- *
- * NOTE (bridge): the `gh pr list` read and the PR-number → merge-state join
- * are deliberately duplicated from src/cli/fleet-backlog.ts — that file is
- * owned by another job and stays untouched. Both call sites share
- * FLEET_PR_GH_VIEW_FIELDS, parseFleetPrGhState and planMergeBacklog, so the
- * answers cannot drift.
  */
 
-import { findHotFiles } from './hot-files.js';
 import { tmpdir } from 'node:os';
 
 import { defaultGitRunner } from '../verse/git-ops.js';
@@ -34,6 +27,7 @@ import {
   type FleetMergeStateRead,
   type FleetPrClassification,
 } from './fleet-merge-state.js';
+import { findHotFiles } from './hot-files.js';
 import { mergeBacklogCreatedAt, planMergeBacklog, type MergeBacklogItem } from './merge-backlog-plan.js';
 
 /** The console view needs the title and update time on top of the planner's fields. */
@@ -49,12 +43,14 @@ const MAX_UPDATED_AT_CHARS = 40;
 const JOB_RE = /RQ-PHX-[A-Z0-9]+/;
 
 /** Production gh: argv only, bounded, never prompts (git-ops' runner and env). */
-const defaultGh: CloudGh = async (args) => {
-  const result = await defaultGitRunner('gh', args, {
-    cwd: tmpdir(), timeoutMs: GH_LIST_TIMEOUT_MS, maxStdoutBytes: GH_LIST_MAX_BYTES,
-  });
-  return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
-};
+export function createMergeBacklogGh(timeoutMs: number, maxStdoutBytes: number): CloudGh {
+  return async (args) => {
+    const result = await defaultGitRunner('gh', args, { cwd: tmpdir(), timeoutMs, maxStdoutBytes });
+    return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
+  };
+}
+
+const defaultGh = createMergeBacklogGh(GH_LIST_TIMEOUT_MS, GH_LIST_MAX_BYTES);
 
 /** What the console should do next with one PR, reduced from the planner's lanes. */
 export type MergeBacklogAction = 'merge' | 'recut' | 'refresh' | 'wait' | 'none';
@@ -121,8 +117,8 @@ function jobOf(title: string, headRef: string): string | null {
 
 /**
  * PR number → merge-state read for one repo, from the local records under
- * ~/.ashlr/authority/fleet-merge. Same join fleet-backlog.ts makes: a corrupt
- * record cannot name its PR, so it simply never joins.
+ * ~/.ashlr/authority/fleet-merge. A corrupt record cannot name its PR, so it
+ * simply never joins.
  */
 export function readMergeBacklogStates(repo: string): ReadonlyMap<number, FleetMergeStateRead> {
   const wanted = repo.toLowerCase();
@@ -136,16 +132,23 @@ export function readMergeBacklogStates(repo: string): ReadonlyMap<number, FleetM
   return states;
 }
 
-/** The only GitHub call this module makes. */
-async function listOpenPrs(
+type MergeBacklogPrList =
+  | { ok: true; rows: unknown[] }
+  | { ok: false; reason: 'gh-pr-list-failed'; stderr: string }
+  | { ok: false; reason: 'gh-pr-list-not-an-array' | 'gh-pr-list-not-json' };
+
+export async function listMergeBacklogPrs(
   repo: string,
   limit: number,
+  fields: string,
   gh: CloudGh,
-): Promise<{ ok: true; rows: unknown[] } | { ok: false; reason: string }> {
-  const result = await gh([
-    'pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', MERGE_BACKLOG_GH_FIELDS,
-  ]);
-  if (!result.ok) return { ok: false, reason: 'gh-pr-list-failed' };
+  state: 'open' | 'merged' = 'open',
+): Promise<MergeBacklogPrList> {
+  const args = ['pr', 'list', '--repo', repo, '--state', state, '--limit', String(limit), '--json', fields];
+  // Conflict risk needs the most recently updated merged PRs to estimate churn.
+  if (state === 'merged') args.push('--search', 'sort:updated-desc');
+  const result = await gh(args);
+  if (!result.ok) return { ok: false, reason: 'gh-pr-list-failed', stderr: result.stderr };
   try {
     const rows: unknown = JSON.parse(result.stdout);
     return Array.isArray(rows) ? { ok: true, rows } : { ok: false, reason: 'gh-pr-list-not-an-array' };
@@ -186,7 +189,7 @@ export async function readMergeBacklog(input: MergeBacklogReadInput): Promise<Me
     : DEFAULT_LIMIT;
   const generatedAt = now().toISOString();
 
-  const read = await listOpenPrs(repo, limit, input.gh ?? defaultGh);
+  const read = await listMergeBacklogPrs(repo, limit, MERGE_BACKLOG_GH_FIELDS, input.gh ?? defaultGh);
   if (!read.ok) {
     return {
       v: 1, repo, generatedAt, source: 'gh-failed', reason: read.reason, error: read.reason,

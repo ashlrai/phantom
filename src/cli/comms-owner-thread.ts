@@ -10,7 +10,6 @@ import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from 
 import { liveOwnerTransports } from '../core/comms/owner-live-transport.js';
 import { OWNER_CHANNELS, isOwnerChannel } from '../core/comms/leader-mailbox.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-import { plainAge } from '../core/fleet/agent-conversation-model.js';
 import {
   OWNER_THREAD_CONTAINS_MAX,
   isOwnerThreadKey,
@@ -149,7 +148,11 @@ export interface CommsOwnerThreadDeps {
  * previous one reported the thread unavailable and this one reads again.
  * An unreadable thread emits its own `unavailable` snapshot rather than
  * an invented conversation, and a stream whose last sample was unavailable
- * exits 1. Snapshots can repeat messages, are process-local observation,
+ * exits 1. With `frame` every emitted snapshot carries a `framed` field —
+ * the same bounded BEGIN/END UNTRUSTED OWNER THREAD block the single read
+ * prints for that view, built from the lines the record itself renders —
+ * so the stream stays JSON-only and each record marks its own untrusted
+ * text. Snapshots can repeat messages, are process-local observation,
  * not durable delivery, and SIGINT/SIGTERM stop the stream.
  */
 export async function watchOwnerThread(
@@ -157,6 +160,7 @@ export async function watchOwnerThread(
   limit: number,
   filter: OwnerThreadReadFilter | undefined,
   watch: { intervalMs: number; maxSamples?: number; newOnly: boolean },
+  frame: BusCli | undefined,
   deps: CommsOwnerThreadDeps,
 ): Promise<number> {
   const controller = new AbortController();
@@ -184,7 +188,7 @@ export async function watchOwnerThread(
         };
         previousIds = currentIds;
         previousUnavailable = lastUnavailable;
-        console.log(JSON.stringify({
+        const record = {
           ...view,
           messages: fresh,
           receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
@@ -197,9 +201,12 @@ export async function watchOwnerThread(
           // sample keeps the view's own null pair.
           omitted: view.matched === null ? null : Math.max(0, view.matched - fresh.length),
           observation,
-        }));
+        };
+        console.log(JSON.stringify(frame === undefined ? record
+          : { ...record, framed: frameOwnerThread(frame, ownerThreadViewLines(record)) }));
       } else {
-        console.log(JSON.stringify(view));
+        console.log(JSON.stringify(frame === undefined ? view
+          : { ...view, framed: frameOwnerThread(frame, ownerThreadViewLines(view)) }));
       }
       if (watch.maxSamples !== undefined && samples + 1 >= watch.maxSamples) break;
       try {
@@ -226,34 +233,6 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
   // can never disagree — the same discipline `ownerThreadViewLines` keeps
   // for the thread read.
   for (const line of ownerCommsStatusLines(status)) console.log(line);
-  console.log(`owner thread: ${status.threadId} (messages: ${status.messages ?? 'unknown'})`);
-  console.log(`kill: ${status.kill}  paused: ${status.paused}`);
-  console.log(`awaiting reply: ${status.awaitingReply ?? 'unknown'}`);
-  console.log(`undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`);
-  console.log(`pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`);
-  console.log(`pending plan replies: ${status.pendingPlanReplies ?? 'unknown'}`);
-  if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
-    console.log('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
-  }
-  if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
-    console.log('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
-  }
-  // The per-teammate reply-gap rollup --json embeds and the unified inbox
-  // itemizes: a proven 'late' row names its unanswered backlog and the
-  // synthetic 'unknown' row means the bounded teammate-store read could
-  // not prove coverage — printed as unknown, never dropped into a silent
-  // all-clear. 'ok' rows carry no debt, so a quiet read stays quiet.
-  for (const gap of status.replyGap) {
-    if (gap.state === 'late' && gap.unansweredCount > 0) {
-      console.log(`${gap.teammate} replies: late — ${gap.unansweredCount} unanswered, oldest waiting ${plainAge(Math.max(0, gap.oldestUnansweredMs))}`);
-    } else if (gap.state === 'unknown') {
-      console.log('teammate replies: unknown — bounded teammate-store read could not prove coverage');
-    }
-  }
-  for (const adapter of status.adapters) {
-    console.log(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
-    if (adapter.nextStep !== null) console.log(`    next: ${adapter.nextStep}`);
-  }
   return 0;
 }
 
@@ -279,17 +258,14 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
       return 2;
     }
     // --watch streams the view as JSONL snapshots — the same rule every
-    // comms and bus watch applies: it takes no --frame (a frame renders one
-    // bounded page, never a stream), and --new-only/--interval-ms/
-    // --max-samples tune the stream so they are refused without it. The
-    // bounds are the ones `phm comms inbox --watch` publishes.
+    // comms and bus watch applies: --new-only/--interval-ms/--max-samples
+    // tune the stream so they are refused without it, while --frame
+    // decorates every emitted snapshot with the same bounded untrusted
+    // block the single read prints. The bounds are the ones
+    // `phm comms inbox --watch` publishes.
     const watch = args.includes('--watch');
     const newOnly = args.includes('--new-only');
     if (!watch && (newOnly || args.includes('--interval-ms') || args.includes('--max-samples'))) {
-      console.error(THREAD_USAGE);
-      return 2;
-    }
-    if (watch && frame !== undefined) {
       console.error(THREAD_USAGE);
       return 2;
     }
@@ -333,7 +309,7 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
         }
       : parsed.filter;
     if (watch) {
-      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, deps);
+      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, frame, deps);
     }
     const view = readOwnerThread(options, limit, filter);
     const json = args.includes('--json');

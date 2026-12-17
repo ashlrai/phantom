@@ -16,8 +16,8 @@ import type {
   ActivityRollup,
   AshlrConfig,
   AshlrIndex,
-  GenomeHealth,
   GithubStatus,
+  GitStatus,
   Identity,
   IndexedItem,
   McpRegistry,
@@ -30,13 +30,15 @@ function daysSince(iso: string): number {
   return (Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60 * 24);
 }
 
+export type IndexedRepoItem = IndexedItem & { git: GitStatus };
+
 export interface RepoBuckets {
   /** Every indexed git repo. */
-  repos: IndexedItem[];
-  dirty: IndexedItem[];
-  offSync: IndexedItem[];
-  stale: IndexedItem[];
-  clean: IndexedItem[];
+  repos: IndexedRepoItem[];
+  dirty: IndexedRepoItem[];
+  offSync: IndexedRepoItem[];
+  stale: IndexedRepoItem[];
+  clean: IndexedRepoItem[];
 }
 
 /**
@@ -45,9 +47,9 @@ export interface RepoBuckets {
  * (last modified more than `staleDays` ago); everything else is clean.
  */
 export function classifyRepos(idx: AshlrIndex, staleDays: number): RepoBuckets {
-  const repos = idx.items.filter(i => i.kind === 'repo' && i.git);
-  const dirty = repos.filter(i => (i.git?.dirty ?? 0) > 0);
-  const offSync = repos.filter(i => !dirty.includes(i) && ((i.git?.ahead ?? 0) > 0 || (i.git?.behind ?? 0) > 0));
+  const repos = idx.items.filter((i): i is IndexedRepoItem => i.kind === 'repo' && Boolean(i.git));
+  const dirty = repos.filter(i => i.git.dirty > 0);
+  const offSync = repos.filter(i => !dirty.includes(i) && (i.git.ahead > 0 || i.git.behind > 0));
   const stale = repos.filter(i =>
     !dirty.includes(i) &&
     !offSync.includes(i) &&
@@ -63,9 +65,9 @@ export interface StatusLoaders {
   // unwraps either so injected sync loaders keep working.
   getToolsRegistry: () => Promise<(() => Promise<ToolsRegistry> | ToolsRegistry) | null>;
   discoverMcpServers: () => Promise<(() => Promise<McpRegistry> | McpRegistry) | null>;
-  buildRollup: () => Promise<((window: '7d', cfg: AshlrConfig) => ActivityRollup) | null>;
-  githubStatus: () => Promise<((cwd: string) => GithubStatus) | null>;
-  vercelStatus: () => Promise<((cwd: string) => VercelStatus) | null>;
+  buildRollup: () => Promise<((window: '7d', cfg: AshlrConfig) => Promise<ActivityRollup> | ActivityRollup) | null>;
+  githubStatus: () => Promise<((cwd: string) => GithubStatus | Promise<GithubStatus>) | null>;
+  vercelStatus: () => Promise<((cwd: string) => VercelStatus | Promise<VercelStatus>) | null>;
   getIdentity: () => Promise<(() => Identity) | null>;
 }
 
@@ -174,7 +176,7 @@ export async function gatherStatus(
     attempt(async () => {
       const fn = await loaders.buildRollup();
       if (!fn) return null;
-      const rollup = fn('7d', cfg);
+      const rollup = await fn('7d', cfg);
       const t = rollup.totals;
       return {
         sessions: t.sessions,
@@ -187,9 +189,7 @@ export async function gatherStatus(
     }),
 
     attempt(async () => {
-      const genomeMod = await import('../core/genome/store.js' as unknown as string) as {
-        genomeHealth: (cfg: AshlrConfig) => GenomeHealth;
-      };
+      const genomeMod = await import('../core/genome/store.js');
       const h = genomeMod.genomeHealth(cfg);
       return { genomeEntries: h.totalEntries, projects: h.projects, embeddingsAvailable: h.embeddingsAvailable };
     }),
@@ -197,7 +197,7 @@ export async function gatherStatus(
     attempt(async () => {
       const fn = await loaders.githubStatus();
       if (!fn) return null;
-      const gs = fn(cwd);
+      const gs = await fn(cwd);
       return gs.isRepo ? { repo: gs.repo, openPrs: gs.openPrs, openIssues: gs.openIssues, ci: gs.ci,
         mergeEtas: gs.repo ? collectMergeEtas(cwd, gs.repo) : [] } : null;
     }),
@@ -205,7 +205,7 @@ export async function gatherStatus(
     attempt(async () => {
       const fn = await loaders.vercelStatus();
       if (!fn) return null;
-      const vs = fn(cwd);
+      const vs = await fn(cwd);
       return vs.linked ? { latestState: vs.latestState, url: vs.url } : null;
     }),
 
@@ -223,7 +223,7 @@ export async function gatherStatus(
 
     attempt(async () => {
       const { probeLocalInference } = await import('../core/run/local-inference-probe.js');
-      const p = await probeLocalInference((cfg as unknown as Record<string, unknown>)['localInference']);
+      const p = await probeLocalInference('localInference' in cfg ? cfg.localInference : undefined);
       return p.status === 'not-configured' ? null : p;
     }),
 

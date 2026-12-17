@@ -112,6 +112,10 @@ describe('parsers (docs.devin.ai v3 schemas)', () => {
     expect([401, 403, 404, 422, 429, 500, 503].map(failureForStatus)).toEqual(['auth', 'forbidden', 'invalid-request', 'invalid-request', 'rate-limited', 'server', 'server']);
   });
 
+  it('directs disconnected users to the interactive connect command', () => {
+    expect(() => new DevinClient({ apiKey: '' })).toThrow('Open an interactive terminal and run `phm devin connect`');
+  });
+
   it('stops reading an attachment stream as soon as it exceeds the byte cap', async () => {
     let reads = 0;
     let cancelled = false;
@@ -309,7 +313,8 @@ describe('retries and failures', () => {
   it('never retries a create after a network failure (it may have been processed) — only after a 429', async () => {
     const f = fakeDevin();
     f.forced.push({ status: 0, throws: true });
-    await expect(client(f).createSession(FAKE_ORG, { prompt: 'x' })).rejects.toMatchObject({ code: 'network' });
+    await expect(client(f).createSession(FAKE_ORG, { prompt: 'x' })).rejects.toMatchObject({ code: 'network',
+      message: expect.stringContaining('run `phm devin refresh` to check tracked sessions') });
     expect(f.requests).toHaveLength(1);
 
     const g = fakeDevin();

@@ -86,7 +86,7 @@ it.each([
   ['status', '--apply'], ['map', '--snapshot'], ['map', '--topic', ''],
   ['probe', '--seconds', '1'], ['run', '--seconds', '0'], ['run', '--seconds', '301'],
   ['run', '--seconds', '1', '--apply'],
-])('rejects invalid %j arguments before writes or network', async (...args) => {
+])('rejects invalid %j arguments before writes or network (row %#)', async (...args) => {
   configure();
   const before = contents();
   expect(await cmdChannelsSlack(args)).toBe(2);
