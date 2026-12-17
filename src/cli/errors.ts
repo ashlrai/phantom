@@ -1,9 +1,11 @@
 import { scrubSecrets } from '../core/util/scrub-secrets.js';
+import { rejectUnknownOptions, type AllowedOptions } from './args.js';
+import { didYouMean } from './completions.js';
 import { isTty, makeColors } from './ui.js';
 
 const STACK_FRAME = /^\s+at /;
 
-type ErrnoLike = { code?: unknown; syscall?: unknown; path?: unknown; cause?: unknown };
+type ErrnoLike = { code?: unknown; syscall?: unknown; path?: unknown; port?: unknown; cause?: unknown };
 
 function errnoOf(error: unknown): ErrnoLike | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -28,17 +30,24 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
   const target = typeof e?.path === 'string' ? ` (${e.path})` : '';
   switch (code) {
     case 'ENOENT':
-      return (typeof e?.syscall === 'string' && e.syscall.startsWith('spawn')) ||/^spawn /.test(message)
-        ? { why: 'a program Phantom needs to run is not installed or not on PATH.',
-            fix: 'Install it (for git: `brew install git` or https://git-scm.com), then run `phm doctor`.' }
-        : { why: `a file or folder Phantom expected does not exist${target}.`,
+      if ((typeof e?.syscall === 'string' && e.syscall.startsWith('spawn')) || /^spawn /.test(message)) {
+        const prog = /^spawn (\S+)/.exec(message)?.[1] ?? (typeof e?.path === 'string' ? e.path : '');
+        const name = prog && /^[\w.+-]+$/.test(prog) ? `\`${prog}\`` : 'a program Phantom needs';
+        return { why: `${name} is not installed or not on PATH.`,
+          fix: `Install ${prog && /^[\w.+-]+$/.test(prog) ? `\`${prog}\`` : 'it'} (for git: \`brew install git\` or https://git-scm.com), then run \`phm doctor\`.` };
+      }
+      if (e?.syscall === 'uv_cwd' || /uv_cwd/.test(message)) {
+        return { why: 'the current folder was deleted or renamed while the shell was in it.', fix: 'Run `cd ~` (or `cd <your-repo>`), then retry.' };
+      }
+      return { why: `a file or folder Phantom expected does not exist${target}.`,
             fix: 'Check the path, or run `phm init` to create the default setup, then retry.' };
     case 'EACCES':
     case 'EPERM':
       return { why: `the operating system denied access${target}.`,
         fix: `Check ownership with \`ls -ld ${typeof e?.path === 'string' ? e.path : '<path>'}\` and fix it with \`chmod u+rw\` (do not run phm with sudo).` };
     case 'ENOSPC':
-      return { why: 'the disk is full.', fix: 'Free space (`df -h` shows usage; `phm disk` reports Phantom disk use), then retry.' };
+    case 'EDQUOT':
+      return { why: 'the disk is full or over quota.', fix: 'Free space (`df -h` shows usage; `phm disk` reports Phantom disk use), then retry.' };
     case 'EROFS':
       return { why: `the target is on a read-only file system${target}.`,
         fix: 'Point Phantom at a writable folder: `export ASHLR_HOME=$HOME/.ashlr`, then retry.' };
@@ -51,13 +60,38 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'EEXIST':
     case 'ENOTEMPTY':
       return { why: `the target already exists${target}.`, fix: 'Choose a new name or remove the old one (check with `ls -la`), then retry.' };
-    case 'EADDRINUSE':
-      return { why: 'another process is already listening on that port.', fix: 'Find it with `lsof -i :<port>` or pass a different `--port`.' };
-    case 'ECONNREFUSED':
+    case 'EADDRINUSE': {
+      const port = /:(\d{2,5})\s*$/.exec(message)?.[1];
+      return { why: `another process is already listening on ${port ? `port ${port}` : 'that port'}.`,
+        fix: `Find it with \`lsof -i :${port ?? '<port>'}\` or pass a different \`--port\`.` };
+    }
+    case 'ERR_PARSE_ARGS_UNKNOWN_OPTION':
+    case 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE':
+    case 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL':
+      return { why: 'a flag or argument was not recognised or is missing its value.', fix: 'See the accepted flags with `phm <command> --help`, then retry.' };
+    case 'ERR_INVALID_ARG_TYPE':
+      if (/"(?:path|file|filename)" argument[^]*Received undefined/.test(message)) {
+        return { why: 'a required path argument was not given.', fix: 'Pass it explicitly, e.g. `phm <command> path/to/file` (`phm <command> --help` lists arguments).' };
+      }
+      break;
+    case 'ECONNREFUSED': {
+      const port = String(e?.port ?? /:(\d{2,5})\s*$/.exec(message)?.[1] ?? '');
+      if (port === '11434') return { why: 'the local Ollama server is not running.', fix: 'Start it with `ollama serve` (or open the Ollama app), then retry.' };
+      if (port === '1234') return { why: 'the LM Studio local server is not running.', fix: 'In LM Studio open Developer and start the server, then retry.' };
       return { why: 'nothing is accepting connections at that address.', fix: 'Start the service, or run `phm doctor` to see which endpoint is down.' };
+    }
+    case 'ENOMEM':
+    case 'ERR_WORKER_OUT_OF_MEMORY':
+      return { why: 'the machine ran out of memory.', fix: 'Close other apps, narrow the scope (fewer files or a smaller `--limit`), or retry with `NODE_OPTIONS=--max-old-space-size=4096`.' };
+    case 'EXDEV':
+      return { why: `a file cannot be moved between two different disks or volumes${target}.`,
+        fix: 'Keep both paths on one disk (for example `mkdir -p ~/.ashlr/tmp && export TMPDIR=~/.ashlr/tmp`), then retry.' };
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
       return { why: 'the host name could not be resolved (offline, DNS or typo).', fix: 'Check your network with `ping -c1 example.com`, then retry.' };
+    case 'EHOSTUNREACH':
+    case 'ENETUNREACH':
+    case 'ECONNABORTED':
     case 'ETIMEDOUT':
     case 'ECONNRESET':
     case 'UND_ERR_CONNECT_TIMEOUT':
@@ -65,21 +99,218 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'UNABLE_TO_VERIFY_LEAF_SIGNATURE':
     case 'SELF_SIGNED_CERT_IN_CHAIN':
     case 'DEPTH_ZERO_SELF_SIGNED_CERT':
+    case 'ERR_TLS_CERT_ALTNAME_INVALID':
     case 'CERT_HAS_EXPIRED':
       return { why: 'the TLS certificate could not be verified (corporate proxy or expired cert).',
         fix: 'Set `export NODE_EXTRA_CA_CERTS=/path/to/ca.pem` for your proxy CA, then retry.' };
+    case 'EBUSY':
+      return { why: `the file is locked by another program${target}.`, fix: 'Close the program using it (`lsof <path>` on macOS/Linux), then retry.' };
+    case 'EPIPE':
+      return { why: 'the program reading Phantom output closed early (for example `| head`).', fix: 'Write to a file instead: `phm <command> --json > out.json`, then read that.' };
+    case 'ENAMETOOLONG':
+    case 'ELOOP':
+      return { why: `the path is too long or loops through symlinks${target}.`, fix: 'Use a shorter path, or check for a symlink loop with `ls -l`.' };
+    case 'EADDRNOTAVAIL':
+    case 'ERR_SOCKET_BAD_PORT':
+      return { why: 'the address or port is not usable on this machine.', fix: 'Pass a free port between 1024 and 65535, e.g. `--port 7777`.' };
+    case 'ERR_INVALID_URL':
+      return { why: 'a URL in the config or arguments is malformed.', fix: 'Include the scheme, e.g. `https://host/path`, then retry.' };
+    case 'MODULE_NOT_FOUND':
     case 'ERR_MODULE_NOT_FOUND':
       return { why: 'an installed Phantom file or dependency is missing.', fix: 'Reinstall with `npm ci && npm run build` (source checkout) or `npm i -g @ashlr/phantom`.' };
     default:
+  }
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return { why: 'the request took too long and was cancelled.', fix: 'Retry in a minute; if it persists run `phm doctor` and check VPN or proxy settings.' };
+  }
+  if (error instanceof TypeError && /fetch failed/.test(message)) {
+    return { why: 'the network request could not be completed.', fix: 'Check your network with `ping -c1 example.com`, then run `phm doctor`.' };
   }
   if (error instanceof SyntaxError && /JSON/i.test(message)) {
     return { why: 'a JSON file Phantom reads is malformed.',
       fix: 'Open the file named above, fix or delete it (Phantom recreates defaults), then run `phm doctor`.' };
   }
-  if (/not a git repository/i.test(message)) {
-    return { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' };
+  return explainMessage(message);
+}
+
+/** Message-shaped failures (git, HTTP, SQLite) that carry no errno code. First match wins. */
+type Hint = { why: string; fix: string };
+const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> = [
+  [/Author identity unknown|Please tell me who you are|unable to auto-detect email address/i,
+    { why: 'git does not know who is committing.', fix: 'Run `git config --global user.name "<your name>"` and `git config --global user.email "<you@example.com>"`, then retry.' }],
+  [/GH006|Protected branch update failed|protected branch hook declined/i,
+    { why: 'the branch is protected, so direct pushes are refused.', fix: 'Push a new branch with `git switch -c <new-branch> && git push -u origin <new-branch>`, then open a pull request with `gh pr create`.' }],
+  [/hook declined|(?:pre-commit|commit-msg|pre-push) hook (?:failed|exited|returned)/i,
+    { why: 'a git hook or a server-side check rejected the change.', fix: 'Read the hook output just above this error, fix what it reports, and retry (do not bypass hooks with `--no-verify`).' }],
+  [/GH001|exceeds GitHub's file size limit|this exceeds GitHub/i,
+    { why: 'a file in the push is over GitHub\'s 100 MB limit.', fix: 'Untrack it with `git rm --cached <file>`, add it to `.gitignore`, run `git commit --amend`, and push again.' }],
+  [/has no upstream branch|no upstream configured/i,
+    { why: 'this branch has not been pushed yet, so git has nowhere to push or pull.', fix: 'Run `git push --set-upstream origin "$(git branch --show-current)"`, then retry.' }],
+  [/remote: Permission to \S+ denied to|requested URL returned error: 403/i,
+    { why: 'your GitHub account cannot push to that repository.', fix: 'Check the signed-in account with `gh auth status`; without write access fork it with `gh repo fork --remote`, then push there.' }],
+  [/shallow update not allowed|--unshallow|fatal: no merge base/i,
+    { why: 'this clone is shallow, so git is missing the history it needs.', fix: 'Fetch the full history with `git fetch --unshallow`, then retry.' }],
+  [/a pull request for branch "[^"]+" into branch "[^"]+" already exists|pull request[^\n]*already exists/i,
+    { why: 'a pull request for this branch is already open.', fix: 'Open it with `gh pr view --web`, or push more commits to the same branch to update it.' }],
+  [/gpg failed to sign the data|failed to write commit object/i,
+    { why: 'git could not sign the commit (gpg agent not reachable or key missing).', fix: 'Run `export GPG_TTY=$(tty)`, `gpgconf --kill gpg-agent` and check `gpg --list-secret-keys`, then retry (keep signing on).' }],
+  [/SQLITE_CANTOPEN|unable to open database file/i,
+    { why: 'a local database file or its folder cannot be opened (missing folder, permissions or full disk).', fix: 'Run `mkdir -p ~/.ashlr && chmod u+rwx ~/.ashlr`, check space with `df -h`, then `phm doctor`.' }],
+  [/model ['"]?([\w.:/-]+)['"]? not found,? try pulling/i,
+    (m) => ({ why: `the local model ${m[1]} has not been downloaded.`, fix: `Run \`ollama pull ${m[1]}\`, then retry.` })],
+  [/EBADENGINE|Unsupported engine|engine "node" is incompatible/i,
+    { why: 'this Node.js version is too old (Phantom needs 22.15 or newer).', fix: 'Check `node --version`, install Node 22.15+ (for example `nvm install 22`), then reinstall.' }],
+  [/not a git repository/i, { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' }],
+  [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
+    { why: 'another git process is running here, or one crashed and left a lock file.',
+      fix: 'Make sure no git command is running, then delete the lock with `rm -f .git/index.lock` and retry.' }],
+  [/'[^']+' does not appear to be a git repository|No such remote '?[\w.-]+'?|no origin remote/i,
+    { why: 'the git remote this command pushes to or fetches from is not configured here (fresh clones and worktrees can lack `origin`).',
+      fix: 'List remotes with `git remote -v`, add one with `git remote add origin <url>`, then retry.' }],
+  [/detected dubious ownership/i,
+    { why: 'git refuses to use a repository owned by a different user.', fix: 'Trust it with `git config --global --add safe.directory "$(pwd)"`, then retry.' }],
+  [/refusing to merge unrelated histories/i,
+    { why: 'the two branches share no common history.', fix: 'Check you picked the right branch with `git log --oneline -3 <branch>`; if intended, re-run with `--allow-unrelated-histories`.' }],
+  [/CONFLICT \(|Automatic merge failed|could not apply [0-9a-f]{7,}/i,
+    { why: 'git hit merge conflicts it could not resolve automatically.', fix: 'Run `git status`, edit the conflicted files, `git add` them and `git rebase --continue` (or `git merge --abort` to back out).' }],
+  [/pathspec '[^']+' did not match|unknown revision or path|invalid reference:|couldn't find remote ref|Remote branch \S+ not found/i,
+    { why: 'that branch, tag or file does not exist locally.', fix: 'Run `git fetch --all --prune` then `git branch -a` to see what exists, and retry with an exact name.' }],
+  [/a branch named '[^']+' already exists|is already checked out at|is already used by worktree|already exists and is not an empty directory/i,
+    { why: 'that branch or folder is already in use by this repository or another worktree.', fix: 'Run `git worktree list` and `git branch -a`, then pick a new name or remove the old one with `git worktree remove <path>`.' }],
+  [/You are not currently on a branch|HEAD detached|detached HEAD/i,
+    { why: 'git is on a detached HEAD, so there is no branch to update.', fix: 'Create a branch from here with `git switch -c <new-branch>`, then retry.' }],
+  [/SSL certificate problem|server certificate verification failed/i,
+    { why: 'git could not verify the server certificate (corporate proxy or stale CA bundle).', fix: 'Point git at your CA with `git config --global http.sslCAInfo /path/to/ca.pem`, then retry.' }],
+  [/not logged into any GitHub hosts|To get started with GitHub CLI/i,
+    { why: 'the GitHub CLI is not signed in.', fix: 'Run `gh auth login`, then `gh auth status` to confirm.' }],
+  [/model[^\n]*(?:not[_ ]found|does not exist|is not supported)|not_found_error[^\n]*model/i,
+    { why: 'the configured model name is unknown to the provider or your plan.', fix: 'List the model ids you can use with `phm router models`, then pass one with `--model <id>`.' }],
+  [/Could not resolve to a Repository|\b404\b[^\n]*not found|\b(?:HTTP|status)[ :]+404\b/i,
+    { why: 'the repository or resource does not exist, or your token cannot see it.', fix: 'Check the owner/name with `gh repo view <owner>/<repo>` and your access with `gh auth status`.' }],
+  [/\b([A-Z][A-Z0-9_]*_API_KEY|[A-Z][A-Z0-9_]*_TOKEN)\b[^\n]*(?:not set|is missing|missing|required|undefined|not found)/,
+    // `phm doctor` does not report cloud keys, so name the variable from the error itself.
+    (m) => ({ why: `the provider key ${m[1]} is not set in this shell.`, fix: `Run \`export ${m[1]}=<your key>\` in this shell, then retry (never paste keys into chat or commit them).` })],
+  [/credit balance is too low|insufficient[_ ]quota|exceeded your current quota|billing[^\n]*(?:hard limit|inactive)/i,
+    { why: 'the provider account is out of credit or over its spend limit.', fix: 'Add credit or raise the limit on the provider billing page, or use another model now: `phm router models`, then `--model <lane:model>`.' }],
+  [/overloaded_error|\b(?:HTTP|status)[ :]+529\b|\boverloaded\b/i,
+    { why: 'the model provider is overloaded right now.', fix: 'Retry in a minute; no work is lost. To use another model now: `phm router models`, then `--model <lane:model>`.' }],
+  [/prompt is too long|context[_ ]length[_ ]exceeded|maximum context length|input is too long/i,
+    { why: 'the request is larger than the model context window.', fix: 'Narrow the scope (fewer files or a smaller `--limit`), or start fresh with a new session, then retry.' }],
+  [/database disk image is malformed|SQLITE_CORRUPT|SQLITE_NOTADB|file is not a database/i,
+    { why: 'a local SQLite database file is corrupted.', fix: 'Move the damaged file aside (`mv <file> <file>.bad`; Phantom recreates it), then run `phm doctor`.' }],
+  [/readonly database|SQLITE_READONLY/i,
+    { why: 'the local database file or its folder is not writable.', fix: 'Check ownership with `ls -l ~/.ashlr` and fix it with `chmod -R u+rw ~/.ashlr` (do not run phm with sudo).' }],
+  [/ERR_UNKNOWN_BUILTIN_MODULE|No such built-in module: node:|ERR_REQUIRE_ESM|ERR_UNSUPPORTED_DIR_IMPORT/i,
+    { why: 'this Node.js version is too old (Phantom needs 22.15 or newer) or the build output is stale.', fix: 'Check `node --version`, upgrade to 22.15+, and rebuild with `npm run build`.' }],
+  [/Permission denied \(publickey\)|Authentication failed|could not read Username|Invalid username or password/i,
+    { why: 'git could not authenticate to the remote.', fix: 'Run `gh auth login` (HTTPS) or `ssh -T git@github.com` (SSH) to check your credentials, then retry.' }],
+  [/Could not resolve host/i, { why: 'git could not reach the remote host (offline, DNS or VPN).', fix: 'Check your network with `ping -c1 github.com`, then retry.' }],
+  [/non-fast-forward|Updates were rejected|failed to push some refs/i,
+    { why: 'the remote branch has commits your local branch lacks.', fix: 'Run `git pull --rebase`, resolve any conflicts, then push again.' }],
+  [/Your local changes to the following files would be overwritten|cannot (?:pull|rebase|checkout)[^\n]*(?:unstaged|uncommitted)|Please commit your changes or stash them/i,
+    { why: 'the working tree has uncommitted changes that would be overwritten.', fix: 'Run `git status`, then commit them or `git stash push -u -m phm-wip`, and retry.' }],
+  [/\b401\b[^\n]*(?:unauthori[sz]ed|invalid|expired)|\b(?:HTTP|status)[ :]+401\b|invalid x-api-key|Bad credentials/i,
+    { why: 'the service rejected your credentials (missing, wrong or expired).', fix: 'Check the key is current and re-export it (`export <NAME>_API_KEY=<your key>`); for GitHub run `gh auth login`.' }],
+  [/\b403\b[^\n]*forbidden|\b(?:HTTP|status)[ :]+403\b/i,
+    { why: 'your credentials are valid but lack permission for this resource.', fix: 'Check the token scopes (GitHub: `gh auth status`), or ask the owner for access.' }],
+  [/\b429\b[^\n]*(?:too many|rate)|\b(?:HTTP|status)[ :]+429\b|rate limit(?:ed| exceeded)/i,
+    { why: 'the service is rate limiting requests.', fix: 'Wait a minute and retry, or use another model now: `phm router models`, then `--model <lane:model>`.' }],
+  [/\b(?:HTTP|status)[ :]+5\d\d\b|\b5\d\d\b[^\n]*(?:bad gateway|service unavailable|gateway time-?out|internal server error)/i,
+    { why: 'the remote service had a temporary failure.', fix: 'Retry in a minute; if it persists check the provider status page (`phm doctor` checks local model servers).' }],
+  // Not `phm daemon stop`: that sets the global kill switch, far wider than one lock.
+  [/database is locked|SQLITE_BUSY/i, { why: 'the local database is locked by another Phantom process.', fix: 'Wait a few seconds and retry; `phm daemon status` shows whether the daemon is the one holding it.' }],
+];
+
+function explainMessage(message: string): Hint | null {
+  for (const [re, hint] of MESSAGE_HINTS) {
+    const match = re.exec(message);
+    if (match) return typeof hint === 'function' ? hint(match) : hint;
   }
   return null;
+}
+
+/**
+ * Verbs people type from other CLIs that Phantom spells differently. Checked
+ * before the edit-distance suggestion, which would otherwise answer `kill`
+ * with `phm skills`. Every target is a real command (test/cli-error-hints.test.ts
+ * keeps them in step with the completions list).
+ */
+const VERB_REDIRECTS: Record<string, string> = {
+  stop: 'To halt the loop use `phm daemon pause` (narrow, undo with `phm daemon resume`); to stop everything use `phm authority stop` (undo with `phm authority clear-stop`).',
+  kill: 'To halt the loop use `phm daemon pause` (narrow, undo with `phm daemon resume`); to stop everything use `phm authority stop` (undo with `phm authority clear-stop`).',
+  pause: 'Use `phm daemon pause` to halt autonomous dispatch; undo with `phm daemon resume`.',
+  resume: 'Use `phm daemon resume` to lift a pause, or `phm run --resume <id>` to continue a saved run (`phm runs` lists them).',
+  start: 'Use `phm daemon start --once --dry-run` to preview a tick, or `phm run "<goal>"` to start work.',
+  retry: 'Continue a saved run with `phm run --resume <id>`; `phm runs` lists them.',
+  rerun: 'Continue a saved run with `phm run --resume <id>`; `phm runs` lists them.',
+  history: 'Past runs: `phm runs`. What the fleet did: `phm log --since 6h`.',
+  logs: 'What the fleet did: `phm log --since 6h` (every event: `phm worklog`).',
+  tail: 'What the fleet did: `phm log --since 6h` (every event: `phm worklog`).',
+  cost: 'Spend and usage readings: `phm usage` or `phm spend`.',
+  costs: 'Spend and usage readings: `phm usage` or `phm spend`.',
+  model: 'List the model ids you can use with `phm router models`; local models are under `phm models`.',
+  chat: 'Ask a one-off question with `phm ask "<question>"`.',
+};
+
+/** What to run instead of an unknown top-level verb, or null when it is just a typo. */
+export function unknownCommandRedirect(cmd: string): string | null {
+  return Object.hasOwn(VERB_REDIRECTS, cmd) ? VERB_REDIRECTS[cmd]! : null;
+}
+
+/**
+ * `phm daemon start` refuses with a machine-readable code. Say what it means
+ * and the command that gets past it. Codes this table does not know still
+ * get the generic readiness check. Never loosens the refusal itself.
+ */
+export function explainDaemonRefusal(code: string): { why: string; fix: string } {
+  const doctor = 'Run `phm daemon doctor` to see what the daemon is waiting on.';
+  if (code === 'activation-permit-cannot-authorize-requested-start-shape') {
+    return { why: 'a live start is only authorised for a single plain tick; `--drain` and `--limit` cannot be authorised.',
+      fix: 'Preview with `phm daemon start --once --dry-run`, or drop `--drain`/`--limit` and use `phm daemon start --once`.' };
+  }
+  if (code === 'no-trusted-activation-roots' || code === 'permit-key-not-trusted' || code === 'invalid-trust-root-set') {
+    return { why: 'this build has no trusted key that can authorise a live daemon start.',
+      fix: 'Preview with `phm daemon start --once --dry-run`; for a resident daemon use `phm authority resident status`.' };
+  }
+  if (code === 'kill-switch-is-on') {
+    return { why: 'the global Stop (`~/.ashlr/KILL`) is engaged.', fix: 'Check why it was set, then clear it with `phm authority clear-stop`.' };
+  }
+  if (code === 'daemon-reentrancy-guard') {
+    return { why: 'this shell is already inside a daemon or swarm run (ASHLR_IN_DAEMON or ASHLR_IN_SWARM is set).', fix: 'Open a fresh terminal, or run `unset ASHLR_IN_DAEMON ASHLR_IN_SWARM`, then retry.' };
+  }
+  if (code === 'daemon-singleton-lock-busy' || code === 'persisted-resident-owner-not-stale') {
+    return { why: 'another daemon already holds the lock for this home folder.', fix: 'See who with `phm daemon status`; if it is dead, `phm daemon doctor --clear-stale`.' };
+  }
+  if (code === 'permit-expired') {
+    return { why: 'the activation permit has expired.', fix: `Ask the owner for a fresh permit. ${doctor}` };
+  }
+  if (code === 'activation-permit-v1-unsupported-on-windows') {
+    return { why: 'permit-based activation is not available on Windows.', fix: 'Preview with `phm daemon start --once --dry-run`, or run the daemon on macOS or Linux.' };
+  }
+  if (code === 'standing-runtime-unavailable' || code === 'standing-lane-unavailable') {
+    return { why: 'the standing grant could not be opened or its fleet mirrors installed.', fix: 'Check it with `phm authority resident status`, then retry.' };
+  }
+  if (code.startsWith('daemon-state-') || code === 'stale-resident-state-recovery-failed') {
+    return { why: 'the daemon state file is unreadable or stale.', fix: 'Run `phm daemon doctor --clear-stale`, then retry.' };
+  }
+  if (code === 'guard-health-degraded') {
+    return { why: 'a safety guard reports degraded health, so a live start is refused.', fix: doctor };
+  }
+  return { why: `the start was refused (${code}).`, fix: doctor };
+}
+
+/**
+ * The one-line usage error for the first option `command` does not accept, or
+ * `null` when every option is accepted. Names the token, suggests the closest
+ * accepted option for a typo (`--jsn` -> `--json`) and points at `--help`, so
+ * a mistyped flag is refused before the verb does any work instead of being
+ * silently ignored. Callers answer `--help` first.
+ */
+export function unknownOptionError(command: string, args: readonly string[], allowed: AllowedOptions): string | null {
+  const bad = rejectUnknownOptions(args, allowed);
+  if (!bad) return null;
+  const near = bad.kind === 'unknown' ? didYouMean(bad.token, [...(allowed.flags ?? []), ...(allowed.values ?? [])]) : null;
+  return `${bad.message}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm ${command} --help\` to see supported options.`;
 }
 
 export function cliErrorMessage(error: unknown): string {
@@ -111,7 +342,7 @@ export function writeCliError(message: string, error?: unknown): void {
   writeDebugStack(error);
 }
 
-export function reportCliError(message: string, error: unknown): void {
+export function reportCliError(message: string, error?: unknown): void {
   console.error(makeColors(isTty()).red('error: ') + message);
   const frames = debugStackFrames(error);
   if (frames) console.error(frames);

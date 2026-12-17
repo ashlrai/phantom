@@ -196,13 +196,20 @@ async function readOnce(target: KeychainTarget, deps: KeychainReadDeps): Promise
 
   // An injected runner without a state dir is a test double: keep state in memory.
   const persist = deps.run === undefined || deps.stateDir !== undefined;
-  const state = persist ? await loadState(dir) : {};
-  const open = state[key];
-  if (open !== undefined && open.until > now()) return { ok: false, reason: 'backoff' };
+  // Cheap pre-check: an open breaker answers without contending for the lock.
+  const snapshot = persist ? await loadState(dir) : {};
+  if ((snapshot[key]?.until ?? 0) > now()) return { ok: false, reason: 'backoff' };
 
   const release = persist ? await acquireLock(dir, now()) : async (): Promise<void> => {};
   if (release === null) return { ok: false, reason: 'busy' };
   try {
+    // Re-read under the lock: another process may have tripped this item (or
+    // another one) since the snapshot. Acting on the snapshot would raise a
+    // second dialog for an item that just failed, and saving it would drop the
+    // other process's breaker entries.
+    const state = persist ? await loadState(dir) : snapshot;
+    const open = state[key];
+    if (open !== undefined && open.until > now()) return { ok: false, reason: 'backoff' };
     const selector = ['-s', target.service, ...(target.account === undefined ? [] : ['-a', target.account])];
     // Attributes only: never prompts. An absent item is never read.
     const probe = await run(['find-generic-password', ...selector], PROBE_TIMEOUT_MS);

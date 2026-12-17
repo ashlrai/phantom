@@ -45,6 +45,13 @@ const USAGE = `Usage:
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
   const val = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  // --help / -h print usage on stdout and exit 0 without running the verb.
+  // README points at `phm improve propose`; its `--help` used to exit 2.
+  if (args.includes('--help') || args.includes('-h')) {
+    const usage = { experiment: EXPERIMENT_USAGE, knowledge: KNOWLEDGE_USAGE, nightly: NIGHTLY_USAGE, learning: LEARNING_USAGE }[args[0] ?? ''];
+    console.log(usage ?? USAGE);
+    return 0;
+  }
   switch (args[0]) {
     case 'propose': return propose(args, val);
     case 'register': return register(args[1]);

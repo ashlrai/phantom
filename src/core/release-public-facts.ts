@@ -108,15 +108,30 @@ export function defaultReleasePublicReader(): ReleasePublicReader {
   };
 }
 
-/** Same exhaustive role set as the release producer; no caller-supplied job policy. */
-export const RELEASE_CI_JOBS = Object.freeze([
+/** Release role set before the Linux exhaustive split; pinned older ci.yml inventories keep it. */
+const LEGACY_RELEASE_CI_JOBS = Object.freeze([
   ...['ubuntu, authority 1/3', 'ubuntu, authority 2/3', 'ubuntu, authority 3/3',
     'windows, portability 1/3', 'windows, portability 2/3', 'windows, portability 3/3', 'windows, portability overflow',
     'macos, shared queue authority'].map((label) => `CI (Node 22, ${label})`),
   ...[1, 2, 3, 4].map((shard) => `Mac exhaustive (${shard}/4)`), 'Mac exhaustive (isolated)',
   'Native macOS broker foundation (Rust 1.97.1)', 'Windows service authority (Server 2022)',
 ]);
-export function releaseRequiredSteps(name: string): readonly string[] {
+/** Linux exhaustive shards that together qualify the complete general test inventory. */
+export const LINUX_EXHAUSTIVE_SHARDS = 12;
+/** Same exhaustive role set as the release producer; no caller-supplied job policy. */
+export const RELEASE_CI_JOBS = Object.freeze([
+  ...['ubuntu, authority 1/3', 'ubuntu, authority 2/3', 'ubuntu, authority 3/3',
+    'windows, portability 1/3', 'windows, portability 2/3', 'windows, portability 3/3', 'windows, portability overflow',
+    'macos, shared queue authority'].map((label) => `CI (Node 22, ${label})`),
+  ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
+  ...[1, 2, 3, 4].map((shard) => `Mac exhaustive (${shard}/4)`), 'Mac exhaustive (isolated)',
+  'Native macOS broker foundation (Rust 1.97.1)', 'Windows service authority (Server 2022)',
+]);
+/** Pinned ci.yml revisions that run the Linux exhaustive split; every older pin keeps the legacy role set. */
+const LINUX_SPLIT_CI_WORKFLOW_SHA256: ReadonlySet<string> = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1']);
+const releaseCiJobsFor = (workflowSha: string | undefined): readonly string[] =>
+  workflowSha !== undefined && LINUX_SPLIT_CI_WORKFLOW_SHA256.has(workflowSha) ? RELEASE_CI_JOBS : LEGACY_RELEASE_CI_JOBS;
+export function releaseRequiredSteps(name: string, legacy = false): readonly string[] {
   if (name.startsWith('CI (Node 22,')) {
     const steps = ['Bind candidate source', 'Install dependencies', 'Check generated authority ownership (hermetic)', 'Build', 'Test (hermetic)'];
     if (name.includes('ubuntu, authority 1/3')) steps.push('Capture pack smoke build snapshot', 'Test web operator console', 'Pack smoke (exports map)', 'Upload qualified build handoff');
@@ -128,7 +143,8 @@ export function releaseRequiredSteps(name: string): readonly string[] {
     return steps;
   }
   if (name.startsWith('Mac exhaustive (')) return ['Bind candidate source', 'Install dependencies', 'Build',
-    name === 'Mac exhaustive (isolated)' ? 'Test complete Mac isolated suites' : 'Test complete Mac general partition', 'Upload Mac qualification'];
+    name === 'Mac exhaustive (isolated)' ? 'Test complete Mac isolated suites' : legacy ? 'Test complete Mac general partition' : 'Test macOS-specific general partition', 'Upload Mac qualification'];
+  if (name.startsWith('Linux exhaustive (')) return ['Bind candidate source', 'Install dependencies', 'Build', 'Test complete Linux general partition', 'Upload Linux qualification'];
   if (name.startsWith('Native macOS broker')) return ['Bind candidate source', 'Check native broker formatting', 'Check native broker library', 'Lint native broker library', 'Test native broker library', 'Remove disposable Tauri sidecar fixture'];
   if (name.startsWith('Windows service authority')) return ['Bind candidate source', 'Install dependencies', 'Build hardened inventory', 'Test npm runtime snapshot authority (hermetic)', 'Test native Windows service authority (hermetic)'];
   return ['Install pinned npm', 'Verify root dependency graph installs', 'Verify Raycast dependency graph installs', 'Audit root dependencies',
@@ -136,6 +152,7 @@ export function releaseRequiredSteps(name: string): readonly string[] {
 }
 export function releaseRequiredLabels(name: string): readonly string[] {
   if (name.startsWith('Mac exhaustive')) return ['macos-15'];
+  if (name.startsWith('Linux exhaustive')) return ['ubuntu-latest'];
   if (name.startsWith('Native macOS broker') || name.includes('macos, shared')) return ['macos-latest'];
   if (name.startsWith('Windows service')) return ['windows-2022'];
   if (name.includes('windows, portability')) return ['windows-latest'];
@@ -343,6 +360,65 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // cancels the older one). Merge Gate, secret-shape, secret-scan and the job
   // list match the entry above. Exact bytes only.
   'df4313e1d2000ee0916de27b2ba789ccda499ff6509aaccbf8f7f9e9abe39beb',
+  // master ci.yml after the FULL-2H change (an added full-suite cron about every
+  // two hours; scheduled full runs join ci-full-dispatch-master). Reviewed: only
+  // the schedule list, the concurrency group and the full-lane schedule guards
+  // change. Merge Gate, secret-shape, secret-scan and the job list match the
+  // entry above. Exact bytes only.
+  '19ef2f5ee3991265711ed4e810c6706f38c1e99d5a04f16c136d634f480c5bdd',
+  // master ci.yml after the Mac isolated split (the complete Mac isolated set
+  // runs as two shards, "Mac exhaustive (isolated shard N/2)", and the
+  // "Mac exhaustive (isolated)" job combines their qualification lanes).
+  // Reviewed: Merge Gate, secret-shape, secret-scan, triggers, top-level
+  // permissions and every other job are unchanged; the aggregator gains
+  // actions: read to download the shard artifacts. Exact bytes only.
+  '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a',
+  // master ci.yml after the Merge Gate OS-gate schedule fix (Merge Gate treats
+  // schedule 41 5 * * * alongside 17 11 * * * as OS-gate owned on schedule
+  // events only, still requiring secret-shape, secret-scan, classify and all
+  // excluded full/fast jobs skipped). Reviewed: secret-shape, secret-scan,
+  // triggers, permissions, release/full/PR Merge Gate paths and the job list
+  // are unchanged. Exact bytes only.
+  'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865',
+  // Isolated combiner rerun fix (MAS-31): the combiner downloads shard lanes
+  // from any attempt and combines each shard's newest attempt, so a
+  // failed-jobs rerun finds lanes uploaded by an earlier attempt. Jobs unchanged.
+  'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309',
+  // Mac general cap raised from 2 to 4 with one FIFO pool per shard (MAS-31). Jobs unchanged.
+  '2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a',
+  // Scheduled full runs no longer cancel an in-progress dispatched full run (MAS-31). Jobs unchanged.
+  '798b58666503a0ea6cfe6841cca7dcd447c715630cb90227a5dbdaed7995ce4b',
+  // Linux exhaustive split (Mason, Dec 16 2026): twelve "Linux exhaustive (N/12)"
+  // ubuntu-latest jobs qualify the complete general inventory and Mac exhaustive
+  // runs only the macOS-specific files. Merge Gate, secret-shape, secret-scan,
+  // triggers and permissions are unchanged. Exact bytes only.
+  '148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef',
+  // Release-please provenance reads the queued PR head in merge_group runs. Jobs unchanged from the Linux split.
+  '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5',
+  // Isolated POSIX split (Dec 16 2026): the isolated shard matrix gains a third
+  // lane, "Linux exhaustive (isolated POSIX)" on ubuntu-latest, holding the three
+  // isolated suites with no macOS dependency; the two Mac shards rebalance the
+  // eleven macOS cases and the combiner requires all three lanes. Merge Gate,
+  // secret-shape, secret-scan, triggers and permissions are unchanged. Exact bytes only.
+  '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37',
+  // Incremental test-shard builds (Dec 16 2026): Linux/Mac exhaustive and Mac
+  // isolated shards restore the latest prior dist + tsc build info, prune
+  // outputs of deleted sources and compile incrementally; the exact-key build
+  // cache keeps only clean builds. Jobs unchanged. Exact bytes only.
+  'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d',
+  // Shared-queue incremental build (Dec 16 2026): ci-shared-macos restores the
+  // latest macOS dist + tsc build info on a dist miss; job inventory unchanged.
+  'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1',
+]);
+const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
+  'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
+  'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
+  'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
+  'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
+  'Site PR (ecosystem)', 'Docs PR (docs-only)', ...LEGACY_RELEASE_CI_JOBS,
+  'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)',
+  'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
+  'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
@@ -353,10 +429,32 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
     'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
     'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
     'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
-    'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
+    'Site PR (ecosystem)', 'Docs PR (docs-only)', ...LEGACY_RELEASE_CI_JOBS,
     'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
     'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
   ])],
+  // Mac isolated split (ci.yml 7a48de8d) and subsequent Merge Gate OS-gate
+  // schedule fix (ci.yml e4594697): a full run reports every workflow job,
+  // including skipped ones, so its inventory is the previous full-run inventory
+  // plus the two isolated shard jobs. Exact names only.
+  ['7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['2b05cb8d347242b3b4c07010cc1e6f89af7863eb460ac65c233bac19c1094c4a', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['798b58666503a0ea6cfe6841cca7dcd447c715630cb90227a5dbdaed7995ce4b', ISOLATED_SPLIT_CI_JOB_INVENTORY],
+  ['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`)])],
+  ['515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`)])],
+  ['2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
+    'Linux exhaustive (isolated POSIX)'])],
+  ['ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
+    'Linux exhaustive (isolated POSIX)'])],
+  ['b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
+    'Linux exhaustive (isolated POSIX)'])],
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;
@@ -446,8 +544,8 @@ function verifyCiAncillaryJobs(jobs: Record<string, unknown>[], id: number, sour
  * fast-lane runs skip those roles, so they are excluded by the roles themselves, never by a job
  * count. Without a full run this fails closed; it never falls back to the newest run. */
 async function selectFullCiRun(reader: ReleasePublicReader, base: string, ordered: Record<string, unknown>[], sourceSha: string,
-  signal?: AbortSignal): Promise<Record<string, unknown>> {
-  const roles = new Set<string>(RELEASE_CI_JOBS);
+  workflowSha: string | undefined, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const roles = new Set<string>(releaseCiJobsFor(workflowSha));
   for (const candidate of ordered.slice(0, 20)) {
     if (candidate['path'] !== '.github/workflows/ci.yml' || candidate['head_sha'] !== sourceSha) continue;
     const jobs = await jobsFor(reader, base, positive(candidate['id']), positive(candidate['run_attempt']), signal);
@@ -476,7 +574,7 @@ async function successfulRun(reader: ReleasePublicReader, base: string, reposito
     // Static workflow identity first: an unreviewed ci.yml is refused before any run is read.
     try { ancillary = await sourceCiAncillaryJobs(base, sourceSha, reader, pin, signal); }
     catch { throw new ReleaseFactsError('ci_workflow_unpinned'); }
-    selected = await selectFullCiRun(reader, base, ordered, sourceSha, signal);
+    selected = await selectFullCiRun(reader, base, ordered, sourceSha, pin.workflowSha, signal);
   } else selected = ordered[0]!;
   const id = positive(selected['id']); const attempt = positive(selected['run_attempt']);
   const run = object(await reader.github(`${base}/actions/runs/${id}/attempts/${attempt}`, signal));
@@ -485,7 +583,8 @@ async function successfulRun(reader: ReleasePublicReader, base: string, reposito
   equal(run['path'], `.github/workflows/${workflow}`, 'workflow'); equal(run['status'], 'completed', 'run status'); equal(run['conclusion'], 'success', 'run outcome');
   if (!['pull_request', 'push', 'workflow_dispatch'].includes(String(run['event']))) throw new Error('Unexpected qualification event');
   const jobs = await jobsFor(reader, base, id, attempt, signal);
-  const names = workflow === 'ci.yml' ? RELEASE_CI_JOBS : ['Dependency audit (root + Raycast)'];
+  const names = workflow === 'ci.yml' ? releaseCiJobsFor(pin.workflowSha) : ['Dependency audit (root + Raycast)'];
+  const legacyRoles = workflow === 'ci.yml' && names === LEGACY_RELEASE_CI_JOBS;
   const pinnedNames = pin.workflowSha === undefined ? undefined : CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(pin.workflowSha);
   const allNames: readonly string[] = pinnedNames ?? (ancillary === 'historical' ? names :
     [...names, 'Classify PR site lane', 'Site PR (ecosystem)',
@@ -510,7 +609,7 @@ async function successfulRun(reader: ReleasePublicReader, base: string, reposito
       releaseRequiredLabels(name).some((label) => !(job['labels'] as unknown[]).includes(label))) throw new Error('Unexpected qualification runner');
     if (!Array.isArray(job['steps']) || !job['steps'].some((step) => object(step)['conclusion'] === 'success') ||
       job['steps'].some((step) => !['success', 'skipped'].includes(String(object(step)['conclusion'])) || object(step)['status'] !== 'completed')) throw new Error('Qualification steps incomplete');
-    for (const stepName of releaseRequiredSteps(name)) {
+    for (const stepName of releaseRequiredSteps(name, legacyRoles)) {
       const matches = job['steps'].map(object).filter((step) => step['name'] === stepName);
       if (matches.length !== 1 || matches[0]!['conclusion'] !== 'success') throw new Error('Required qualification step missing or skipped');
     }

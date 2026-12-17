@@ -6,14 +6,15 @@ import { queueFail } from './queue-envelope.js';
 
 const help = `Usage: phm queue dupcheck <job-id|prompt-file> [--gate] [--json]
        phm queue dupcheck --stats [--json]
-Before launching a job: is its work already on master? Reads the goal, pulls out the commands (phm foo bar),
-flags, file paths and panel names it names, and looks each up in the CLI command list, docs/CLI-REFERENCE.md,
-the file tree and the pull requests merged in the last 7 days in the local job records.
-Prints likely_done, partial, new or unknown, with the matching file or PR. unknown means the goal names
-nothing to look up. A job id is read from queue/ready.tsv; a prompt file is read as given.
---gate is what the dispatcher runs before it claims a row: skip (high confidence it is done: not launched, reason
-and evidence recorded), warn (medium: launch with a "Check this first" line) or launch. It appends one row to
-metrics/dupcheck.jsonl. --stats counts skips, warned and plain launches, launches that ended empty as
+Before launching a job: is its work already on master, or already queued under another job? Reads the goal,
+pulls out the commands (phm foo bar), flags, file paths and panel names it names, and looks each up in the CLI
+command list, docs/CLI-REFERENCE.md, the file tree, queued prompts in queue/ready.tsv, and the pull requests
+merged in the last 7 days in the local job records.
+Prints duplicate, likely_done, partial, new or unknown, with the matching queued job, file or PR. unknown means
+the goal names nothing to look up. A job id is read from queue/ready.tsv; a prompt file is read as given.
+--gate is what the dispatcher runs before it claims a row: skip (high confidence it is done or already queued: not
+launched, reason and evidence recorded), warn (medium: launch with a "Check this first" line) or launch. It appends
+one row to metrics/dupcheck.jsonl. --stats counts skips, warned and plain launches, launches that ended empty as
 already_done (recorded by phm jobs empty --record) and skips that were relaunched.
 --json prints the report (queue.dupcheck.v1), the gate (queue.dupcheck-gate.v1) or the stats (queue.dupcheck-stats.v1).
 Plain check and --stats are read-only; exit 0 for any verdict, 1 when the job, prompt or record cannot be read, 2 for bad usage.`;

@@ -22,6 +22,7 @@
  */
 import { importMarkdown } from '../queue/markdown.js';
 import type { QueueStatus } from '../queue/schema.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 /** Total attempts (generations) allowed per stabilization family. */
 export const MAX_FIX_GENERATIONS = 3;
@@ -36,7 +37,6 @@ export interface FixGeneration {
   generation: number;
 }
 
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const generationPattern = (baseJobId: string): RegExp => new RegExp(`^${escapeRegExp(baseJobId)}-G([1-9]\\d*)$`);
 
 function generationOf(jobId: string, baseJobId: string, pattern: RegExp): number | null {

@@ -18,7 +18,6 @@
 
 import type { AshlrConfig, EngineId, RunOptions, RunState, RunTask, RunStep } from '../core/types.js';
 import { isRouterModelFlag } from '../core/router-gateway/config.js';
-import { cmdRunRouted } from './router-gateway.js';
 import {
   DEFAULT_MAX_TOKENS,
   DEFAULT_MAX_STEPS,
@@ -72,6 +71,8 @@ import {
   cliErrorMessage,
   configLoadErrorMessage,
   moduleUnavailableMessage,
+  reportCliError,
+  unknownOptionError,
   writeCliError,
 } from './errors.js';
 import { parsePositiveInt } from './args.js';
@@ -495,7 +496,7 @@ async function cmdRunShow(id: string, jsonMode: boolean): Promise<number> {
     if (jsonMode) {
       process.stdout.write(JSON.stringify({ error: msg }) + '\n');
     } else {
-      writeCliError(msg);
+      reportCliError(msg);
     }
     return 1;
   }
@@ -548,7 +549,9 @@ export async function cmdRun(args: string[]): Promise<number> {
   }
 
   // `--model auto` or `--model <lane>:<model>` is one routed completion, not a goal run.
-  if (routedModelFlag(args)) return cmdRunRouted(args);
+  // Loaded only for a routed model flag: the gateway is about 110 modules that
+  // `phm run` on a local engine and `phm runs` never use.
+  if (routedModelFlag(args)) return (await import('./router-gateway.js')).cmdRunRouted(args);
 
   let engineConfig: AshlrConfig | undefined;
   if (args.includes('--engine')) {
@@ -558,7 +561,7 @@ export async function cmdRun(args: string[]): Promise<number> {
   const parsed = parseRunArgs(args, engineConfig);
 
   if (parsed.usageError) {
-    writeCliError(parsed.usageError);
+    reportCliError(parsed.usageError);
     return 2;
   }
 
@@ -570,7 +573,7 @@ export async function cmdRun(args: string[]): Promise<number> {
   // M32: --estimate — pre-flight cost prediction; prints and exits 0 (no run).
   if (parsed.estimate) {
     if (!parsed.goal) {
-      writeCliError('--estimate requires a goal because cost prediction needs the prompt text. Run `phm run "<goal>" --estimate`.');
+      reportCliError('--estimate requires a goal because cost prediction needs the prompt text. Run `phm run "<goal>" --estimate`.');
       return 2;
     }
     const { loadConfig } = await import('../core/config.js');
@@ -629,7 +632,7 @@ export async function cmdRun(args: string[]): Promise<number> {
       const { loadRun } = await importOrchestrator();
       const prior = loadRun(parsed.resumeId);
       if (!prior) {
-        writeCliError(
+        reportCliError(
           `Cannot resume run "${parsed.resumeId}" because no saved state exists in ~/.ashlr/runs. ` +
           'Run `phm runs` to list resumable runs.',
         );
@@ -637,7 +640,7 @@ export async function cmdRun(args: string[]): Promise<number> {
       }
       goal = prior.goal;
     } catch (err) {
-      writeCliError(
+      reportCliError(
         `Could not load saved run "${parsed.resumeId}" because its state file could not be read (${cliErrorMessage(err)}). ` +
         `Run \`phm runs\` to inspect saved runs, or \`phm --debug run --resume ${parsed.resumeId}\` for a stack trace.`,
         err,
@@ -749,7 +752,7 @@ export async function cmdRun(args: string[]): Promise<number> {
     if (parsed.json) {
       process.stdout.write(JSON.stringify({ ok: false, status: 'error', error: msg }, null, 2) + '\n');
     }
-    writeCliError(
+    reportCliError(
       `Run failed: ${msg}. Run \`phm doctor\` to check provider and config health, or \`phm --debug run "<goal>"\` for a stack trace.`,
       err,
     );
@@ -793,6 +796,13 @@ export async function cmdRuns(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
     printRunsHelp();
     return 0;
+  }
+  const usageError = unknownOptionError('runs', args, { flags: ['--json'] });
+  const operand = args.find(arg => !arg.startsWith('-'));
+  if (usageError || operand) {
+    // `phm runs show <id>` is a common guess; one run's detail lives under `phm run show`.
+    reportCliError(usageError ?? `\`phm runs\` takes no arguments (got "${operand}"). To see one run, use \`phm run show <id>\`; \`phm runs\` lists them all.`);
+    return 2;
   }
   const jsonMode = args.includes('--json');
 

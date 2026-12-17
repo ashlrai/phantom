@@ -118,7 +118,9 @@ export function repoIdentityOfPath(repoPath: string): string | null {
     const mirrors = fleetMirrorsDir();
     if (resolve(dirname(repoPath)) === resolve(mirrors)) {
       const match = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})__([A-Za-z0-9._-]{1,100})$/.exec(basename(repoPath));
-      if (match) {
+      // `.`/`..` pass the name grammar but are no repository: refuse them as
+      // githubRepositoryFromRemote does, so the two sources cannot disagree.
+      if (match && match[2] !== '.' && match[2] !== '..') {
         const nwo = `${match[1]}/${match[2]}`;
         if (STANDING_GRANT_PATTERNS.nameWithOwner.test(nwo)) return nwo;
       }

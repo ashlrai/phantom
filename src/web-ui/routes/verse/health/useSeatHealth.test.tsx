@@ -14,6 +14,8 @@ function healthCalls(): number {
   return mock.mock.calls.filter(([input]) => String(input).includes('/api/verse/health')).length;
 }
 
+const originalVisibilityState = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
 beforeEach(() => {
   evictAll();
   vi.useFakeTimers();
@@ -22,7 +24,15 @@ beforeEach(() => {
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
 });
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  if (originalVisibilityState) {
+    Object.defineProperty(document, 'visibilityState', originalVisibilityState);
+  } else {
+    Reflect.deleteProperty(document, 'visibilityState');
+  }
+});
 
 describe('useSeatHealth', () => {
   it('reads on mount, polls every 30 s while visible, and never while hidden', async () => {

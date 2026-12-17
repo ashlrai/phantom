@@ -23,7 +23,7 @@ import { performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
 import type { EngineId } from '../types.js';
 import type { TerminationReason } from './run-monitor.js';
-import { isRecord } from './tool-calls.js';
+import { isRecord } from '../util/is-record.js';
 import { isSafeExecutionIdentity } from '../fleet/attempt-identity.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
 

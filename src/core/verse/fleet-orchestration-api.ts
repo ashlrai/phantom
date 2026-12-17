@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readFleetOrchestration } from '../../mcp/fleet-orchestration-read.js';
 
 export const ORCHESTRATION_TIMEOUT_MS = 5_000;

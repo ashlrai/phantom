@@ -90,6 +90,10 @@ function resolveAshlrBin(): string {
 // Default target config paths for `ashlr mcp install`
 // ---------------------------------------------------------------------------
 
+/** Shown when `mcp install` has no valid target. */
+const MCP_INSTALL_USAGE = '`phm mcp install` needs a target: `claude` (Claude Code) or `ashlrcode`. '
+  + 'Run `phm mcp install claude`, or add `--config <path>` to write a different file.';
+
 const DEFAULT_TARGETS: Record<string, string> = {
   claude:     join(homedir(), '.claude.json'),
   ashlrcode:  join(homedir(), '.ashlrcode', 'settings.json'),
@@ -659,7 +663,10 @@ function settingsObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-const SETTINGS_REFUSAL = 'Cannot read existing MCP settings safely; repair the file before registration. No settings were changed.';
+const SETTINGS_REFUSAL = 'Cannot read existing MCP settings in ~/.ashlr/settings.json safely: the file must be a JSON object whose mcpServers entries are objects. '
+  + 'No settings were changed. Fix the file, or move it aside with '
+  + '`mv ~/.ashlr/settings.json ~/.ashlr/settings.json.bad`, then re-run `phm mcp ecosystem`.';
+
 
 /** Missing settings permit first setup; unreadable or malformed existing bytes never do. */
 function loadAshlrSettings(settingsPath?: string): AshlrSettingsShape {

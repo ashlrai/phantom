@@ -42,7 +42,7 @@ describe('original drop contract parity', () => {
   });
   it('validates without Buffer in an isolated process', () => {
     const script = `const m = await import('./src/core/fleet/drop-job-contract.ts'); globalThis.Buffer = undefined; if (!m.validateDropJob(${JSON.stringify(job)}).ok) process.exit(1);`;
-    const result = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { cwd: process.cwd(), encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(0);
   });
 });

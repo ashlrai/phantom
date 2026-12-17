@@ -59,6 +59,8 @@ import {
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
+import { isFiniteNumber } from '../util/is-finite-number.js';
+import { isRecord } from '../util/is-record.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { readJsonSyncOrNull } from '../util/json-read.js';
 import { basename, dirname, join } from 'node:path';
@@ -132,14 +134,6 @@ function assertSessionId(id: string): void {
   if (!isValidSessionId(id)) throw new Error(`invalid verse session id: ${JSON.stringify(id)}`);
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
 /**
  * An optional field is valid when it is ABSENT or of the right type.
  *
@@ -194,7 +188,7 @@ function isV39SessionValid(value: Record<string, unknown>): boolean {
   return (mode === undefined || (typeof mode === 'string' && VERSE_CONTEXT_MODE_SET.has(mode)))
     && (count === undefined || (isFiniteNumber(count) && count >= 0 && Number.isInteger(count)))
     && (handoff === undefined
-      || (isObject(handoff)
+      || (isRecord(handoff)
         && typeof handoff['sessionId'] === 'string' && handoff['sessionId'].length > 0
         && typeof handoff['title'] === 'string'))
     && isOptionalBoolean(value['memoryEnabled'])
@@ -205,7 +199,7 @@ function isV39SessionValid(value: Record<string, unknown>): boolean {
 /** 3.15 `remote` (Devin chats) — same absent-or-exact rule. */
 function isOptionalRemote(value: unknown): boolean {
   if (value === undefined) return true;
-  if (!isObject(value)) return false;
+  if (!isRecord(value)) return false;
   const state = value['state'];
   return value['provider'] === 'devin'
     && (value['lane'] === 'cloud' || value['lane'] === 'cli')
@@ -225,7 +219,7 @@ const VERSE_PERMISSION_MODE_SET = new Set<string>(VERSE_PERMISSION_MODES);
  */
 function isOptionalControls(value: unknown): boolean {
   if (value === undefined) return true;
-  if (!isObject(value)) return false;
+  if (!isRecord(value)) return false;
   for (const key of Object.keys(value)) {
     if (key !== 'effort' && key !== 'permissionMode') return false;
   }
@@ -236,7 +230,7 @@ function isOptionalControls(value: unknown): boolean {
 }
 
 function isSession(value: unknown): value is VerseSession {
-  if (!isObject(value)) return false;
+  if (!isRecord(value)) return false;
   const usage = value['usage'];
   return typeof value['id'] === 'string' && isValidSessionId(value['id'])
     && typeof value['title'] === 'string'
@@ -253,7 +247,7 @@ function isSession(value: unknown): value is VerseSession {
     && typeof value['updatedAt'] === 'string'
     && typeof value['status'] === 'string' && VERSE_STATUSES.has(value['status'])
     && isFiniteNumber(value['turnCount'])
-    && isObject(usage)
+    && isRecord(usage)
     && isFiniteNumber(usage['inputTokens'])
     && isFiniteNumber(usage['outputTokens'])
     && isFiniteNumber(usage['cacheReadTokens'])
@@ -285,7 +279,7 @@ const VERSE_SOURCE_ORIGINS: ReadonlySet<string> = new Set(['tool', 'engine', 'ag
  * test/verse-trace.test.ts pins the two to the same verdicts.
  */
 export function isPersistedVerseSource(value: unknown): boolean {
-  if (!isObject(value)) return false;
+  if (!isRecord(value)) return false;
   const optString = (key: string, max: number) => value[key] === undefined || (typeof value[key] === 'string' && (value[key] as string).length <= max);
   const optLine = (key: string) => value[key] === undefined || (typeof value[key] === 'number' && Number.isInteger(value[key]) && (value[key] as number) > 0);
   return typeof value['kind'] === 'string' && VERSE_SOURCE_KIND_SET.has(value['kind'])
@@ -297,7 +291,7 @@ export function isPersistedVerseSource(value: unknown): boolean {
 }
 
 function isEvent(value: unknown): value is VerseEvent {
-  if (!isObject(value)
+  if (!isRecord(value)
     || !isFiniteNumber(value['seq'])
     || typeof value['at'] !== 'string'
     || typeof value['type'] !== 'string') return false;

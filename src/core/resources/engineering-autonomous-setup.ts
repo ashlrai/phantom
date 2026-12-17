@@ -22,7 +22,8 @@ import { validateResourceBindings } from './worker.js';
 import { captureResourceExecutionVeto } from './execution-veto.js';
 import { cloneCanonicalEngineeringData, engineeringDigest as hash, failResourceSupervisor,
   hasExactEngineeringKeys as exact, isCanonicalEngineeringPath as path, isEngineeringHash, isEngineeringId,
-  pathExistsStrict as present, pathsOverlap, writeExclusivePrivateJson } from './engineering-shared.js';
+  pathsOverlap, writeExclusivePrivateJson } from './engineering-shared.js';
+import { pathExistsStrict as present } from '../util/fs-probes.js';
 import type { ResourceEngineeringAutonomousSetupOptions as Options, ResourceEngineeringAutonomousSetupPolicy as Policy,
   ResourceEngineeringAutonomousSetupPlan as Plan, ResourceEngineeringAutonomousSetupReport as Report } from './engineering-autonomous-setup-types.js';
 export type * from './engineering-autonomous-setup-types.js';

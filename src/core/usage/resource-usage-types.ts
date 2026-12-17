@@ -1,9 +1,12 @@
 /**
  * resource-usage-types.ts — the wire contract for the "Every resource" usage
- * panel (RQ-NIGHT-USAGE-1). Pure types plus the fixed resource roster: this
- * file imports NOTHING, so both the node readers (resource-usage.ts) and the
- * browser model (web-ui usage-resources-model.ts) can share it.
+ * panel (RQ-NIGHT-USAGE-1). Pure types plus the fixed resource roster: the
+ * only import is a pure leaf guard, so both the node readers
+ * (resource-usage.ts) and the browser model (web-ui usage-resources-model.ts)
+ * can share it.
  */
+
+import { isFiniteNumber } from '../util/is-finite-number.js';
 
 /** The eleven resources, in panel order. */
 export const USAGE_RESOURCES = [
@@ -80,11 +83,6 @@ export function isUsageRecord(value: unknown): value is Record<string, unknown> 
 /** Return `value` as a plain record, or an empty object for primitives, null, or arrays. */
 export function asUsageRecord(value: unknown): Record<string, unknown> {
   return isUsageRecord(value) ? value : {};
-}
-
-/** Narrow an unknown value to a finite number. */
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }
 
 /** Narrow an unknown value to a finite non-negative number. */

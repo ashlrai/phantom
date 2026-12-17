@@ -17,3 +17,4 @@
 .bar { width: 8px; background: var(--accent-500); }
 .bar[data-unknown="true"] { background: transparent; outline: 1px dashed var(--accent-500); outline-offset: -1px; }
 .job { all: unset; cursor: pointer; color: var(--accent-500); }
+[data-tone='blocked'] { color: var(--status-danger-solid); }

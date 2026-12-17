@@ -14,7 +14,7 @@ import type { DiskPlanReportV1 } from '../disk-maint/removal-plan.js';
 import { readHostTopReport, type HostTopReport } from '../fleet/host-top.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_DISK_FORECAST_PATH = '/api/verse/fleet/memory/disk-forecast';

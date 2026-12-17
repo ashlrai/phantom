@@ -91,14 +91,16 @@ const MAX_BYTES_PER_FILE = 256 * 1024 * 1024;
  *
  * Starts at byte `start` (incremental re-reads of an append-only transcript).
  * `complete` is false only for a trailing line with no newline yet. Returns
- * the byte offset just past the last complete line, or null when the file
- * could not be opened. Never throws.
+ * the byte offset just past the last complete line plus the last
+ * ≤TAIL_FINGERPRINT_BYTES bytes ending there (captured while scanning, so
+ * the caller fingerprints the tail without a second open+read), or null when
+ * the file could not be opened. Never throws.
  */
 function eachLine(
   filePath: string,
   start: number,
   cb: (line: string, complete: boolean) => void,
-): number | null {
+): { consumed: number; tail: Buffer } | null {
   let fd: number;
   try {
     fd = fs.openSync(filePath, "r");
@@ -110,6 +112,10 @@ function eachLine(
   // Pieces of the line still waiting for its newline. Kept as a list so a
   // multi-megabyte line costs one concat when it ends, not one per chunk.
   let carry: Buffer[] = [];
+  // Rolling last ≤TAIL bytes of everything read so far (chunkTail), snapshotted
+  // at each completed line end (tail): the tail always ends at `consumed`.
+  let chunkTail = Buffer.alloc(0);
+  let tail = Buffer.alloc(0);
   try {
     const chunk = Buffer.allocUnsafe(READ_CHUNK);
     let position = start;
@@ -134,10 +140,22 @@ function eachLine(
         const line = bytes.toString("utf8").trim();
         from = nl + 1;
         consumed = position - n + from;
+        // Snapshot the ≤TAIL-byte window ending at this line end: bytes of the
+        // chunk already read supply whatever view[0..from] cannot.
+        const inView = view.subarray(Math.max(0, from - TAIL_FINGERPRINT_BYTES), from);
+        tail = inView.length === TAIL_FINGERPRINT_BYTES
+          ? Buffer.from(inView)
+          : Buffer.concat([chunkTail, inView]).subarray(-TAIL_FINGERPRINT_BYTES);
         if (line.length > 0) cb(line, true);
       }
       // Copy: `chunk` is reused by the next read.
       if (from < n) carry.push(Buffer.from(view.subarray(from)));
+
+      // Roll the ≤TAIL-byte window over the whole chunk; a partial trailing
+      // line's bytes are before `consumed` once its newline arrives.
+      chunkTail = n >= TAIL_FINGERPRINT_BYTES
+        ? Buffer.from(view.subarray(n - TAIL_FINGERPRINT_BYTES))
+        : Buffer.concat([chunkTail, view.subarray(0, n)]).subarray(-TAIL_FINGERPRINT_BYTES);
 
       // Bound total work per file.
       if (position >= MAX_BYTES_PER_FILE) break;
@@ -153,7 +171,7 @@ function eachLine(
       // ignore
     }
   }
-  return consumed;
+  return { consumed, tail };
 }
 
 /** Extract a UsageEvent from a parsed JSONL line, or null if not applicable. */
@@ -352,9 +370,22 @@ const modelNames = new Map<string, string>();
 const CLAUDE_MEMO_VERSION = 1;
 /** Minimum gap between writes, so a polling daemon does not rewrite per tick. */
 const CLAUDE_MEMO_SAVE_MIN_MS = 5_000;
+/**
+ * Below this much freshly scanned transcript, defer the write: reparsing a
+ * small appended tail next run is far cheaper than serializing the whole
+ * memo — but only while the on-disk memo is still fresh enough to bound the
+ * reparse (see CLAUDE_MEMO_SAVE_STALE_MS).
+ */
+const CLAUDE_MEMO_SAVE_MIN_BYTES = 256 * 1024;
+/** Longest a run may carry an unsaved small tail before rewriting anyway. */
+const CLAUDE_MEMO_SAVE_STALE_MS = 60_000;
 let claudeMemoLoaded = false;
 let claudeMemoDirty = false;
 let claudeMemoSavedMs = 0;
+/** mtime of the on-disk memo when loaded (0 = none); refreshed on each save. */
+let claudeMemoPersistedMs = 0;
+/** Transcript bytes scanned since process start (the unsaved parse delta). */
+let claudeMemoScannedBytes = 0;
 
 function claudeMemoPath(): string {
   // ASHLR_USAGE_MEMO_DIR relocates the memo — sandboxed agents and tests can
@@ -388,7 +419,13 @@ function ensureClaudeMemoLoaded(): void {
   if (!claudeMemoEnabled()) return;
   let root: unknown;
   try {
-    root = JSON.parse(fs.readFileSync(claudeMemoPath(), "utf8"));
+    const target = claudeMemoPath();
+    root = JSON.parse(fs.readFileSync(target, "utf8"));
+    try {
+      claudeMemoPersistedMs = fs.statSync(target).mtimeMs;
+    } catch {
+      claudeMemoPersistedMs = 0;
+    }
   } catch {
     return; // missing or unreadable — first run pays the full parse once
   }
@@ -449,6 +486,10 @@ function saveClaudeMemo(): void {
   if (!claudeMemoDirty || !claudeMemoEnabled()) return;
   const now = Date.now();
   if (now - claudeMemoSavedMs < CLAUDE_MEMO_SAVE_MIN_MS) return;
+  // A small appended tail costs ~10 ms to reparse next run but hundreds of ms
+  // to persist; skip until the delta grows or the disk memo turns stale.
+  if (claudeMemoScannedBytes < CLAUDE_MEMO_SAVE_MIN_BYTES &&
+      now - claudeMemoPersistedMs < CLAUDE_MEMO_SAVE_STALE_MS) return;
   claudeMemoSavedMs = now;
   try {
     const files: [string, unknown][] = [];
@@ -469,6 +510,8 @@ function saveClaudeMemo(): void {
     fs.writeFileSync(tmp, JSON.stringify({ v: CLAUDE_MEMO_VERSION, files, dirs }), "utf8");
     fs.renameSync(tmp, target);
     claudeMemoDirty = false;
+    claudeMemoPersistedMs = now;
+    claudeMemoScannedBytes = 0;
   } catch {
     // Best-effort cache: a failed save only means the next run reparses.
   }
@@ -484,8 +527,11 @@ function internModel(model: string): string {
 function lineEvent(line: string, project: string): ClaudeLineEvent | null {
   // Cheap reject before JSON.parse: only `"type":"assistant"` lines can yield
   // an event. The compact form covers Claude's writer; the fallback catches
-  // any spaced variant so a potential event is never skipped.
-  if (!line.includes('"type":"assistant"') && !/"type"\s*:\s*"assistant"/.test(line)) return null;
+  // any spaced variant so a potential event is never skipped. The substring
+  // gate keeps the regex off the majority of lines that never mention the
+  // word (a regex match must contain it literally).
+  if (!line.includes('"type":"assistant"') &&
+      !(line.includes('assistant') && /"type"\s*:\s*"assistant"/.test(line))) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -521,23 +567,33 @@ function claudeFileLines(
   }
   const transient: ClaudeLineEvent[] = [];
   const before = memo.lines.length;
+  const startOffset = memo.offset;
   const target = memo;
-  const consumed = eachLine(filePath, memo.offset, (line, complete) => {
+  const scanned = eachLine(filePath, memo.offset, (line, complete) => {
     const item = lineEvent(line, project);
     if (!item) return;
     (complete ? target.lines : transient).push(item);
   });
   claudeFileMemo.delete(filePath);
-  if (consumed === null) {
+  if (scanned === null) {
     claudeMemoLines -= before;
     return { lines: [], transient: [] };
   }
-  const tailLength = Math.min(TAIL_FINGERPRINT_BYTES, consumed);
-  const tail = readRange(filePath, consumed - tailLength, tailLength);
-  if (tail === null) {
-    // Cannot fingerprint what was parsed: count it now, never resume from it.
-    claudeMemoLines -= before;
-    return { lines: memo.lines, transient };
+  const { consumed } = scanned;
+  claudeMemoScannedBytes += consumed - startOffset;
+  // The scanner's ≤TAIL-byte tail covers the parse end when the freshly read
+  // region spans it; a shorter read (a sub-TAIL append) falls back to one
+  // small re-read so the fingerprint window stays identical.
+  let tail = scanned.tail;
+  if (consumed - startOffset < TAIL_FINGERPRINT_BYTES) {
+    const tailLength = Math.min(TAIL_FINGERPRINT_BYTES, consumed);
+    const reread = readRange(filePath, consumed - tailLength, tailLength);
+    if (reread === null) {
+      // Cannot fingerprint what was parsed: count it now, never resume from it.
+      claudeMemoLines -= before;
+      return { lines: memo.lines, transient };
+    }
+    tail = reread;
   }
   memo.tailHash = fingerprint(tail);
   memo.offset = consumed;
@@ -558,6 +614,8 @@ export function _resetClaudeUsageMemoForTest(): void {
   claudeMemoLoaded = false;
   claudeMemoDirty = false;
   claudeMemoSavedMs = 0;
+  claudeMemoPersistedMs = 0;
+  claudeMemoScannedBytes = 0;
 }
 
 function collectClaudeEvents(sinceMs: number): UsageEvent[] {

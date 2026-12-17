@@ -1284,12 +1284,12 @@ export async function cmdSwarm(args: string[]): Promise<number> {
 
   // Pass --no-capture so captureFromSwarm skips genome auto-capture for this swarm.
   if (parsed.noCapture) {
-    (swarmOpts as SwarmOptions & { noCapture?: boolean }).noCapture = true;
+    swarmOpts.noCapture = true;
   }
 
   // Pass --over-budget so checkGovernanceSwarm lets an over-cap swarm proceed (M19).
   if (parsed.overBudget) {
-    (swarmOpts as SwarmOptions & { overBudget?: boolean }).overBudget = true;
+    swarmOpts.overBudget = true;
   }
 
   // M32: --estimate — pre-flight cost prediction; prints and exits 0 (no swarm).
