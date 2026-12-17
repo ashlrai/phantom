@@ -78,6 +78,7 @@ imports, individual files, semantics or contract coverage.
 <!-- codemap:core:start -->
 - `src/core/agentnet/`
 - `src/core/agents/`
+- `src/core/ambition/`
 - `src/core/amplify/`
 - `src/core/approvals/`
 - `src/core/ask/`
