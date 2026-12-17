@@ -5,15 +5,13 @@
  *   scheduler/learn.ts priorArm()      -> posteriorPrior()
  *   scheduler/learn.ts welford()       -> welford() (private)
  *   scheduler/learn.ts updateBandit()  -> updatePosteriorArm()
- *   scheduler/types.ts ArmState        -> PosteriorUpdateArm (structurally a superset of
- *                                         PosteriorArmState in posterior-comparison.ts)
+ *   scheduler/types.ts ArmState        -> PosteriorUpdateArm
  *   scheduler/types.ts RouterOutcome   -> PosteriorUpdateOutcome (only the fields read)
  *
  * Pure and immutable: no I/O, clock, environment, sampling, routing or defaults
- * beyond the source prior. The caller owns arm identities (see
- * `posteriorArmKey` in posterior-comparison.ts) and persistence. The source arm
- * registry, pool types and `BanditState` wrapper are not recovered. Deriving
- * statistics here does not change any live router or grant dispatch permission.
+ * beyond the source prior. The caller owns arm identities and persistence.
+ * The source arm registry, pool types and `BanditState` wrapper are not
+ * recovered. Deriving statistics here does not change any live router or grant dispatch permission.
  *
  * Divergences from the source:
  *   - Non-finite or non-numeric `wallMs`, `reviewRounds` or `tokens` throw. The

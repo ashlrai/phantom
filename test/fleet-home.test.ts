@@ -39,6 +39,16 @@ async function seed(kind: 'healthy' | 'stalled' | 'red') {
   await put('queue/status.json', JSON.stringify({ last_tick: at(1),
     lanes: { claude: { running: 3, target: 8, held: false }, grok: { running: 0, target: 1, held: false } },
     budget: { claude: { weekly_used_pct: 40, burn_pct_per_hour: 1, reset_at: new Date(NOW + 10 * 3_600_000).toISOString(), observed_at: at(1) } } }));
+  await put('queue/router-queue.md', [
+    `- READY RQ-ALPHA (P1, pool=claude, tier=work, repo=phantom, enq=${Math.floor((NOW - 45 * 60_000) / 1000)}): First queued task.`,
+    `- READY RQ-BRAVO (P1, pool=claude, tier=work, repo=phantom, enq=${Math.floor((NOW - 20 * 60_000) / 1000)}): Second queued task.`,
+    `- READY RQ-CHARLIE (P1, pool=grok, tier=work, repo=phantom, enq=${Math.floor((NOW - 5 * 60_000) / 1000)}): Third queued task.`,
+  ].join('\n'));
+  await put('queue/disk-growth-history.json', JSON.stringify([
+    { at: Math.floor((NOW - 3 * 3_600_000) / 1000), free_gb: 220 },
+    { at: Math.floor((NOW - 2 * 3_600_000) / 1000), free_gb: 215 },
+    { at: Math.floor((NOW - 1 * 3_600_000) / 1000), free_gb: 210 },
+  ]));
   await put('leader/PLAN-LOG.md', `# Plan log\n\n## ${at(20)} planning pass\n\n**Reply for Mason**: "Second fake reply."\n\n## ${at(200)} planning pass\n\n**Reply for Mason**: "First fake reply."\n`);
 }
 const read = (leaderSeenMs: number | null = NOW - 60 * 60_000) => readHome({ runsDir: runs, now: NOW, leaderSeenMs }), UNKNOWN = { state: 'unknown' };
@@ -53,6 +63,13 @@ describe('phm home', () => {
       running: { state: 'ok', value: [{ lane: 'claude', running: 3, target: 8 }, { lane: 'grok', running: 0, target: 1 }] },
       atRisk: { state: 'ok', value: { resource: 'claude', percentUnused: 50, usedPercent: 40, burnPctPerHour: 1, resetAt: '2026-11-17T22:00:00.000Z' } },
       unreadLeaderReplies: { state: 'ok', value: 1 }, needsYou: { state: 'ok', value: [] },
+      fleetHealth: {
+        schema: 'home.fleet-health.v1',
+        queueAge: { state: 'known', reason: null, queuedJobs: 3, oldestReadySeconds: 2700, unknownAgeJobs: 0 },
+        guardianFreshness: { state: 'known', reason: null, freshness: 'fresh', ageSeconds: 300, maxAgeSeconds: 1800 },
+        diskTrend: { state: 'known', reason: null, freeGb: 210, gbPerHour: 5, direction: 'falling', floorGb: 100, hoursToFloor: 22, warnUnderHours: 12, warning: null },
+        delivery: { state: 'moving', summary: '2 PRs merged in the last hour.', mergesLastHour: 2, queuedJobs: 3, oldestReadySeconds: 2700, queueAgeState: 'known' },
+      },
     });
     const log = home.worklog.state === 'ok' ? home.worklog.value : [];
     expect(log).toHaveLength(5);
@@ -60,13 +77,19 @@ describe('phm home', () => {
     expect(log.some(item => item.kind === 'leader' && item.text.includes('Second fake reply.'))).toBe(true);
     // Stable JSON: the same fleet at the same instant is the same bytes, with a fixed key order.
     expect(JSON.stringify(await read())).toBe(JSON.stringify(home));
-    expect(Object.keys(home)).toEqual(['schema', 'asOf', 'health', 'headline', 'mergedLastHour', 'merged24h', 'medianMergeSeconds', 'main', 'running', 'atRisk', 'worklog', 'unreadLeaderReplies', 'needsYou']);
+    expect(Object.keys(home)).toEqual(['schema', 'asOf', 'health', 'headline', 'mergedLastHour', 'merged24h', 'medianMergeSeconds', 'main', 'running', 'atRisk', 'worklog', 'unreadLeaderReplies', 'needsYou', 'fleetHealth']);
     expect(JSON.stringify(home)).not.toContain(runs);
-    expect(homeText(home)).toEqual(expect.arrayContaining(['Merged, last hour: 2', 'Median time to merge: 6m 0s', 'Main: phantom green, locus green', 'Running jobs: claude 3 of 8, grok 0 of 1', 'Unread Leader replies: 1']));
+    expect(homeText(home)).toEqual(expect.arrayContaining(['Merged, last hour: 2', 'Median time to merge: 6m 0s', 'Main: phantom green, locus green', 'Running jobs: claude 3 of 8, grok 0 of 1', 'Queue age: oldest ready job 45m 0s across 3 queued jobs', 'Guardian freshness: fresh, 5m 0s old (limit 30m 0s)', 'Disk trend: free disk 210 GB, falling 5.0 GB an hour, about 22 hours to the 100 GB floor', 'Delivery: 2 PRs merged in the last hour.', 'Unread Leader replies: 1']));
   });
-  it('stalled: no merge in 60 minutes is said plainly, and the 24 hour count still shows', async () => {
+  it('stalled: no merge in 60 minutes is said plainly, and stalled delivery names the queued wait', async () => {
     await seed('stalled');
-    expect(await read()).toMatchObject({ health: 'stalled', headline: 'Stalled: no PR merged in the last 60 minutes.', mergedLastHour: { state: 'ok', value: 0 }, merged24h: { state: 'ok', value: 1 } });
+    expect(await read()).toMatchObject({
+      health: 'stalled',
+      headline: 'Stalled: no PR merged in the last 60 minutes.',
+      mergedLastHour: { state: 'ok', value: 0 },
+      merged24h: { state: 'ok', value: 1 },
+      fleetHealth: { delivery: { state: 'stalled', queuedJobs: 3, oldestReadySeconds: 2700, queueAgeState: 'known' } },
+    });
   });
   it('red main: names the red repo and outranks everything else', async () => {
     await seed('red');
@@ -76,8 +99,10 @@ describe('phm home', () => {
     await seed('stalled');
     await put('metrics/jobs.jsonl', '');
     await put('queue/status.json', JSON.stringify({ last_tick: at(1), lanes: { claude: { running: 0, target: 8, held: false } } }));
+    await put('queue/router-queue.md', '');
     expect(await read()).toMatchObject({ health: 'stalled', mergedLastHour: { state: 'ok', value: 0 }, merged24h: { state: 'ok', value: 0 },
-      running: { state: 'ok', value: [{ lane: 'claude', running: 0, target: 8 }] }, main: { state: 'ok' }, needsYou: { state: 'ok', value: [] } });
+      running: { state: 'ok', value: [{ lane: 'claude', running: 0, target: 8 }] }, main: { state: 'ok' }, needsYou: { state: 'ok', value: [] },
+      fleetHealth: { queueAge: { state: 'known', queuedJobs: 0 }, delivery: { state: 'quiet', queuedJobs: 0 } } });
   });
   it('needs you: open asks come with their one-word answers, oldest first; other ledger lines and answered asks stay out', async () => {
     await seed('healthy');
@@ -101,6 +126,12 @@ describe('phm home', () => {
   it('all sources missing: every field is unknown with a reason, never zero', async () => {
     const home = await read();
     expect(home).toMatchObject({ health: 'unknown', mergedLastHour: UNKNOWN, merged24h: UNKNOWN, medianMergeSeconds: UNKNOWN, main: UNKNOWN, running: UNKNOWN, atRisk: UNKNOWN, worklog: UNKNOWN, unreadLeaderReplies: UNKNOWN, needsYou: { state: 'ok', value: [] } });
+    expect(home.fleetHealth).toMatchObject({
+      queueAge: { state: 'unknown', reason: 'No router queue has been written yet.' },
+      guardianFreshness: { state: 'known', freshness: 'missing file' },
+      diskTrend: { state: 'known', reason: null },
+      delivery: { state: 'unknown', summary: 'Delivery is unknown: The job metrics file could not be read.' },
+    });
     expect(home.headline).toBe('Unknown: The job metrics file could not be read.');
     for (const field of [home.mergedLastHour, home.main, home.running, home.atRisk, home.worklog, home.unreadLeaderReplies]) expect(field).toEqual({ state: 'unknown', reason: expect.stringMatching(/\w+\.$/) });
     expect(homeText(home)).toContain('Main: unknown (The main guardian status could not be read.)');

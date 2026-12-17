@@ -379,7 +379,7 @@ export async function gatherLeaderEvidence(sources: LeaderEvidenceSources, nowMs
     engines: [...policy.engines],
     maxBudgetMode: policy.spend.maxMode,
     repos: policy.repos.map((r) => ({ repo: r.nameWithOwner, stage: r.stage, maxRisk: r.maxRisk })),
-    expiresOn: day(policy.expiresAt) ?? policy.expiresAt,
+    expiresOn: policy.expiresAt === null ? 'until revoked' : day(policy.expiresAt) ?? policy.expiresAt,
   } : null;
 
   const budgetRaw = attempt('budget', () => sources.budgetPolicy());
@@ -709,11 +709,6 @@ function writeLeaderRunState(state: LeaderRunState): void {
 /** Check-in runs on the local day of `ms` (3.14). */
 export function checkinsOnDay(state: LeaderRunState, ms: number): number {
   return state.checkinDays?.[localDay(ms)] ?? 0;
-}
-
-/** Full (non-check-in) runs on the local day of `ms` — what the 3-a-day cap counts. */
-export function fullRunsOnDay(state: LeaderRunState, ms: number): number {
-  return Math.max(0, runsOnDay(state, ms) - checkinsOnDay(state, ms));
 }
 
 /** Local calendar day (the cadence and the 3-runs-a-day cap are local). */

@@ -11,8 +11,8 @@ import {
   equalSha256Digest as sameDigest,
   hasExactKeys as exactKeys,
   isPlainRecord as record,
-  sha256Hex as sha256,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 
 const MAX_DESCRIPTOR_BYTES = 256 * 1_024;

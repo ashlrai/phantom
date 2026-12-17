@@ -3,7 +3,7 @@
  * fleet-state read is. Never writes; never returns env values, an absolute
  * home path or an IP address (readRuntimeIdentity redacts them). */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   UNKNOWN,
   defaultRuntimeIdentityDeps,

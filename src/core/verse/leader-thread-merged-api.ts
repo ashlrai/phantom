@@ -1,6 +1,6 @@
 /** GET /api/verse/leader/thread/merged[?since=<hours|time>&before=<hours|time>&limit=<n>&from=<who>&channel=<name>&contains=<text>] → LeaderThreadRead: Mason's inbox, the outbox and the plan-log replies as one thread (read-only). */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { parseThreadFilters, parseThreadWindow, readLeaderThread } from '../fleet/leader-thread-merge.js';
 import { authorizeLeaderAttachmentRead } from './leader-attachment-read-api.js';
 import type { VerseApiContext } from './verse-api.js';

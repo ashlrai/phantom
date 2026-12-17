@@ -39,7 +39,7 @@
 import { startLocalWorkReader, peekLocalFleetRuns } from '../daemon/local-work-observation.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { getVerseHealthService } from './account-health.js';
 import {
   ApprovalsScanner,

@@ -96,7 +96,7 @@ import { getAppsService, resolveAppLaunch, type AppsSnapshot } from './apps.js';
 import { appCatalogEntry } from './apps-catalog.js';
 import { withFolderIo } from './folder-io.js';
 import { checkWorkspaceRootPathAsync, expandHomePrefix, physicalPathAsync } from './path-guard.js';
-import { discoverDevServers, sessionRoots, shellJoin, type DevServerDiscoveryDeps } from './preview.js';
+import { discoverDevServers, sessionRoots, type DevServerDiscoveryDeps } from './preview.js';
 import { discoverProjectsAsync } from './projects.js';
 import {
   TERMINAL_TAB_ID_RE,
@@ -143,6 +143,7 @@ import {
   type VerseTerminalListResponse,
   type VerseTerminalMuxFrame,
 } from './workbench-types.js';
+import { shellJoin } from '../util/shell-quote.js';
 
 // Contract (workbench-types.ts §5); re-exported for existing importers.
 export { VERSE_TERMINAL_OPEN_EXTERNAL_PATH };

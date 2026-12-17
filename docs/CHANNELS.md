@@ -231,7 +231,13 @@ configured telegram channel itself while enabled but unable to send, iMessage
 otherwise; `sent` rows await a reply so they are inbound work, not outbound
 queue). A windowed tail, dropped damaged rows or an unreadable store reports
 `"unknown"` on that channel only, and a verified-missing store adds a real
-zero. `phm channels add imessage` refuses: iMessage setup needs macOS Full
+zero. Every owner-channel row (telegram, email, imessage and desktop) also
+counts the owner thread's recorded reply destinations still owed a confirmed
+delivery, the same set the unified inbox's `owner-delivery` items name and
+`phm comms status` reports as `undeliveredReplies`: `failed`, `pending` and
+unproven attempts all count, and an unreadable thread or a truncated or
+damaged receipts tail reports `unknown` rather than a count decided on
+partial evidence. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 
 The same `ChannelsStatus` rollup is served to MCP-connected agents as
@@ -750,7 +756,28 @@ with a null pending — never an empty board passed off as fact — and
 unreadable claims or coordination evidence, a truncated board, or inbox
 rows the settled scan had to skip past damage, is `degraded`. Act: `phm
 fleet work-board --state <state>`, `phm fleet
-work-trace --id <id>` — plus agent
+work-trace --id <id>` — plus the work-board notifier's attempt journal
+(the same bounded tail `phm improve`'s board-notify backlog fold reads,
+`<runs>/work-board-notify/attempts.jsonl`: one row per plan drop and per
+non-delivered send result each board-notify pass appends;
+sent.jsonl owns durable receipts, so until now a refused, unavailable or
+no-sender send, or a postable ASSIGNED/BLOCKED/VERIFIED transition the
+planner dropped for missing evidence, left no current-state trace on any
+pending-work surface). Each adverse cell over the trailing day folds into
+one warn item: send outcomes keyed by (channel, outcome, reason) as
+`board-notify-send-refused`/`board-notify-send-unavailable`/
+`board-notify-send-no-sender`, plan drops keyed by their evidence signal as
+`board-notify-plan-dropped`; 'already notified' dedupe drops are the sent
+ledger working as designed and never list. Cells carry the row count, the
+distinct item count (a retried notice for one item is one event), the
+scrubbed channel, outcome, signal and reason and first/last seen ages;
+`since` is the cell's newest row and `expiresAt` is null, and items carry no
+job/channel/topic fields since the journal's channel is a source-channel
+label and itemId a bus envelope id. Source state is the read's own: `ok` is
+`healthy` unless a truncated tail, an omitted projection or damaged skipped
+rows make coverage a floor (`degraded`), a verified-absent journal is
+`missing`, a throwing seam `unavailable` with pending null. Items deep-link the board-notify
+dry-run plan and the latest pass report (both `--json`) — plus agent
 conversation threads still needing a person — the same `waiting` and
 `blocked` threads the one shared conversations projection computes,
 fleet-wide: a waiting item names who must answer, how long it has waited
@@ -1312,7 +1339,16 @@ the source, since a throwing read is itself the degraded/unknown evidence
 and `unavailable`/`missing` never apply to a live probe that always
 resolves; deep links `phm fleet channel-health`, `phm channels slack
 status`, `phm imessage doctor`, `phm fleet comms-health --json`, `phm comms
-cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
+cycle`, `phm channels`) — and the `phm channels` overview's own
+failing/unknown verdicts the channel-health source does not already itemize
+(the same `readChannelsOverview` projection `phm channels` and
+`GET /api/channels` serve: a configured channel that cannot carry owner
+traffic — a missing Telegram credential, an invalid or paused email-drop
+config, a row whose health read failed — lists once as high `channel-blocked`
+or warn `channel-unknown`; `connected` and `not-set-up` rows never list, a
+channel channel-health already itemized never lists twice, and a throwing
+overview read reports `unavailable`; deep links `phm channels status --json`,
+`phm channels`) — and PARKED rows in the dispatch ready queue
 (the same `readFleetQueue` `depDetail` projection `phm fleet
 queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
 gap serve, over `<runsDir>/queue/ready.tsv` plus `metrics/jobs.jsonl`, so
@@ -2126,8 +2162,9 @@ one block. `--watch` streams the same filtered view as JSONL — one complete
 snapshot of the same `UnifiedInbox` JSON per interval (default 1000 ms;
 `--interval-ms` 1000–60000, `--max-samples` 1–10000) — so an agent or
 operator watches pending work arrive without polling; every view filter and
-`--limit` applies to each sample, the stream stays a stream that takes no
-`--frame`, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
+`--limit` applies to each sample, `--frame` decorates every emitted
+snapshot with the same bounded untrusted block the single read prints for
+that view, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
 emits the initial selection, then only items whose stable `<source>:<ref>`
 id was absent from the previous sample's page — additions to the visible
 page, never a delivery cursor; under it `items` is the newly-appeared
@@ -2181,8 +2218,9 @@ discipline under the read's own markers — with `--json` carrying it as
 or degraded store naming its `sourceState` inside the block rather than
 an invented empty page, and the head line carrying the same
 `tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
-the bounded tail or result limit hid rows, `--watch` staying a stream
-that takes no frame,
+the bounded tail or result limit hid rows, `--watch` staying a JSONL
+stream whose every snapshot carries the same `framed` block for the view
+it emits,
 and `post` taking none either. `phm fleet mason-inbox` is the fleet-CLI
 spelling of this `read` — the identical filter grammar, watch stream,
 frame block and honest `missing`/`degraded` states through the shared

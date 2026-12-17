@@ -28,6 +28,7 @@ import type { ShipCheck, ShipGate, ShipResult } from '../core/types.js';
 // ---------------------------------------------------------------------------
 
 import { pad, makeColors, isTty } from './ui.js';
+import { cliErrorMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 
 const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
 
@@ -94,12 +95,16 @@ function parseShipArgs(args: string[]): ParsedShipArgs {
     } else if (arg === '--deploy') {
       const val = args[++i];
       if (!val || val.startsWith('--')) {
-        result.usageError = `--deploy requires a target name (vercel | stack | morphkit | gh); got: ${val ?? '(missing)'}`;
+        result.usageError =
+          `--deploy requires a target name (vercel | stack | morphkit | gh); got ${val ?? '(missing)'}. ` +
+          'Run `phm ship --deploy vercel` or `phm ship --help`.';
         return result;
       }
       const VALID_TARGETS = ['vercel', 'stack', 'morphkit', 'gh'];
       if (!VALID_TARGETS.includes(val)) {
-        result.usageError = `--deploy target must be one of: ${VALID_TARGETS.join(', ')}; got: ${val}`;
+        result.usageError =
+          `--deploy target must be one of: ${VALID_TARGETS.join(', ')}; got "${val}". ` +
+          'Run `phm ship --help` to see supported targets.';
         return result;
       }
       result.deployTarget = val;
@@ -112,14 +117,16 @@ function parseShipArgs(args: string[]): ParsedShipArgs {
       // comparing against process.cwd() (which fails when the user passes the
       // literal cwd as the first positional).
       if (pathSet) {
-        result.usageError = `unexpected extra argument: ${arg}`;
+        result.usageError =
+          `unexpected extra argument "${arg}"; \`phm ship\` accepts at most one project directory. ` +
+          'Run `phm ship <dir>` or `phm ship --help`.';
         return result;
       }
       result.projectPath = arg;
       pathSet = true;
       i++;
     } else {
-      result.usageError = `unknown flag: ${arg}`;
+      result.usageError = `unknown flag: ${arg}. Run \`phm ship --help\` to see supported options.`;
       return result;
     }
   }
@@ -374,21 +381,21 @@ export async function cmdShip(args: string[]): Promise<number> {
   const parsed = parseShipArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
   // A missing or non-directory path used to skip every check and print
   // GATE PASSED with exit 0, so a typo'd path read as a shippable project.
   if (!isDirectory(parsed.projectPath)) {
-    process.stderr.write(
-      red('error: ') + `project path is not a directory: ${parsed.projectPath}\n` +
-      'Pass an existing project directory, or run `ashlr ship` from inside one.\n',
+    writeCliError(
+      `project path is not a directory: ${parsed.projectPath}. ` +
+      'Pass an existing project directory (e.g. `phm ship .`), or cd into the project and run `phm ship`.',
     );
     return 2;
   }
 
-  // Load lifecycle/ship module (lazy — built by another M6 agent)
+  // Load lifecycle/ship module
   let runShipGate: ShipModule['runShipGate'];
   let deployFn: ShipModule['deploy'];
 
@@ -397,11 +404,7 @@ export async function cmdShip(args: string[]): Promise<number> {
     runShipGate = mod.runShipGate;
     deployFn = mod.deploy;
   } catch (err) {
-    process.stderr.write(
-      red('error: ') +
-      'Failed to load lifecycle/ship module (M6 core not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('ship', 'the pre-ship gate module'), err);
     return 1;
   }
 
@@ -411,9 +414,10 @@ export async function cmdShip(args: string[]): Promise<number> {
   try {
     gate = await runShipGate(parsed.projectPath, { strict: parsed.strict });
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Gate run failed: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Pre-ship gate failed (${cliErrorMessage(err)}). ` +
+      'Run `phm doctor` to check local tooling, or `phm --debug ship --gate` for a stack trace.',
+      err,
     );
     return 1;
   }
@@ -496,9 +500,12 @@ export async function cmdShip(args: string[]): Promise<number> {
       { confirm: parsed.confirm },
     );
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(
-      red('error: ') + `Deploy to ${parsed.deployTarget} failed: ${errMsg}\n`,
+    const errMsg = cliErrorMessage(err);
+    writeCliError(
+      `Deploy to ${parsed.deployTarget} failed (${errMsg}). ` +
+      `Verify target tooling and credentials, run \`phm ship --deploy ${parsed.deployTarget}\` for a dry-run, ` +
+      `or \`phm --debug ship --deploy ${parsed.deployTarget}\` for a stack trace.`,
+      err,
     );
 
     const result: ShipResult = {

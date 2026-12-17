@@ -5,7 +5,6 @@
 import { isAbsolute } from 'node:path';
 import { listCoordination } from '../core/agents/claim-store.js';
 import { acquireWorkClaim, buildContextBrief, readOpenWorkPullsFile, releaseWorkClaim, worldBriefBottlenecks, WORK_CLAIM_SCHEMA, type OpenWorkPullsRead } from '../core/agents/work-visibility.js';
-import { readWorldModel } from '../core/world/read.js';
 
 const CONTEXT_USAGE = `phm context --for-agent <lane> --json [--pulls <file>]
 phm context read|write ...   (company context; see phm context read --help)`;
@@ -60,7 +59,9 @@ export async function cmdAgentContext(args: string[], deps: {
     console.log(JSON.stringify({ error: 'pulls-unavailable', reason: pulls.reason }));
     return 1;
   }
-  const model = await (deps.readWorld ?? (() => readWorldModel({ force: args.includes('--refresh') })))();
+  // The world reader is 300 modules; `phm claim` shares this file and never needs it.
+  const model = await (deps.readWorld ?? (async () =>
+    (await import('../core/world/read.js')).readWorldModel({ force: args.includes('--refresh') })))();
   const claims = (deps.claims ?? listCoordination)();
   const brief = buildContextBrief({
     nowMs: Date.parse(model.generatedAt) || Date.now(),

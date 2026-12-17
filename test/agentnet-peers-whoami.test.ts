@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -56,6 +56,7 @@ describe('readPeerWhoami', () => {
   it('reports unavailable on a non-private bindings file', () => {
     if (process.platform === 'win32') return;
     writeFileSync(bindings, JSON.stringify({ version: 1, peers: [binding(0)] }), { mode: 0o644 });
+    chmodSync(bindings, 0o644);
     expect(readPeerWhoami(session(), { bindings, now: () => now })).toEqual({ status: 'unavailable' });
   });
 });

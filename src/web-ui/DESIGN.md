@@ -37,7 +37,7 @@ src/web-ui/
     command-palette/         CommandPalette, commands.ts (registry)
   data/
     api-types.ts             type-only re-exports from src/core/**
-    client.ts                 apiGet / apiPost / eventsUrl
+    client.ts                 apiGet / apiPost
     auth-store.ts             read-session + mutation-token authority (no React)
     cache.ts                   the resource cache (no React)
     sse.ts                     one EventSource, fans out to cache invalidation

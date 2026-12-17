@@ -14,6 +14,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, it } from 'vitest';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = resolve(__filename, '..');
@@ -55,7 +56,7 @@ describe('phx-needsyoudoc31 — NEEDS-YOU.md stays in sync', () => {
     const missing: string[] = [];
     for (const prefix of prefixes) {
       // Use a word-boundary match to avoid partial matches
-      const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escaped = escapeRegExp(prefix);
       const regex = new RegExp(`(?:^|\\s|>)${escaped}(?:\\s|<|$|:)`);
       if (!regex.test(doc)) {
         missing.push(prefix);

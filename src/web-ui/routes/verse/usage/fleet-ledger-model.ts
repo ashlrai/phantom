@@ -1,9 +1,11 @@
+import type { ResourceLaneRow as LedgerLane } from '../../../../core/fleet/runs-resource-ledger.js';
+
 export interface ResourceLaneRow {
   lane: string;
   running: number | null;
   target: number | null;
   held: boolean | null;
-  window: 'weekly' | 'credits' | 'none';
+  window: LedgerLane['window'];
   usedPct: number | null;
   creditsRemaining: number | null;
   resetAt: string | null;
@@ -45,7 +47,7 @@ const sourceState = (v: unknown): boolean => v === 'healthy' || v === 'missing' 
 const signal = (v: unknown, lane: string): boolean => v === undefined || v === null || (record(v) && v.lane === lane && number(v.lastFinishes) && Number.isInteger(v.lastFinishes) && v.lastFinishes <= 8 && number(v.emptyFailures) && Number.isInteger(v.emptyFailures) && v.emptyFailures <= v.lastFinishes && (v.state === 'ok' || v.state === 'suspect' || v.state === 'dead'));
 const laneRow = (v: unknown): boolean => record(v) && typeof v.lane === 'string' &&
   nullableNumber(v.running) && nullableNumber(v.target) && (v.held === null || typeof v.held === 'boolean') &&
-  (v.window === 'weekly' || v.window === 'credits' || v.window === 'none') && nullableNumber(v.usedPct) &&
+  (v.window === 'weekly' || v.window === '5h' || v.window === 'credits' || v.window === 'none') && nullableNumber(v.usedPct) &&
   nullableNumber(v.creditsRemaining) && nullableDate(v.resetAt) && nullableNumber(v.burnPctPerHour) &&
   nullableNumber(v.tokensPerHour6h) && nullableDate(v.projectedExhaustion) && nullableString(v.source) && signal(v.deadSignal, v.lane);
 const spend = (v: unknown): boolean => record(v) && number(v.rowsToday) && number(v.errorsToday) &&
@@ -82,7 +84,7 @@ export function staleness(asOf: string | null, nowMs: number, staleAfterMs = 15 
 }
 
 export function laneAsOf(row: ResourceLaneRow, ledgerAsOf: string | null): string | null {
-  if (row.source !== 'codex-personal-sessions' && row.source !== 'claude-native-usage') return ledgerAsOf;
+  if (row.source !== 'codex-personal-sessions' && row.source !== 'claude-native-usage' && row.source !== 'zai-lane-resources') return ledgerAsOf;
   return record(row.observation) && row.observation.source === row.source && typeof row.observation.asOf === 'string'
     ? row.observation.asOf : null;
 }
@@ -140,6 +142,7 @@ export function ledgerRows(data: ResourceLedgerV1, nowMs: number) {
   return data.lanes.map(row => ({
     lane: row.lane,
     usage: row.window === 'weekly' ? row.usedPct === null ? 'weekly usage unknown' : `${grouped(row.usedPct)} % of weekly`
+      : row.window === '5h' ? row.usedPct === null ? '5-hour usage unknown' : `${grouped(row.usedPct)} % of 5-hour window`
       : row.window === 'credits' ? row.creditsRemaining === null ? 'credits unknown' : `${grouped(row.creditsRemaining)} credits left` : 'no cap tracked',
     resets: future(row.resetAt, nowMs, 'resets'),
     burn: row.burnPctPerHour !== null ? `${row.burnPctPerHour.toFixed(1)} %/h`

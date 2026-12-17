@@ -35,3 +35,17 @@ export function darwinCapacityDiagnostics(options = {}) {
   } catch { /* Unknown pressure stays explicit and does not alter admission. */ }
   return result;
 }
+
+/** Reclaimable hosted Darwin memory: free plus inactive and speculative
+ * pages, which macOS hands back on demand. Purgeable pages already sit inside
+ * the active or inactive counts, so they are not added again. os.freemem() reports only
+ * the free pages (1.7 of 7 GiB on a hosted macos-15 runner, with 2.4 GiB more
+ * inactive), which held every Mac qualification shard to one serial worker.
+ * Counted only at normal pressure with every field observed; otherwise null. */
+export function darwinReclaimableBytes(sample) {
+  if (!sample || sample.pressureLevel !== 1) return null;
+  const parts = [sample.vmFreeBytes, sample.inactiveBytes, sample.speculativeBytes];
+  if (!parts.every((value) => Number.isSafeInteger(value) && value >= 0)) return null;
+  const total = parts.reduce((sum, value) => sum + value, 0);
+  return Number.isSafeInteger(sample.totalBytes) && total <= sample.totalBytes ? total : null;
+}

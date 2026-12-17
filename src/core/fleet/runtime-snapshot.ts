@@ -10,6 +10,7 @@ import { readFleetRunsDirState } from './runs-dir-state.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from './tailnet-peers.js';
 import { treeVersionFromPackageJson } from '../verse/release-version-guard.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { toPosixPath } from '../util/posix-path.js';
 
 const UNKNOWN = 'UNKNOWN';
 /** Largest epoch-millisecond instant `Date` can represent (±8.64e15 ms). */
@@ -114,7 +115,7 @@ export async function readRuntimeSnapshot(deps: FleetRuntimeDeps): Promise<Runti
   if (home !== null && root !== null) {
     const rel = relative(home, root);
     stateRoot = rel === '' ? '~' : rel !== '..' && !rel.startsWith(`..${sep}`) && !resolve(root).startsWith(`${sep}${sep}`)
-      ? `~/${rel.split(sep).join('/')}` : '[path outside home]';
+      ? `~/${toPosixPath(rel)}` : '[path outside home]';
   }
   // Scan and board capture happen at the entry instant `now`; the observation
   // instant settles after the worker read — keep raw instants, evaluate at asOf.

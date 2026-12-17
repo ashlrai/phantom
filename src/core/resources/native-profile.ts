@@ -11,6 +11,7 @@ import {
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { inspectPrivateDirectory } from '../universe/artifacts.js';
 import { fsyncDirectory } from '../util/durability.js';
+import { isRecord } from '../util/is-record.js';
 
 export type ResourceNativeProfileProvider = 'codex' | 'claude' | 'grok';
 export interface ResourceNativeProfileOptions { provider: ResourceNativeProfileProvider; directory: string; executable: string }
@@ -402,10 +403,6 @@ interface RepinInspection {
   manifestExecutable: string;
   preparedBootId?: string;
   identityConsistent: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const own = Object.keys(value); return own.length === keys.length && own.every((key, index) => key === keys[index]);

@@ -91,6 +91,8 @@ export interface MaintClassPlan {
   reapReasons?: Record<string, number>;
   protectReasons?: Record<string, number>;
   prefixes?: Record<string, WorktreeCounts>;
+  /** Worktree classes only: each folder the scan kept, with the protect reason it counted. */
+  kept?: { name: string; reason: string }[];
 }
 
 export interface MaintPolicy {
@@ -549,8 +551,9 @@ function listWorktrees(ctx: ScanCtx, root: string, job?: string): { names: strin
 
 async function scanWorktrees(ctx: ScanCtx, root: string, listing: ReturnType<typeof listWorktrees>, outcomes: Awaited<ReturnType<typeof worktreeOutcomes>>,
   activity: Awaited<ReturnType<typeof worktreeActivity>>, deps: MaintDeps): Promise<Pick<MaintClassPlan,
-    'candidates' | 'complete' | keyof WorktreeCounts | 'prefixes'>> {
+    'candidates' | 'complete' | keyof WorktreeCounts | 'prefixes' | 'kept'>> {
   const candidates: MaintCandidate[] = [];
+  const kept: { name: string; reason: string }[] = [];
   const reapReasons: Record<string, number> = {};
   const protectReasons: Record<string, number> = {};
   const prefixes = new Map<string, WorktreeCounts>();
@@ -567,6 +570,7 @@ async function scanWorktrees(ctx: ScanCtx, root: string, listing: ReturnType<typ
       prefixes.set(prefix, counts);
       counts.scanned++;
       const protect = (reason: string) => {
+        kept.push({ name, reason });
         counts.protected++;
         bump(counts.protectReasons, reason);
         bump(protectReasons, reason);
@@ -606,7 +610,7 @@ async function scanWorktrees(ctx: ScanCtx, root: string, listing: ReturnType<typ
   }));
   return { candidates: candidates.sort((a, b) => a.path.localeCompare(b.path)), complete,
     scanned: names.length, reapable: candidates.length, protected: names.length - candidates.length, reapReasons, protectReasons,
-    prefixes: Object.fromEntries(prefixes) };
+    prefixes: Object.fromEntries(prefixes), kept: kept.sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
 function scanBridgeTargets(ctx: ScanCtx): MaintCandidate[] {

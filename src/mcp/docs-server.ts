@@ -19,7 +19,7 @@ const DEFAULT_LIMIT = 10;
 const MAX_PAGE_BYTES = 256 * 1024;
 
 function invalid(): never {
-  throw new McpError(ErrorCode.InvalidParams, 'Invalid docs arguments.');
+  throw new McpError(ErrorCode.InvalidParams, 'Invalid docs arguments. Use search {query, limit?: 1..50}, list_pages {prefix?} or get_page {slug}; no other fields are accepted.');
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -57,7 +57,7 @@ export function createDocsServer(docsDir: string = defaultDocsDir()): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
     {
       name: 'search',
-      description: 'Lexical search over docs page titles, paths and bodies. Returns ranked slugs with title, score and a short snippet.',
+      description: 'Find docs pages by keyword. Returns ranked slugs with title, score and snippet; pass a slug to get_page to read one. Use first when you do not know the slug.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -71,7 +71,7 @@ export function createDocsServer(docsDir: string = defaultDocsDir()): Server {
     },
     {
       name: 'list_pages',
-      description: 'List docs pages (slug, title, description, size, site URL), sorted by slug. Optional prefix filters by slug, e.g. "contracts/".',
+      description: 'Browse docs pages by slug (slug, title, description, bytes, site URL). Optional prefix narrows to a folder, e.g. "contracts/". Use to enumerate; use search to find by topic.',
       inputSchema: {
         type: 'object',
         properties: { prefix: { type: 'string', maxLength: 200 } },
@@ -81,7 +81,7 @@ export function createDocsServer(docsDir: string = defaultDocsDir()): Server {
     },
     {
       name: 'get_page',
-      description: 'Return the full Markdown of one docs page by slug (path under docs/ without .md), truncated at 256 KiB with a flag.',
+      description: 'Read one docs page in full by slug (path under docs/ without .md, from search or list_pages). Truncated at 256 KiB with a flag.',
       inputSchema: {
         type: 'object',
         properties: { slug: { type: 'string', minLength: 1, maxLength: 200 } },
@@ -95,10 +95,10 @@ export function createDocsServer(docsDir: string = defaultDocsDir()): Server {
     const name = request.params.name;
     const json = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
     if (name !== 'search' && name !== 'list_pages' && name !== 'get_page') {
-      throw new McpError(ErrorCode.InvalidParams, 'Unknown docs tool.');
+      throw new McpError(ErrorCode.InvalidParams, 'Unknown docs tool. Use search, list_pages or get_page.');
     }
     if (!existsSync(docsDir)) {
-      return { isError: true, content: [{ type: 'text' as const, text: 'Docs are not available in this installation.' }] };
+      return { isError: true, content: [{ type: 'text' as const, text: 'Docs are not shipped in this installation. Read them at https://verse.ashlr.ai/docs/<slug>.md instead.' }] };
     }
     try {
       if (name === 'search') {
@@ -120,14 +120,14 @@ export function createDocsServer(docsDir: string = defaultDocsDir()): Server {
       const slug = args['slug'];
       if (!isSafeSlug(slug)) invalid();
       const page = readDocsPage(docsDir, slug);
-      if (!page) return { isError: true, content: [{ type: 'text' as const, text: 'No such docs page. Use list_pages or search for a slug.' }] };
+      if (!page) return { isError: true, content: [{ type: 'text' as const, text: 'No such docs page. Call search {query} or list_pages {prefix?} to find the exact slug.' }] };
       const truncated = Buffer.byteLength(page.text, 'utf8') > MAX_PAGE_BYTES;
       const text = truncated ? Buffer.from(page.text, 'utf8').subarray(0, MAX_PAGE_BYTES).toString('utf8') : page.text;
       return json({ slug: page.slug, title: page.title, url: docsPageUrl(page.slug), truncated, text });
     } catch (error) {
       if (error instanceof McpError) throw error;
       // Never echo paths or the underlying error.
-      return { isError: true, content: [{ type: 'text' as const, text: 'Docs unavailable; check the arguments.' }] };
+      return { isError: true, content: [{ type: 'text' as const, text: 'Docs could not be read. Retry with list_pages to confirm the slug, or read the page on the docs site.' }] };
     }
   });
   return server;

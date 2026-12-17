@@ -32,7 +32,7 @@ credits, so they keep working after the subscription window is spent.
   own PR. Everything else is triaged in Needs you with a Clean or Held verdict.
 
 How it works, the delivery contract, the budget math and every failure code:
-[`docs/CLOUD.md`](https://github.com/ashlrai/ashlr-hub/blob/master/docs/CLOUD.md).
+[`docs/CLOUD.md`](https://github.com/ashlrai/phantom/blob/master/docs/CLOUD.md).
 
 ### The Devin lane (3.15)
 
@@ -51,4 +51,4 @@ gates as cloud PRs, where a Devin PR merges only at a stage that names Devin
 and with judges from two different model families; otherwise it is shadow and
 waits for you. Setup (including Devin's training opt-out and GitHub
 integration) and limits:
-[`docs/DEVIN.md`](https://github.com/ashlrai/ashlr-hub/blob/master/docs/DEVIN.md).
+[`docs/DEVIN.md`](https://github.com/ashlrai/phantom/blob/master/docs/DEVIN.md).

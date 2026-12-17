@@ -19,8 +19,8 @@ async function command(args: string[], mergeOnly: boolean): Promise<number> {
   const usage = mergeOnly ? `Usage: phm pulse merge-latency [--jobs <jobs.jsonl>] [--json]
 Reads all attempts in metrics/jobs.jsonl under ~/.ashlr-runs or an absolute $ASHLR_RUNS_DIR. Use --jobs to read a different ledger.
 Stages: publish to ci_start, ci_start to ci_complete, ci_complete to merged, publish to merged.
-JSON: pulse.merge-latency.v1; seconds are observed totals, never estimates.
-Each job ID must name one attempt. Missing, invalid, repeated or reversed boundaries are unknown.
+JSON: pulse.merge-latency.v1; queue_to_merge_timing adds one typed, plain-words path for queue-to-merge timing with explicit unavailable reasons.
+Each job ID must name one attempt. Missing, invalid, repeated or reversed boundaries stay unavailable instead of being guessed.
 Outcome MERGED uses mergedAt when supplied, otherwise its event time. Line order does not matter.`
     : USAGE;
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
@@ -56,6 +56,7 @@ function gitDiagnosticsOutput(report: ReturnType<typeof jobLatency>, json: boole
   if (!repositories) return 'Git diagnostics: unknown (no git_operation rows).';
   const ms = (n: number | null) => n === null ? 'unknown' : `${n}ms`;
   return [`Git diagnostics (slow fetch = ${slow_fetch_ms}ms or more):`, ...repositories.map(r =>
-    `${r.repo ?? '(unknown repository)'}: ${r.fetches} fetches, ${r.slow_fetches ?? 'unknown'} slow, slowest ${ms(r.fetch_max_ms)}, total ${ms(r.fetch_total_ms)}; `
+    `${r.repo ?? '(unknown repository)'}: ${r.fetches} fetches, ${r.slow_fetches ?? 'unknown'} slow, ${r.repeated_fetch_timeouts} repeated fetch timeouts, `
+    + `${r.fetch_timeout_events} timed-out fetches, ${r.slow_operations} slow operations, slowest ${ms(r.fetch_max_ms)}, total ${ms(r.fetch_total_ms)}; `
     + `${r.index_lock_failures} index.lock failures (${r.concurrent_index_lock_failures ?? 0} at the same time as another lane).`)].join('\n');
 }

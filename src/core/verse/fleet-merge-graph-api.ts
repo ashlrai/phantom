@@ -7,7 +7,7 @@
  */
 import { readTaskCheckJobs } from '../../cli/fleet-task-check.js';
 import { mergeGraph } from '../fleet/merge-graph.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_MERGE_GRAPH_PATH = '/api/verse/fleet/control/merge-graph';

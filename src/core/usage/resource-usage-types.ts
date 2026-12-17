@@ -1,11 +1,14 @@
 /**
  * resource-usage-types.ts — the wire contract for the "Every resource" usage
- * panel (RQ-NIGHT-USAGE-1). Pure types plus the fixed resource roster: this
- * file imports NOTHING, so both the node readers (resource-usage.ts) and the
- * browser model (web-ui usage-resources-model.ts) can share it.
+ * panel (RQ-NIGHT-USAGE-1). Pure types plus the fixed resource roster: the
+ * only import is a pure leaf guard, so both the node readers
+ * (resource-usage.ts) and the browser model (web-ui usage-resources-model.ts)
+ * can share it.
  */
 
-/** The twelve resources, in panel order. */
+import { isFiniteNumber } from '../util/is-finite-number.js';
+
+/** The eleven resources, in panel order. */
 export const USAGE_RESOURCES = [
   { id: 'ultra', label: 'Ultra (Cursor + Grok pool)' },
   { id: 'claude-max', label: 'Claude Max' },
@@ -14,7 +17,7 @@ export const USAGE_RESOURCES = [
   { id: 'codex-personal', label: 'codex-personal' },
   { id: 'devin', label: 'Devin' },
   { id: 'zai', label: 'zai' },
-  { id: 'agy', label: 'agy' },
+  { id: 'agy', label: 'Google AI Ultra · Antigravity five-hour' },
   { id: 'gemini-workspace', label: 'Gemini (Workspace)' },
   { id: 'local', label: 'local' },
   { id: 'stacksync', label: 'Stacksync' },
@@ -82,11 +85,6 @@ export function asUsageRecord(value: unknown): Record<string, unknown> {
   return isUsageRecord(value) ? value : {};
 }
 
-/** Narrow an unknown value to a finite number. */
-export function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
 /** Narrow an unknown value to a finite non-negative number. */
 export function isNonNegativeNumber(value: unknown): value is number {
   return isFiniteNumber(value) && value >= 0;
@@ -152,7 +150,7 @@ export function parseDispatchStatus(
 
 /** True when `path` contains a `.codex*` path segment (forbidden for usage readers/profiles). */
 export function isCodexHomePath(path: string): boolean {
-  return /(?:^|\/)\.codex[^/]*(?:\/|$)/.test(path);
+  return /(?:^|[/\\])\.codex[^/\\]*(?:[/\\]|$)/i.test(path);
 }
 
 export type DeadlineOutcome<T> =

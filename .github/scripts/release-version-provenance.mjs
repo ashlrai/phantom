@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global process, console */
+/* global process, console, fetch */
 // Release version provenance (pull_request only, read-only).
 //
 // release-please owns version bumps: its PR merge leaves the
@@ -58,12 +58,52 @@ export function checkPullRequest({ base, head, headRef, headRepository, cwd }) {
   return judgeVersionProvenance({ base: carriers(mergeBase), head: carriers(head), headRef, headRepository });
 }
 
+/** A merge-queue branch is gh-readonly-queue/<base>/pr-<number>-<base sha>. */
+export const MERGE_QUEUE_REF = /^refs\/heads\/gh-readonly-queue\/[^/]+\/pr-([1-9][0-9]{0,9})-[0-9a-f]{40}$/;
+
+/**
+ * merge_group has no pull_request payload, so HEAD_REF and HEAD_REPOSITORY are
+ * empty there. Read the queued PR named by the merge-queue ref and judge with
+ * its real head branch and repository. Only a version bump asks, so ordinary
+ * queue runs make no API call.
+ */
+export async function resolveQueuedPullRequest({ mergeGroupHeadRef, readPull }) {
+  const match = MERGE_QUEUE_REF.exec(mergeGroupHeadRef ?? '');
+  if (!match) return null;
+  const pull = await readPull(Number(match[1]));
+  const headRef = pull?.head?.ref;
+  const headRepository = pull?.head?.repo?.full_name;
+  if (typeof headRef !== 'string' || typeof headRepository !== 'string') throw new Error('queued pull request head unavailable');
+  return { number: Number(match[1]), headRef, headRepository };
+}
+
+async function readPullFromGitHub(number) {
+  const url = 'https://api.github.com/repos/' + CANONICAL_REPOSITORY + '/pulls/' + number;
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (process.env.GH_TOKEN) headers.Authorization = 'Bearer ' + process.env.GH_TOKEN;
+  let response = await fetch(url, { headers });
+  if (response.status === 403 && headers.Authorization) {
+    delete headers.Authorization;
+    response = await fetch(url, { headers });
+  }
+  if (!response.ok) throw new Error('queued pull request read failed: HTTP ' + response.status);
+  return response.json();
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const verdict = checkPullRequest({
+    const input = {
       base: process.env.BASE_SHA, head: process.env.HEAD_SHA,
       headRef: process.env.HEAD_REF, headRepository: process.env.HEAD_REPOSITORY, cwd: process.cwd(),
-    });
+    };
+    let verdict = checkPullRequest(input);
+    if (!verdict.ok && !input.headRef) {
+      const queued = await resolveQueuedPullRequest({ mergeGroupHeadRef: process.env.MERGE_GROUP_HEAD_REF, readPull: readPullFromGitHub });
+      if (queued) {
+        console.log('release version provenance: merge queue PR #' + queued.number + ' head ' + queued.headRepository + ':' + queued.headRef);
+        verdict = checkPullRequest({ ...input, headRef: queued.headRef, headRepository: queued.headRepository });
+      }
+    }
     if (verdict.ok) {
       console.log(`release version provenance: ${verdict.reason}`);
     } else {

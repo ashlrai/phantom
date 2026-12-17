@@ -224,9 +224,11 @@ describe('GET /api/verse/fleet/control/session-find', () => {
 describe('phm sessions find', () => {
   const run = async (args: string[], read: Parameters<typeof cmdSessionFind>[1] = async query => buildSessionFind(await liveList(), parts(), findWords(query), NOW)) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const code = await cmdSessionFind(args, read);
-    return { code, out: log.mock.calls.map(call => String(call[0])).join('\n'), err: stderr.mock.calls.map(call => String(call[0])).join('') };
+    const err = errorLog.mock.calls.map(call => `${call[0]}\n`).join('') + stderr.mock.calls.map(call => String(call[0])).join('');
+    return { code, out: log.mock.calls.map(call => String(call[0])).join('\n'), err };
   };
 
   it('prints the results as text or JSON and passes the words and filters on', async () => {
@@ -262,12 +264,19 @@ describe('phm sessions find', () => {
   });
 
   it('exits 2 for bad usage and 1 when sessions cannot be read', async () => {
-    for (const args of [[], ['a'], ['pass', '--follow'], ['pass', '--lane', '../etc'], ['ab'.repeat(101)]]) {
+    for (const [args, reason, command] of [
+      [[], 'needs at least one word of two or more characters', 'phm sessions find rebase'],
+      [['a'], 'needs at least one word of two or more characters', 'phm sessions find rebase'],
+      [['pass', '--follow'], "Unknown option '--follow'", 'phm sessions find --help'],
+      [['pass', '--lane', '../etc'], '--lane needs a name', 'phm sessions find rebase --lane claude'],
+      [['ab'.repeat(101)], 'search query exceeds 200 characters', 'phm sessions find rebase'],
+    ] as const) {
       vi.restoreAllMocks();
       const read = vi.fn();
-      const result = await run(args, read as never);
+      const result = await run([...args], read as never);
       expect([args, result.code]).toEqual([args, 2]);
-      expect(result.err).toContain('Usage: phm sessions find <words>');
+      expect(result.err).toContain(reason);
+      expect(result.err).toContain(`\`${command}\``);
       expect(read).not.toHaveBeenCalled();
     }
     vi.restoreAllMocks();

@@ -17,6 +17,7 @@
 .table td { padding: var(--space-1) var(--space-2) var(--space-1) 0; font-variant-numeric: tabular-nums; vertical-align: baseline; }
 .table tr[data-age-state='stuck'] td { color: var(--status-danger-solid); }
 .table tr[data-age-state='long'] td { color: var(--status-warning-solid); }
+.table tr[data-tone='warn'] td { color: var(--status-warning-solid); }
 .table tr[data-status='held'] td, .table tr[data-status='claimed'] td { color: var(--text-secondary); }
 .num { text-align: right; }
 .job { all: unset; cursor: pointer; margin-right: var(--space-2); color: var(--accent-500); }

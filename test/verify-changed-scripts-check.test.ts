@@ -128,5 +128,7 @@ describe('runScriptsTypecheck', () => {
       errors.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
-  }, 120000);
+    // Two full scripts-program type checks; 120 s timed out under full-suite load on
+    // ubuntu authority 3/3 (run 49843570037). Allow 300 s.
+  }, 300000);
 });

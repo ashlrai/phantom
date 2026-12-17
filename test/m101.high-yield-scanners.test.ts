@@ -166,6 +166,9 @@ let repo: string;
 
 beforeEach(() => {
   repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-m101-'));
+  // Isolate PATH so credentialExecFile's installedSecrets() probe never
+  // inspects ambient host binaries or symlinks outside the test fixture.
+  vi.stubEnv('PATH', '');
 
   // Safe default: execFile errors (no real subprocesses)
   _execFileImpl = vi.fn((...args: unknown[]) => {
@@ -177,6 +180,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   try { fs.rmSync(repo, { recursive: true, force: true }); } catch { /* ignore */ }
   vi.clearAllMocks();
 });

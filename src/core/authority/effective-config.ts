@@ -59,7 +59,9 @@ import {
   currentHostBinding,
   runningPackageRoot,
   verifyAuthoritySurface,
+  verifyReleaseAttestation,
   type ConfinementProbe,
+  type ReleaseAttestation,
   type SurfaceTarget,
   type SurfaceVerification,
 } from './surface.js';
@@ -433,6 +435,11 @@ export interface StandingEvaluation {
   pauseCode: GrantPauseCode | null;
   grant: StandingGrantV1 | null;
   envelopeDigest: string | null;
+  /**
+   * Set when an active `signed-release` grant authorizes a publisher-signed
+   * release other than the one it was signed for (null otherwise).
+   */
+  carried: ReleaseAttestation | null;
   switch: AutonomySwitch;
   switchReadable: boolean;
   effectiveSwitch: AutonomySwitch;
@@ -481,33 +488,41 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   const kill = killSwitchOn();
   const ledgerMode: LedgerReadMode = opts.mode === 'fresh' ? 'prefix' : 'cached';
   const snapshot = ledgerSnapshot(ledgerMode);
-  const surface = verifyAuthoritySurface(opts.surface, { fresh: opts.mode === 'fresh' && opts.surfaceHashes !== 'unchanged', nowMs });
-  const confinement = confinementAvailable();
+  let surfaceResult: SurfaceVerification | undefined;
+  const surface = (): SurfaceVerification =>
+    (surfaceResult ??= verifyAuthoritySurface(opts.surface, { fresh: opts.mode === 'fresh' && opts.surfaceHashes !== 'unchanged', nowMs }));
+  let confinementResult: ConfinementProbe | undefined;
+  const confinement = (): ConfinementProbe => (confinementResult ??= confinementAvailable());
+  const finish = (result: Omit<StandingEvaluation, 'confinement' | 'surface'>): StandingEvaluation =>
+    Object.defineProperties(result, {
+      confinement: { enumerable: true, get: confinement },
+      surface: { enumerable: true, get: surface },
+    }) as StandingEvaluation;
   const base = {
     checkedAt,
     switch: clamp.clamp.switch,
     switchReadable: clamp.state !== 'invalid',
     kill,
     ledger: { chain: snapshot.chain, head: snapshot.head, brokenAtSeq: snapshot.brokenAtSeq, reason: snapshot.reason },
-    confinement,
-    surface,
   };
-  const dark = (fields: Partial<StandingEvaluation> & Pick<StandingEvaluation, 'grantState' | 'grantReason'>): StandingEvaluation => ({
-    ...base,
-    inactiveReason: fields.grantReason,
-    rejectCode: null,
-    pauseCode: null,
-    grant: null,
-    envelopeDigest: null,
-    effectiveSwitch: 'off',
-    maxSwitchWithoutGrant: 'off',
-    position: null,
-    rollout: null,
-    lastRolloutMove: null,
-    policy: null,
-    config: null,
-    ...fields,
-  });
+  const dark = (fields: Partial<StandingEvaluation> & Pick<StandingEvaluation, 'grantState' | 'grantReason'>): StandingEvaluation =>
+    finish({
+      ...base,
+      inactiveReason: fields.grantReason,
+      rejectCode: null,
+      pauseCode: null,
+      grant: null,
+      envelopeDigest: null,
+      carried: null,
+      effectiveSwitch: 'off',
+      maxSwitchWithoutGrant: 'off',
+      position: null,
+      rollout: null,
+      lastRolloutMove: null,
+      policy: null,
+      config: null,
+      ...fields,
+    });
 
   const installed = readInstalledGrant();
   if (installed.state === 'none') {
@@ -515,11 +530,18 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   }
   if (installed.state === 'invalid') return dark({ grantState: 'invalid', grantReason: installed.reason });
 
+  const installedGrant = installed.envelope.payload;
+  const verifiedSurface = surface();
   const verdict = verifyStandingGrant(installed.envelope, {
     nowMs,
     hostBinding: currentHostBinding(),
-    surfaceDigest: surface.ok ? surface.digest : null,
-    surfaceReason: surface.ok ? null : surface.reason,
+    surfaceDigest: verifiedSurface.ok ? verifiedSurface.digest : null,
+    surfaceReason: verifiedSurface.ok ? null : verifiedSurface.reason,
+    // Read only when it could matter: a signed-release grant on other code.
+    releaseAttestation: verifiedSurface.ok && installedGrant.surfacePolicy === 'signed-release' && installedGrant.authoritySurfaceDigest !== verifiedSurface.digest
+      ? verifyReleaseAttestation(verifiedSurface.packageRoot, verifiedSurface.digest)
+      : null,
+    carriedVersions: snapshot.index.carried.get(installedGrant.grantId)?.versions ?? [],
     // Every grant ever accepted raises the floor too: putting an OLDER signed
     // grant back (sequence rollback) is refused even if it never expired.
     minGrantSeq: Math.max(snapshot.index.minGrantSeq, snapshot.index.maxAcceptedGrantSeq),
@@ -570,9 +592,12 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   let inactiveReason: string | null = null;
   if (kill) inactiveReason = 'Stop is engaged (~/.ashlr/KILL).';
   else if (effectiveSwitch === 'off') inactiveReason = clamp.state === 'invalid' ? `The autonomy switch is unreadable (${clamp.reason}), so it reads as Off.` : 'The autonomy switch is Off.';
-  if (effectiveSwitch !== 'off' && !confinement.ok) {
-    effectiveSwitch = 'off';
-    inactiveReason = `No OS confinement: ${confinement.reason}`;
+  if (effectiveSwitch !== 'off') {
+    const checkedConfinement = confinement();
+    if (!checkedConfinement.ok) {
+      effectiveSwitch = 'off';
+      inactiveReason = `No OS confinement: ${checkedConfinement.reason}`;
+    }
   }
   let policy: EffectivePolicy | null = null;
   let configUsed: AshlrConfig | null = null;
@@ -586,7 +611,7 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
       policy = computeEffectivePolicy({ grant, position, switch: effectiveSwitch, config: loaded.cfg, nowMs });
     }
   }
-  return {
+  return finish({
     ...base,
     grantState: 'active',
     grantReason: null,
@@ -595,6 +620,7 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
     pauseCode: null,
     grant,
     envelopeDigest: verdict.envelopeDigest,
+    carried: verdict.carried,
     effectiveSwitch,
     maxSwitchWithoutGrant: cap,
     position,
@@ -602,20 +628,31 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
     lastRolloutMove: snapshot.index.rollout.get(grant.grantId) ?? null,
     policy,
     config: configUsed,
-  };
+  });
 }
 
 /**
  * Ledger the state transitions an evaluation revealed, once each: a grant
- * that expired, or paused because the authority code changed. The daemon
+ * that expired, paused because the authority code changed, or carried to a
+ * new publisher-signed release (whose version becomes its floor). The daemon
  * calls this every tick; display paths never write.
  */
 export function recordStandingTransitions(evaluation: StandingEvaluation, actor: FleetActor = 'daemon'): void {
   const grant = evaluation.grant;
   if (!grant || evaluation.ledger.chain === 'broken') return;
   const snapshot = ledgerSnapshot('cached');
-  if (evaluation.grantState === 'expired' && !snapshot.index.expiredGrantIds.has(grant.grantId)) {
+  if (evaluation.grantState === 'expired' && grant.expiresAt !== null && !snapshot.index.expiredGrantIds.has(grant.grantId)) {
     appendLedger({ kind: 'grant:expired', actor, grantId: grant.grantId, repo: null, data: { grantId: grant.grantId, expiresAt: grant.expiresAt } });
+  }
+  const carried = evaluation.grantState === 'active' ? evaluation.carried : null;
+  if (carried && !snapshot.index.carried.get(grant.grantId)?.digests.has(carried.surfaceDigest)) {
+    appendLedger({
+      kind: 'grant:surface-carried',
+      actor,
+      grantId: grant.grantId,
+      repo: null,
+      data: { grantId: grant.grantId, surfaceDigest: carried.surfaceDigest, version: carried.version, revision: carried.revision },
+    });
   }
   if (evaluation.pauseCode === 'authority-code-changed' && !snapshot.index.pausedCodes.get(grant.grantId)?.has('authority-code-changed')) {
     appendLedger({
@@ -696,7 +733,7 @@ export function currentStandingPolicyReadiness(): StandingPolicyReadiness {
       policyCache.set(key, entry);
     }
     const ev = entry!.evaluation;
-    if (ev.grant && nowMs >= Date.parse(ev.grant.expiresAt)) {
+    if (ev.grant && ev.grant.expiresAt !== null && nowMs >= Date.parse(ev.grant.expiresAt)) {
       return { policy: null, grantState: 'expired', reason: 'The standing grant has expired.' };
     }
     const policy = ev.policy && ev.grant && !kill ? ev.policy : null;

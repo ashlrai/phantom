@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { appendProposalPr, gatherProposals, latestProposalPrs, openProposalPr, proposalPrState, readProposalPrs, renderProposal } from '../core/improve/loop.js';
 import type { ProposalKindCost } from '../core/improve/proposal-cost.js';
 import type { ExperimentObserveReport } from '../core/improve/experiment-observe.js';
+import { formatExperimentArmReview } from '../core/router/experiment-arms.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
@@ -44,6 +45,13 @@ const USAGE = `Usage:
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
   const val = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  // --help / -h print usage on stdout and exit 0 without running the verb.
+  // README points at `phm improve propose`; its `--help` used to exit 2.
+  if (args.includes('--help') || args.includes('-h')) {
+    const usage = { experiment: EXPERIMENT_USAGE, knowledge: KNOWLEDGE_USAGE, nightly: NIGHTLY_USAGE, learning: LEARNING_USAGE }[args[0] ?? ''];
+    console.log(usage ?? USAGE);
+    return 0;
+  }
   switch (args[0]) {
     case 'propose': return propose(args, val);
     case 'register': return register(args[1]);
@@ -912,6 +920,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
         `ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`,
         `launch_fail=${a.launch_fail_rate ?? 'unknown'} launch_retry=${a.launch_retry_rate ?? 'unknown'} launch_give_up=${a.launch_give_up_rate ?? 'unknown'}`,
         `revert_rate=${a.revert_rate ?? 'unknown'}`,
+        formatExperimentArmReview(a),
       ].join(' '));
     }
     for (const d of r.arms.deltas) {
@@ -924,7 +933,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  observedDelta candidate (${e.metric_column}): ${diff} (n=${ns}) — windowComplete/guardrailBreaches stay caller-supplied`);
     }
     for (const c of r.arms.other) {
-      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
+      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved} ${formatExperimentArmReview(c)}`);
     }
   }
   const degraded = observeEvidenceDegraded(r);

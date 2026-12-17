@@ -27,7 +27,12 @@ mobile, desktop, page, cli.
   shared comms request queue's `pending` rows in `~/.ashlr/comms/requests.jsonl`,
   counted on the one channel `runCommsCycle`'s transport pick would drain them
   through — telegram while `telegramEnabled`, the configured telegram channel
-  itself while enabled but unable to send, iMessage otherwise) and
+  itself while enabled but unable to send, iMessage otherwise) and, on
+  every owner-channel row (telegram, email, imessage, desktop), the
+  owner-thread reply destinations `readOwnerUndeliveredReplies` still owes a
+  confirmed delivery (the same set the unified inbox's `owner-delivery` source
+  itemizes and `phm comms status` reports as `undeliveredReplies`, counted
+  only under a complete thread read and receipts-fold coverage) and
   `paired`
   comes from the channel's pairing record (`queue/telegram-pair.json`,
   `queue/email-paired.json`, or the `comms.imessageAllow`/`imessageHandle`
@@ -62,8 +67,11 @@ mobile, desktop, page, cli.
 one of `INBOUND_CHANNELS` and shares none of the `add` paths.
 
 - `slack status [--json]` parses `~/.ashlr/agent-network.toml` and
-  `~/.ashlr/comms.toml`, and reads the bounded `slack-bridge` journal under the
-  runs dir. It reports `phm_` reference names only, never a token value.
+  `~/.ashlr/comms.toml` and reads the bounded `slack-bridge` journals under the
+  runs dir. `outbound` reports delivery and claim-notice pass tallies, with
+  skipped and omitted coverage markers when applicable. A missing outbound
+  journal has zero counts. An unreadable one reports `degraded` with counts
+  omitted. Credential fields contain `phm_` reference names only.
 - `slack map [--topic <t>] [--snapshot <file>] [--json]` is a dry run: the
   topic/channel table, one topic's route, and the audience gates and send-policy
   verdict for an operator-supplied `{conversation, members}` snapshot.

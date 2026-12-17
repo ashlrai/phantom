@@ -525,7 +525,7 @@ exit "\${TEST_OSV_RC:-0}"
         id: 'GHSA-fc5q-39xc-vjpf',
         package: 'picomatch',
         graph: 'full',
-        expires: '2026-12-17T00:00:00Z',
+        expires: '2099-01-01T00:00:00Z',
         reason: 'No fixed release; dev-only build tooling.',
       };
       const advisory = (id: string) => ({
@@ -856,7 +856,7 @@ exit 0
       expect(fullFallback.count).toBe(3);
       expect(fullFallback.fallbackConfig).toContain('[[IgnoredVulns]]');
       expect(fullFallback.fallbackConfig).toContain('id = "GHSA-fc5q-39xc-vjpf"');
-      expect(fullFallback.fallbackConfig).toContain('ignoreUntil = 2026-12-17T00:00:00Z');
+      expect(fullFallback.fallbackConfig).toContain('ignoreUntil = 2099-01-01T00:00:00Z');
 
       const productionFallback = runScenario({
         report: cleanReport,
@@ -880,7 +880,7 @@ exit 0
       expect(raycastProductionFallback.status).toBe(0);
       expect(raycastProductionFallback.count).toBe(3);
       expect(raycastProductionFallback.fallbackConfig).toContain(
-        'ignoreUntil = 2026-12-17T00:00:00Z',
+        'ignoreUntil = 2099-01-01T00:00:00Z',
       );
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true });

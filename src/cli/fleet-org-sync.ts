@@ -7,10 +7,10 @@
  * src/core/org/agent-plane-outbox.ts; this file parses argv and renders.
  */
 import {
-  orgRunsRoot,
   orgStoreErrorMessage,
   parseOrgPlaneCliArgs,
 } from '../core/org/agent-plane-reader.js';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { applyOrgOutbox, previewOrgOutbox, type OutboxDeps, type OutboxEvent } from '../core/org/agent-plane-outbox.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
@@ -43,7 +43,7 @@ export async function cmdFleetOrgSync(args: string[], deps: FleetOrgSyncDeps = {
   let events: OutboxEvent[];
   let persisted = true, complete = true;
   try {
-    const root = parsed.runsDir ?? (deps.defaultRunsRoot ?? orgRunsRoot)();
+    const root = parsed.runsDir ?? (deps.defaultRunsRoot ?? defaultRunsDir)();
     if (parsed.apply) ({ events, persisted, complete } = applyOrgOutbox(root, deps));
     else events = previewOrgOutbox(root);
   } catch (error) {

@@ -446,7 +446,18 @@ export function verifyAttestation({ path, repository, attestorSha, attestorRun, 
   return { sha256: sha(bytes), invocation: expectedInvocation };
 }
 
-const ROLES = ['web', 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
+// The complete general inventory qualifies on twelve Linux shards; Mac runs the
+// macOS-specific general files (test/config/darwin-lane-membership.mjs) and the
+// isolated suites.
+const LINUX_SHARDS = 12;
+const ROLES = ['web', ...Array.from({ length: LINUX_SHARDS }, (_, i) => `linux-general-${i + 1}`), 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
+// Candidates whose ci.yml predates the Linux exhaustive split keep their original
+// contract: four Mac general partitions carry the complete general inventory.
+const LEGACY_ROLES = ['web', 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated'];
+const hasLinuxSplit = (workflow) => workflow.includes('\n  linux-general:\n');
+function rolesFor(root) {
+  return hasLinuxSplit(boundedBytes(join(root, '.github/workflows/ci.yml'), 1024 * 1024).toString()) ? ROLES : LEGACY_ROLES;
+}
 export function requiredJobPolicy(root) {
   const workflow = boundedBytes(join(root, '.github/workflows/ci.yml'), 1024 * 1024).toString();
   const jobs = [];
@@ -466,8 +477,11 @@ export function requiredJobPolicy(root) {
     if (label === 'macos, shared queue authority') steps.push('Test native alias authority (hermetic)', 'Test npm runtime snapshot authority (hermetic)', 'Clean disposable native launchd fixture');
     jobs.push({ name: `CI (Node 22, ${label})`, labels: [os], steps });
   }
+  const split = hasLinuxSplit(workflow);
+  if (split) for (let shard = 1; shard <= LINUX_SHARDS; shard++) jobs.push({ name: `Linux exhaustive (${shard}/${LINUX_SHARDS})`, labels: ['ubuntu-latest'], steps:
+    ['Bind candidate source', 'Install dependencies', 'Build', 'Test complete Linux general partition', 'Upload Linux qualification'] });
   for (let shard = 1; shard <= 4; shard++) jobs.push({ name: `Mac exhaustive (${shard}/4)`, labels: ['macos-15'], steps:
-    ['Bind candidate source', 'Install dependencies', 'Build', 'Test complete Mac general partition', 'Upload Mac qualification'] });
+    ['Bind candidate source', 'Install dependencies', 'Build', split ? 'Test macOS-specific general partition' : 'Test complete Mac general partition', 'Upload Mac qualification'] });
   jobs.push({ name: 'Mac exhaustive (isolated)', labels: ['macos-15'], steps:
     ['Bind candidate source', 'Install dependencies', 'Build', 'Test complete Mac isolated suites', 'Upload Mac qualification'] });
   jobs.push({ name: 'Native macOS broker foundation (Rust 1.97.1)', labels: ['macos-latest'], steps:
@@ -624,8 +638,9 @@ export function qualifyArtifact({ root, revision, bundle, artifactMap, runId: re
     artifactId: producerArtifact.artifactId, artifactName: expectedName, requiredJobs: fast ? fastJobPolicy(root) : requiredJobPolicy(root),
     ...(fast ? { profile: 'fast-release-v1' } : {}), read });
   assert.equal(official.tree, source.tree);
-  assert.deepEqual(artifactMap.lanes.map((r) => r.role).sort(), fast ? [] : ROLES.filter((role) => role !== 'web').sort());
-  const lanes = (fast ? [] : ROLES).map((role) => {
+  const roles = fast ? [] : rolesFor(root);
+  assert.deepEqual(artifactMap.lanes.map((r) => r.role).sort(), roles.filter((role) => role !== 'web').sort());
+  const lanes = roles.map((role) => {
     const path = `coverage/${role}/lane.json`; const bytes = boundedBytes(join(bundle, path), 32 * 1024 * 1024);
     const ref = role === 'web' ? producerArtifact : officialArtifact(read, producer.repository, runId, revision,
       `ashlr-qualification-${role}-${runId}-${runAttempt}`, artifactMap.lanes.find((row) => row.role === role));
@@ -658,9 +673,12 @@ export function isolatedScope(root) {
  * pretend to independently recollect cases: trusted fixed source invocations,
  * whole module inventory, and raw counters are the collection authority. */
 export function validateCoverage({ root, bundle, source, producer, lanes }) {
-  assert.equal(lanes.length, ROLES.length); assert.deepEqual(lanes.map((lane) => lane.role).sort(), [...ROLES].sort());
+  const roles = rolesFor(root); const split = roles === ROLES;
+  assert.equal(lanes.length, roles.length); assert.deepEqual(lanes.map((lane) => lane.role).sort(), [...roles].sort());
   const { suites, marker } = isolatedScope(root); const excluded = new Set([...suites, marker]);
-  const generalFiles = new Set(); const webFiles = new Set(); const markerReports = []; const closure = [];
+  const darwinList = split ? boundedBytes(join(root, 'test/config/darwin-lane-membership.mjs'), 1024 * 1024).toString() : '';
+  const expectedDarwin = [...darwinList.matchAll(/^\s*'(test\/[^']+\.test\.ts)',$/gm)].map((m) => m[1]).sort(); const darwinSet = new Set(expectedDarwin);
+  const generalFiles = new Set(); const darwinFiles = new Set(); const webFiles = new Set(); const markerReports = []; const closure = [];
   for (const ref of lanes) {
     const expectedPath = `coverage/${ref.role}/lane.json`; assert.equal(ref.path, expectedPath); safePath(ref.path);
     const laneBytes = boundedBytes(join(bundle, ref.path), 32 * 1024 * 1024);
@@ -671,7 +689,8 @@ export function validateCoverage({ root, bundle, source, producer, lanes }) {
     assert.match(lane.nodeVersion ?? '', /^v22\./); assert.equal(lane.exitCode, 0);
     assert.ok(Number.isFinite(Date.parse(lane.startedAt)) && Date.parse(lane.finishedAt) >= Date.parse(lane.startedAt));
     const expectedFiles = ref.role === 'web' ? ['web.json'] : ref.role === 'mac-isolated' ?
-      Array.from({ length: 14 }, (_, i) => `isolated-${String(i + 1).padStart(2, '0')}.json`) : [`general-${ref.role.at(-1)}-of-4.json`];
+      Array.from({ length: 14 }, (_, i) => `isolated-${String(i + 1).padStart(2, '0')}.json`) : ref.role.startsWith('linux-general-') ?
+      [`general-${ref.role.slice('linux-general-'.length)}-of-${LINUX_SHARDS}.json`] : [`${split ? 'darwin' : 'general'}-${ref.role.at(-1)}-of-4.json`];
     assert.deepEqual(lane.reports.map((r) => r.file), expectedFiles);
     const laneModules = [];
     for (const report of lane.reports) {
@@ -705,8 +724,11 @@ export function validateCoverage({ root, bundle, source, producer, lanes }) {
         const index = lane.reports.indexOf(report); const expected = index < suites.length ? suites[index] : marker;
         assert.deepEqual(actual.map((m) => m.file), [expected]); if (expected === marker) markerReports.push(actual[0]);
       }
-      if (ref.role.startsWith('mac-general-')) for (const module of actual) {
-        assert.ok(!excluded.has(module.file) && !generalFiles.has(module.file), 'duplicate or isolated general module'); generalFiles.add(module.file);
+      if (ref.role.startsWith('linux-general-') || (!split && ref.role.startsWith('mac-general-'))) for (const module of actual) {
+        assert.ok(!excluded.has(module.file) && !darwinSet.has(module.file) && !generalFiles.has(module.file), 'duplicate or isolated general module'); generalFiles.add(module.file);
+      }
+      if (split && ref.role.startsWith('mac-general-')) for (const module of actual) {
+        assert.ok(!excluded.has(module.file) && !darwinFiles.has(module.file), 'duplicate or isolated macOS module'); darwinFiles.add(module.file);
       }
       if (ref.role === 'web') for (const module of actual) { assert.ok(!webFiles.has(module.file), 'duplicate web module'); webFiles.add(module.file); }
       laneModules.push(...actual); closure.push({ path, bytes: report.bytes, sha256: report.sha256 });
@@ -720,7 +742,11 @@ export function validateCoverage({ root, bundle, source, producer, lanes }) {
   assert.equal(base, "'**/node_modules/**','**/dist/**','myapp/**','**/.ashlrcode/**',", 'backend exclusion contract changed');
   const expectedGeneral = source.tracked.map((entry) => entry.path).filter((path) => /^test\/.*\.test\.ts$/.test(path) &&
     !/(?:^|\/)(?:node_modules|dist|\.ashlrcode)\//.test(path) && !excluded.has(path)).sort();
-  assert.deepEqual([...generalFiles].sort(), expectedGeneral, 'Mac full module inventory incomplete');
+  assert.deepEqual([...generalFiles].sort(), expectedGeneral.filter((file) => !darwinSet.has(file)), split ? 'Linux full module inventory incomplete' : 'Mac full module inventory incomplete');
+  if (split) {
+    assert.ok(expectedDarwin.length > 0 && expectedDarwin.every((file) => expectedGeneral.includes(file)), 'macOS module list invalid');
+    assert.deepEqual([...darwinFiles].sort(), expectedDarwin, 'macOS module inventory incomplete');
+  }
   const webConfig = boundedBytes(join(root, 'vitest.config.web.ts'), 1024 * 1024).toString();
   assert.ok(webConfig.includes("include: ['src/web-ui/**/*.test.{ts,tsx}']"), 'web collection contract changed');
   assert.ok(webConfig.includes("include: ['desktop/**/*.test.{ts,tsx}']"), 'desktop collection contract changed');

@@ -24,7 +24,8 @@
  *   2  bad usage
  */
 
-import { describeListenError, parsePortArg } from './port.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
+import { parsePortArg, reportListenError } from './port.js';
 import { makeColors, isTty } from './ui.js';
 
 const { bold, dim, red, green, cyan, yellow, gray } = makeColors(isTty());
@@ -73,7 +74,7 @@ function parseArgs(args: string[]): ServeOptions | { error: string; code: number
     const arg = args[i];
 
     if (arg === '--port' || arg === '-p') {
-      const result = parsePortArg(args[++i]);
+      const result = parsePortArg(args[++i], 'serve');
       if ('error' in result) return { error: result.error, code: 2 };
       port = result.n;
 
@@ -124,6 +125,19 @@ export async function openBrowser(url: string): Promise<void> {
   child.unref();
 }
 
+/** A lazily imported module failed to load: the install is partial or stale. */
+const SERVE_MODULE_MISSING =
+  '`phm serve` could not load part of Phantom, so this install looks incomplete or out of date. '
+  + 'Run `phm update` (from a source checkout: `npm ci && npm run build`), then retry. '
+  + 'Run `phm --debug serve` to see the cause.';
+
+/** The config file exists but cannot be read or parsed. */
+function serveConfigUnreadable(cause: string): string {
+  return `\`phm serve\` could not read your config: ${cause.replace(/\.\s*$/, '')}. The server was not started. `
+    + 'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), '
+    + 'then check it loads with `phm config list`.';
+}
+
 // ---------------------------------------------------------------------------
 // cmdServe
 // ---------------------------------------------------------------------------
@@ -144,27 +158,23 @@ export async function cmdServe(args: string[]): Promise<number> {
 
   const { port, open, allowDispatch, json } = parsed;
 
-  // Load config
+  // Load the config and server modules. A failed import means a partial or
+  // stale install; the raw cause (often a long module path) shows only under
+  // `phm --debug serve`.
   let loadConfig: Awaited<ReturnType<typeof importLoadConfig>>;
+  let startServer: Awaited<ReturnType<typeof importStartServer>>;
   try {
-    loadConfig = await importLoadConfig();
+    [loadConfig, startServer] = await Promise.all([importLoadConfig(), importStartServer()]);
   } catch (err) {
-    console.error(red('error: ') + 'Failed to load config module: ' + String(err));
+    reportCliError(SERVE_MODULE_MISSING, err);
     return 1;
   }
 
-  const cfg = loadConfig();
-
-  // Load startServer
-  let startServer: Awaited<ReturnType<typeof importStartServer>>;
+  let cfg: import('../core/types.js').AshlrConfig;
   try {
-    startServer = await importStartServer();
+    cfg = loadConfig();
   } catch (err) {
-    console.error(
-      red('error: ') +
-      'serve command requires src/core/web/server.ts (M14 module not yet built).\n' +
-      String(err),
-    );
+    reportCliError(serveConfigUnreadable(cliErrorMessage(err)), err);
     return 1;
   }
 
@@ -173,7 +183,7 @@ export async function cmdServe(args: string[]): Promise<number> {
   try {
     handle = await startServer(cfg, { port, open, allowDispatch });
   } catch (err) {
-    console.error(red('error: ') + (describeListenError(err, port) ?? 'Failed to start server: ' + String(err)));
+    reportListenError(err, port, 'serve');
     return 1;
   }
 

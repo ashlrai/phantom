@@ -185,7 +185,7 @@ describe('Owner Assist runtime boundaries', () => {
     // Fleet reach for the service modules is exactly the drop writer and the
     // two read-only evidence projections; the HTTP module has no fleet reach.
     const allowed = /^node:|^zod$|^\.\/|^\.\.\/types\.js$|^\.\.\/util\/|^\.\.\/verse\/|^\.\.\/queue\/(store|schema)\.js$|^\.\.\/fleet\/(drop-job-writer|drop-job-fate|runs-parked-queue)\.js$/;
-    const apiAllowed = /^zod$|^\.\.\/web\/api\.js$|^\.\.\/owner-assist\/service\.js$|^\.\//;
+    const apiAllowed = /^zod$|^\.\.\/web\/(api|api-http-helpers)\.js$|^\.\.\/owner-assist\/service\.js$|^\.\//;
     const files = (await readdir(join(src, 'owner-assist'))).filter(f => f.endsWith('.ts')).map(f => join(src, 'owner-assist', f));
     files.push(join(src, 'verse', 'owner-assist-api.ts'));
     for (const file of files) {

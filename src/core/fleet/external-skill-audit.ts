@@ -20,6 +20,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Lexer } from 'marked';
+import { sha256Hex } from '../util/sha256.js';
 
 const MAX_SKILLS = 128;
 const MAX_DIRECTORY_ENTRIES = 512;
@@ -539,10 +540,6 @@ interface AuditState {
   fixtureEntriesObserved: number;
 }
 
-function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
 function asciiCompare(left: string, right: string): number {
   return left === right ? 0 : left < right ? -1 : 1;
 }
@@ -664,7 +661,7 @@ function digestTreePath(
     const excludedGitRoot = join(containmentRoot, '.git');
     if (inside(excludedGitRoot, target)) throw new Error('tree-symlink-target-excluded');
     const resolvedTarget = Buffer.from(relative(containmentRoot, target), 'utf8');
-    const digest = sha256(Buffer.concat([
+    const digest = sha256Hex(Buffer.concat([
       Buffer.from(`symlink\0${rawLinkTarget.length}\0`, 'utf8'),
       rawLinkTarget,
       Buffer.from(`\0${resolvedTarget.length}\0`, 'utf8'),
@@ -676,7 +673,7 @@ function digestTreePath(
       relative(containmentRoot, target).split(sep).join('/'),
       'utf8',
     );
-    state.snapshotPortableTreeDigests.set(path, sha256(Buffer.concat([
+    state.snapshotPortableTreeDigests.set(path, sha256Hex(Buffer.concat([
       Buffer.from(`symlink\0${rawLinkTarget.length}\0`, 'utf8'),
       rawLinkTarget,
       Buffer.from(`\0${portableResolvedTarget.length}\0`, 'utf8'),
@@ -702,7 +699,7 @@ function digestTreePath(
       || afterRead.ctimeNs !== stat.ctimeNs
     ) throw new Error('file-metadata-mutated-during-digest');
     const mode = Number(stat.mode & 0o777n).toString(8).padStart(3, '0');
-    const digest = sha256(Buffer.concat([
+    const digest = sha256Hex(Buffer.concat([
       Buffer.from(`file\0${mode}\0${bytes.length}\0`, 'utf8'),
       bytes,
     ]));
@@ -711,7 +708,7 @@ function digestTreePath(
     state.snapshotPathKinds.set(path, 'file');
     state.snapshotTreeDigests.set(path, digest);
     const portableMode = '644';
-    state.snapshotPortableTreeDigests.set(path, sha256(Buffer.concat([
+    state.snapshotPortableTreeDigests.set(path, sha256Hex(Buffer.concat([
       Buffer.from(`file\0${portableMode}\0${bytes.length}\0`, 'utf8'),
       bytes,
     ])));
@@ -852,8 +849,8 @@ export function projectExternalSkillCandidateMetadata(
     return {
       name: frontmatter.name,
       description: frontmatter.description,
-      contentHash: sha256(bytes),
-      descriptionHash: sha256(frontmatter.description),
+      contentHash: sha256Hex(bytes),
+      descriptionHash: sha256Hex(frontmatter.description),
     };
   } catch {
     return null;
@@ -1512,8 +1509,8 @@ export function auditExternalSkillPack(packPath: string): ExternalSkillAuditRepo
     skills.push({
       name: frontmatter.name,
       description: frontmatter.description,
-      contentHash: sha256(source),
-      descriptionHash: sha256(frontmatter.description),
+      contentHash: sha256Hex(source),
+      descriptionHash: sha256Hex(frontmatter.description),
       bytes: Buffer.byteLength(source, 'utf8'),
       sections,
     });

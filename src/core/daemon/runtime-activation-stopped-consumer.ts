@@ -43,8 +43,8 @@ import {
   isPlainRecord as plainObject,
   runtimePermitKeyId,
   sameStatIdentity as sameIdentity,
-  sha256Hex as sha256,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import {
   activityAllowsStoppedRecovery,
   observeMaintenanceDefault,
@@ -61,7 +61,7 @@ import {
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
+import { ownedByCurrentUser, readStableRegularFile } from '../util/stable-file-read.js';
 
 const PROTOCOL = 'runtime-activation-stopped-consumer-v1' as const;
 const PERMIT_DOMAIN = 'ashlr:runtime-activation-stopped-consumer:permit:v1' as const;
@@ -316,7 +316,7 @@ function readPermit(homePath: string, activationId: string): RuntimeActivationSt
   if (!read.ok) throw new Error('runtime activation stopped permit is unavailable');
   const stat = lstatSync(path, { bigint: true });
   const assurance = assurePrivateStoragePath(path, 'file', 'inspect-owned', { anchorPath: homePath });
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !owned(stat) ||
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !ownedByCurrentUser(stat.uid) ||
     (process.platform !== 'win32' && (stat.mode & 0o777n) !== 0o600n) || !assurance.ok) {
     throw new Error('runtime activation stopped permit custody is unsafe');
   }
@@ -337,12 +337,9 @@ function rawReleaseTarget(revision: string): string {
   return join('releases', revision);
 }
 
-function owned(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function safeSymlink(stat: BigIntStats): boolean {
-  return stat.isSymbolicLink() && stat.nlink === 1n && owned(stat);
+  return stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid);
 }
 
 function inspectCurrentPointer(path: string, expectedTarget: string): BigIntStats {
@@ -351,7 +348,7 @@ function inspectCurrentPointer(path: string, expectedTarget: string): BigIntStat
     throw new Error('runtime activation current pointer path is invalid');
   }
   const parentStat = lstatSync(parent, { bigint: true });
-  if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || !owned(parentStat) ||
+  if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || !ownedByCurrentUser(parentStat.uid) ||
     (process.platform !== 'win32' && (parentStat.mode & 0o022n) !== 0n) || realpathSync(parent) !== parent) {
     throw new Error('runtime activation current pointer parent is unsafe');
   }
@@ -543,7 +540,7 @@ function readJournal(homePath: string, key: Buffer): RuntimeActivationStoppedJou
 function removeJournal(homePath: string): void {
   const path = journalPath(homePath);
   const stat = lstatSync(path, { bigint: true });
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !owned(stat) ||
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || !ownedByCurrentUser(stat.uid) ||
     (process.platform !== 'win32' && (stat.mode & 0o077n) !== 0n)) {
     throw new Error('runtime activation stopped consumer journal changed before removal');
   }
@@ -641,7 +638,7 @@ function inspectPrivateRoots(homePath: string, includePermitRoot = true): void {
   for (const path of paths) {
     const stat = lstatSync(path, { bigint: true });
     const assurance = assurePrivateStoragePath(path, 'directory', 'inspect-owned', { anchorPath: homePath });
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !owned(stat) ||
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) ||
       (process.platform !== 'win32' && (stat.mode & 0o777n) !== BigInt(PRIVATE_DIRECTORY_MODE)) ||
       realpathSync(path) !== path || !assurance.ok) {
       throw new Error('runtime activation private control custody is unsafe');

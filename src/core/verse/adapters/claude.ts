@@ -62,6 +62,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 
 import { scrubSecrets } from '../../util/scrub.js';
+import { isDirectory, pathExists } from '../../util/fs-probes.js';
 import {
   canonicalModelId,
   claudeAutocompactFlag,
@@ -1312,14 +1313,6 @@ export function nativeStateDir(
   const facts = readNativeProfileFacts(launcher, provider);
   if (!facts) return null;
   return facts.nativeStatePath ?? join(facts.directory, 'native-state');
-}
-
-function isDirectory(path: string): boolean {
-  try { return statSync(path).isDirectory(); } catch { return false; }
-}
-
-function pathExists(path: string): boolean {
-  try { statSync(path); return true; } catch { return false; }
 }
 
 /** The cwd as given and as the OS resolves it (`/tmp` → `/private/tmp`), deduplicated. */

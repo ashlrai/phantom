@@ -1,7 +1,7 @@
 import { reissueJob } from '../fleet/job-reissue.js';
 import { resolveDropJobRoot } from '../fleet/drop-job-writer.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { getVerseEngine, type VerseApiContext } from './verse-api.js';
 import type { VerseEngineHandle } from './session-engine.js';

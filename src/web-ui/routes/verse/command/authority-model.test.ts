@@ -36,6 +36,14 @@ describe('grantChip', () => {
     expect(grantChip(soon, NOW)).toMatchObject({ label: '2d 3h', tone: 'warning', action: 'grant' });
   });
 
+  it('an until-revoked grant reads as active with no renewal and says whether it follows signed updates', () => {
+    const s = authorityStatus('live', NOW);
+    const durable = authorityStatus('live', NOW, { grant: { ...s.grant, expiresAt: null, surfacePolicy: 'signed-release' } });
+    expect(grantChip(durable, NOW)).toEqual({ label: 'Active', tone: 'success', action: null, detail: 'Grant active until you revoke it; it carries to publisher-signed updates.' });
+    const bound = authorityStatus('live', NOW, { grant: { ...s.grant, expiresAt: null, surfacePolicy: null } });
+    expect(grantChip(bound, NOW).detail).toBe('Grant active until you revoke it.');
+  });
+
   it('says paused / none / unknown in words and routes to the right Touch ID flow', () => {
     const s = authorityStatus('live', NOW);
     const paused = authorityStatus('live', NOW, { grant: { ...s.grant, state: 'paused', reason: 'Authority code changed — re-approve.' } });

@@ -14,7 +14,7 @@
 import type { DashboardSnapshot, TuiTab } from '../core/types.js';
 import type { FleetNextAction, FleetStatus } from '../core/fleet/status.js';
 import type { FleetSessionV1 } from '../core/fleet/runs-sessions.js';
-import { C, stripAnsi, pad, makeColors } from '../cli/ui.js';
+import { stripAnsi, pad, makeColors } from '../cli/ui.js';
 
 // ---------------------------------------------------------------------------
 // Public contract
@@ -27,14 +27,15 @@ export interface RenderState {
   rows: number;
   /** Observation time for freshness checks. Omission fails closed as stale evidence. */
   nowMs?: number;
+  /** Emit ANSI styling. Defaults to true; false (pipes, NO_COLOR) gives plain text. */
+  color?: boolean;
 }
 
 export function renderFrame(snap: DashboardSnapshot, state: RenderState): string {
   const { tab, selected, cols, rows } = state;
 
-  // Always render with color (we're building an ANSI string; callers decide
-  // whether to write it to a TTY).
-  const col = makeColors(true);
+  // makeColors also honours NO_COLOR.
+  const col = makeColors(state.color ?? true);
 
   const lines: string[] = [];
 
@@ -96,7 +97,7 @@ function buildHeader(
   const tabParts = TABS.map(t => {
     const label = ` ${t.key}:${t.label} `;
     return t.id === activeTab
-      ? col.bold(`\x1b[7m${label}${C.reset}`) // reverse-video for active tab
+      ? col.bold(col.colorize('\x1b[7m', label)) // reverse-video for active tab
       : col.dim(label);
   });
   const tabLine = fitLine(tabParts.join(col.dim('│')), cols);
@@ -470,7 +471,7 @@ function bodyRuns(
       pad(tokens, tokW, 'right');
 
     lines.push(fitLine(
-      isSelected ? `\x1b[7m${rowText}${C.reset}` : rowText,
+      isSelected ? col.colorize('\x1b[7m', rowText) : rowText,
       cols,
     ));
   });
@@ -534,7 +535,7 @@ function bodySwarms(
       prog;
 
     lines.push(fitLine(
-      isSelected ? `\x1b[7m${rowText}${C.reset}` : rowText,
+      isSelected ? col.colorize('\x1b[7m', rowText) : rowText,
       cols,
     ));
   });
@@ -629,7 +630,7 @@ function bodyMcp(
       pad(toolsStr, toolsW, 'right');
 
     lines.push(fitLine(
-      isSelected ? `\x1b[7m${rowText}${C.reset}` : rowText,
+      isSelected ? col.colorize('\x1b[7m', rowText) : rowText,
       cols,
     ));
   });
@@ -915,7 +916,7 @@ function bodySessions(
       pad(statusTxt, statusW) + sep +
       pad(col.dim(sessionElapsedText(s)), elapsedW, 'right');
     lines.push(fitLine(
-      isSelected ? `\x1b[7m${rowText}${C.reset}` : rowText,
+      isSelected ? col.colorize('\x1b[7m', rowText) : rowText,
       cols,
     ));
   };
@@ -980,7 +981,6 @@ function buildFooter(cols: number, col: ReturnType<typeof makeColors>): string {
     '1-8 tabs',
     'j/k move',
     'r refresh',
-    'enter detail',
     'q quit',
   ].map(h => col.dim(h)).join(col.dim('  ·  '));
 

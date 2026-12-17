@@ -9,10 +9,11 @@ import { acquireLocalStoreLock, ownsLocalStoreLock, releaseLocalStoreLock, verif
 import {
   artifactDigest, canonical, defaultUniverseRoot, digest, ensureUniverseRoot,
   executable, evaluationExecutableDigest, freezeArtifact, hasOnlyAllowedKeys as exact,
-  inspectPrivateDirectory, isFiniteNumber as finite, isPlainObject as object,
+  inspectPrivateDirectory, isPlainObject as object,
   isSafeIntegerInRange as integer, isValidMetricsMap as validMetrics, materializeSeed, pinSeed,
   privateDirectory, UNIVERSE_GIT_OID_RE, UNIVERSE_ID_RE as ID, UNIVERSE_SHA256_RE as HASH,
 } from './artifacts.js';
+import { isFiniteNumber as finite } from '../util/is-finite-number.js';
 import type { UniverseArtifact, UniverseDiagnostic, UniverseElite, UniverseManifest, UniverseOverview, UniverseRun,
   UniverseStoreOptions, UniverseSummary, UniverseTrial } from './types.js';
 import { generationResources, newGenerationReceipt, resourceGenerationTaskId, validateGenerationConfig, validGenerationReceipt, validGenerationUsage } from './generation.js';

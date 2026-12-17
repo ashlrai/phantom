@@ -17,8 +17,8 @@
  * (src/core/router/outcomes.ts `readRouterOutcomes`) down to the rows
  * stamped `ab=<id>`, reuses the established per-(ab, arm) tally
  * vocabulary (src/core/router/experiment-arms.ts `foldExperimentArms`)
- * for the merge/CI/cost/wall columns, and adds the completion count the
- * expand floor is denominated in: an outcome counts `completed` when a
+ * for the merge/CI/cost/wall columns and advisory review summaries. It adds
+ * the completion count used by the expand floor. An outcome counts `completed` when a
  * terminal productivity verdict was recorded for it — a finish row's
  * `exit_code`, a batch member's `task_outcome` word, or the standing
  * merge verdict (`merged` non-null, the same `resolved` count the arm
@@ -133,8 +133,8 @@ export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
 
 /**
  * One declared arm's measured evidence. The completion fields are this
- * module's addition over the arm tally. Each measured column uses
- * the same denominator as foldExperimentArms.
+ * module's addition over the arm tally. Each measured column, the review
+ * fields included, uses the same denominator as foldExperimentArms.
  */
 export interface ExperimentArmEvidence extends Omit<ExperimentArmTally, 'ab' | 'arm'> {
   /**
@@ -582,6 +582,10 @@ function armEvidence(
     launch_fail_rate: cell?.launch_fail_rate ?? null,
     launch_give_up_rate: cell?.launch_give_up_rate ?? null,
     launch_retry_rate: cell?.launch_retry_rate ?? null,
+    cross_review_known: cell?.cross_review_known ?? 0,
+    cross_review: cell?.cross_review ?? null,
+    review_load_known: cell?.review_load_known ?? 0,
+    review_load: cell?.review_load ?? null,
   };
 }
 

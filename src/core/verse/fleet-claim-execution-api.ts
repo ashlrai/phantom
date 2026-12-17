@@ -6,7 +6,7 @@
  * invalid, future or over-age at response time degrades the same way rather
  * than advertising retained RUNNING evidence. */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import {
   CLAIM_EXECUTION_SCHEMA,

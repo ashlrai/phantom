@@ -20,42 +20,6 @@ import { formatAge } from '../fleet-host/runtime-identity-model.js';
 
 export const ORDER_CLAIM_EXECUTION_PATH = '/api/verse/fleet/runtime-identity/claim-execution';
 
-/** Local mirror of src/core/fleet/claim-execution-evidence.ts (fleet.claim-execution.v1). */
-export interface OrderClaimExecutionWorker {
-  pid: number;
-  lane: string;
-  tier: string;
-  ageSeconds: number | null;
-}
-
-export interface OrderClaimExecutionRow {
-  claimId: string;
-  agent: string;
-  repo: string;
-  jobId: string | null;
-  state: 'RUNNING' | 'CLAIMED_NO_WORKER' | 'UNKNOWN';
-  worker: OrderClaimExecutionWorker | null;
-  expiresInSeconds: number;
-}
-
-export interface OrderClaimExecutionReport {
-  schema: string;
-  authority: 'none';
-  asOf: string;
-  ledger: 'known' | 'unavailable';
-  processes: 'healthy' | 'unavailable';
-  rows: OrderClaimExecutionRow[];
-  counts: { running: number; claimedNoWorker: number; unknown: number };
-  reasons: string[];
-}
-
-export interface OrderClaimExecutionBody {
-  v: 1;
-  authority: 'none';
-  generatedAt: string;
-  report: OrderClaimExecutionReport;
-}
-
 /**
  * One read of the claim-execution route, polled by the strip every 30 s while
  * the section is visible. A 404 (older server without the route), a network

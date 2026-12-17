@@ -6,11 +6,11 @@ integrated objective is the [North Star](NORTH-STAR.md).
 It ships a TypeScript/ESM CLI and SDK plus a React web console, with Node 22.15+
 as the package runtime floor. `phm` and the compatible `ashlr` command share one
 launcher, `bin/ashlr`, which imports the compiled `dist/cli/index.js`. The backend
-primarily uses Node builtins; its declared runtime dependencies (MCP transport via
-`@modelcontextprotocol/sdk`, Markdown via `marked`, archives via `tar`, plus
-`yaml`, `smol-toml`, `zod`, `jose`, `web-push`, `@simplewebauthn/*` and
-`reflect-metadata`) are all bundled. The manifest and lockfile are the canonical
-inventory, not this overview.
+primarily uses Node builtins; the manifest and lockfile are the canonical
+dependency inventory.
+
+The queue supervisor `phm drive` is documented in [Drive](https://github.com/ashlrai/phantom/blob/master/docs/DRIVE.md) and the
+[driver operator runbook](https://github.com/ashlrai/phantom/blob/master/docs/DRIVER.md).
 
 ## Source layout
 
@@ -19,7 +19,8 @@ inventory, not this overview.
 | `bin/ashlr` | Launcher shim for both `phm` and `ashlr` |
 | `src/cli/` | Command handlers; `src/cli/index.ts` is the argv dispatcher and the canonical command list (`phm help`) |
 | `src/core/` | Subsystems (below); `src/core/types.ts` re-exports the shared types declared by domain in `src/core/types/`, and `src/core/config.ts` the `~/.ashlr` path constants |
-| `src/api/` | SDK entrypoints exported as `@ashlr/phantom`, `/core`, `/types` and `/plugin`; `/universe` maps to `src/core/universe/index.ts` |
+| `src/api/` | SDK entrypoints exported as `@ashlr/phantom`, `/core`, `/types` and `/plugin`; `/universe` maps to `src/core/universe/index.ts` (the five entrypoints in `package.json` `exports`) |
+| `src/mcp/`, `src/fleet/`, `src/planning/`, `src/doctor/`, `src/shared/` | The separate fleet MCP server and its tool adapters; diff risk and merge-confidence scoring (distinct from `src/core/fleet/`); diff triviality classification; executable probes; small shared helpers |
 | `src/web-ui/` | React console built by Vite (`vite.config.web.ts`) into `dist/core/web/public/next/` |
 | `src/tui/` | Terminal dashboard (`phm tui`, alias `dash`) over `src/core/dashboard.ts` |
 | `src/raycast/` | Separate Raycast extension package |
@@ -31,6 +32,38 @@ build and release inventory), `npm test` (Vitest), `npm run test:web` (console
 and desktop component tests), `npm run lint`, `npm run typecheck` and `npm run check:docs`.
 `npm run gate` runs the local release gate. See
 [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md).
+
+### Core module map
+
+`src/core/` has about 200 entries; these are the ones most changes touch. For the
+directory inventory (checked by `test/codemap-drift.test.ts`) and a task-indexed
+starting point see the [Code map](https://github.com/ashlrai/phantom/blob/master/docs/CODEMAP.md).
+
+| Area | Modules |
+|------|---------|
+| Work intake and routing | `queue/` (router-queue parsing, lint, dedupe, admission, order, stats), `routing/` (seat and pool selection, capacity, learned outcomes), `driver/` (restock and test-supply), `resources/` (resource pools), `fleet/` (fleet state, Manager judge, backend router) |
+| Job publication | `publish/` (resume and retry a pushed job), `prs/` and `bridge/` (merge identity, PR titles), `ci/` (diff paths, risk tier) |
+| Execution | `run/` (orchestrator, engine registry, sandboxed engine), `sandbox/` (worktree, OS confinement, audit), `swarm/`, `spec/`, `local-runtime/` |
+| Goals and proposals | `goals/` (planner, advance, conductor), `vision/` (end-state spec, Leader), `inbox/` (proposal lifecycle, merge gate, apply), `daemon/` (resident loop, activation permits) |
+| Trust | `authority/`, `policy/`, `security/`, `foundry/` (HMAC provenance, auto-merge scope), `util/scrub.ts` |
+| Experiments | `universe/` (candidates, evaluation, delivery) |
+| Memory and knowledge | `genome/`, `memory/`, `knowledge/`, `ask/`, `index-engine.ts`, `portfolio/` (backlog scanners and value filter) |
+| Surfaces | `web/`, `verse/` (HTTP server, JSON API, console routes), `mcp-gateway.ts`, `mcp-native.ts`, `mcp-registry.ts`, `mcp/`, `dashboard.ts` |
+| Comms and integrations | `agents/` (agent bus), `comms/`, `integrations/`, `connectors/`, `observability/` (usage, rollup, budget alerts, OTLP) |
+| Release | `release/` and the `scripts/` release and check tooling; see [Releasing](https://github.com/ashlrai/phantom/blob/master/docs/RELEASING.md) |
+
+## The 4.0 surface
+
+Version 4.0.x (see `package.json`) ships these entry points:
+
+| Surface | Entry | Notes |
+|---------|-------|-------|
+| CLI | `phm`, `ashlr` (`bin/ashlr` → `dist/cli/index.js`) | One launcher; `src/cli/index.ts` is the dispatcher and canonical command list. `phm help` or [CLI reference](https://github.com/ashlrai/phantom/blob/master/docs/cli.md) |
+| SDK | `@ashlr/phantom`, `/core`, `/types`, `/plugin`, `/universe` | Curated re-exports from `src/api/`; `/universe` is `src/core/universe/index.ts` |
+| Console | `phm serve`, `phm verse` | Loopback server on port 7777; React console from `src/web-ui/` |
+| MCP | `phm mcp` | stdio gateway with native tools; the fleet server in `src/mcp/` is separate |
+| TUI | `phm tui` (alias `dash`) | `src/tui/` over `src/core/dashboard.ts` |
+| Desktop, Raycast | `desktop/`, `src/raycast/` | Tauri v2 wrapper with the CLI sidecar; separate extension package |
 
 ## Current runtime map
 
@@ -68,76 +101,77 @@ recipe.
 
 ---
 
-## The autonomous loop
+## A job from queue to merge
 
-The legacy fleet's high-level source flow, not the current Universe/resource
-execution path or an activation recipe:
+How a unit of work travels on the Mac dispatch host, which is the path that
+builds Phantom itself. Live scripts run from `~/.ashlr-runs`; the checked-in
+copies under `contrib/mac/` are the reviewable source, and live adoption goes
+through a Security pin and `contrib/mac/install.sh`. Operator detail is in the
+[work market](https://github.com/ashlrai/phantom/blob/master/docs/QUEUE.md), [bridge worktrees](https://github.com/ashlrai/phantom/blob/master/docs/BRIDGE-WORKTREES.md) and
+[driver runbook](https://github.com/ashlrai/phantom/blob/master/docs/DRIVER.md).
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  ashlr loop / ashlr daemon start                                │
-│                                                                 │
-│  1. End-State Spec  ──────────────────  ashlr vision            │
-│     (northStar + endState prose)         core/vision/spec.ts    │
-│            │                                                    │
-│  2. Leader (tick)  ───────────────────  ashlr leader tick       │
-│     (budget-gated memo → vetoable        core/vision/leader.ts  │
-│      goals/actions; `vision review`                             │
-│      is an alias since 3.10)                                    │
-│            │                                                    │
-│  3. Goals + Milestone Planner  ───────  ashlr goals plan        │
-│     (ordered milestones per goal,        core/goals/planner.ts  │
-│      each with a spec + acceptance       core/goals/store.ts    │
-│      criteria)                                                  │
-│            │                                                    │
-│  4. Fleet Supervisor (24/7)  ─────────  core/daemon/loop.ts     │
-│     (holds leases across enrolled        ashlr daemon start     │
-│      repos; feeds the router)                                   │
-│            │                                                    │
-│  5. Backend Router  ──────────────────  core/fleet/router.ts    │
-│     (routes each backlog item to a       core/run/learned-      │
-│      backend by class/difficulty/tier;    router.ts             │
-│      learned routing from outcomes)                             │
-│            │                                                    │
-│  6. Sandboxed Engine  ────────────────  core/run/sandboxed-     │
-│     (throwaway worktree, push severed,   engine.ts              │
-│      diff-only capture, HMAC-signed      core/sandbox/          │
-│      provenance)                         core/swarm/runner.ts   │
-│            │                                                    │
-│  7. PENDING Proposal  ────────────────  core/inbox/store.ts     │
-│     (scrubbed diff + {engineModel,       ~/.ashlr/inbox/        │
-│      engineTier} + provenanceSig)                               │
-│            │                                                    │
-│  8. Manager Judge  ───────────────────  core/fleet/manager.ts   │
-│     (frontier model scores proposal:     ashlr manager          │
-│      value/correctness/scope/alignment)                         │
-│            │                                                    │
-│  9. Tiered-Trust Merge Gate  ─────────  core/inbox/merge.ts     │
-│     local → proposal only               core/swarm/gate.ts      │
-│     mid   → branch/PR (opt-in)                                  │
-│     frontier → main (opt-in, CI green                           │
-│                + mergeAuthority + HMAC)                         │
-│            │                                                    │
-│  10. Approval Inbox  ─────────────────  ashlr inbox             │
-│      (human gate — nothing auto-applies  core/inbox/apply.ts    │
-│       by default)                                               │
-│            │                                                    │
-│  11. Comms Channel  ──────────────────  core/comms/             │
-│      (Telegram / iMessage —             core/integrations/      │
-│       approve-by-text, on top of gate)   telegram.ts            │
-│            │                                                    │
-│  12. Scorecard Feedback  ─────────────  core/fleet/feedback.ts  │
-│      (outcomes → learned router;         core/fleet/judge-      │
-│       judge CoT traces persisted)         calibration.ts        │
-└─────────────────────────────────────────────────────────────────┘
-```
+1. **Queue.** Producers append `READY <id> (<attrs>): <prompt>` lines to
+   `queue/router-queue.md`. `src/core/queue/` parses, lints and dedupes them
+   (`phm queue`); attributes such as `needs=`, `tier=` and `min_tier=` describe
+   capabilities, not a fixed lane.
+2. **Restock.** `contrib/mac/restock.py` claims eligible `READY` lines into lane
+   prompts. It reads `phm authority status --json` first, so missing or paused
+   policy blocks new claims, and it parks security-pinned surfaces as
+   `HOLD-SECURITY`.
+3. **Dispatch.** `contrib/mac/dispatchd.py` (with `work_market.py`) picks an
+   executor for each job from its requirements, provider availability and
+   measured outcomes, then `scripts/bridge/launch.sh` starts it in a linked git
+   worktree (`scripts/bridge-worktree.mjs` prepares dependencies by APFS clone).
+4. **Work.** The agent edits only its worktree and leaves changes uncommitted
+   plus a notes file. It never pushes or posts.
+5. **Publish.** `scripts/bridge/publish.sh` (live copy `contrib/mac/publish.sh`)
+   pushes to a fork, never to the upstream repository, and opens the pull
+   request. `src/core/bridge/pr-title.ts` derives a `type(scope): summary` title.
+   A push that landed without a PR is finished by `phm publish resume` or
+   `phm publish sweep` (`src/core/publish/`).
+6. **Arm.** `contrib/mac/arm_gate.py` enables auto-merge only when every hard
+   check (`Merge Gate`, the secret scans, generated-file freshness, the fast
+   gate) has completed green on the head SHA. Red checks go to review; pending
+   or unreadable ones are deferred and re-evaluated.
+7. **Merge.** `Merge Gate` in `.github/workflows/ci.yml` is the one required
+   check; it runs the fast gate on `pull_request` and `merge_group`, and the
+   full suites run on the scheduled `master` run. GitHub's merge queue lands
+   the pull request. Paths in `.github/CODEOWNERS` wait for the owner. A
+   `master` push that turns red on its own run is auto-reverted through the
+   queue.
+8. **Reap and release.** `contrib/mac/reap-merged.sh` removes worktrees whose PR
+   is merged or closed. `release-please.yml` opens and updates the version PR from
+   conventional-commit titles and `auto-tag.yml` creates the tag; see
+   [Releasing](https://github.com/ashlrai/phantom/blob/master/docs/RELEASING.md).
 
-Once separately admitted, the `ashlr loop` source path
-(`src/cli/loop.ts`) calls `runConductor` (`core/goals/conductor.ts`), which
-advances active goals first and falls back to `runDaemon`
-(`core/daemon/loop.ts`) when no goals are active. Both paths are proposal-only
-and kill-switch-gated. The current production entrypoint refuses non-dry loop
-execution earlier because its compiled conductor trust roots are empty.
+## Legacy fleet source flow
+
+The legacy fleet is the source path behind `ashlr loop`, `ashlr daemon` and
+`ashlr goal`. It is not the Universe, resource-pool or queue-to-merge path above,
+and its non-dry execution is dormant (see the activation boundary).
+
+1. **Intent.** `core/vision/spec.ts` holds the end-state spec; `core/vision/leader.ts`
+   runs the Leader (`ashlr leader tick`; `ashlr vision review` is an alias), which
+   writes memos of vetoable actions; `core/goals/planner.ts` decomposes goals
+   into milestones.
+2. **Dispatch.** `src/cli/loop.ts` calls `runConductor` (`core/goals/conductor.ts`),
+   which advances active goals through `advanceGoal` and otherwise falls back to
+   `runDaemon` (`core/daemon/loop.ts`): backlog scan (`core/portfolio/`), then
+   `routeBackend` (`core/fleet/router.ts`, with learned priors from
+   `core/run/learned-router.ts`).
+3. **Execute.** `runEngineSandboxed` (`core/run/sandboxed-engine.ts`) runs the
+   engine in a throwaway worktree and captures only a scrubbed diff.
+4. **Propose.** The result is filed as a PENDING proposal in `core/inbox/store.ts`
+   with its engine model, tier and provenance signature.
+5. **Judge and gate.** The Manager (`core/fleet/manager.ts`) scores proposals;
+   `evaluateMergeAuthority` (`core/inbox/merge.ts`) applies the tiered-trust gate.
+6. **Approve.** Nothing applies by default: `ashlr inbox` approval calls
+   `applyProposal` (`core/inbox/apply.ts`), and `core/comms/` can relay
+   approve-by-text on top of the same gate.
+7. **Feedback.** `core/fleet/feedback.ts` feeds accepted and rejected outcomes
+   back to the learned router.
+
+Both the daemon and the conductor are proposal-only and kill-switch-gated.
 
 ---
 
@@ -158,6 +192,8 @@ Key files:
 - `src/core/inbox/merge.ts` — `evaluateMergeAuthority`: the trust gate. Refuses non-frontier / unlisted / CI-not-green proposals.
 - `src/core/fleet/router.ts` — `routeBackend`: capability-tiered routing.
 - `src/core/run/learned-router.ts` — `recommendRoute`: learned routing from verified-outcome priors (M53).
+
+---
 
 ---
 
@@ -185,146 +221,47 @@ and evaluator isolation profile. Do not infer one path's confinement from anothe
 
 ---
 
-## Key subsystems
+## Subsystem notes
 
-### `src/core/run/` — Agent orchestrator
+- **`core/run/`**: `orchestrator.ts` decomposes a goal into a task DAG, runs
+  independent tasks in waves and persists `RunState` to `~/.ashlr/runs/<id>.json`
+  after every step (`--resume`). `engine-registry.ts` is the declarative engine
+  list; `provider-client.ts` talks to local and OpenAI-compatible providers
+  (cloud only with `--allow-cloud`); `verify.ts` reruns the repo's tests in the
+  sandbox; `best-of-n.ts` scores N candidate diffs.
+- **`core/swarm/`**: `runner.ts` fans a goal out to parallel sandboxed tasks whose
+  outputs are signed (`sign.ts`) and verified before a downstream task consumes
+  them; `gate.ts` is the swarm merge gate; `rollback.ts` is confirm-gated and
+  never forces a push.
+- **`core/inbox/`**: `store.ts` is the append-only `PENDING → approved → claimed →
+  applied` lifecycle; `apply.ts` is the only path to a real branch.
+- **`core/daemon/`**: `loop.ts` (`runDaemon`), `service.ts` (launchd/systemd),
+  `state.ts` (lease), `activation-permit.ts` (compiled trust roots).
+- **`core/sandbox/`**: `worktree.ts`, `confine.ts` and `confine-linux.ts`,
+  `audit.ts` (append-only audit trail), `policy.ts` (profile from
+  `cfg.foundry.confinement`).
+- **`core/genome/`**: `store.ts` aggregates the hub store with each project's
+  `.ashlrcode/genome/` (append-only, newest-window reads); `recall.ts` is offline
+  keyword/TF-IDF retrieval with optional Ollama rerank.
+- **`core/comms/`**: `dispatch.ts` sends outbound and resolves inbound approve or
+  reject replies; transports are `core/integrations/telegram.ts` and `imessage.ts`.
+- **`core/observability/`**: usage from Claude session metadata (never message
+  content), rollups, budget alerts and OTLP export.
+- **MCP**: `src/cli/mcp.ts` runs the stdio gateway and `phm wire` registers it
+  in Claude, Codex or Cursor config. `core/mcp-gateway.ts` starts discovered
+  servers as children, namespaces tools as `<server>__<tool>` and serves the
+  native tools of `core/mcp-native.ts` (structural `read`/`append`/`proposal`
+  class; non-read tools refuse while `KILL` is present; calls are audited by
+  argument keys only). `core/mcp-registry.ts` discovers servers from client
+  config paths. The console separately serves one per-turn authenticated MCP
+  endpoint for chat seats (`core/verse/verse-mcp-types.ts`).
 
-| File | Responsibility |
-|------|---------------|
-| `orchestrator.ts` | Decompose a goal into a `RunTask[]` DAG, fan out independent tasks in waves, synthesize a final answer. Persists `RunState` to `~/.ashlr/runs/<id>.json` atomically after every step. Supports `--resume`. |
-| `sandboxed-engine.ts` | The fleet's containment keystone (M45). `runEngineSandboxed` wraps any external CLI. |
-| `engine-registry.ts` | Declarative engine registry (M50). `engines.ts` (`buildEngineCommand`, `engineInstalled`) and `sandboxed-engine.ts` (`engineTierOf`) resolve engines from it. |
-| `router.ts` | Static capability-tiered routing. `learned-router.ts` adds outcome-prior learned routing. |
-| `best-of-n.ts` | M142: generate N candidate diffs, score with Manager judge as critic, prefer test-passing candidates. |
-| `provider-client.ts` | Thin chat layer over Ollama, LM Studio, and OpenAI-compatible APIs (NIMs, Kimi, etc). Local-first; cloud only with `--allow-cloud`. |
-| `agent-loop.ts` | Bounded chat/tool loop per `RunTask`. Connects to the M3 MCP gateway for tool access. |
-| `verify.ts` / `verify-commands.ts` | Post-execution verification: run the repo's actual test suite in the sandbox and iterate to green. |
+### Web console and API (`src/core/web/`)
 
-### `src/core/swarm/` — Multi-agent swarm runner
-
-| File | Responsibility |
-|------|---------------|
-| `runner.ts` | Fan out a goal into parallel tasks, each in its own sandbox. Task outputs are tamper-evident signed (M17). Downstream tasks verify signatures before consuming upstream output. Escalation gates PAUSE (needs-approval) — never auto-proceed. |
-| `sign.ts` | Task output signing and verification. |
-| `gate.ts` | Swarm-level merge gate: risk classification, scope-cap enforcement, CI check. |
-| `rollback.ts` | Confirm-gated rollback to pre-swarm git state. Never automatic, never force-push. |
-
-### `src/core/fleet/` — Fleet intelligence + oversight
-
-| File | Responsibility |
-|------|---------------|
-| `manager.ts` | The Manager judge. Runs a frontier model over proposals; produces verdicts (ship/review/noise/harmful) and a quality scorecard. Shadow mode by default. |
-| `router.ts` | `routeBackend`: capability-tiered routing per backlog item. |
-| `judge-calibration.ts` | Judge calibration: Cohen's kappa, dark-current subtraction (M141/V6). |
-| `feedback.ts` | Accept/reject outcome → learned router feedback loop. |
-| `judge-trace.ts` | Persist judge CoT traces + sub-scores with eventual real-world outcomes (M141). |
-| `prompt-optimizer.ts` | Optimize judge/strategist prompts against accept/reject outcomes. |
-| `shared-store.ts` | Shared fleet state (quota, per-backend throughput, decision ledger). |
-| `automerge-pass.ts` | The opt-in auto-merge pass (M47 gate). Separate module — the daemon never imports this directly. |
-
-### `src/core/goals/` — Goal and milestone conductor
-
-| File | Responsibility |
-|------|---------------|
-| `store.ts` | Goal + milestone CRUD, status lifecycle. |
-| `planner.ts` | `decomposeGoal`: frontier-model decomposition of an objective into ordered milestones, each with a spec. |
-| `advance.ts` | `advanceGoal`: execute the next pending milestone through the sandboxed, proposal-only swarm path. |
-| `conductor.ts` | `runConductor`: the `ashlr loop` backend. Advances active goals first, falls back to `runDaemon`. |
-
-### `src/core/vision/` — Leader (and the legacy Strategist)
-
-| File | Responsibility |
-|------|---------------|
-| `spec.ts` | `EndStateSpec` CRUD: northStar + endState prose. |
-| `leader.ts` | The Leader (3.10): `leaderTick` applies class-B actions past their veto window, grades due moves and starts a run only when one is due (06:30 slot, or 10 fleet merges / a revert / a seat reset / a high-severity insight; at most 3 runs a day). Each run writes a memo with class A/B/C actions, each with a recorded inverse for `ashlr leader veto`. Reached by `ashlr leader tick`, `ashlr vision review` (an alias), `ashlr comms ask-vision` and the nightly oversight plist. |
-| `leader-seat.ts` | Routes a Leader run through the shared seat router. Supported account-bound Claude, Codex, Devin, Grok and local adapters are eligible when context, funding and role authority qualify; provider names do not rank quality. Without a standing grant, only local candidates are eligible. Model options share their real account allowance. |
-| `context.ts` | `gatherStrategicContext`: per-repo health/commits/tests for enrolled repos (fleet mirror clones skipped outside the autonomous lane), outcome ledger, fleet counts. |
-| `strategist.ts` | Legacy `runStrategist` (frontier model → strategic briefing). No CLI path runs it since 3.10; its briefing readers (`previewBriefingAdoption` and friends) still serve `vision preview/shadow/approve/reconcile`. |
-| `playbook.ts` | Strategic playbook builder. |
-
-### `src/core/inbox/` — Proposal lifecycle
-
-| File | Responsibility |
-|------|---------------|
-| `store.ts` | `PENDING → approved → claimed → applied` lifecycle. Append-only. |
-| `apply.ts` | `applyProposal`: the only path to a real branch. Confirm-gated. |
-| `merge.ts` | `evaluateMergeAuthority`: the tiered-trust merge gate. Verifies HMAC provenance, CI status, `mergeAuthority` config. |
-
-### `src/core/daemon/` — Continuous autonomous operator
-
-| File | Responsibility |
-|------|---------------|
-| `loop.ts` | `runDaemon`: the 24/7 operator. Per-tick: loads enrolled repos, builds backlog, routes items, dispatches sandboxed work, runs the opt-in auto-merge pass. Kill-switch and daily-budget gated. |
-| `service.ts` | OS service management (launchd/systemd install/uninstall). |
-| `state.ts` | Daemon lease + state persistence. |
-
-### `src/core/sandbox/` — OS-level confinement
-
-| File | Responsibility |
-|------|---------------|
-| `worktree.ts` | Git worktree lifecycle: create, track, remove. |
-| `confine.ts` | `buildSandboxLauncher`: platform dispatch to `sandbox-exec` / `bwrap` / `firejail`. `buildMacosSbplProfile`: generates the SBPL read-jail + egress-deny profile. |
-| `confine-linux.ts` | Linux `bwrap`/`firejail` launcher builder. |
-| `audit.ts` | Append-only audit trail for sandbox, confinement and autonomous actions (`~/.ashlr/audit/<YYYY-MM-DD>.jsonl`). |
-| `policy.ts` | Confinement profile resolution from `cfg.foundry.confinement`. |
-
-### `src/core/genome/` — Shared memory
-
-| File | Responsibility |
-|------|---------------|
-| `store.ts` | `loadGenome`, `appendHubEntry`: aggregate the hub store (`~/.ashlr/genome/hub.jsonl`) with every project's `<repo>/.ashlrcode/genome/`. Append-only; never modifies existing entries. The hub read is a bounded window of the NEWEST entries so recall, playbook synthesis, export and capture dedupe follow the tail of the log as it grows. |
-| `recall.ts` | `recall`: keyword/TF-IDF ranked retrieval, with optional Ollama embedding rerank. Fully offline. |
-| `consolidate.ts` | Periodic consolidation: cluster related entries, synthesize playbooks. |
-| `playbook.ts` | Build structured playbooks from genome entries. |
-
-### `src/core/portfolio/` — Backlog and value filtering
-
-| File | Responsibility |
-|------|---------------|
-| `scanners.ts` | Portfolio scanners: GitHub issues, TODOs, health checks, dependency stale, failing tests, convention violations, and more. Each scanner returns `WorkItem[]`. |
-| `backlog.ts` | `buildBacklog`, `loadBacklog`: aggregate scanner items, score them (`scoreItem` from `scoring.ts`, value / effort with source-tier weighting) and persist the work queue. |
-| `value-filter.ts` | Filter and rank items by value density, dedup, cooldown. |
-| `edv-verify.ts` | EDV (expected diffed value) verification: separate verifier before memory write (V6). |
-
-### `src/core/comms/` — Bidirectional channel
-
-| File | Responsibility |
-|------|---------------|
-| `dispatch.ts` | `runCommsCycle`: send pending outbound, poll inbound replies, resolve approve/reject decisions. |
-| `handlers.ts` | Register handlers for inbound messages (approve, reject, pause, etc). |
-| `requests.ts` | Build and send oversight requests via the configured transport. |
-| `merge-requests.ts` | Post ship proposals for approve-by-text. |
-
-Transports: `src/core/integrations/telegram.ts` and `src/core/integrations/imessage.ts`.
-
-### `src/core/observability/` — Spend and telemetry
-
-| File | Responsibility |
-|------|---------------|
-| `usage-source.ts` | Collect `UsageEvent`s from Claude session metadata and runs (never message content). |
-| `rollup.ts` | Aggregate tokens/cost/sessions/commits by window. |
-| `budget-alert.ts` | Evaluate `telemetry.budget*` caps → ok/warn/over. |
-| `telemetry-sink.ts` | OTLP export (GenAI semantic conventions). |
-
-### MCP server
-
-| File | Responsibility |
-|------|---------------|
-| `src/cli/mcp.ts` | `phm mcp` runs the stdio gateway; `list`, `doctor` and `install` inspect or register it. `phm wire` writes the gateway entry into Claude, Codex or Cursor config. |
-| `src/core/mcp-gateway.ts` | Starts each discovered server as a child, namespaces tools as `<server>__<tool>`, proxies `tools/list` / `tools/call`, and serves Phantom's native tools. It is the only MCP server adapter; the run orchestrator (`src/core/run/orchestrator.ts`) also imports the SDK, as an MCP client. |
-| `src/core/mcp-registry.ts` | Discovers MCP servers from known client config paths (see the home layout) and dedupes them by name. |
-| `src/core/mcp-native.ts` | SDK-free native tool definitions with a structural `read` / `append` / `proposal` safety class; non-read tools refuse while `KILL` is present and every call is audited by argument keys only. |
-
-The Phantom console separately serves one per-turn authenticated MCP endpoint
-for chat seats (`src/core/verse/verse-mcp-types.ts`).
-
-### `src/core/web/` — Mission Control web dashboard
-
-| File | Responsibility |
-|------|---------------|
-| `api.ts` | REST API, including `/api/fleet`, `/api/inbox`, `/api/runs`, `/api/swarms`, `/api/genome`, `/api/pulse`, `/api/queue/stats`, `/api/goals`; mounts the Phantom console routes from `src/core/verse/verse-api.ts`. |
-| `server.ts` | Loopback HTTP server plus separate read and mutation capabilities: read header/cookie for content, independent raw token for enabled actions. |
-| `control.ts` | Control endpoints: pause, resume, approve, reject. |
+`api.ts` is the REST API and mounts the console routes from
+`core/verse/verse-api.ts`; `server.ts` is the loopback server with separate read
+and mutation capabilities; `control.ts` holds the control endpoints (pause,
+resume, approve, reject).
 
 Static assets and a content-free `GET /api/health` liveness projection are the
 only public surfaces. Every proprietary GET and SSE request is authenticated
@@ -416,21 +353,7 @@ External paths Phantom reads but never writes:
 
 ---
 
-## How a command flows — two examples
-
-### `ashlr loop` (latent source flow; production non-dry entrypoint dormant)
-
-The sequence below documents the admitted source architecture. It does not run
-in the current production build without a separately provisioned compiled trust
-root; `ashlr loop --dry-run` remains available.
-
-1. `bin/ashlr` → `dist/cli/index.js` → `cmdLoop` (`src/cli/loop.ts`)
-2. `buildFleetStatus` renders the M49 control-plane snapshot.
-3. `runConductor` (`core/goals/conductor.ts`) checks for active goals.
-4. If goals exist: `advanceGoal` → `planMilestoneSpec` → `runEngineSandboxed` → PENDING proposal filed.
-5. If no goals: `runDaemon` tick → backlog scan → `routeBackend` → `runEngineSandboxed` → PENDING proposal filed.
-6. Kill-switch and daily budget are checked before any dispatch.
-7. Summary printed; exit 0.
+## How a command flows
 
 ### `ashlr inbox approve <id>` (explicit operator action)
 
@@ -461,28 +384,3 @@ root; `ashlr loop --dry-run` remains available.
 - **Explicit dependency boundary.** The package's declared and bundled dependencies must match its verified inventory; reuse existing utilities before changing that contract.
 
 ---
-
-## Milestone → module mapping (v1–v5)
-
-This is a batched, series-level view. For an ID-by-ID lookup (including
-milestone numbers that were spec'd for one thing and shipped as another),
-see the [source milestone index](https://github.com/ashlrai/phantom/blob/master/docs/MILESTONE-INDEX.md).
-
-| Milestones | Theme | Primary modules |
-|-----------|-------|-----------------|
-| M1–M7 | Foundation — index, MCP gateway, agent loop, observability, lifecycle, genome | `config`, `index-engine`, `mcp-gateway`, `run/orchestrator`, `observability/`, `lifecycle/`, `genome/` |
-| M8–M20 | Agentic platform — doctor, scaffold, telemetry, init, self-heal, plugin system | `doctor`, `lifecycle/scaffold`, `observability/telemetry-sink`, `plugins/` |
-| M21–M30 | Autonomous org — sandboxed swarms, Approval Inbox, enrollment, kill-switch | `swarm/`, `inbox/`, `sandbox/worktree` |
-| H1–H8 | Harden and prove — adversarial test suite, safety invariants | `test/h*.test.ts` |
-| M31–M33 | Agent-native — plugin system, Raycast, update channel | `plugins/`, `src/raycast/`, `cli/update.ts` |
-| M34–M40 | Team Command Center — **spec'd, NOT built.** No `test/m34.*`–`test/m40.*` exist; `hub/v1`/`ASHLR_API_URL` absent from `src/`. See `docs/SPEC-V3-TEAM.md` status banner and `docs/MILESTONE-INDEX.md` §3. | `seams/identity.ts`, `seams/daemon-coordinator.ts` (gated stubs only) |
-| M41–M44 | Local Weapon — adaptive prompts, sandboxed engineer tool surface, verify→repair, eval | `integrations/`, `run/verify.ts`, `cli/eval.ts` |
-| M45–M49 | Foundry — sandboxed engines, router, tiered-trust gate, HMAC provenance, fleet supervisor | `run/sandboxed-engine`, `fleet/router`, `inbox/merge`, `foundry/provenance`, `daemon/loop` |
-| M50–M55 | Open Fleet — engine registry, tri-tier trust, OS confinement, fleet intelligence, self-improving, conductor | `run/engine-registry`, `sandbox/confine`, `run/learned-router`, `goals/conductor`, `cli/loop`, `cli/goal` |
-| M140+ | Verification-First — test-iterate loop, judge traces, best-of-N, SWE-bench harness | `run/best-of-n`, `fleet/judge-trace`, `fleet/judge-calibration`, `core/eval/` |
-
-Each milestone has a binding contract file in `docs/contracts/CONTRACT-M<N>.md` pinning its exported signatures.
-
-## Historical product context
-
-The [original four-pillar vision](https://github.com/ashlrai/phantom/blob/master/docs/VISION.md) is preserved as a dated artifact. Current product direction remains the [North Star](NORTH-STAR.md).

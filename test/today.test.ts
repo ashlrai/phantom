@@ -15,7 +15,7 @@ const home = (over: Partial<HomeSummary> = {}): HomeSummary => ({
 });
 const pool = (id: string, usedPct: number | null, resetAt: string | null, over: Partial<PoolRow> = {}): PoolRow => ({
   id, kind: 'subscription', usedPct, state: usedPct === null ? 'unknown' : 'measured', resetAt, hoursLeft: null, elapsedPct: null, burnPctPerHour: null,
-  burnBasis: null, burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, projectedEmptyAt: null, verdict: 'unknown', wasteRisk: 'unknown',
+  burnBasis: null, burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, burnTargetPctPerHour: null, wasteAlert: false, projectedEmptyAt: null, verdict: 'unknown', wasteRisk: 'unknown',
   creditsRemaining: null, held: null, running: null, target: null, source: null, scopes: [], asOf: null, reason: null, summary: '', ...over,
 });
 const view = (pools: PoolRow[]): PoolsViewV1 => ({ schema: 'pools.v1', generatedAt: '2026-11-21T14:00:00.000Z', staleAfterMinutes: 60, pools, gaps: [] });

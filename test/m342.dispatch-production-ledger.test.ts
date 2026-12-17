@@ -131,6 +131,7 @@ import {
   assurePrivateStoragePaths,
 } from '../src/core/util/private-storage.js';
 import { assureStableRegularFiles } from '../src/core/util/stable-file-read.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 let prevAshlrHome: string | undefined;
 let prevHome: string | undefined;
@@ -549,7 +550,7 @@ function expectSelectiveNativeFileRewrite(path: string, callsBefore: number): vo
   expect(privateStorageHarness.realInvocations.slice(callsBefore)).toEqual([
     {
       path: expect.stringMatching(new RegExp(
-        `^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.[a-f0-9]{32}\\.stage$`,
+        `^${escapeRegExp(path)}\\.[a-f0-9]{32}\\.stage$`,
       )),
       kind: 'file',
       mode: 'secure-created',

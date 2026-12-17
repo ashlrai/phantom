@@ -34,8 +34,8 @@ import {
   isPathContained as contained,
   isPlainRecord as isRecord,
   sameStatSnapshot as sameSnapshot,
-  sha256Hex as sha256,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import {
   parseRuntimeReleaseEvidenceEnvelope,
   parseRuntimeReleaseEvidenceTrustRoot,
@@ -51,7 +51,7 @@ import {
 import { parseUnsignedRuntimeReleaseManifest } from './runtime-release-manifest.js';
 import { evaluateRuntimeReleaseCanaryRollbackEvidence } from './runtime-release-canary-rollback-evidence.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
+import { ownedByCurrentUser, readStableRegularFile } from '../util/stable-file-read.js';
 
 export const RUNTIME_ACTIVATION_AUTHORITY_TRUST_ROOT_DOMAIN_V1 =
   'ashlr:runtime-activation-authority-trust-root:v1' as const;
@@ -560,15 +560,15 @@ export function signRuntimeActivationManifest(
   return { manifest: parsed.manifest, canonicalJson: parsed.canonicalJson };
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return process.platform === 'win32' || typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
+function ownedOnPosix(stat: BigIntStats): boolean {
+  return process.platform === 'win32' || ownedByCurrentUser(stat.uid);
 }
 
 function exactPrivateDirectory(stat: BigIntStats): boolean {
   return (
     stat.isDirectory() &&
     !stat.isSymbolicLink() &&
-    ownedByCurrentUser(stat) &&
+    ownedOnPosix(stat) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === 0o700n)
   );
 }
@@ -578,7 +578,7 @@ function exactPrivateFile(stat: BigIntStats): boolean {
     stat.isFile() &&
     !stat.isSymbolicLink() &&
     stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedOnPosix(stat) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === 0o600n)
   );
 }
@@ -593,7 +593,7 @@ function immutableBundleFile(stat: BigIntStats): boolean {
     stat.isFile() &&
     !stat.isSymbolicLink() &&
     stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedOnPosix(stat) &&
     (process.platform === 'win32' || (stat.mode & 0o222n) === 0n)
   );
 }
@@ -618,7 +618,7 @@ function snapshotImmutableBundlePath(
     if (
       !stat.isDirectory() ||
       stat.isSymbolicLink() ||
-      !ownedByCurrentUser(stat) ||
+      !ownedOnPosix(stat) ||
       (process.platform !== 'win32' && (stat.mode & 0o222n) !== 0n) ||
       realpathSync(current) !== current
     ) {
@@ -690,7 +690,7 @@ function verifyPrivateAuthorityPath(path: string, homePath: string, kind: 'direc
   if (
     !homeStat.isDirectory() ||
     homeStat.isSymbolicLink() ||
-    !ownedByCurrentUser(homeStat) ||
+    !ownedOnPosix(homeStat) ||
     (process.platform !== 'win32' && (homeStat.mode & 0o022n) !== 0n)
   ) {
     throw new Error('operator home custody is invalid');

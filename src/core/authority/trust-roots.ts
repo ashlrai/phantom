@@ -24,12 +24,35 @@
  */
 import type { StandingGrantTrustRoot } from './types.js';
 
-/** Intentionally empty until Mason commits his custody public key (Phase 0). */
+/**
+ * One entry per Mac that holds a Secure Enclave custody key, in the order the
+ * Macs joined. A grant names exactly one of them (the drafting Mac's own helper
+ * key; see signingRootFor in verse/authority-api.ts) and is also bound to that
+ * Mac by hostBinding, so trusting a second Mac's key never lets one Mac replay
+ * another's grant.
+ *
+ *  - se-p256-9c1330e3bd72cf3e: Mason's main MacBook Pro.
+ *  - se-p256-aa91f3c8c652a029: the MacBook Air (fleet node).
+ *  - se-p256-ab2308f715ccb879: muse, the 8 GB MacBook Pro (fleet node).
+ *
+ * A new Mac adds its own entry the same way: `ashlr-custody pubkey` prints
+ * {keyId, publicKeyPem}, and Mason commits it here in his own pull request.
+ */
 export const STANDING_GRANT_TRUST_ROOTS: readonly Readonly<StandingGrantTrustRoot>[] = Object.freeze([
   Object.freeze({
     keyId: 'se-p256-9c1330e3bd72cf3e',
     alg: 'ES256' as const,
     publicKeyPem: '-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaR0NPKbqxZLsqsQfvfPd8YgfPJQz\nkDLeyeUL4pzlpEVYn6gNi/Tfd8YsFjxyhqhrViApx3Kc5qGYVPULyaE+7g==\n-----END PUBLIC KEY-----\n',
+  }),
+  Object.freeze({
+    keyId: 'se-p256-aa91f3c8c652a029',
+    alg: 'ES256' as const,
+    publicKeyPem: '-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoxQ5Cw+sFsRC9NtwH3BG0iFmpeoj\nioyWSXd3fZHkmIkOs571QTY1q3wQpuCKvoIeK/TlANjc9nhsy0IXS8JHHA==\n-----END PUBLIC KEY-----\n',
+  }),
+  Object.freeze({
+    keyId: 'se-p256-ab2308f715ccb879',
+    alg: 'ES256' as const,
+    publicKeyPem: '-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjh758y1E1gelFuPlUU7WwKey1bwh\n01IimAOTXeBa1JN2tMLN9T9sDaW4aK5sdRfINQvKcQ1BHZ/JboY5b0fdzg==\n-----END PUBLIC KEY-----\n',
   }),
 ]);
 

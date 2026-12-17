@@ -16,7 +16,7 @@ import { installFetch, json, TEST_TOKEN, type RecordedCall } from '../context/co
 import { getVerseUiState, resetVerseUi } from '../verse-ui-store.js';
 import { matchPlaybookMacros } from './macro-suggest.js';
 import { withMacro } from './playbook-composer.js';
-import { requestPlaybookFocus, resetPlaybookFocus } from './playbook-focus.js';
+import { requestPlaybookFocus, resetPlaybookFocus } from '../section-focus.js';
 import { filterPlaybooks, PlaybooksView } from './PlaybooksView.js';
 import { UsePlaybookAction } from './UsePlaybookAction.js';
 
