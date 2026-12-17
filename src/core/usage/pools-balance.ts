@@ -12,6 +12,7 @@
  */
 import { parseCodexUsage } from '../fabric/readers/codex-usage.js';
 import { parseClaudeUsage } from '../fabric/status-readings.js';
+import { isRecord } from '../util/is-record.js';
 
 export const POOLS_BALANCE_SCHEMA = 'pools-balance.v1' as const;
 /** Created before the first pools-balance.json write. Core's interim writer exits within 5 minutes of seeing it. */
@@ -83,7 +84,6 @@ export const GROK_SOURCE = 'queue/ultra.reading.json';
 export const OPENAI_PROMO_EXPIRES_AT = '2026-12-31T23:59:59-05:00';
 export const ANTHROPIC_PROMO_EXPIRES_AT = '2026-12-23T19:00:00-05:00';
 export const PROMO_GRANT_USD = 200;
-export const ANTHROPIC_STATED_MONTHLY_LIMIT_USD = 500;
 /** Spend must stay below the grant by this share before an attestation can confirm. */
 export const PROMO_SPEND_MARGIN = 0.05;
 export const ATTEST_FILE = 'pools-attest.json';
@@ -100,11 +100,6 @@ export interface PoolAttestation {
   valid_until: string;
   promo_usd: number;
 }
-
-export const PAYMENT_METHOD_SURFACES = {
-  'openai-org-promo': 'https://platform.openai.com/settings/organization/billing/overview',
-  'anthropic-org-promo': 'https://console.anthropic.com/settings/billing',
-} as const;
 
 export interface PoolBalanceRow {
   pool: string;
@@ -145,10 +140,6 @@ export function isoInstant(ms: number): string | null {
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return null;
   return date.toISOString();
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function futureInstant(ms: number, nowMs: number): string | null {

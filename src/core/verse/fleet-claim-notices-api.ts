@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readClaimNoticeView } from '../fleet/claim-notice-view.js';
 
 /** Read-only: the view never sends, ledgers or appends to the bus. */

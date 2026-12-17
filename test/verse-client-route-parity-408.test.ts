@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const ROOT = join(__dirname, '..');
 const CLIENT_ROOT = join(ROOT, 'src', 'web-ui');
@@ -123,8 +124,6 @@ function buildScan(): Scan {
   return scan;
 }
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** Module-file evidence for one family suffix: a quoted literal ending with
  * '/sub/path', or exactly 'sub/path' / 'path' (a bare-suffix dispatch). */
 function moduleServesSuffix(scan: Scan, module: string, suffix: string): boolean {
@@ -135,8 +134,8 @@ function moduleServesSuffix(scan: Scan, module: string, suffix: string): boolean
     scan.moduleSource.set(module, src);
   }
   if (src === null) return false;
-  return new RegExp(`['"\`][^'"\`]*${escapeRe(suffix)}['"\`]`).test(src)
-    || new RegExp(`['"\`]${escapeRe(suffix.slice(1))}['"\`]`).test(src);
+  return new RegExp(`['"\`][^'"\`]*${escapeRegExp(suffix)}['"\`]`).test(src)
+    || new RegExp(`['"\`]${escapeRegExp(suffix.slice(1))}['"\`]`).test(src);
 }
 
 function isServed(scan: Scan, path: string): boolean {

@@ -20,7 +20,6 @@ import { readResourceLedger, type ResourceLaneRow, type ResourceLedgerV1 } from 
 import { readFleetRunsDirState, type FleetRunsDirState, type FleetRunsLane } from '../fleet/runs-dir-state.js';
 
 export const FLEET_USAGE_SCHEMA = 'fleet-usage.v1';
-export const VERSE_APP_FLEET_USAGE_PATH = '/api/app/fleet-usage';
 
 /** Mirrors the panel's FleetUsageLane; test/recut-usage-3250.test.ts round-trips it through the panel parser. */
 export interface FleetUsageFeedLane {

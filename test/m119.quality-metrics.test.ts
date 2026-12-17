@@ -29,6 +29,7 @@ import {
   type SemanticPrivateStorageHarness,
   type SemanticPrivateStorageRequest,
 } from './helpers/semantic-private-storage.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 // ---------------------------------------------------------------------------
 // HOME isolation
@@ -46,10 +47,6 @@ function restoreEnvironment(
 ): void {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
 function installSemanticPrivateStorage(): void {
@@ -368,7 +365,7 @@ function freezeDate(): void {
 
 function daysAgo(n: number): string {
   const d = new Date();
-  d.setDate(d.getDate() - n);
+  d.setUTCDate(d.getUTCDate() - n);
   return d.toISOString();
 }
 
@@ -895,11 +892,12 @@ describe('m119 decisions-ledger', () => {
 
     const dir = decisionsDir();
     fs.mkdirSync(dir, { recursive: true });
-    const today = new Date().toISOString().slice(0, 10);
+    const ts = new Date().toISOString();
+    const today = ts.slice(0, 10);
     fs.appendFileSync(path.join(dir, `${today}.jsonl`), 'not-valid-json\n', 'utf8');
     fs.appendFileSync(
       path.join(dir, `${today}.jsonl`),
-      JSON.stringify({ ts: new Date().toISOString(), proposalId: 'prop-ok', action: 'proposed' }) + '\n',
+      JSON.stringify({ ts, proposalId: 'prop-ok', action: 'proposed' }) + '\n',
       'utf8',
     );
 

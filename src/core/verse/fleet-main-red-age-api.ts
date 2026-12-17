@@ -18,7 +18,7 @@
  */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import {
   defaultStatePath,

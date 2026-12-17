@@ -11,7 +11,8 @@
  * DevinDailyConsumption, CodexCredits and Claude quota windows did not (3).
  * None of the twelve carried observedAt, source and staleAfter together.
  */
-import { z } from 'zod';
+import { createRequire } from 'node:module';
+import type * as ZodNs from 'zod';
 import { isCanonicalIsoTimestamp, isUsageRecord } from './resource-usage-types.js';
 
 export const USAGE_SENSOR_SCHEMA = 'usage.sensors.v1' as const;
@@ -75,20 +76,38 @@ export const USAGE_SENSOR_SOURCES = [
 export type UsageSensorSource = (typeof USAGE_SENSOR_SOURCES)[number];
 export type UsageSensorUnit = 'percent' | 'acu';
 
-const timestamp = z.string().refine(isCanonicalIsoTimestamp);
+// zod is ~95 modules, and this file was the only zod import behind
+// fleet/lane-console.ts (which needs only readingIsFresh) and so behind most
+// `phm fleet` read commands. Build the schema on first validation instead of
+// at import time, as resource-live/config.ts does.
+const require = createRequire(import.meta.url);
 
-export const usageSensorReadingSchema = z.object({
-  lane: z.enum(USAGE_SENSOR_LANES),
-  observedAt: timestamp,
-  source: z.enum(USAGE_SENSOR_SOURCES),
-  staleAfter: timestamp,
-  used: z.number().finite().nonnegative().nullable(),
-  limit: z.number().finite().nonnegative().nullable(),
-  unit: z.enum(['percent', 'acu']).nullable(),
-  resetAt: timestamp.nullable(),
-}).strict();
+function buildUsageSensorReadingSchema(z: typeof ZodNs) {
+  const timestamp = z.string().refine(isCanonicalIsoTimestamp);
+  return z.object({
+    lane: z.enum(USAGE_SENSOR_LANES),
+    observedAt: timestamp,
+    source: z.enum(USAGE_SENSOR_SOURCES),
+    staleAfter: timestamp,
+    used: z.number().finite().nonnegative().nullable(),
+    limit: z.number().finite().nonnegative().nullable(),
+    unit: z.enum(['percent', 'acu']).nullable(),
+    resetAt: timestamp.nullable(),
+  }).strict();
+}
 
-export type UsageSensorReading = z.infer<typeof usageSensorReadingSchema>;
+type UsageSensorReadingSchema = ReturnType<typeof buildUsageSensorReadingSchema>;
+let readingSchema: UsageSensorReadingSchema | undefined;
+
+/** Strict reading validator; zod loads on the first safeParse call. */
+export const usageSensorReadingSchema = {
+  safeParse(value: unknown): ReturnType<UsageSensorReadingSchema['safeParse']> {
+    readingSchema ??= buildUsageSensorReadingSchema(require('zod') as typeof ZodNs);
+    return readingSchema.safeParse(value);
+  },
+};
+
+export type UsageSensorReading = ZodNs.infer<UsageSensorReadingSchema>;
 
 export interface UsageSensorLaneView {
   lane: UsageSensorLane;

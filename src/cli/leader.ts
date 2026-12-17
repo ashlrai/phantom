@@ -40,6 +40,7 @@ import { hasLeaderNetworkConfig } from '../core/agents/leader-network-config.js'
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
 import type { LeaderAction, LeaderMemo, LeaderStateV1 } from '../core/vision/leader-types.js';
 import { parseStaleAfter } from '../core/fleet/leader-batches.js';
+import { shellQuote } from '../core/util/shell-quote.js';
 
 const USAGE = `Phantom Leader — memo, actions and veto
 
@@ -258,10 +259,6 @@ export interface OversightPlistOptions {
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /**

@@ -14,7 +14,7 @@ vi.mock('../src/core/drive/nodes/capacity.js', () => ({ readNodeCapacity: ports.
 vi.mock('../src/core/drive/nodes/host-slots.js', () => ({ hostSlots: () => ({ acquire: ports.acquire }) }));
 vi.mock('../src/core/drive/nodes/provider-binary.js', async original => ({ ...await original<typeof import('../src/core/drive/nodes/provider-binary.js')>(),
   resolveProviderBinary: (provider: string) => `/usr/local/bin/${provider}` }));
-import { runNodeWorker, nodeStopped } from '../src/core/drive/nodes/worker.js';
+import { collapseAttempts, runNodeWorker, nodeStopped } from '../src/core/drive/nodes/worker.js';
 
 const config = { role: 'worker' as const, primary: 'main', backup: 'backup', owner: 'mason', node: 'worker' };
 class Child extends EventEmitter {
@@ -461,6 +461,56 @@ describe('multi-Mac worker lifecycle', () => {
     });
     expect(await runNodeWorker(config, '/reviewed/runner')).toEqual({ held: 'node-already-live' });
     expect(ports.spawn).not.toHaveBeenCalled();
+  });
+  it('spends one beat, not one per slot, when the pool is unreachable on a 64-slot host', async () => {
+    ports.capacity.mockReturnValue({ slots: 64, ramBytes: 128 * 1024 ** 3, held: null });
+    ports.call.mockImplementation((_config, verb: string) => {
+      if (verb === 'join') return { demoted: false, result: { session: 2 } };
+      if (verb === 'leave') return { demoted: false, result: {} };
+      throw new Error('Node SSH unavailable');
+    });
+    const out = await runNodeWorker(config, '/reviewed/runner');
+    expect(out).toEqual({ slots: 64, attempts: [{ held: 'attempt-unavailable', count: 64 }], skipped: 63 });
+    expect(ports.call.mock.calls.map(c => c[1])).toEqual(['join', 'beat', 'leave']);
+    expect(ports.spawn).not.toHaveBeenCalled();
+  });
+  it('stops pulling for the rest of the batch after the first empty pull', async () => {
+    ports.capacity.mockReturnValue({ slots: 64, ramBytes: 128 * 1024 ** 3, held: null });
+    ports.call.mockImplementation((_config, verb: string) => ({ demoted: false,
+      result: verb === 'join' ? { session: 2 } : verb === 'pull' ? { pulled: false } : {} }));
+    const out = await runNodeWorker(config, '/reviewed/runner');
+    expect(out).toEqual({ slots: 64, attempts: [{ pulled: false, count: 64 }], skipped: 63 });
+    expect(ports.call.mock.calls.filter(c => c[1] === 'beat')).toHaveLength(1);
+    expect(ports.call.mock.calls.filter(c => c[1] === 'pull')).toHaveLength(1);
+    expect(ports.acquire).toHaveBeenCalledTimes(1);
+    expect(ports.release).toHaveBeenCalledTimes(1);
+  });
+  it('keeps pulling while the queue has work and stops at the first empty pull', async () => {
+    ports.capacity.mockReturnValue({ slots: 4, held: null });
+    const route = ports.call.getMockImplementation()!;
+    let pulls = 0;
+    ports.call.mockImplementation((...args) => {
+      if (args[1] === 'pull' && ++pulls > 2) return { demoted: false, result: { pulled: false } };
+      const response = route(...args);
+      if (args[1] === 'pull') {
+        const id = `job-${pulls}`;
+        return { ...response, result: { ...response.result, job: { ...response.result.job, id }, claim: { ...response.result.claim, jobId: id } } };
+      }
+      return response;
+    });
+    const children = [new Child(), new Child()];
+    children.forEach(c => ports.spawn.mockReturnValueOnce(c));
+    const { result } = await start();
+    expect(ports.spawn).toHaveBeenCalledTimes(2);
+    for (const c of children) { c.stdout.write('{"resultRef":"branch:done"}'); c.emit('close', 0); }
+    expect(await result).toEqual({ slots: 4, skipped: 1, attempts: [
+      { jobId: 'job-1', completed: true }, { jobId: 'job-2', completed: true }, { pulled: false, count: 2 }] });
+    expect(pulls).toBe(3);
+  });
+  it('collapses identical job-less outcomes but keeps every claimed job', () => {
+    expect(collapseAttempts([{ jobId: 'a', completed: true }, { jobId: 'a', completed: true }, { held: 'x' },
+      { pulled: false }, { held: 'x' }])).toEqual([{ jobId: 'a', completed: true }, { jobId: 'a', completed: true },
+      { held: 'x', count: 2 }, { pulled: false }]);
   });
   it('names a session-less join carrying no hold reason join-refused', async () => {
     ports.call.mockImplementation((_config, verb: string) => verb === 'join'

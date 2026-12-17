@@ -1,4 +1,5 @@
 /** Same as phm spend [--json]: is every pool spent before it resets or expires. */
+import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readUsageSpend, spendLabel, USAGE_SPEND_SCHEMA, type SpendRow, type SpendSnapshot } from '../core/usage/spend.js';
 
 const usage = `Usage: phm spend [--json]
@@ -33,8 +34,22 @@ export async function cmdFleetSpend(args: string[], read: () => Promise<SpendSna
     if (args.includes('--json')) console.log(JSON.stringify({ schema: USAGE_SPEND_SCHEMA, readOnly: true, error: usage.split('\n')[0] }));
     console.error(usage); return 2;
   }
-  const spend = await read();
-  if (args[0] === '--json') console.log(JSON.stringify(spend, null, 2));
-  else for (const line of [spend.headline, ...spend.pools.map(spendLine)]) console.log(line);
+  let spend: SpendSnapshot;
+  try {
+    spend = await read();
+  } catch {
+    // A rejected read is a failed receipt, not a crash: answer unavailable in
+    // the same envelope shape as the usage refusal. The thrown error is
+    // dropped on purpose — its message can carry paths or account identifiers.
+    const message = 'Spend report unavailable: the usage read failed.';
+    if (args[0] === '--json') console.log(JSON.stringify({ schema: USAGE_SPEND_SCHEMA, readOnly: true, error: message }));
+    else console.error(message);
+    return 2;
+  }
+  const publicSpend = sanitizePublicJson(spend) as SpendSnapshot;
+  if (args[0] === '--json') console.log(JSON.stringify(publicSpend, null, 2));
+  else for (const line of [publicSpend.headline, ...publicSpend.pools.map(spendLine)]) {
+    console.log(line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '));
+  }
   return 0;
 }

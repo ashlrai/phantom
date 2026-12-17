@@ -121,7 +121,7 @@ back to the caller) and a `session` driver when the node holds the login.
   glm-lite, anthropic-org, openai-org, dot, instinct, local/ollama/lm-studio).
 - **User connectors** come from `~/.phantom/pools/*.json` (declarative, zod-validated,
   the existing custom.ts shape extended) and from plugins whose manifest declares the
-  `pool` capability (`definePlugin({ pools: [...] })` in @ashlr/hub/plugin). Declarative
+  `pool` capability (`definePlugin({ pools: [...] })` in @ashlr/phantom/plugin). Declarative
   entries can only use built-in reader kinds with parameters (an HTTP JSON path, a CLI
   command plus a parse rule, a page URL plus a visible-text pattern); code readers come
   only from installed, integrity-checked plugins.
@@ -135,6 +135,50 @@ back to the caller) and a `session` driver when the node holds the login.
   `phm pools test <id>` (runs every reader once, shows which one won and why),
   `phm pools discover`, `phm pools remove <id>`. Same JSON at `GET /api/pools/usage`
   and an MCP tool `pools_usage` so any agent can read it.
+
+### Register a visible usage page
+
+On the machine where the login lives, sign in once in Phantom’s dedicated
+usage-browser profile. The existing `phm usage live --watch --browser --headed`
+command opens that profile for an interactive sign-in. After closing the
+interactive browser, run `phm pools discover --json` to verify sessions in the
+headless browser. Discovery records evidence and returns proposals.
+
+Use `phm pools add devin --json` to register a built-in. A custom JSON file can
+declare a visible usage page with the same reader shape.
+
+```json
+{
+  "id": "custom:example-usage",
+  "label": "Example usage",
+  "kind": "subscription-cli",
+  "provider": "example",
+  "readers": [
+    {
+      "kind": "session",
+      "url": "https://example.com/settings/usage",
+      "pattern": "percent-used"
+    }
+  ]
+}
+```
+
+Use `phm pools add example.json --json`, run discovery again on the machine
+holding the custom login, then run `phm pools test custom:example-usage --json`.
+Session patterns recognize a labeled percent used, an ACU allowance pair, or
+a labeled USD total. Registration only configures usage readers.
+
+On a coordinator, `phm pools nodes --sync <ssh-alias> --json` imports the
+latest inventory from an SSH host you already trust. This works with SSH
+aliases that route over Tailscale. Built-in session tests refresh each enrolled
+host’s load before placement and fail over between eligible hosts. Custom
+URLs run on the local node where they were registered. Refresh login evidence
+with discovery on the host where the session lives.
+
+Discovery reads Claude and Cursor MCP server names from their configuration
+and Codex MCP server names from the current project’s configuration. For
+user-level Codex MCP entries, place a names-only TOML export at
+`~/.phantom/pools/codex-mcp.toml`.
 
 ## 5. Readers, nodes and sessions
 

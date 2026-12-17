@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activityLogPath, isGatewaySessionAllowed, listGatewaySessions, readGatewayActivity, recordGatewayActivity,
-  registerGatewaySession, revokeGatewaySession, rotateGatewayActivity,
+  registerGatewaySession, revokeGatewaySession, rotateGatewayActivity, rotateGatewayActivityIfDue, ROTATION_INTERVAL_MS,
 } from '../src/core/gateway-sessions.js';
 import { cmdSessions } from '../src/cli/sessions.js';
 
@@ -93,5 +93,49 @@ describe('14-day rotation', () => {
     expect(rotateGatewayActivity(now)).toBe(1);
     expect(readGatewayActivity().map(r => r.tool)).toEqual(['new__b']);
     expect(listGatewaySessions().some(s => s.id === gone.id)).toBe(false);
+  });
+});
+
+describe('rotation throttle (gateway start path)', () => {
+  // A gateway start used to sweep every session record; a busy host keeps tens
+  // of thousands, which stalled MCP initialize for seconds. The sweep is hourly.
+  const oldFinished = (now: Date) => {
+    const s = registerGatewaySession({ groups: [] }, new Date(now.getTime() - 20 * DAY));
+    revokeGatewaySession(s.id, new Date(now.getTime() - 16 * DAY));
+    return s.id;
+  };
+
+  it('sweeps on the first start, skips within the hour, sweeps again after it', () => {
+    const now = new Date('2026-11-02T00:00:00Z');
+    const first = oldFinished(now);
+    expect(rotateGatewayActivityIfDue(now)).toBe(0);
+    expect(listGatewaySessions().some(s => s.id === first)).toBe(false);
+
+    const second = oldFinished(now);
+    expect(rotateGatewayActivityIfDue(new Date(now.getTime() + ROTATION_INTERVAL_MS - 1))).toBeNull();
+    expect(listGatewaySessions().some(s => s.id === second)).toBe(true);
+
+    expect(rotateGatewayActivityIfDue(new Date(now.getTime() + ROTATION_INTERVAL_MS))).toBe(0);
+    expect(listGatewaySessions().some(s => s.id === second)).toBe(false);
+  });
+
+  it('treats a damaged or future-dated stamp as due', () => {
+    const now = new Date('2026-11-02T00:00:00Z');
+    registerGatewaySession({ groups: [] }); // creates the directory
+    const stamp = join(home, 'gateway', '.rotated-at');
+    writeFileSync(stamp, 'not a date\n');
+    expect(rotateGatewayActivityIfDue(now)).toBe(0);
+    expect(readFileSync(stamp, 'utf8').trim()).toBe(now.toISOString());
+    writeFileSync(stamp, `${new Date(now.getTime() + DAY).toISOString()}\n`);
+    const id = oldFinished(now);
+    expect(rotateGatewayActivityIfDue(now)).toBe(0);
+    expect(listGatewaySessions().some(s => s.id === id)).toBe(false);
+  });
+
+  it('never throws when the home is unusable', () => {
+    const file = join(home, 'not-a-directory');
+    writeFileSync(file, '');
+    process.env.ASHLR_HOME = file;
+    expect(rotateGatewayActivityIfDue()).toBeNull();
   });
 });

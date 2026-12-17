@@ -13,11 +13,12 @@
  * Never throws. Reads only; never enrolls or creates anything.
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { enrollmentPath } from '../sandbox/policy.js';
+import { isDirectory, isDirectoryAsync } from '../util/fs-probes.js';
 import type { VerseProject, VerseSession } from './types.js';
 
 export interface VerseProjectDiscoveryOptions {
@@ -43,14 +44,6 @@ function readEnrolledRepos(path: string): string[] {
     return repos.filter((r): r is string => typeof r === 'string' && r.length > 0);
   } catch {
     return [];
-  }
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
   }
 }
 
@@ -104,14 +97,6 @@ export function discoverProjects(opts: VerseProjectDiscoveryOptions = {}): Verse
 
 /** Test seam for {@link discoverProjectsAsync}: resolves whether `path` is a directory. Never rejects. */
 export type AsyncDirectoryCheck = (path: string) => Promise<boolean>;
-
-async function isDirectoryAsync(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 async function readEnrolledReposAsync(path: string): Promise<string[]> {
   try {

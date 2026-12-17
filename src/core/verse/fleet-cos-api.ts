@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
 import type { AshlrConfig } from '../types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { createChannelReceiver } from '../fleet/channel-envelope.js';
 import { createLocalChannelDedupeStore } from '../fleet/channel-dedupe-store.js';

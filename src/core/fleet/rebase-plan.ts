@@ -55,6 +55,7 @@ import {
   planMergeBatches,
   type MergeBatchPr,
 } from './merge-batch.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const REBASE_PLAN_SCHEMA = 'fleet.rebase-plan.v1' as const;
 
@@ -241,24 +242,23 @@ export interface RebasePlanInput extends RebasePlanOptions {
 // ---------------------------------------------------------------------------
 
 const shortName = (repo: string): string => repo.split('/').pop() ?? repo;
-const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** RQ-REBASE-<short>-<pr>-… ids cover exactly <pr>. */
 function singleJobPr(id: string, repoShort: string): number | null {
-  const match = new RegExp(`^RQ-REBASE-${escapeRe(repoShort)}-(\\d{1,7})(?:-|$)`, 'i').exec(id);
+  const match = new RegExp(`^RQ-REBASE-${escapeRegExp(repoShort)}-(\\d{1,7})(?:-|$)`, 'i').exec(id);
   return match ? Number(match[1]) : null;
 }
 
 /** RQ-REBASE-BATCH-<short>-<n>-<n>-…-<hash> ids embed every member number (repo-anchored). */
 function batchJobPrs(id: string, repoShort: string): number[] {
-  const match = new RegExp(`^RQ-REBASE-BATCH-${escapeRe(repoShort)}-((?:\\d{1,7}-)*\\d{1,7})-[0-9a-f]{6}$`, 'i').exec(id);
+  const match = new RegExp(`^RQ-REBASE-BATCH-${escapeRegExp(repoShort)}-((?:\\d{1,7}-)*\\d{1,7})-[0-9a-f]{6}$`, 'i').exec(id);
   if (!match) return [];
   return match[1]!.split('-').map(Number);
 }
 
 /** RQ-RECUT-<short>-<pr>-<head7> ids replace exactly <pr>. */
 function recutJobPr(id: string, repoShort: string): number | null {
-  const match = new RegExp(`^RQ-RECUT-${escapeRe(repoShort)}-(\\d{1,7})-[0-9a-f]{7}$`, 'i').exec(id);
+  const match = new RegExp(`^RQ-RECUT-${escapeRegExp(repoShort)}-(\\d{1,7})-[0-9a-f]{7}$`, 'i').exec(id);
   return match ? Number(match[1]) : null;
 }
 
@@ -352,7 +352,7 @@ const isBridge = (pr: MergeBatchPr): boolean => pr.title.startsWith('bridge:');
 /** `bridge: RQ-RECUT-<short>-<origin>-<head7>`: the PR a rework PR replaces. */
 function reworkOrigin(pr: MergeBatchPr, repo: string | null): number | null {
   if (repo === null) return null;
-  const match = new RegExp(`^bridge: RQ-RECUT-${escapeRe(shortName(repo))}-(\\d{1,7})-[0-9a-f]{7}$`, 'i').exec(pr.title);
+  const match = new RegExp(`^bridge: RQ-RECUT-${escapeRegExp(shortName(repo))}-(\\d{1,7})-[0-9a-f]{7}$`, 'i').exec(pr.title);
   return match ? Number(match[1]) : null;
 }
 

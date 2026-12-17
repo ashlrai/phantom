@@ -142,8 +142,10 @@ function parseLog(text: string, job: string): RunEventLogRead {
   const deferred = text.slice(boundary).trim().length > 0;
   const events: RunEvent[] = [];
   const kindById = new Map<string, RunEventKind>();
-  const lines = text.slice(0, boundary).split('\n').filter(line => line.trim());
-  lines.forEach((raw, index) => {
+  // Blank lines are tolerated but still counted, so `line N` in an error is
+  // the file's own line number; `seq` counts events only.
+  text.slice(0, boundary).split('\n').forEach((raw, index) => {
+    if (!raw.trim()) return;
     const line = index + 1;
     if (Buffer.byteLength(raw) > MAX_LINE_BYTES) {
       throw new RunEventLogError('invalid-log', `Oversized event at line ${line}`);
@@ -152,9 +154,9 @@ function parseLog(text: string, job: string): RunEventLogRead {
     try { value = JSON.parse(raw); } catch {
       throw new RunEventLogError('invalid-log', `Malformed event at line ${line}`);
     }
-    const event = validateEvent(value, index + 1, line);
+    const event = validateEvent(value, events.length + 1, line);
     if (event.job !== job) throw new RunEventLogError('invalid-log', `Foreign job event at line ${line}`);
-    if (kindById.has(event.id)) throw new RunEventLogError('invalid-log', `Duplicate event at line ${line}`);
+    // Ids are unique by construction: validateEvent pins id to `e<seq>` and seq to the record's position.
     if (event.parent !== null && !kindById.has(event.parent)) {
       throw new RunEventLogError('invalid-log', `Dangling parent at line ${line}`);
     }
@@ -181,20 +183,23 @@ export async function readRunEventLog(job: string, options: { runsDir?: string }
   const path = runEventLogPath(job, options.runsDir);
   let text: string;
   try {
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: a FIFO planted at the log path must fail the regular-file
+    // check below instead of blocking the open until a writer appears.
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
     try {
       const info = await file.stat();
       if (!info.isFile() || info.size > MAX_LOG_BYTES) {
         throw new RunEventLogError('unsafe-log', 'Event log must be a regular file under the size cap');
       }
-      const buffer = Buffer.alloc(MAX_LOG_BYTES + 1);
+      // Read the bytes stat saw, a snapshot under the cap: an append that lands
+      // mid-read is left for the next read, and a torn last line stays deferred.
+      const buffer = Buffer.alloc(info.size);
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
         if (!bytesRead) break;
         size += bytesRead;
       }
-      if (size > MAX_LOG_BYTES) throw new RunEventLogError('unsafe-log', 'Event log exceeds size cap');
       text = buffer.toString('utf8', 0, size);
     } finally { await file.close(); }
   } catch (error) {

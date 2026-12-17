@@ -8,17 +8,40 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareResourceNativeProfile, resolveNativeSeatLaunch, type ResourceNativeProfileOptions } from '../src/core/resources/native-profile.js';
 
+const writeSyncRef = vi.hoisted(() => ({
+  real: undefined as typeof import('node:fs').writeSync | undefined,
+}));
+
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
-  return { ...actual, writeSync: vi.fn(actual.writeSync) };
+  writeSyncRef.real = actual.writeSync;
+  return {
+    ...actual,
+    writeSync: vi.fn((...args: Parameters<typeof actual.writeSync>) =>
+      Reflect.apply(actual.writeSync, actual, args)),
+  };
 });
 
 let base: string; let binary: string;
 beforeEach(() => {
+  if (writeSyncRef.real) {
+    const real = writeSyncRef.real;
+    vi.mocked(fs.writeSync).mockImplementation(((...args: Parameters<typeof fs.writeSync>) =>
+      Reflect.apply(real, fs, args)) as typeof fs.writeSync);
+  }
   base = realpathSync(mkdtempSync(join(tmpdir(), 'native-profile-'))); binary = join(base, 'inert-native');
   writeFileSync(binary, `${nodeFixtureHeader()}console.log(JSON.stringify({args:process.argv.slice(2),pid:process.pid,env:process.env}));`, { mode: 0o700 });
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(base, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  if (writeSyncRef.real) {
+    const real = writeSyncRef.real;
+    vi.mocked(fs.writeSync).mockImplementation(((...args: Parameters<typeof fs.writeSync>) =>
+      Reflect.apply(real, fs, args)) as typeof fs.writeSync);
+  }
+  vi.unstubAllEnvs();
+  rmSync(base, { recursive: true, force: true });
+});
 const options = (provider: 'codex' | 'claude' | 'grok' = 'codex'): ResourceNativeProfileOptions => ({ provider, directory: join(base, 'new-profile'), executable: binary });
 function tree(path: string): unknown {
   const stat = lstatSync(path);
@@ -116,7 +139,8 @@ describe.skipIf(process.platform === 'win32' || typeof process.execve !== 'funct
     expect(kind === 'symlink' ? readFileSync(binary) : tree(config.directory)).toEqual(before);
   });
   it.each(['missing', 'public', 'symlink'] as const)('refuses a %s parent without changing it', (kind) => {
-    const parent = join(base, 'parent'); if (kind === 'public') mkdirSync(parent, { mode: 0o755 });
+    const parent = join(base, 'parent');
+    if (kind === 'public') { mkdirSync(parent, { mode: 0o755 }); chmodSync(parent, 0o755); }
     if (kind === 'symlink') symlinkSync(base, parent);
     expect(() => prepareResourceNativeProfile({ ...options(), directory: join(parent, 'profile') })).toThrow('Invalid native profile');
     expect(existsSync(join(parent, 'profile'))).toBe(false);
@@ -160,8 +184,8 @@ describe.skipIf(process.platform === 'win32' || typeof process.execve !== 'funct
     } finally { Object.defineProperty(process, 'execve', descriptor); }
   });
   it('keeps a partial directory after an exclusive file write failure, never claiming prepared', () => {
-    const original = fs.writeSync; let fail = true;
-    vi.spyOn(fs, 'writeSync').mockImplementation(((...args: Parameters<typeof fs.writeSync>) => {
+    const original = writeSyncRef.real!; let fail = true;
+    vi.mocked(fs.writeSync).mockImplementation(((...args: Parameters<typeof fs.writeSync>) => {
       if (fail) { fail = false; throw new Error(`private-error:${base}`); }
       return Reflect.apply(original, fs, args);
     }) as typeof fs.writeSync);

@@ -1,12 +1,12 @@
 /**
  * Tests for `phm mcp doctor` and `src/core/mcp-doctor.ts` (docs/AGENT-MCP-CLI.md).
- * Pure unit tests with injected seams + temp-HOME CLI tests (no real child processes).
+ * Injected unit tests, local launcher checks and temp-HOME CLI tests.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type { McpServerHealth, McpServerSpec } from '../src/core/types.js';
 import { GATEWAY_ENV_MARKER } from '../src/core/mcp-gateway.js';
@@ -56,9 +56,36 @@ describe('resolveSelfGatewayLauncher', () => {
 });
 
 describe('diagnoseMcpServer', () => {
+  it.each([
+    ['node', [DIST_ENTRY, 'mcp'], 'Node.js was not found', 'nvm install 22'],
+    ['bun', [SRC_ENTRY, 'mcp'], 'Bun was not found', 'npm install -g bun'],
+    ['phm', ['mcp'], 'was not found', 'npm install -g @ashlr/phantom'],
+    ['tsx', [SRC_ENTRY, 'mcp'], 'was not found', 'npm install -g tsx'],
+  ] as const)('recommends the right installation for a missing %s launcher', async (binary, args, reason, fix) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'missing-mcp-launcher-'));
+    try {
+      const result = await diagnoseMcpServer(makeSpec({ command: path.join(dir, binary), args: [...args] }));
+      expect(result.health.ok).toBe(false);
+      expect(result.health.error).toContain(reason);
+      expect(result.health.error).toContain(fix);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('gives the source build command when the configured entry point is unbuilt', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unbuilt-mcp-launcher-'));
+    try {
+      const missing = pathToFileURL(path.join(dir, 'dist', 'cli', 'index.js')).href;
+      const result = await diagnoseMcpServer(makeSpec({ command: process.execPath,
+        args: ['--eval', `import(${JSON.stringify(missing)})`, DIST_ENTRY, 'mcp'] }));
+      expect(result.health.ok).toBe(false);
+      expect(result.health.error).toContain('cannot find the compiled Phantom CLI');
+      expect(result.health.error).toContain('npm ci && npm run build');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('verifies wired ashlr-hub via --version without calling probeServer and enforces recursion marker', async () => {
     const probe = vi.fn(async (): Promise<McpServerHealth> => { throw new Error('must not probe'); });
-    const runVersionCheck = vi.fn(async () => ({ ok: true, version: '3.30.75' }));
+    const runVersionCheck = vi.fn<NonNullable<McpDoctorDeps['runVersionCheck']>>(async () => ({ ok: true, version: '3.30.75' }));
     const runNativeList = vi.fn(async () => ({ ok: true, tools: [] }));
     const result = await diagnoseMcpServer(makeSpec({ env: { [GATEWAY_ENV_MARKER]: '0' } }), 8000, {
       probe, runVersionCheck, runNativeList, currentVersion: () => '3.30.75', nativeTools: () => ['ashlr_orient', 'ashlr_status'],
@@ -72,7 +99,7 @@ describe('diagnoseMcpServer', () => {
 
   it('queries the configured binary own native tools on version mismatch and fails honestly on error', async () => {
     const nativeTools = vi.fn(() => ['a', 'b', 'c']);
-    const runNativeList = vi.fn(async () => ({ ok: true, tools: ['ashlr_orient'] }));
+    const runNativeList = vi.fn<NonNullable<McpDoctorDeps['runNativeList']>>(async () => ({ ok: true, tools: ['ashlr_orient'] }));
     const ok = await diagnoseMcpServer(makeSpec(), 8000, {
       runVersionCheck: async () => ({ ok: true, version: '3.30.74' }), runNativeList, currentVersion: () => '3.30.75', nativeTools,
     });
@@ -169,6 +196,18 @@ describe('CLI: phm mcp doctor with wired Claude config', () => {
   });
 
   afterEach(() => { vi.restoreAllMocks(); });
+
+  it('reports an empty list and exits 0 when no servers are discovered', async () => {
+    let stdout = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      stdout += String(chunk);
+      return true;
+    });
+    mockDiagnose.mockImplementation(diagnoseMcpServers);
+
+    expect(await cmdMcp(['doctor', '--json'])).toBe(0);
+    expect(JSON.parse(stdout)).toEqual([]);
+  });
 
   it('wire claude followed by mcp doctor --json reports ashlr-hub healthy (exit 0) and fails when missing (exit 1)', async () => {
     let stdout = '';

@@ -7,10 +7,10 @@
  * routing can all ask one question here instead of re-learning package roots.
  */
 
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { isRecord } from './tool-calls.js';
+import { execFile, execFileSync } from 'node:child_process';
+import { isRecord } from '../util/is-record.js';
 import type { VerifyCommand, VerifyCommandProfile } from './verify-commands.js';
 
 export type RepoPackageManager =
@@ -86,33 +86,70 @@ export interface RepoExecutionProfile {
   mergeVerifyContractSource: MergeVerifyContractScannerSource;
 }
 
+/** What one git read of the contract answered: its stdout, or the exit status it failed with. */
+type ContractGitAnswer = { ok: true; stdout: string } | { ok: false; status: unknown };
+
+/**
+ * The one decision table for contract provenance. It yields each git read it
+ * needs and gets that read's answer back, so the blocking reader and the
+ * concurrent one below cannot drift apart.
+ */
+function* verifyContractSourceSteps(): Generator<string[], RepoVerifyContractSource, ContractGitAnswer> {
+  const tracked = yield ['ls-files', '--error-unmatch', '--', VERIFY_CONTRACT_FILE];
+  if (!tracked.ok) {
+    if (tracked.status !== 1) return 'unavailable';
+    const ignored = yield ['check-ignore', '--quiet', '--', VERIFY_CONTRACT_FILE];
+    if (ignored.ok) return 'ignored';
+    return ignored.status === 1 ? 'untracked' : 'unavailable';
+  }
+  const status = yield ['status', '--porcelain=v1', '--', VERIFY_CONTRACT_FILE];
+  if (!status.ok) return 'unavailable';
+  return status.stdout.trim().length === 0 ? 'tracked-clean' : 'modified';
+}
+
+const CONTRACT_GIT_TIMEOUT_MS = 2_000;
+
 function verifyContractSource(repoRoot: string, trustedGitRead?: (args: readonly string[]) => string): RepoVerifyContractSource {
   if (!existsSync(join(repoRoot, VERIFY_CONTRACT_FILE))) return 'missing';
-  const git = (args: string[]): string => trustedGitRead ? trustedGitRead(args) : execFileSync('git', args, {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: 2_000,
-  });
-  try {
-    git(['ls-files', '--error-unmatch', '--', VERIFY_CONTRACT_FILE]);
-  } catch (error) {
-    const code = (error as { status?: unknown }).status;
-    if (code !== 1) return 'unavailable';
+  const steps = verifyContractSourceSteps();
+  let step = steps.next();
+  while (!step.done) {
+    let answer: ContractGitAnswer;
     try {
-      git(['check-ignore', '--quiet', '--', VERIFY_CONTRACT_FILE]);
-      return 'ignored';
-    } catch (ignoreError) {
-      return (ignoreError as { status?: unknown }).status === 1 ? 'untracked' : 'unavailable';
+      const stdout = trustedGitRead ? trustedGitRead(step.value) : execFileSync('git', step.value, {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: CONTRACT_GIT_TIMEOUT_MS,
+      });
+      answer = { ok: true, stdout };
+    } catch (error) {
+      answer = { ok: false, status: (error as { status?: unknown }).status };
     }
+    step = steps.next(answer);
   }
-  try {
-    return git(['status', '--porcelain=v1', '--', VERIFY_CONTRACT_FILE]).trim().length === 0
-      ? 'tracked-clean'
-      : 'modified';
-  } catch {
-    return 'unavailable';
+  return step.value;
+}
+
+/** {@link verifyContractSource} without blocking: the same reads through async `git`. */
+async function verifyContractSourceAsync(repoRoot: string): Promise<RepoVerifyContractSource> {
+  if (!existsSync(join(repoRoot, VERIFY_CONTRACT_FILE))) return 'missing';
+  const steps = verifyContractSourceSteps();
+  let step = steps.next();
+  while (!step.done) {
+    const args = step.value;
+    const answer = await new Promise<ContractGitAnswer>((done) => {
+      execFile('git', args, { cwd: repoRoot, encoding: 'utf8', timeout: CONTRACT_GIT_TIMEOUT_MS, windowsHide: true },
+        (error, stdout) => {
+          // execFile reports the exit status as `code`; a spawn failure or a
+          // timeout kill leaves no numeric status, which reads as unavailable.
+          if (error) done({ ok: false, status: typeof error.code === 'number' ? error.code : undefined });
+          else done({ ok: true, stdout });
+        });
+    });
+    step = steps.next(answer);
   }
+  return step.value;
 }
 
 export interface CanonicalVerifyCommand {
@@ -186,6 +223,7 @@ const VERIFY_CONTRACT_MODES = new Set<RepoVerifyContractMode>(['replace-detected
 const VERIFY_COMMAND_PROFILES = new Set<VerifyCommandProfile>(['quick', 'merge', 'deep']);
 
 function readPackageJson(root: string): PackageJsonSubset | null {
+  if (!mayExist(root, 'package.json')) return null;
   try {
     return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as PackageJsonSubset;
   } catch {
@@ -211,19 +249,39 @@ function hasDep(pkg: PackageJsonSubset | null, dep: string): boolean {
   );
 }
 
+/**
+ * The listing of the one directory {@link discoverProjects} is probing right
+ * now. Detection asks about twenty fixed names per directory and nearly all
+ * are absent, so the probes below answer "absent" from this single listing
+ * instead of one failed syscall each. A name the listing does hold is still
+ * confirmed on disk, so answers are unchanged. Null outside the walk and for a
+ * directory that cannot be listed: every probe then goes to disk as before.
+ */
+let probedDir: { dir: string; names: readonly string[]; folded: ReadonlySet<string> } | null = null;
+
+/**
+ * False only when the listed directory provably has no entry `name`. Names are
+ * compared case-folded because a case-insensitive volume resolves either case.
+ */
+function mayExist(root: string, name: string): boolean {
+  return probedDir?.dir !== root || probedDir.folded.has(name.toLowerCase());
+}
+
 function hasConfigFile(root: string, prefix: string): boolean {
   try {
-    return readdirSync(root).some((file) => file === prefix || file.startsWith(`${prefix}.`));
+    const names = probedDir?.dir === root ? probedDir.names : readdirSync(root);
+    return names.some((file) => file === prefix || file.startsWith(`${prefix}.`));
   } catch {
     return false;
   }
 }
 
 function hasFile(root: string, name: string): boolean {
-  return existsSync(join(root, name));
+  return mayExist(root, name) && existsSync(join(root, name));
 }
 
 function readText(root: string, name: string): string | null {
+  if (!mayExist(root, name)) return null;
   try {
     return readFileSync(join(root, name), 'utf8');
   } catch {
@@ -718,7 +776,7 @@ function rustProject(repoRoot: string, root: string): RepoProjectProfile | null 
 function pythonTestFiles(root: string): string[] {
   try {
     const testsDir = join(root, 'tests');
-    if (!safeDir(testsDir)) return [];
+    if (!mayExist(root, 'tests') || !safeDir(testsDir)) return [];
     return readdirSync(testsDir)
       .filter((file) => /^test_.*\.py$/.test(file))
       .sort()
@@ -785,7 +843,7 @@ function pythonProject(repoRoot: string, root: string): RepoProjectProfile | nul
 function formulaFiles(root: string): string[] {
   try {
     const formulaDir = join(root, 'Formula');
-    if (!safeDir(formulaDir)) return [];
+    if (!mayExist(root, 'Formula') || !safeDir(formulaDir)) return [];
     return readdirSync(formulaDir)
       .filter((file) => file.endsWith('.rb'))
       .sort()
@@ -828,7 +886,7 @@ function fileHasTarget(root: string, fileName: string, target: string): boolean 
 function batsFiles(root: string): string[] {
   try {
     const testsDir = join(root, 'tests');
-    if (!safeDir(testsDir)) return [];
+    if (!mayExist(root, 'tests') || !safeDir(testsDir)) return [];
     return readdirSync(testsDir)
       .filter((file) => file.endsWith('.bats'))
       .sort()
@@ -936,30 +994,44 @@ function safeDir(path: string): boolean {
   }
 }
 
-function discoverProjectRoots(repoRoot: string, maxDepth: number): string[] {
-  const roots: string[] = [];
+/**
+ * Every project under the repo, down to `maxDepth`. Each directory is listed
+ * once: that listing answers the detectors' probes ({@link probedDir}) and its
+ * entry types pick the directories to descend into (a symlink is never one),
+ * so the walk costs no stat per entry and no second listing. Each directory is
+ * also detected once, and its profile kept.
+ */
+function discoverProjects(repoRoot: string, maxDepth: number): RepoProjectProfile[] {
+  const projects: RepoProjectProfile[] = [];
   const seen = new Set<string>();
   const walk = (dir: string, depth: number): void => {
     if (seen.has(dir) || depth > maxDepth) return;
     seen.add(dir);
-    if (projectAt(repoRoot, dir)) roots.push(dir);
-    if (depth === maxDepth) return;
-
-    let entries: string[] = [];
+    let entries: Dirent[] | null = null;
     try {
-      entries = readdirSync(dir);
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
-      return;
+      // Unlistable: the probes go to disk, and there is nothing to descend into.
     }
+    try {
+      if (entries) {
+        const names = entries.map((entry) => entry.name);
+        probedDir = { dir, names, folded: new Set(names.map((name) => name.toLowerCase())) };
+      }
+      const project = projectAt(repoRoot, dir);
+      if (project) projects.push(project);
+    } finally {
+      probedDir = null;
+    }
+    if (depth === maxDepth || !entries) return;
+
     for (const entry of entries) {
-      if (SKIP_DIRS.has(entry)) continue;
-      const child = join(dir, entry);
-      if (!safeDir(child)) continue;
-      walk(child, depth + 1);
+      if (SKIP_DIRS.has(entry.name) || !entry.isDirectory()) continue;
+      walk(join(dir, entry.name), depth + 1);
     }
   };
   walk(repoRoot, 0);
-  return roots;
+  return projects;
 }
 
 export function detectRepoExecutionProfile(
@@ -967,13 +1039,47 @@ export function detectRepoExecutionProfile(
   opts?: { maxDepth?: number; trustedGitRead?: (args: readonly string[]) => string },
 ): RepoExecutionProfile {
   const root = resolve(repoRoot);
-  const maxDepth = Math.max(0, Math.min(3, opts?.maxDepth ?? 2));
-  const projectRoots = discoverProjectRoots(root, maxDepth);
-  const inputState = packageJsonInputState(projectRoots);
-  let projects = projectRoots
-    .map((projectRoot) => projectAt(root, projectRoot))
-    .filter((project): project is RepoProjectProfile => project !== null)
-    .sort((a, b) => a.relativeRoot.localeCompare(b.relativeRoot));
+  return assembleRepoExecutionProfile(root, opts?.maxDepth, verifyContractSource(root, opts?.trustedGitRead));
+}
+
+/** How many repos have a git read in flight at once in {@link detectRepoExecutionProfiles}. */
+const PROFILE_BATCH_CONCURRENCY = 8;
+
+/**
+ * {@link detectRepoExecutionProfile} for many repos, in input order. The
+ * contract provenance reads run as concurrent async `git` children instead of
+ * one blocking spawn after another, so a status build over the whole enrolled
+ * fleet neither waits for them serially nor holds the event loop while they
+ * run. A repo whose detection throws answers `null`.
+ */
+export async function detectRepoExecutionProfiles(
+  repoRoots: readonly string[],
+): Promise<Array<RepoExecutionProfile | null>> {
+  const profiles = new Array<RepoExecutionProfile | null>(repoRoots.length).fill(null);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let index = next++; index < repoRoots.length; index = next++) {
+      try {
+        const root = resolve(repoRoots[index]!);
+        profiles[index] = assembleRepoExecutionProfile(root, undefined, await verifyContractSourceAsync(root));
+      } catch {
+        // Stays null: one unreadable repo must not hide the others.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PROFILE_BATCH_CONCURRENCY, repoRoots.length) }, worker));
+  return profiles;
+}
+
+function assembleRepoExecutionProfile(
+  root: string,
+  requestedMaxDepth: number | undefined,
+  contractSource: RepoVerifyContractSource,
+): RepoExecutionProfile {
+  const maxDepth = Math.max(0, Math.min(3, requestedMaxDepth ?? 2));
+  let projects = discoverProjects(root, maxDepth);
+  const inputState = packageJsonInputState(projects.map((project) => project.root));
+  projects = projects.sort((a, b) => a.relativeRoot.localeCompare(b.relativeRoot));
 
   const detectedPrimaryProject = projects.find((project) => project.root === root) ?? projects[0] ?? null;
   const rootCommands = detectedPrimaryProject?.root === root ? detectedPrimaryProject.verifyCommands : [];
@@ -982,7 +1088,6 @@ export function detectRepoExecutionProfile(
     : projects.flatMap((project) => project.verifyCommands);
   const detectedProjectKinds = [...new Set(projects.map((project) => project.kind))].sort();
   const contract = parseVerifyContract(root);
-  const contractSource = verifyContractSource(root, opts?.trustedGitRead);
   let verifyCommands = detectedCommands;
   let effectiveDetectedVerifyCommandCount = detectedCommands.length;
   let effectiveContractVerifyCommandCount = 0;

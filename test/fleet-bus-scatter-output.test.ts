@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetBusScatter } from '../src/cli/fleet-bus-scatter.js';
@@ -10,7 +10,7 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 const roots: string[] = [];
 const envelope = (id: string) => ({ id, from: 'planner', to: `agent-${id}`, priority: 'P2' as const, ttl: 60000, body: { text: 'task' } });
 function setup() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'scatter-output-'))); roots.push(root);
+  const root = realpathSync(mkdtempSync(join(homedir(), 'scatter-output-'))); roots.push(root);
   const file = join(root, 'input.json'), dest = join(root, 'result.json'), options = { root: join(root, 'bus') };
   writeFileSync(file, JSON.stringify({ version: 1, requests: [envelope('a'), envelope('b')] }), { mode: 0o600 });
   const output = vi.fn();

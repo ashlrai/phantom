@@ -7,7 +7,7 @@ import { resolveAccountsRoot } from './seats.js';
 import { normalizeCreditIdentitySnapshots, normalizeInvalidatedAccountIds } from '../resources/credit-pool-snapshot.js';
 import type { ReadProjectionReader } from '../web/read-projections.js';
 import { validResourceAccountIdentityWitness, type ResourceAccountIdentitySnapshot } from '../resources/account-identity-witness.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { VerseApiContext } from './verse-api.js';
 import { CREDIT_POOLS_PATH, type CreditPoolsRead, type CreditPoolsReadV1 } from './credit-pools-api-types.js';
 

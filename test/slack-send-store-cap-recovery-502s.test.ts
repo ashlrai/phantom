@@ -49,11 +49,13 @@ describe('Slack send-store cap recovery preserves exact request evidence', () =>
         return Buffer.byteLength(bytes);
       };
       const inspect = (state: 'ok' | 'degraded') => {
-        const before = [readFileSync(journalPath), readFileSync(storePath)];
+        const journalBefore = readFileSync(journalPath);
+        const storeBefore = readFileSync(storePath);
         const sends = readSlackSendReceipts({ stateRoot });
         const trace = readSlackRequestTrace({ runsDir, stateRoot, thread: threadTs,
           now: () => new Date('2026-11-13T03:00:00Z') });
-        expect([readFileSync(journalPath), readFileSync(storePath)]).toEqual(before);
+        expect(readFileSync(journalPath).equals(journalBefore), 'journal bytes changed').toBe(true);
+        expect(readFileSync(storePath).equals(storeBefore), 'send-store bytes changed').toBe(true);
         expect(sends.state).toBe(state);
         expect(trace.sources).toEqual({ journal: 'ok', sends: state });
         expect(trace.rows.map(row => row.messageTs)).toEqual(entries.map(row => row.messageTs));

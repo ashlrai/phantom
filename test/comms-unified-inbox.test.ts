@@ -6,6 +6,7 @@
  * network, no model calls.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appendBoardNotifyAttempts, boardNotifyDir, type BoardNotifyAttemptRow, type BoardNotifyAttemptsRead } from '../src/core/fleet/work-board-notify.js';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -303,6 +304,97 @@ function holdKey(key: string, owner = 'worker') {
     leaseMs: 600_000, leaseUntil: now + 600_000, sourceId: `test:${key}`, now });
   expect(result.status).toBe('acquired');
 }
+
+describe('readUnifiedInbox iMessage ack sends', () => {
+  const journal = () => join(runsDir, 'imessage', 'ack-sends.jsonl');
+  const receipt = (seed: string) => createHash('sha256').update(seed).digest('hex');
+  const row = (send: 'sent' | 'failed', atMs: number, seed: string) => JSON.stringify({
+    at: new Date(atMs).toISOString(), rowid: 41, receipt: receipt(seed), send,
+  });
+  function writeJournal(...lines: string[]): void {
+    mkdirSync(join(runsDir, 'imessage'), { recursive: true, mode: 0o700 });
+    writeFileSync(journal(), `${lines.join('\n')}\n`, { mode: 0o600 });
+  }
+  const ackItems = (inbox: UnifiedInbox) => inbox.items.filter(item => item.source === 'imessage-ack-sends');
+
+  it('lists failed attempts as non-blocking warnings with opaque IDs and diagnostic commands', async () => {
+    const older = now - 2 * 3_600_000;
+    const latest = now - 30 * 60_000;
+    writeJournal(row('sent', older, 'sent-one'), row('failed', older, 'failed-one'),
+      row('sent', latest, 'sent-two'), row('failed', latest, 'failed-two'));
+    const inbox = await read();
+    const items = ackItems(inbox);
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    expect(items).toHaveLength(2);
+    const item = items.find(entry => entry.since === new Date(latest).toISOString())!;
+    expect(item).toMatchObject({
+      kind: 'imessage-ack-send-failed',
+      severity: 'warn',
+      blocking: false,
+      title: 'iMessage owner ack send failed',
+      expiresAt: new Date(latest + 7 * 24 * 3_600_000).toISOString(),
+      act: ['phm imessage doctor --json', 'phm fleet imessage-acks --json', 'phm comms status'],
+    });
+    expect(item.id).toMatch(/^imessage-ack-sends:[a-f0-9]{24}$/);
+    expect(item.detail).toContain("Transport reported 'sent' for 2 attempts");
+    expect(item).not.toHaveProperty('rowid');
+    expect(item).not.toHaveProperty('jobIds');
+    expect(JSON.stringify(item)).not.toContain(receipt('failed-two'));
+    expect(ackItems(await read()).map(entry => entry.id)).toEqual(items.map(entry => entry.id));
+  });
+
+  it('keeps only failures in the seven-day window and allows one minute of clock skew', async () => {
+    const start = now - 7 * 24 * 3_600_000;
+    writeJournal(row('failed', start - 1, 'old'), row('failed', start, 'start'),
+      row('failed', now + 60_000, 'skew'), row('failed', now + 60_001, 'future'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    expect(ackItems(inbox).map(item => item.since).sort()).toEqual(
+      [new Date(start).toISOString(), new Date(now + 60_000).toISOString()],
+    );
+  });
+
+  it('reports a missing journal as verified empty', async () => {
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'missing', pending: 0 });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports a failed read or non-file journal as unavailable with an unknown count', async () => {
+    const thrown = await read({ readImessageAckSendTail: () => { throw new Error('boom'); } });
+    expect(thrown.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(thrown)).toHaveLength(0);
+    mkdirSync(journal(), { recursive: true });
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports degraded coverage and keeps valid rows when other rows are malformed', async () => {
+    writeJournal(row('failed', now, 'valid'), '{not json',
+      row('failed', now, 'bad-date').replace(new Date(now).toISOString(), 'not-a-date'),
+      row('failed', now, 'bad-receipt').replace(receipt('bad-receipt'), 'not-hex'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('reports degraded coverage when a truncated tail cuts through an older row', async () => {
+    writeJournal(row('failed', now, 'outside-tail'), 'x'.repeat(2 * 1024 * 1024), row('failed', now, 'retained'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('filters by source and kind', async () => {
+    writeJournal(row('failed', now, 'failed'));
+    const bySource = await read({ filter: { source: 'imessage-ack-sends' } });
+    const byKind = await read({ filter: { kind: 'imessage-ack-send-failed' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(byKind.items).toEqual(bySource.items);
+    expect(ackItems(await read({ filter: { kind: 'patch-transfer-failed' } }))).toHaveLength(0);
+  });
+});
 
 describe('readUnifiedInbox sources', () => {
   it('reports empty stores with per-source state', async () => {
@@ -13263,5 +13355,74 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(byKind).map(i => i.id)).toEqual(['store-capacity:bus-inbox']);
     const otherKind = await read({ filter: { kind: 'work-claim-expired' } });
     expect(capacityItems(otherKind)).toHaveLength(0);
+  });
+});
+
+describe('board-notify attempt journal in the unified inbox', () => {
+  const row = (over: Partial<BoardNotifyAttemptRow> = {}): BoardNotifyAttemptRow => ({
+    v: 1, at: new Date(now - 3_600_000).toISOString(), itemId: 'env-1', state: 'BLOCKED', channel: 'slack',
+    thread: null, stage: 'send', outcome: 'refused', reason: 'unmapped-channel', ...over,
+  });
+  const journal = (entries: BoardNotifyAttemptRow[], over: Partial<BoardNotifyAttemptsRead> = {}) =>
+    read({ readBoardNotifyAttempts: async () => ({ state: 'ok', entries, ...over }) });
+  const only = (inbox: UnifiedInbox) => inbox.items.filter(i => i.source === 'board-notify');
+
+  it('folds send outcomes and plan drops into one warn item per cell, skipping deliberate dedupe', async () => {
+    const inbox = await journal([
+      row(), row({ itemId: 'env-1' }), row({ itemId: 'env-2', at: new Date(now - 7_200_000).toISOString() }),
+      row({ outcome: 'unavailable', reason: 'timeout' }),
+      row({ outcome: 'no-sender', channel: 'email', reason: '' }),
+      row({ stage: 'plan', outcome: 'drop', reason: 'BLOCKED dropped: no dependency named' }),
+      row({ stage: 'plan', outcome: 'drop', reason: 'BLOCKED dropped: already notified' }),
+      row({ at: new Date(now - 48 * 3_600_000).toISOString(), outcome: 'unavailable', channel: 'old' }),
+    ]);
+    expect(inbox.sources['board-notify']).toEqual({ state: 'healthy', pending: 4 });
+    const items = only(inbox);
+    expect(items.map(i => i.kind).sort()).toEqual([
+      'board-notify-plan-dropped', 'board-notify-send-no-sender', 'board-notify-send-refused', 'board-notify-send-unavailable']);
+    const refused = items.find(i => i.kind === 'board-notify-send-refused')!;
+    expect(refused).toMatchObject({
+      severity: 'warn', blocking: false, expiresAt: null, title: 'Board notices refused on slack',
+      act: ['phm fleet board-notify --dry-run --json', 'phm fleet board-notify --json'],
+    });
+    expect(refused.detail).toContain('3 send outcomes across 2 distinct items');
+    expect(refused.detail).toContain('channel slack · reason unmapped-channel');
+    expect(refused.channels).toBeUndefined();
+    expect(items.find(i => i.kind === 'board-notify-plan-dropped')!.title).toBe('Board BLOCKED notice missing dependency');
+    expect(items.some(i => /already notified/.test(`${i.title} ${i.detail}`))).toBe(false);
+  });
+
+  it('maps source state from the read and never passes unknown off as empty', async () => {
+    const seam = (r: Partial<BoardNotifyAttemptsRead>) => read({ readBoardNotifyAttempts: async () => ({ state: 'ok', entries: [], ...r }) });
+    expect((await seam({})).sources['board-notify']).toEqual({ state: 'healthy', pending: 0 });
+    expect((await seam({ state: 'missing' })).sources['board-notify'].state).toBe('missing');
+    expect((await seam({ state: 'degraded' })).sources['board-notify'].state).toBe('degraded');
+    for (const over of [{ truncated: true }, { projectionOmitted: true }, { skipped: 1 }]) {
+      expect((await seam(over)).sources['board-notify'].state).toBe('degraded');
+    }
+    const throwing = await read({ readBoardNotifyAttempts: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['board-notify']).toEqual({ state: 'unavailable', pending: null });
+    expect(only(throwing)).toHaveLength(0);
+  });
+
+  it('scrubs untrusted journal text and ignores rows outside the trailing day', async () => {
+    const inbox = await journal([
+      row({ reason: 'token sk-abcdefghijklmnop leaked' }),
+      row({ at: new Date(now + 3_600_000).toISOString(), channel: 'future' }),
+      row({ at: 'garbage', channel: 'bad-at' }),
+    ]);
+    const items = only(inbox);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.detail).toContain('[REDACTED]');
+    expect(items[0]!.detail).not.toContain('sk-abcdefghijklmnop');
+  });
+
+  it('reads the real attempts journal under runsDir and narrows by source', async () => {
+    const rows = [row({ stage: 'plan', outcome: 'drop', reason: 'VERIFIED dropped: no PR, head or test artifact' })];
+    expect(appendBoardNotifyAttempts(boardNotifyDir(runsDir), rows)).toEqual({ ok: true });
+    const inbox = await read({ filter: { source: 'board-notify' } });
+    expect(inbox.items).toHaveLength(1);
+    expect(inbox.items[0]).toMatchObject({ source: 'board-notify', title: 'Board VERIFIED notice missing evidence' });
+    expect(inbox.sources['board-notify']).toEqual({ state: 'healthy', pending: 1 });
   });
 });

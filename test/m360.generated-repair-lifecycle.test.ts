@@ -61,6 +61,7 @@ import {
   type PrivateStorageInvocation,
   type PrivateStorageRunner,
 } from '../src/core/util/private-storage.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const privateStorageHarness = {
   realInvocations: [] as Array<{
@@ -3031,7 +3032,7 @@ describe('generated repair lifecycle store', () => {
       const transition = recordDiagnosticLifecycleWithTrace(item, event);
       expect(transition.recorded).toBe(true);
       const lifecycleTempPattern = new RegExp(
-        `^${lifecyclePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+\\.[a-f0-9]{12}\\.tmp$`,
+        `^${escapeRegExp(lifecyclePath)}\\.\\d+\\.[a-f0-9]{12}\\.tmp$`,
       );
       const lifecycleTargetCalls = privateStorageHarness.realInvocations
         .slice(lifecycleNativeCallsBefore)
@@ -3109,7 +3110,7 @@ describe('generated repair lifecycle store', () => {
       const publicationNativeCallsBefore = privateStorageHarness.realInvocations.length;
       expect(publishGeneratedRepairTreatmentOutcome(generationId, attemptHash)).toBe(true);
       const receiptTempPattern = new RegExp(
-        `^${receiptPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+\\.tmp$`,
+        `^${escapeRegExp(receiptPath)}\\.\\d+\\.tmp$`,
       );
       const publicationTargetCalls = privateStorageHarness.realInvocations
         .slice(publicationNativeCallsBefore)

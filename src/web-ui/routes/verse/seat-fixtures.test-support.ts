@@ -231,8 +231,6 @@ export const CODEX_CONTEXT_SEAT: VerseSeat = {
   cliVersion: '0.155.0',
 };
 
-export const CODEX_CATALOG_NOTE = "Model list is Phantom's built-in list until this seat's first turn fetches its own catalog.";
-
 /** grok-a: one budget, 400k of 500k; no expansive mode exists. */
 export const GROK_CONTEXT_SEAT: VerseSeat = {
   id: 'grok-a',

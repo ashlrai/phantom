@@ -538,7 +538,7 @@ export function phaseASpecs({ nodeBin, npmCmd, tscBin, eslintBin, gateDir }) {
   return [
     { name: 'build', ...tsc, then: assets },
     { name: 'typecheck-fast', cmd: npmCmd, args: ['run', '--silent', 'typecheck:fast'] },
-    { name: 'eslint', cmd: nodeBin, args: [eslintBin, '--cache', '--cache-location', gate('eslintcache'), '.'] },
+    { name: 'eslint', cmd: nodeBin, args: [eslintBin, '--concurrency=auto', '--cache', '--cache-location', gate('eslintcache'), '.'] },
     { name: 'realio-lane', cmd: npmCmd, args: ['run', '--silent', 'lint:realio-lane'] },
     { name: 'verse-sync-io', cmd: npmCmd, args: ['run', '--silent', 'lint:verse-sync-io'] },
     { name: 'docs', cmd: npmCmd, args: ['run', '--silent', 'check:docs'] },
@@ -691,7 +691,7 @@ async function main() {
     // have isolated homes just as in the gate.
     const checkSteps = [
       ...checkTypeSpecs({ nodeBin: node, tsgoBin: bin.tsgo }),
-      { name: 'eslint', cmd: node, args: [bin.eslint, '--cache', '--cache-location', join(GATE_DIR, 'eslintcache'), '.'] },
+      { name: 'eslint', cmd: node, args: [bin.eslint, '--concurrency=auto', '--cache', '--cache-location', join(GATE_DIR, 'eslintcache'), '.'] },
     ];
     const workers = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 3)));
     await Promise.all([

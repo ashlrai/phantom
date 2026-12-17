@@ -1,4 +1,5 @@
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
+import { statusMaybeCount as maybeCount } from './queue-status-read.js';
 
 export interface IdleLane {
   lane: string;
@@ -10,11 +11,6 @@ export interface IdleLane {
 }
 
 export const IDLE_LANES_SCHEMA = 'fleet.idle-lanes.v1';
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
 
 /** Parse an already-decoded status document without I/O. */
 export function parseIdleLanesDoc(data: unknown): IdleLane[] {

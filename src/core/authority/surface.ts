@@ -52,13 +52,14 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { probeAutonomousConfinement } from '../sandbox/confine.js';
 import { verifyCompatibleUpdateManifest, type UpdateEnvelope } from '../desktop/update-manifest.js';
 import { getDesktopUpdateTrustForProfile } from '../desktop/update-trust.js';
 import { canonicalJson } from './canonical-json.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Manifest contract (shared with scripts/authority-surface.mjs)
@@ -125,10 +126,6 @@ export function authoritySurfaceDigest(core: Omit<AuthoritySurfaceManifestV1, 'd
       unresolved: core.unresolved,
     }), 'utf8')
     .digest('hex');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -303,6 +300,19 @@ export function verifyAuthoritySurfaceAt(
   if (authoritySurfaceDigest(manifest) !== manifest.digest) {
     return fail('manifest-digest-mismatch', 'The authority-surface manifest was edited after the build (its digest does not match its contents).');
   }
+  const directoryVerdicts = new Map<string, 'inside' | 'missing' | 'outside'>();
+  const directoryInsideRelease = (directory: string): 'inside' | 'missing' | 'outside' => {
+    let verdict = directoryVerdicts.get(directory);
+    if (verdict === undefined) {
+      try {
+        verdict = within(packageRoot, realpathSync(directory)) ? 'inside' : 'outside';
+      } catch {
+        verdict = 'missing';
+      }
+      directoryVerdicts.set(directory, verdict);
+    }
+    return verdict;
+  };
   for (const file of manifest.files) {
     const absolute = join(packageRoot, ...file.path.split('/'));
     if (!within(packageRoot, absolute)) return fail('file-unsafe', `Surface path escapes the release: ${file.path}`);
@@ -315,11 +325,9 @@ export function verifyAuthoritySurfaceAt(
     if (!named.isFile() || named.isSymbolicLink()) return fail('file-unsafe', `Authority file is not a regular file: ${file.path}`);
     // A symlinked DIRECTORY on the way could point outside the release; the
     // O_NOFOLLOW open below only covers the last component.
-    try {
-      if (!within(packageRoot, realpathSync(absolute))) return fail('file-unsafe', `Authority file resolves outside the release: ${file.path}`);
-    } catch {
-      return fail('file-missing', `Authority file missing from the release: ${file.path}`);
-    }
+    const directory = directoryInsideRelease(dirname(absolute));
+    if (directory === 'missing') return fail('file-missing', `Authority file missing from the release: ${file.path}`);
+    if (directory === 'outside') return fail('file-unsafe', `Authority file resolves outside the release: ${file.path}`);
     const cached = hashCache.get(absolute);
     let sha256: string;
     if (!opts.fresh && cached && sameKey(cached.key, statKey(named))) {
@@ -381,11 +389,6 @@ export function installedPackageRoot(): string | null {
   } catch {
     return null;
   }
-}
-
-/** Resolve a target to a package root, or explain why there is none. */
-export function surfacePackageRoot(target: SurfaceTarget): string | null {
-  return target === 'running' ? runningPackageRoot() : installedPackageRoot();
 }
 
 /**
@@ -639,9 +642,4 @@ export function confinementAvailable(): ConfinementProbe {
 export function resetSurfaceCachesForTest(): void {
   hashCache.clear();
   hostBindingCache = null;
-}
-
-/** For callers that want an absolute manifest path (diagnostics). */
-export function surfaceManifestPath(packageRoot: string): string {
-  return resolve(packageRoot, AUTHORITY_SURFACE_MANIFEST);
 }
