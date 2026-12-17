@@ -1,16 +1,18 @@
 /** Advisory projection of measured usage history; the default reader may record local observations. */
 import { readUsageHistory, type UsageHistoryV1 } from '../core/fleet/usage-history.js';
+import { readStoredUsageBrief } from '../core/fleet/usage-brief-stored.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const SCHEMA = 'fleet.usage-attention.v1';
 const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-const usage = `Usage: phm fleet usage-attention [--pool <exact-id>] [--json] [--max-age-seconds <positive integer>]
+const usage = `Usage: phm fleet usage-attention [--pool <exact-id>] [--json] [--max-age-seconds <positive integer>] [--stored-only]
 Advisory measured runway attention. The default history read may record observations locally.
+--stored-only reads stored history without probing providers or recording observations; generated_at is projection time.
 This does not change routing or authorize dispatch. Target pace is measured advice, not admission authority.
 --max-age-seconds requires every selected observation to be recent, including on-pace and omitted pools.
 Exit 0: healthy evidence with no attention; 1: attention or incomplete evidence; 2: invalid arguments or unavailable reader.`;
-type Reader = (pool?: string) => Promise<UsageHistoryV1>;
+type Reader = (pool?: string, storedOnly?: boolean) => Promise<UsageHistoryV1>;
 type Verdict = 'runs dry early' | 'will leave usage unspent' | 'unknown' | 'on pace';
 const rank: Record<Verdict, number> = { 'runs dry early': 0, 'will leave usage unspent': 1, unknown: 2, 'on pace': 3 };
 const number = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -37,10 +39,12 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
     return 2;
   };
   let json = false;
+  let storedOnly = false;
   let pool: string | undefined;
   let maxAgeSeconds: number | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
+    else if (args[i] === '--stored-only' && !storedOnly) storedOnly = true;
     else if (args[i] === '--pool' && pool === undefined && POOL.test(args[i + 1] ?? '')) pool = args[++i];
     else if (args[i] === '--max-age-seconds' && maxAgeSeconds === undefined && /^[0-9]+$/.test(args[i + 1] ?? '')) {
       const value = Number(args[++i]);
@@ -50,7 +54,7 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
     else return fail('Invalid arguments.');
   }
   let history: UsageHistoryV1;
-  try { history = await read(pool); } catch { return fail('Usage history unavailable.'); }
+  try { history = storedOnly ? await read(pool, true) : await read(pool); } catch { return fail('Usage history unavailable.'); }
   const rows = Array.isArray(history?.pools) ? history.pools.map(project) : [];
   const selected = pool === undefined ? rows : rows.filter(row => row.pool === pool);
   const evaluatedMs = maxAgeSeconds === undefined ? undefined : now();
@@ -74,6 +78,7 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
   const attention = selected.filter(row => row.verdict !== 'on pace').sort((a, b) => rank[a.verdict] - rank[b.verdict] || (a.pool < b.pool ? -1 : a.pool > b.pool ? 1 : 0));
   const source_state = ['healthy', 'missing', 'degraded'].includes(history?.source_state) ? history.source_state : 'degraded';
   const report = sanitizePublicJson({ schema: SCHEMA, generated_at: timestamp(history?.generated_at), source_state,
+    ...(storedOnly ? { source_mode: 'stored-only', readOnly: true } : {}),
     ...(pool === undefined ? {} : { selection: { pool, matched: selected.length > 0 } }), counts,
     ...(freshness === undefined ? {} : { freshness }),
     attention: attention.slice(0, 40), total: attention.length, omitted: Math.max(0, attention.length - 40),
@@ -81,6 +86,7 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
   if (json) console.log(JSON.stringify(report));
   else {
     const lines = [`Usage attention: ${counts.dryEarly} dry early, ${counts.unspent} unspent, ${counts.unknown} unknown, ${counts.onPace} on pace; source ${report.source_state}.`,
+      ...(storedOnly ? ['Stored-only: generated_at is projection time, not fresh measurement time.'] : []),
       ...report.attention.map(row => `${row.pool}: ${row.verdict}; measured target pace ${row.target_pace_per_hour === null ? 'unknown' : `${row.target_pace_per_hour} points/hour`}.`),
       ...(report.omitted ? [`${report.omitted} attention rows omitted.`] : []),
       ...(freshness ? [`Freshness budget ${freshness.maxAgeSeconds}s: ${freshness.satisfied ? 'satisfied' : 'not satisfied'}.`] : []),
@@ -92,6 +98,8 @@ async function run(args: string[], read: Reader, now: () => number): Promise<num
 }
 
 // Non-async export follows the convention loader without changing generated registries.
-export function cmdFleetUsageAttention(args: string[], read: Reader = pool => readUsageHistory(pool === undefined ? {} : { pool }), now: () => number = Date.now): Promise<number> {
+export function cmdFleetUsageAttention(args: string[], read: Reader = (pool, storedOnly) => storedOnly
+  ? readStoredUsageBrief(pool === undefined ? {} : { pool })
+  : readUsageHistory(pool === undefined ? {} : { pool }), now: () => number = Date.now): Promise<number> {
   return run(args, read, now);
 }
