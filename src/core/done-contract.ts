@@ -84,7 +84,6 @@ export const doneContractCommandSchema = z.object({
   /** Default true. Optional commands run and report but never fail the verdict. */
   required: z.boolean().optional(),
 }).strict();
-export type DoneContractCommand = z.infer<typeof doneContractCommandSchema>;
 
 const floorSchema = z.object({
   /** Check names resolved through changeCommands(): works on package.json, Cargo, pyproject, Go and CI-declared repos. */
@@ -94,7 +93,6 @@ const floorSchema = z.object({
 }).strict().refine((f) => (f.checks?.length ?? 0) > 0 || (f.commands?.length ?? 0) > 0, {
   message: 'floor needs at least one check or command',
 });
-export type DoneContractFloor = z.infer<typeof floorSchema>;
 
 const EVIDENCE = /^(notes|manual|command:[a-z0-9][a-z0-9._-]{0,63}|file:.+)$/;
 const acceptanceSchema = z.object({
@@ -110,7 +108,6 @@ const acceptanceSchema = z.object({
   evidence: z.string().regex(EVIDENCE, 'notes | manual | command:<id> | file:<path>').optional(),
   required: z.boolean().optional(),
 }).strict();
-export type DoneContractAcceptance = z.infer<typeof acceptanceSchema>;
 
 export const doneContractSchema = z.object({
   schema: z.literal(DONE_CONTRACT_SCHEMA),

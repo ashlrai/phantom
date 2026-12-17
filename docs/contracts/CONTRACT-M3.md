@@ -7,7 +7,7 @@ Runtime dependency: `@modelcontextprotocol/sdk` (gateway/registry ONLY). All oth
 core/cli modules stay zero-dep.
 
 All shared types live in `src/core/types.ts` (added this milestone):
-`McpServerSpec`, `McpRegistry`, `AggregatedTool`, `McpServerHealth`, `ToolInfo`,
+`McpServerSpec`, `McpRegistry`, `McpServerHealth`, `ToolInfo`,
 `ToolsRegistry`. Build agents import these and MUST NOT redefine them.
 
 Each build agent writes ONLY its own file(s). Do NOT git commit.

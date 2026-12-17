@@ -18,12 +18,13 @@
  * list this path, so it stays denied there, same as the attachment routes.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { headerValue, safeEqual } from '../web/read-session.js';
 import type { VerseApiContext } from './verse-api.js';
 import { readUiAppearanceFile, updateUiAppearanceFile, type UiAppearanceFile } from './ui-appearance-file.js';
 import { appearanceSettingsFrom, validateAppearanceSettings, type AppearanceSettings } from '../settings-appearance.js';
 import { BrandUploadError, MAX_BRAND_BYTES, readBrandImage, storeBrandImage } from '../brand/sidebar-upload.js';
+import { isRecord } from '../util/is-record.js';
 
 export const VERSE_UI_APPEARANCE_PATH = '/api/verse/appearance';
 export const VERSE_BRAND_IMAGE_PATH = '/api/verse/appearance/brand-image';
@@ -127,10 +128,6 @@ export async function handleAppearanceSettings(ctx: VerseApiContext, req: Incomi
 
 const PUT_KEYS = new Set(['expectedRevision', 'appearance', 'updatedBy']);
 const UPDATED_BY_MAX = 120;
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
 
 export async function handleUiAppearance(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, method: string): Promise<boolean> {
   if (method === 'GET') {

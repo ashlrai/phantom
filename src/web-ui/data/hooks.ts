@@ -5,7 +5,7 @@
  * TypeScript so it's trivially unit-testable without a DOM.
  */
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { ensureQuery, getQuerySnapshot, refetchQuery, subscribeQuery, type QueryEntry } from './cache.js';
+import { ensureQuery, getQuerySnapshot, refetchQuery, runQuery, subscribeQuery, type QueryEntry } from './cache.js';
 import type { QueryDef } from './queries.js';
 import {
   getAuthSnapshot,
@@ -123,6 +123,26 @@ export function useRefetch<T>(def: QueryDef<T>): () => void {
 export function useRefresh<T>(def: QueryDef<T>): () => void {
   return useCallback(() => {
     void refetchQuery(def.key, () => def.fetch(), true);
+  }, [def]);
+}
+
+/**
+ * A background pulse or poll for a read that can be SLOWER than the pulse:
+ * while a read for the key is in flight, the tick joins it instead of
+ * issuing a newer one.
+ *
+ * WHY: `useRefetch` only joins reads younger than REFETCH_JOIN_WINDOW_MS,
+ * and the cache drops any response that lands after a newer request was
+ * issued. Fleet › Compute was pulsed every 4.5 s while its session map took
+ * ~5.7 s and its org map 30 s+, so every response arrived superseded and was
+ * discarded: the query sat in `loading` forever ("No compute data yet",
+ * "Running agent placement is unavailable") while the abandoned requests
+ * filled all four gate slots and starved the fast compute read too.
+ * A person's Refresh still uses `useRefresh`.
+ */
+export function usePollRefetch<T>(def: QueryDef<T>): () => void {
+  return useCallback(() => {
+    void runQuery(def.key, () => def.fetch());
   }, [def]);
 }
 

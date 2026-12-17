@@ -38,6 +38,7 @@ const REFRESH_MS = 2000;
 /** Fallback terminal dimensions when stdout reports none. */
 const FALLBACK_COLS = 80;
 const FALLBACK_ROWS = 24;
+const PIPED_ROWS = 200;
 
 // Terminal control sequences (kept local so the renderer stays pure).
 const ALT_SCREEN_ENTER = '\x1b[?1049h';
@@ -130,9 +131,13 @@ export async function runTui(
 async function renderOnce(cfg: AshlrConfig): Promise<number> {
   try {
     const snap = await safeSnapshot(cfg);
-    const { cols, rows } = terminalSize();
-    const state: RenderState = { tab: 'overview', selected: 0, cols, rows, nowMs: Date.now() };
-    const frame = renderFrame(snap, state);
+    const tty = process.stdout.isTTY === true;
+    // Piped output has no height to fit: don't clip the body to 24 rows.
+    const { cols, rows } = tty ? terminalSize() : { cols: FALLBACK_COLS, rows: PIPED_ROWS };
+    const state: RenderState = { tab: 'overview', selected: 0, cols, rows, nowMs: Date.now(), color: tty };
+    let frame = renderFrame(snap, state);
+    // Plain output: drop the column/row padding meant for repainting a screen.
+    if (!tty) frame = frame.split('\n').map((l) => l.trimEnd()).join('\n').trimEnd();
     process.stdout.write(frame + '\n');
     return 0;
   } catch {
@@ -203,14 +208,15 @@ async function runInteractive(cfg: AshlrConfig): Promise<number> {
     }
   }
 
-  function paint(): void {
+  function paint(clearFirst = false): void {
     clampSelection();
     const { cols, rows } = terminalSize();
     const state: RenderState = { tab, selected, cols, rows, nowMs: Date.now() };
     const frame = renderFrame(snap, state);
-    if (frame === lastFrame) return; // skip redundant repaints
+    if (frame === lastFrame && !clearFirst) return; // skip redundant repaints
     lastFrame = frame;
-    out.write(CURSOR_HOME + frame);
+    // One write (clear + frame) so a resize never shows a blank screen.
+    out.write((clearFirst ? CLEAR_SCREEN : '') + CURSOR_HOME + frame);
   }
 
   // ── Data refresh (bounded, never blocks the loop) ───────────────────────
@@ -259,9 +265,7 @@ async function runInteractive(cfg: AshlrConfig): Promise<number> {
     if (restored) return;
     try {
       // Force a full clear so a shrunk terminal doesn't leave stale rows.
-      lastFrame = '';
-      out.write(CLEAR_SCREEN);
-      paint();
+      paint(true);
     } catch {
       // Never let a resize repaint corrupt the terminal.
       finish(1);
@@ -324,10 +328,7 @@ async function runInteractive(cfg: AshlrConfig): Promise<number> {
         return;
       case '\r':
       case '\n':
-        // Enter → "open detail". The renderer already highlights the selected
-        // row; a dedicated detail pane is out of scope for M13, so Enter
-        // triggers an immediate refresh of the focused tab (cheap, useful,
-        // and never leaves the alt-screen). Reads only — no outward action.
+        // Enter is an alias for r (no detail pane exists). Reads only.
         void refresh();
         return;
       default:

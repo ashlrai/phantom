@@ -35,7 +35,7 @@ vi.mock('../src/core/comms/imessage-outbox.js', async (importOriginal) => {
   };
 });
 
-import { isRecheckAsk } from '../src/core/fleet/recheck-ask.js';
+import { isRecheckAsk } from '../src/core/fleet/status-ask.js';
 import { OWNER_RECHECK_FALLBACK, ownerStatusReply } from '../src/core/agents/owner-status-reply.js';
 import { createSlackLeaderAdapter, readSlackDeliveryPolicy } from '../src/core/agents/slack-leader.js';
 import { openSlackSocket, type SlackCall } from '../src/core/agents/slack-transport.js';

@@ -3,7 +3,7 @@
 Import [cycle-dashboard.json](cycle-dashboard.json) through Grafana's dashboard
 import screen and select a Prometheus datasource. The dashboard shows stage
 p50/p90, queue wait p50/p90 and CI execution p50/p90 over seven days by default.
-Repository and pool filters apply to every panel. It requires classic Prometheus
+Repository and pool filters apply to the timing panels. Timing requires classic Prometheus
 histograms from an external exporter; Phantom does not currently emit these
 metrics. Importing this file does not install an exporter or enable collection.
 
@@ -43,6 +43,38 @@ Missing series, empty populations and insufficient samples display as gaps or
 “No observations”; gaps are never connected or filled with zero. Inspect the
 corresponding `_count` rates in Prometheus before interpreting sparse tails.
 The dashboard contains no alert rules or external links.
+
+## Lane routing replay
+
+The engineering cycle dashboard shows the current router's mean reward, the
+bandit's mean for matching decisions, and the sample counts for both. Run the
+same replay from the checkout to see the numbers and input coverage as JSON.
+
+```sh
+python3 contrib/mac/work_market_bandit.py
+```
+
+The command reads `~/.ashlr-runs/metrics/jobs.jsonl` and
+`~/.ashlr/metrics/reward-signals.jsonl` by default. Use `--jobs` and `--rewards`
+for archived logs. To feed the dashboard, run the same command with
+`--format prometheus` and collect its output through your Prometheus textfile
+exporter. Both panels show fleet-wide totals for that export. Missing reward
+series appear as “No observations.”
+
+Reward starts at 1 for a merge within 24 hours of launch with green CI, or 0
+otherwise. The score subtracts one quarter of recorded CI wall time as a
+fraction of one hour and one quarter of the cost attributed to the PR as a
+fraction of $10. When only included-plan usage is measured, the cost fraction
+is the share of the quota window consumed. Each penalty is capped at 0.25.
+A failed attempt with measured cost and CI still pays both penalties.
+
+The replay evaluates settled shadow launches with a recorded set of
+credit-safe candidates. It learns only from rewards available before each
+launch. It can score a bandit pick only when the logged router picked that
+lane, so the two means describe different sample sizes. Read them with
+their counts. A higher matched mean alone cannot establish an improvement
+for the whole queue. Jobs with missing cost, CI or decision evidence reduce
+coverage and can leave the replay without a score.
 
 Validate the dashboard contract locally with an isolated home:
 

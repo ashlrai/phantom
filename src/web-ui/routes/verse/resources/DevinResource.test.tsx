@@ -7,7 +7,7 @@
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearMutationToken, setMutationToken } from '../../../data/auth-store.js';
 import { evictAll } from '../../../data/cache.js';
 import { DevinResource } from './DevinResource.js';
@@ -66,6 +66,12 @@ function identity(over: Record<string, unknown> = {}) {
   return { source: 'devin-v3-self', observedAt: '2026-01-01T00:00:00.000Z', principal: 'service_user',
     hasServiceUserId: true, hasUserId: false, hasApiKeyId: false, hasOrgId: true, hasDevinSessionsOrgId: false, ...over };
 }
+
+// Preload the lazy EvidenceTimeline chunk once so parallel worker transform
+// contention does not consume findByRole's 1 s timeout on first click.
+beforeAll(async () => {
+  await import('../cloud/EvidenceTimeline.js');
+}, 30_000);
 
 beforeEach(() => {
   evictAll();

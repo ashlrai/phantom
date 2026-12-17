@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FleetSection, FLEET_POLL_MS } from './FleetSection.js';
@@ -14,7 +14,7 @@ import { mockCompactViewport, mockWideViewport, type ViewportMock } from '../she
 import { showTable } from '../../../components/charts/chart-test-support.js';
 import { registerShellCommandHandlers } from '../shell/run-command.js';
 import { getVerseUiState, resetVerseUi, setVerseSection } from '../verse-ui-store.js';
-import { getAgentsFocus, takeAgentsFocus } from '../agents/agents-focus.js';
+import { getAgentsFocus, takeAgentsFocus } from '../section-focus.js';
 
 const TOKEN = 'b'.repeat(64);
 let vp: ViewportMock | null = null;
@@ -31,23 +31,29 @@ afterEach(() => {
 });
 
 describe('FleetSection — live', () => {
-  it('opens on the live compute map and keeps other lenses available without a disclosure step', async () => {
+  beforeAll(async () => {
+    // Let Vite transform the lazy map modules before starting the interaction test.
     await Promise.all([import('../fleet/FleetWorld.js'), import('../company/ComputeMap.js')]);
+  }, 30_000);
+
+  it('opens on the live compute map and keeps other lenses available without a disclosure step', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const { posted, fetchMock } = stubSurfaceFetch({ kind: 'live' });
     render(<FleetSection />);
-    const map = await screen.findByRole('region', { name: 'Fleet compute map' });
-    expect(screen.getByRole('radio', { name: 'Compute & agents' })).toHaveAttribute('aria-checked', 'true');
+    const world = within(await screen.findByRole('region', { name: 'Fleet world' }));
+    const map = await world.findByRole('region', { name: 'Fleet compute map' });
+    expect(world.getByRole('radio', { name: 'Compute & agents' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByRole('button', { name: 'Explore agent world' })).not.toBeInTheDocument();
     await waitFor(() => {
       const urls = fetchMock.mock.calls.map(([input]) => String(input));
       expect(urls).toContain('/api/verse/fleet/control/compute');
       expect(urls).toContain('/api/verse/fleet/control/sessions');
     });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await user.click(within(map).getByRole('button', { name: '3D' }));
     expect(within(map).getByRole('button', { name: '3D' })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(screen.getByRole('radio', { name: 'Workspaces' }));
-    expect(screen.getByRole('radio', { name: 'Workspaces' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(world.getByRole('radio', { name: 'Workspaces' }));
+    expect(world.getByRole('radio', { name: 'Workspaces' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByRole('region', { name: 'Fleet compute map' })).not.toBeInTheDocument();
     expect(posted).toEqual([]);
   });

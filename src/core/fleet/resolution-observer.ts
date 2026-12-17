@@ -37,6 +37,7 @@ import {
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { verifySourceBaseDigest } from './source-base-digest.js';
 import { verifyScannerObservationDigest } from './scanner-observation-digest.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const SCANNER_ID = 'merge-verify-contract';
 const MAX_STATE_BYTES = 512 * 1024;
@@ -157,17 +158,14 @@ function safeInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
-function privateOwner(uid: number): boolean {
-  return typeof process.getuid !== 'function' || uid === process.getuid();
-}
 
 function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && privateOwner(stat.uid) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 
 function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && privateOwner(stat.uid) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
 }
 

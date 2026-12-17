@@ -7,11 +7,11 @@
  *
  * Drift note (RQ-LANDFIXTESTSQ8, from PR 2558): the pinned repairs landed
  * one by one — fleet-guardian-verify.ts gained its registry loader,
- * fleet-bus-reply.ts's export went async, and `lane-models` dropped its
- * FLEET_VERB_OPTIONS entry so the convention loader dispatches it. Two
- * expected failures remain: a tsbuildinfo artifact is still checked in
- * under src/web-ui, and the dead-verb audit still counts helper modules
- * (fleet-map-messages.ts, fleet-retry-empty.ts, fleet-tick-cost.ts) whose
+ * fleet-bus-reply.ts's export went async, `lane-models` dropped its
+ * FLEET_VERB_OPTIONS entry so the convention loader dispatches it, and the
+ * stray src/web-ui/tsconfig.minimal.tsbuildinfo artifact was removed. One
+ * expected failure remains: the dead-verb audit still counts helper modules
+ * (fleet-map-messages.ts) whose
  * `export function cmdFleet*` names match the verb shape without being
  * dispatchable `fleet <name>` verbs — the generator emits no loader for a
  * sync export, so they read dead to the scan.
@@ -108,11 +108,11 @@ describe('RQ-PHX-DAILYCIFIX01 daily-CI regressions', () => {
 
   // TRIPWIRE: still expected to fail — the verb-module scan also counts
   // helper modules that export a sync `cmdFleet*` without being dispatchable
-  // verbs: fleet-map-messages.ts, fleet-retry-empty.ts and fleet-tick-cost.ts
-  // serve fleet map/messages and internal callers, and the generator emits
-  // no loader for a sync export, so they read dead here. The dead verbs this
-  // once pinned — bus-reply, guardian-verify and lane-models — all dispatch
-  // now; when the scan stops counting helpers this flips and .fails goes.
+  // verbs: fleet-map-messages.ts serves fleet map/messages and internal
+  // callers, and the generator emits no loader for a sync export, so it reads
+  // dead here. The dead verbs this once pinned — bus-reply, guardian-verify
+  // and lane-models — all dispatch now; when the scan stops counting helpers
+  // this flips and .fails goes.
   it.fails('every shipped fleet verb actually dispatches', () => {
     const { optionVerbs, reservedVerbs, caseVerbs } = fleetDispatchShape();
     // `fleet queue|runs|journal|parked|job|merge-throughput` dispatch via
@@ -172,11 +172,10 @@ describe('RQ-PHX-DAILYCIFIX01 daily-CI regressions', () => {
     expect(dispatches).toBe(true);
   });
 
-  // TRIPWIRE: expected to fail while src/web-ui/tsconfig.minimal.tsbuildinfo
-  // stays committed (bridge PR #1866). Incremental state belongs under
-  // node_modules/.cache — delete the artifact and this flips to an
-  // unexpected pass.
-  it.fails('no TypeScript build-info artifacts are checked in under src/web-ui', () => {
+  // Incremental state belongs under node_modules/.cache, never checked in
+  // under src/web-ui (the stray tsconfig.minimal.tsbuildinfo from PR #1866
+  // was removed and *.tsbuildinfo is gitignored).
+  it('no TypeScript build-info artifacts are checked in under src/web-ui', () => {
     const stale = readdirSync(join(ROOT, 'src', 'web-ui')).filter(name => name.endsWith('.tsbuildinfo'));
     expect(stale).toEqual([]);
   });

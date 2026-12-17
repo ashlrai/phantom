@@ -50,6 +50,7 @@ import {
 } from './local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -236,9 +237,6 @@ function freshQuota(): FleetQuota {
   return { events: [] };
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function sameIdentity(
   left: Pick<BigIntStats, 'dev' | 'ino'>,
@@ -248,13 +246,13 @@ function sameIdentity(
 }
 
 function safeQuotaDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === 0o700n);
 }
 
 function safeQuotaFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === 0o600n);
 }
 
@@ -263,13 +261,13 @@ function safeQuotaFile(stat: BigIntStats): boolean {
 // shape only for a read-only first-use migration; new authority state remains
 // exact-private 0700/0600.
 function safeLegacyQuotaDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
 function safeLegacyQuotaFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
 }
 
@@ -316,12 +314,12 @@ function prospectiveQuotaDirectoryAvailable(): boolean {
     const dir = fleetDir();
     if (existsSync(dir)) {
       const stat = lstatSync(dir, { bigint: true });
-      return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat);
+      return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid);
     }
     const parent = join(homedir(), '.ashlr');
     if (!existsSync(parent)) return true;
     const stat = lstatSync(parent, { bigint: true });
-    return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat);
+    return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid);
   } catch {
     return false;
   }

@@ -27,7 +27,7 @@
  * HOME is overridden to a tmp dir so no real ~/.ashlr state is touched.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -47,6 +47,10 @@ const mockEngineInstalled = vi.hoisted(() =>
   vi.fn((engine: string) => engine === 'codex' || engine === 'claude')
 );
 const mockConfinementProfileFor = vi.hoisted(() => vi.fn(() => ({ mode: 'off' })));
+const mockSpawnEngine = vi.hoisted(() =>
+  vi.fn(async () => ({ ok: true, output: 'judge output' }))
+);
+const mockPeekBackendAvailability = vi.hoisted(() => vi.fn((): string | null => null));
 vi.mock('../src/core/sandbox/confine.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../src/core/sandbox/confine.js')>(),
   confinementProfileFor: mockConfinementProfileFor,
@@ -54,7 +58,7 @@ vi.mock('../src/core/sandbox/confine.js', async (importOriginal) => ({
 vi.mock('../src/core/run/engines.js', () => ({
   engineInstalled: mockEngineInstalled,
   buildEngineCommand: vi.fn((engine: string) => ({ bin: engine, argv: ['test'] })),
-  spawnEngine: vi.fn(async () => ({ ok: true, output: 'judge output' })),
+  spawnEngine: mockSpawnEngine,
 }));
 
 // ---------------------------------------------------------------------------
@@ -71,7 +75,7 @@ let tmpHome: string;
 const mockGetResourceSnapshot = vi.fn();
 vi.mock('../src/core/fabric/resource-monitor.js', () => ({
   getResourceSnapshot: (...args: unknown[]) => mockGetResourceSnapshot(...args),
-  peekBackendAvailability: vi.fn(() => null),
+  peekBackendAvailability: mockPeekBackendAvailability,
   recordBackoff: vi.fn(),
   clearBackoff: vi.fn(),
 }));
@@ -226,18 +230,45 @@ const defaultSandboxResult = { state: { id: 'run-1' }, proposalId: 'prop-1' };
 // Setup / teardown
 // ---------------------------------------------------------------------------
 
+// Pre-warm large lazy-imported module graphs once so shuffled runs do not charge
+// cold compilation to whichever 5 s unit case happens to execute first.
+beforeAll(async () => {
+  await Promise.all([
+    import('../src/core/inbox/merge.js'),
+    import('../src/core/fleet/manager.js'),
+    import('../src/core/simple-conductor.js'),
+  ]);
+}, 30_000);
+
 beforeEach(() => {
   tmpHome = mkdtempSync(join(tmpdir(), 'm300-test-'));
   process.env.HOME = tmpHome;
   vi.clearAllMocks();
+  mockGetResourceSnapshot.mockReset();
+  mockResolveEngineSpec.mockReset();
+  mockRunEngineSandboxed.mockReset();
+  mockRunApiModelSandboxed.mockReset();
+  mockRunAutoMergePass.mockReset();
+  mockKillSwitchOn.mockReset();
+  mockAssertMayMutate.mockReset();
+  mockListProposals.mockReset();
+  mockLoadProposal.mockReset();
+  mockVerifyPendingAuthority.mockReset();
+  mockEngineInstalled.mockReset();
+  mockConfinementProfileFor.mockReset();
+  mockSpawnEngine.mockReset();
+  mockPeekBackendAvailability.mockReset();
   mockEngineInstalled.mockImplementation((engine: string) => engine === 'codex' || engine === 'claude');
   mockConfinementProfileFor.mockReturnValue({ mode: 'off' });
+  mockSpawnEngine.mockResolvedValue({ ok: true, output: 'judge output' });
+  mockPeekBackendAvailability.mockReturnValue(null);
   // Default: kill-switch off, assertMayMutate no-op, autoMergePass → 0 merged
   mockKillSwitchOn.mockReturnValue(false);
   mockAssertMayMutate.mockImplementation(() => { /* allow */ });
   mockRunAutoMergePass.mockResolvedValue({ merged: 0, skipped: 0 });
   mockRunEngineSandboxed.mockResolvedValue(defaultSandboxResult);
   mockRunApiModelSandboxed.mockResolvedValue(defaultSandboxResult);
+  mockListProposals.mockReturnValue([]);
   mockLoadProposal.mockImplementation((id: unknown) => ({ id: String(id), status: 'pending' }));
   mockVerifyPendingAuthority.mockReturnValue(true);
   // Default: cli-agent for all engines

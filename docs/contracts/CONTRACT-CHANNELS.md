@@ -27,7 +27,12 @@ mobile, desktop, page, cli.
   shared comms request queue's `pending` rows in `~/.ashlr/comms/requests.jsonl`,
   counted on the one channel `runCommsCycle`'s transport pick would drain them
   through — telegram while `telegramEnabled`, the configured telegram channel
-  itself while enabled but unable to send, iMessage otherwise) and
+  itself while enabled but unable to send, iMessage otherwise) and, on
+  every owner-channel row (telegram, email, imessage, desktop), the
+  owner-thread reply destinations `readOwnerUndeliveredReplies` still owes a
+  confirmed delivery (the same set the unified inbox's `owner-delivery` source
+  itemizes and `phm comms status` reports as `undeliveredReplies`, counted
+  only under a complete thread read and receipts-fold coverage) and
   `paired`
   comes from the channel's pairing record (`queue/telegram-pair.json`,
   `queue/email-paired.json`, or the `comms.imessageAllow`/`imessageHandle`

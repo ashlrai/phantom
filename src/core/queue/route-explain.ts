@@ -11,7 +11,8 @@ import { buildShadowPolicyOverview } from '../router/shadow-policy-overview.js';
 import { validResetCalendarPool } from '../routing/reset-pressure.js';
 import { loadRouteSources } from '../routing/decision-candidates.js';
 import { withRunwayYield } from './route-yield.js';
-import { isNonEmptyString, isNonNegativeFinite, isPlainRecord, parseEpochOrIsoMs } from './schema.js';
+import { isNonNegativeFinite, isPlainRecord, parseEpochOrIsoMs } from './schema.js';
+import { isNonEmptyString } from '../util/is-non-empty-string.js';
 import { decideRoute } from '../routing/decision.js';
 import { modelModeTierSchema, routeRequestSchema, routeModelSchema } from '../routing/decision-schema.js';
 

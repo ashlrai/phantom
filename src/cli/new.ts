@@ -35,19 +35,11 @@ import type { ScaffoldSpec, ScaffoldResult } from '../core/types.js';
 // ---------------------------------------------------------------------------
 
 async function importScaffold() {
-  return (import('../core/lifecycle/scaffold.js' as unknown as string)) as Promise<{
-    scaffoldProject: (spec: ScaffoldSpec) => ScaffoldResult;
-    defaultCategory: () => string;
-    targetDir: (name: string, category: string) => string;
-    githubRoot: () => string;
-  }>;
+  return import('../core/lifecycle/scaffold.js');
 }
 
 async function importTemplates() {
-  return (import('../core/lifecycle/templates.js' as unknown as string)) as Promise<{
-    listTemplates: () => { id: string; title: string; description: string }[];
-    getTemplate: (id: string) => import('../core/types.js').ProjectTemplate | null;
-  }>;
+  return import('../core/lifecycle/templates.js');
 }
 
 // ---------------------------------------------------------------------------

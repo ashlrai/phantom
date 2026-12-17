@@ -488,34 +488,41 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   const kill = killSwitchOn();
   const ledgerMode: LedgerReadMode = opts.mode === 'fresh' ? 'prefix' : 'cached';
   const snapshot = ledgerSnapshot(ledgerMode);
-  const surface = verifyAuthoritySurface(opts.surface, { fresh: opts.mode === 'fresh' && opts.surfaceHashes !== 'unchanged', nowMs });
-  const confinement = confinementAvailable();
+  let surfaceResult: SurfaceVerification | undefined;
+  const surface = (): SurfaceVerification =>
+    (surfaceResult ??= verifyAuthoritySurface(opts.surface, { fresh: opts.mode === 'fresh' && opts.surfaceHashes !== 'unchanged', nowMs }));
+  let confinementResult: ConfinementProbe | undefined;
+  const confinement = (): ConfinementProbe => (confinementResult ??= confinementAvailable());
+  const finish = (result: Omit<StandingEvaluation, 'confinement' | 'surface'>): StandingEvaluation =>
+    Object.defineProperties(result, {
+      confinement: { enumerable: true, get: confinement },
+      surface: { enumerable: true, get: surface },
+    }) as StandingEvaluation;
   const base = {
     checkedAt,
     switch: clamp.clamp.switch,
     switchReadable: clamp.state !== 'invalid',
     kill,
     ledger: { chain: snapshot.chain, head: snapshot.head, brokenAtSeq: snapshot.brokenAtSeq, reason: snapshot.reason },
-    confinement,
-    surface,
   };
-  const dark = (fields: Partial<StandingEvaluation> & Pick<StandingEvaluation, 'grantState' | 'grantReason'>): StandingEvaluation => ({
-    ...base,
-    inactiveReason: fields.grantReason,
-    rejectCode: null,
-    pauseCode: null,
-    grant: null,
-    envelopeDigest: null,
-    carried: null,
-    effectiveSwitch: 'off',
-    maxSwitchWithoutGrant: 'off',
-    position: null,
-    rollout: null,
-    lastRolloutMove: null,
-    policy: null,
-    config: null,
-    ...fields,
-  });
+  const dark = (fields: Partial<StandingEvaluation> & Pick<StandingEvaluation, 'grantState' | 'grantReason'>): StandingEvaluation =>
+    finish({
+      ...base,
+      inactiveReason: fields.grantReason,
+      rejectCode: null,
+      pauseCode: null,
+      grant: null,
+      envelopeDigest: null,
+      carried: null,
+      effectiveSwitch: 'off',
+      maxSwitchWithoutGrant: 'off',
+      position: null,
+      rollout: null,
+      lastRolloutMove: null,
+      policy: null,
+      config: null,
+      ...fields,
+    });
 
   const installed = readInstalledGrant();
   if (installed.state === 'none') {
@@ -524,14 +531,15 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   if (installed.state === 'invalid') return dark({ grantState: 'invalid', grantReason: installed.reason });
 
   const installedGrant = installed.envelope.payload;
+  const verifiedSurface = surface();
   const verdict = verifyStandingGrant(installed.envelope, {
     nowMs,
     hostBinding: currentHostBinding(),
-    surfaceDigest: surface.ok ? surface.digest : null,
-    surfaceReason: surface.ok ? null : surface.reason,
+    surfaceDigest: verifiedSurface.ok ? verifiedSurface.digest : null,
+    surfaceReason: verifiedSurface.ok ? null : verifiedSurface.reason,
     // Read only when it could matter: a signed-release grant on other code.
-    releaseAttestation: surface.ok && installedGrant.surfacePolicy === 'signed-release' && installedGrant.authoritySurfaceDigest !== surface.digest
-      ? verifyReleaseAttestation(surface.packageRoot, surface.digest)
+    releaseAttestation: verifiedSurface.ok && installedGrant.surfacePolicy === 'signed-release' && installedGrant.authoritySurfaceDigest !== verifiedSurface.digest
+      ? verifyReleaseAttestation(verifiedSurface.packageRoot, verifiedSurface.digest)
       : null,
     carriedVersions: snapshot.index.carried.get(installedGrant.grantId)?.versions ?? [],
     // Every grant ever accepted raises the floor too: putting an OLDER signed
@@ -584,9 +592,12 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   let inactiveReason: string | null = null;
   if (kill) inactiveReason = 'Stop is engaged (~/.ashlr/KILL).';
   else if (effectiveSwitch === 'off') inactiveReason = clamp.state === 'invalid' ? `The autonomy switch is unreadable (${clamp.reason}), so it reads as Off.` : 'The autonomy switch is Off.';
-  if (effectiveSwitch !== 'off' && !confinement.ok) {
-    effectiveSwitch = 'off';
-    inactiveReason = `No OS confinement: ${confinement.reason}`;
+  if (effectiveSwitch !== 'off') {
+    const checkedConfinement = confinement();
+    if (!checkedConfinement.ok) {
+      effectiveSwitch = 'off';
+      inactiveReason = `No OS confinement: ${checkedConfinement.reason}`;
+    }
   }
   let policy: EffectivePolicy | null = null;
   let configUsed: AshlrConfig | null = null;
@@ -600,7 +611,7 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
       policy = computeEffectivePolicy({ grant, position, switch: effectiveSwitch, config: loaded.cfg, nowMs });
     }
   }
-  return {
+  return finish({
     ...base,
     grantState: 'active',
     grantReason: null,
@@ -617,7 +628,7 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
     lastRolloutMove: snapshot.index.rollout.get(grant.grantId) ?? null,
     policy,
     config: configUsed,
-  };
+  });
 }
 
 /**

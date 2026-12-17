@@ -45,7 +45,7 @@ function runStatus(args: string[], writeConfig: (home: string) => void = () => {
     await printStatusJson(cfg, buildIndex(cfg), {
       getToolsRegistry: load('./src/core/tools-registry.ts', 'getToolsRegistry'),
       discoverMcpServers: load('./src/core/mcp-registry.ts', 'discoverMcpServers'),
-      buildRollup: load('./src/core/observability/rollup.ts', 'buildRollup'),
+      buildRollup: load('./src/core/observability/rollup.ts', 'buildRollupAsync'),
       githubStatus: load('./src/core/integrations/github.ts', 'githubStatus'),
       vercelStatus: load('./src/core/integrations/vercel.ts', 'vercelStatus'),
       getIdentity: load('./src/core/integrations/identity.ts', 'getIdentity'),

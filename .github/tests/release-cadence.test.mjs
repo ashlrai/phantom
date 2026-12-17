@@ -984,6 +984,8 @@ test('timer cadence keeps the existing permissions and guarded merge route', () 
     assert.equal(step['continue-on-error'], undefined);
   }
   assert.match(steps.find(s => s.id === 'cadence').env.RELEASE_CADENCE_MINUTES, /vars.RELEASE_CADENCE_MINUTES/);
+  assert.equal(steps.find(s => s.id === 'cadence').env.GH_TOKEN, '${{ github.token }}');
+  assert.match(read('../scripts/release-cadence.mjs'), /createPublicMetadataReader\(\{ token: process\.env\.GH_TOKEN \|\| '' \}\)/);
   assert.match(read('../scripts/release-cadence.mjs'), /cadenceMinutes\(process\.env\.RELEASE_CADENCE_MINUTES \|\| '5'\)/);
   assert.equal(read('../scripts/release-cadence.mjs').includes('Math.max(60, cadenceMinutes'), false);
   const config = JSON.parse(read('../../release-please-config.json'));
@@ -1278,4 +1280,18 @@ test('compare with >250 commits paginates ordered evidence for Release-As and fa
     expectedReleaseVersion('3.30.137', ['chore: duplicate\n\nRelease-As: 4.0.0\nRelease-As: 4.0.0']),
     '4.0.0',
   );
+});
+
+test('metadata reads send the job token as a bearer header when one is supplied', async () => {
+  const calls = [];
+  const read = createPublicMetadataReader({ token: 'test-only', now: () => 0, sleep: async () => {},
+    fetchImpl: async (url, options) => { calls.push(options); return { status: 200, headers: { get: () => null }, text: async () => '{}' }; } });
+  await read('repos/ashlrai/phantom');
+  assert.deepEqual(calls[0].headers, { Accept: 'application/vnd.github+json', Authorization: 'Bearer test-only' });
+  assert.equal(calls[0].method, 'GET');
+  const anon = [];
+  const anonRead = createPublicMetadataReader({ now: () => 0, sleep: async () => {},
+    fetchImpl: async (url, options) => { anon.push(options); return { status: 200, headers: { get: () => null }, text: async () => '{}' }; } });
+  await anonRead('repos/ashlrai/phantom');
+  assert.deepEqual(anon[0].headers, { Accept: 'application/vnd.github+json' });
 });

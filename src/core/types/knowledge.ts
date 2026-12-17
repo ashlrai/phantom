@@ -26,18 +26,6 @@ export interface KnowledgeChunk {
 }
 
 /**
- * M25: one retrieved chunk plus its relevance score for an `ashlr ask` query.
- * Score is cosine similarity (embedding path) or normalized keyword/TF-IDF
- * score (fallback path); higher is more relevant.
- */
-export interface AskHit {
-  /** The retrieved knowledge chunk. */
-  chunk: KnowledgeChunk;
-  /** Relevance score (embedding cosine or keyword score); higher = better. */
-  score: number;
-}
-
-/**
  * M25: result of `ashlr ask "<question>"` - a LOCAL RAG answer synthesized from
  * retrieved portfolio chunks with explicit source citations. `local` MUST be
  * true unless --allow-cloud was explicitly passed AND a key exists; the default

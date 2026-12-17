@@ -36,6 +36,7 @@ import type { DaemonState } from '../types.js';
 import { acquireLocalStoreLock, acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { pidProvablyReusedSince } from './pid-reuse-proof.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -450,13 +451,10 @@ function parseDaemonState(
   return opts?.preserveOwnerIdentity === true ? state : reconcileDaemonState(state);
 }
 
-function ownedByCurrentUser(stat: Stats): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 function safeDaemonStateFile(stat: Stats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 &&
-    ownedByCurrentUser(stat) && (process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
+    ownedByCurrentUser(stat.uid) && (process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 
 function safeDaemonStateRecoveryMarkerFile(path: string, stat: Stats): boolean {
@@ -464,7 +462,7 @@ function safeDaemonStateRecoveryMarkerFile(path: string, stat: Stats): boolean {
   // a private fsynced temp, so the authenticated final may intentionally have
   // two links until evidence retirement.
   const safe = stat.isFile() && !stat.isSymbolicLink() &&
-    ownedByCurrentUser(stat) && (process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
+    ownedByCurrentUser(stat.uid) && (process.platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
   if (!safe || ![1, 2].includes(Number(stat.nlink))) return false;
   if (Number(stat.nlink) === 1) return true;
   try {
@@ -472,7 +470,7 @@ function safeDaemonStateRecoveryMarkerFile(path: string, stat: Stats): boolean {
       if (!name.startsWith(`.${basename(path)}.`) || !name.endsWith('.tmp')) return false;
       const candidate = lstatSync(join(dirname(path), name));
       return candidate.isFile() && !candidate.isSymbolicLink() && Number(candidate.nlink) === 2 &&
-        ownedByCurrentUser(candidate) &&
+        ownedByCurrentUser(candidate.uid) &&
         (process.platform === 'win32' || (Number(candidate.mode) & 0o022) === 0) &&
         sameFile(candidate, stat);
     });

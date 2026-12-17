@@ -15,6 +15,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { AshlrConfig, LocalModelInfo } from '../types.js';
 import { probeEndpoint, localOllamaBase } from '../providers.js';
+import { abortableSleep } from '../util/await-support.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -320,7 +321,7 @@ export async function startOllama(): Promise<{ ok: boolean; detail: string }> {
   // 5. Poll :11434 until up or timeout.
   const deadline = Date.now() + START_WAIT_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    await sleep(START_POLL_INTERVAL_MS);
+    await abortableSleep(START_POLL_INTERVAL_MS);
     if (await isOllamaUp()) {
       return { ok: true, detail: 'Ollama started and is now responding.' };
     }
@@ -366,7 +367,3 @@ async function isOllamaUp(): Promise<boolean> {
   }
 }
 
-/** Simple promise-based sleep. */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}

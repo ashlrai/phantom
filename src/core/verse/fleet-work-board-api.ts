@@ -63,7 +63,7 @@
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiModule } from './api-modules.js';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { ashlrHome } from '../cloud/store.js';
 import {
   listWorkBoard,
@@ -83,6 +83,7 @@ import { postBusReply, replyResult, type ReplyResult } from '../fleet/bus-reply-
 import { sanitizePublicJson } from '../util/public-json.js';
 import { VERSE_FLEET_ORDER_STATE_PATH, handleFleetOrderStateApi } from './fleet-order-state-api.js';
 import { VERSE_FLEET_REVIEW_PICK_PATH, handleFleetReviewPickApi } from './fleet-review-pick-api.js';
+import { isRecord } from '../util/is-record.js';
 
 export const VERSE_FLEET_WORK_BOARD_PATH = '/api/verse/fleet/work-board';
 export const VERSE_FLEET_WORK_RESULT_PATH = `${VERSE_FLEET_WORK_BOARD_PATH}/result`;
@@ -114,10 +115,6 @@ const RESULT_KEYS = new Set(['pr', 'head', 'tests', 'artifact', 'blocked']);
 const TOP_KEYS = new Set(['requestId', 'replyId', 'result']);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_CHARS && !CONTROL.test(value);
