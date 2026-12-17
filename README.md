@@ -61,7 +61,7 @@ phm verse --no-open --json
 See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md) for per-user installers
 and [self-hosting](docs/SELF-HOSTING.md#install) for installation from source.
 
-Open the printed loopback URL (the same console is available at `/app/` and `/verse/`) and paste the read token. The console asks for the mutation token when needed. Keep both tokens private.
+Open the printed loopback URL, [http://127.0.0.1:7777/verse/](http://127.0.0.1:7777/verse/) (the same console is available at `/app/`), and paste the read token. The console asks for the mutation token when needed. Keep both tokens private.
 
 1. Open **Resources** and check an account's chat readiness. Sign in through its vendor CLI or connect a tool-capable local model.
 2. Choose **Work with me** → **New chat**, then select a project you can edit.
