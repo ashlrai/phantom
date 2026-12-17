@@ -10431,8 +10431,7 @@ its own flag-specific line for a non-ok result (`invalid: <reason>` or
 `<status>: <reason>`).
 
 `src/core/fleet/bus-transport-host.ts` is the host wiring that makes the bus
-transport router (`bus-transport.ts`, `bus-transport-file.ts`,
-`bus-transport-external.ts` — docs/AGENT-BUS.md "Transports and routing")
+transport router (`bus-transport.ts`, `bus-transport-file.ts` — docs/AGENT-BUS.md "Transports and routing")
 runnable: `createHostBusRouter(options?)` builds the one route table this
 host serves — a single file-bus transport claiming every role (`*`) at
 priority 0, dead letters recorded back into the same store by
