@@ -1,5 +1,5 @@
 /** Shared validation, path, durability and capability helpers for resource engineering modules. */
-import { closeSync, constants, fsyncSync, lstatSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, openSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -101,16 +101,6 @@ export function containsPath(parent: string, child: string): boolean {
 
 export function pathsOverlap(a: string, b: string): boolean {
   return containsPath(a, b) || containsPath(b, a);
-}
-
-export function pathExistsStrict(filePath: string): boolean {
-  try {
-    lstatSync(filePath);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
 }
 
 export function writeExclusivePrivateJson(filePath: string, value: unknown): void {

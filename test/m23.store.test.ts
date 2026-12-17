@@ -130,7 +130,16 @@ describe('M23 inboxDir — location', () => {
 describe('M23 createProposal — persistence + initial state', () => {
   it('returns a Proposal with status="pending"', () => {
     const p = createProposal(makeInput());
-    expect(p.status).toBe('pending');
+    // createProposal fails closed to status='rejected' with a decisionReason that
+    // separates an invalid repository identity from a persistence failure. The
+    // lock directory shows whether the store lock under the authority root was
+    // reached (persistence failed at the write) or not (root/lock refused).
+    // Paths are the synthetic temporary HOME only.
+    const lockDirReached = fs.existsSync(path.join(tmpHome, '.ashlr', '.proposal-store-locks'));
+    expect(
+      p.status,
+      `decisionReason=${p.decisionReason ?? '<none>'} repo=${String(p.repo)} storeLockDirReached=${lockDirReached}`,
+    ).toBe('pending');
   });
 
   it('returns a Proposal with a non-empty id', () => {

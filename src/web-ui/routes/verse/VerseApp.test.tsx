@@ -75,6 +75,10 @@ beforeAll(async () => {
     import('./shell/NeedsYouDrawer.js'),
     import('./shell/ShortcutsOverlay.js'),
     import('./shell/GearTray.js'),
+    import('./shell/ReviewMenu.js'),
+    import('./shell/open-terminal.js'),
+    import('./shell/deep-link.js'),
+    import('./company/ComputeMap.js'),
   ]);
 }, 30_000);
 
@@ -811,7 +815,6 @@ describe('announcements and the native bridge', () => {
   });
 
   it('the desktop Fleet menu closes overlays and opens the map in the same workbench', async () => {
-    await import('./company/ComputeMap.js');
     mount();
     await screen.findByRole('navigation', { name: 'Chats' });
     key('k', {}, 'KeyK');

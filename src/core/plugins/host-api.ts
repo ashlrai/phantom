@@ -14,10 +14,10 @@
  *  - homedir() is resolved at call time so tests can relocate HOME.
  */
 
-import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { audit } from '../sandbox/audit.js';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 import { PLUGIN_API_VERSION, type PluginHost } from './types.js';
 import type { AshlrConfig, AuditEntry } from '../types.js';
 
@@ -101,11 +101,7 @@ export function buildHostApi(
   // --- dataDir: created eagerly ---
   // Re-resolve homedir() at call time (house convention: tests relocate HOME).
   const dataDir = pluginDataDir(name);
-  try {
-    mkdirSync(dataDir, { recursive: true });
-  } catch {
-    // best-effort: if creation fails, log but don't throw — the host is still usable.
-  }
+  tryEnsureDir(dataDir);
 
   // --- settings: deep-frozen copy of the plugin's own settings only ---
   const rawSettings: Record<string, unknown> =

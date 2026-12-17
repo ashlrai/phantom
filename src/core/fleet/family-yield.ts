@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { runsRoot } from '../metrics/loop-collect.js';
 import { readText } from './empty-cause.js';
 import { classifyYieldEmpty, YIELD_EMPTY_LABELS, type YieldEmptyReason } from './empty-why-classify.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const FAMILY_YIELD_SCHEMA = 'fleet.family-yield.v1';
 /** Finished runs a family needs in the window before it can be told to stop. */
@@ -177,11 +178,10 @@ export interface FamilyYieldReport {
   tiers: YieldRow[];
 }
 
-const escapeEre = (text: string): string => text.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&');
 /** Collapse every digit run except a closing `Q8` queue stamp, which is part of the name. */
 const digitsCollapsed = (id: string) => {
   const stamp = id.endsWith('Q8') ? 'Q8' : '', text = id.slice(0, id.length - stamp.length);
-  return { family: text.replace(/\d+/g, '*') + stamp, pattern: text.split(/\d+/).map(escapeEre).join('[0-9]+') + stamp };
+  return { family: text.replace(/\d+/g, '*') + stamp, pattern: text.split(/\d+/).map(escapeRegExp).join('[0-9]+') + stamp };
 };
 
 /**
@@ -199,7 +199,7 @@ export function collapseFamily(id: string): { family: string; pattern: string } 
   const cycle = /^(.*-)?([A-Z]{5})[A-Z]+C\d+$/.exec(id);
   if (cycle) {
     const head = cycle[1] ?? '';
-    return { family: `${head}${cycle[2]}*C*`, pattern: `^${escapeEre(head)}${cycle[2]}[A-Z]+C[0-9]+$` };
+    return { family: `${head}${cycle[2]}*C*`, pattern: `^${escapeRegExp(head)}${cycle[2]}[A-Z]+C[0-9]+$` };
   }
   const plain = digitsCollapsed(id);
   return { family: plain.family, pattern: `^${plain.pattern}$` };
@@ -260,7 +260,7 @@ const byWaste = (a: FamilyYieldRow, b: FamilyYieldRow) =>
 export function familyYieldFromRuns(runs: readonly YieldRun[], now: number, hours: number, lanesTiers: Pick<YieldReport, 'lanes' | 'tiers'> = { lanes: [], tiers: [] }): FamilyYieldReport {
   const groups = new Map<string, { pattern: string; runs: YieldRun[] }>();
   for (const run of runs) {
-    const hit = collapseFamily(run.job) ?? { family: run.job, pattern: `^${escapeEre(run.job)}$` };
+    const hit = collapseFamily(run.job) ?? { family: run.job, pattern: `^${escapeRegExp(run.job)}$` };
     const group = groups.get(hit.family);
     if (group) group.runs.push(run); else groups.set(hit.family, { pattern: hit.pattern, runs: [run] });
   }

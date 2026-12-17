@@ -707,9 +707,6 @@ export function eliteDirectStage(
   };
 }
 
-/** ashlr-hub's own repo (package.json repository) — the grant's `merge.selfRepo` rule applies to it. */
-export const SELF_REPO_NAME_WITH_OWNER = 'ashlrai/ashlr-hub';
-
 /** The fleet's drill repo (addendum §7) — created by `ashlr authority setup`. */
 export const FLEET_CANARY_REPO = 'ashlrai/fleet-canary';
 

@@ -64,6 +64,17 @@ const output = () => vi.spyOn(console, 'log').mockImplementation(() => undefined
 const lastJson = (log: ReturnType<typeof output>): any =>
   JSON.parse(String(log.mock.calls.at(-1)?.[0]));
 
+/** Drop decision.duration_ms, a per-call timing, wherever it appears. */
+function withoutDecisionDuration(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutDecisionDuration);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => key !== 'duration_ms')
+      .map(([key, inner]) => [key, withoutDecisionDuration(inner)]));
+  }
+  return value;
+}
+
 describe('fleet bots', () => {
   it('is registered under the fleet naming convention', () => {
     expect(resolveFleetSubcommand('bots')).toEqual({
@@ -143,7 +154,10 @@ describe('fleet bots', () => {
     const explained = lastJson(log);
     const { generatedAt: _eAt, ...eRest } = explained;
     const { generatedAt: _dAt, ...dRest } = detail;
-    expect(eRest).toEqual(dRest);
+    // decision.duration_ms times each read's own decideRoute call, so it can
+    // differ by a millisecond between the two surfaces (Mac exhaustive 2/4,
+    // run 49888565706: 1 vs 0). Compare everything else.
+    expect(withoutDecisionDuration(eRest)).toEqual(withoutDecisionDuration(dRest));
   });
 
   it('frames the records as one bounded untrusted block under --frame', async () => {

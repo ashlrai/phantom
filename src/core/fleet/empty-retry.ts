@@ -32,11 +32,9 @@ import { promisify } from 'node:util';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { MARKET_REASON_CODE, parseReadyMarketRows } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 const execFileAsync = promisify(execFile);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** launch_precheck `_EMPTY_RETRY_REASONS` plus the log-scan-only capability code. */
 const EMPTY_RETRY_REASONS: ReadonlySet<string> = new Set([

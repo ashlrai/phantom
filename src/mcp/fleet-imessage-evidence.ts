@@ -19,12 +19,10 @@ import {
 import type {
   CommsImessageAcksArgs, CommsImessageAcksDeps, CommsImessageAcksReport,
   CommsImessagePathDeps, CommsImessagePathReport,
-  CommsImessageSourceState,
 } from '../core/comms/imessage-evidence-mcp.js';
 
 export const MAX_FLEET_IMESSAGE_ACKS = MAX_COMMS_IMESSAGE_ACKS;
 
-export type FleetImessageSourceState = CommsImessageSourceState;
 export type FleetImessageAcksArgs = CommsImessageAcksArgs;
 export type FleetImessagePathReport = CommsImessagePathReport;
 export type FleetImessageAcksReport = CommsImessageAcksReport;

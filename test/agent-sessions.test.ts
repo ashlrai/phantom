@@ -232,10 +232,11 @@ describe('phm sessions (agent verbs)', () => {
     const out: string[] = [];
     let err = '';
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { out.push(String(line)); });
+    const errorLog = vi.spyOn(console, 'error').mockImplementation((line: unknown) => { err += `${line}\n`; });
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { err += String(chunk); return true; });
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; });
     try { return { status: await cmdSessions(args), out, err }; }
-    finally { stderr.mockRestore(); stdout.mockRestore(); vi.mocked(console.log).mockRestore(); }
+    finally { errorLog.mockRestore(); stderr.mockRestore(); stdout.mockRestore(); vi.mocked(console.log).mockRestore(); }
   };
 
   it('creates, shows, resumes and terminates with --json', async () => {
@@ -270,17 +271,55 @@ describe('phm sessions (agent verbs)', () => {
     const created = await run(['create', '--agent', 'helper', '--agent-version', '1', '--environment', 'local', '--job', 'J1', '--dir', queueDir]);
     expect(created.out[0]).toMatch(/^Created sesn_[0-9a-f]{16} \(running\)\. Turn 1 is job J1\.$/);
     const id = created.out[0].split(' ')[1];
+    const running = await run(['resume', id]);
+    expect(running.status).toBe(1);
+    expect(running.err).toContain('is running turn 1');
+    expect(running.err).toContain(`\`phm sessions show ${id}\``);
     const shown = await run(['show', id]);
     expect(shown.out[0]).toContain('running');
     expect(shown.out[1]).toContain('turn 1  J1  READY');
     expect((await run(['list'])).out.join('\n')).toContain('Agent sessions:');
 
-    expect((await run(['create', '--agent', 'helper', '--json'])).status).toBe(2);
+    const incomplete = await run(['create', '--agent', 'helper', '--json']);
+    expect(incomplete.status).toBe(2);
+    expect(JSON.parse(incomplete.out[0])).toMatchObject({
+      ok: false, reason: 'invalid', error: 'Session creation needs values for --agent-version, --environment, --job.',
+    });
+    const incompleteText = await run(['create', '--agent', 'helper']);
+    expect(incompleteText.err).toContain('Session creation needs values for --agent-version, --environment, --job.');
+    expect(incompleteText.err).toContain('`phm sessions create --help`');
     expect((await run(['create', '--agent', 'helper', '--agent-version', 'two', '--environment', 'local', '--job', 'J1', '--json'])).status).toBe(2);
-    expect((await run(['show'])).status).toBe(2);
+    const missingId = await run(['show']);
+    expect(missingId.status).toBe(2);
+    expect(missingId.err).toContain('show verb needs exactly one agent session ID');
+    expect(missingId.err).toContain('`phm sessions list`');
     expect((await run(['show', id, '--bogus'])).status).toBe(2);
     expect((await run(['show', 'nope', '--json'])).status).toBe(2);
     expect((await run(['show', 'sesn_0000000000000000'])).status).toBe(1);
     expect((await run(['resume', '--help'])).status).toBe(0);
+  });
+
+  it('prints a recovery command for a malformed agent ID and shows frames only in debug mode', async () => {
+    const argv = process.argv;
+    try {
+      process.argv = [argv[0], 'phm', 'sessions', 'show', 'invalid-id'];
+      const normal = await run(['show', 'invalid-id']);
+      expect(normal).toMatchObject({ status: 2, out: [] });
+      expect(normal.err).toContain('is not an agent session id');
+      expect(normal.err).toContain('`phm sessions list`');
+      expect(normal.err).not.toMatch(/^\s+at /m);
+
+      process.argv = [argv[0], 'phm', '--debug', 'sessions', 'show', 'invalid-id'];
+      const debug = await run(['show', 'invalid-id']);
+      expect(debug.status).toBe(2);
+      expect(debug.err).toContain(normal.err);
+      expect(debug.err).toMatch(/^\s+at /m);
+      const json = await run(['show', 'invalid-id', '--json']);
+      expect(JSON.parse(json.out[0])).toMatchObject({ ok: false, reason: 'invalid-id' });
+      expect(json.err).toBe('');
+      expect(json.out[0]).not.toContain('\\n    at ');
+    } finally {
+      process.argv = argv;
+    }
   });
 });

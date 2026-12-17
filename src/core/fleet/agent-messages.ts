@@ -12,7 +12,7 @@ import { busBodyInReplyToMatch, busBodyJobId, busBodySummary, busInboxJobMarker,
   type BusEnvelopeLookupJob } from '../agents/bus-unified.js';
 import { busWorkFeedRepoKey, readBusWorkFeed, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, BUS_CLIS, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
-import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
+import { BUS_PRIORITIES, parseSince, type BusPriority } from './bus-envelope.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 
@@ -478,14 +478,8 @@ export function readAgentMessages(query: AgentMessagesQuery = {}, options: BusIn
   return { schema: 'agent-messages.v1', source: scan.source, messages: shown, matched: matched.length, omitted: matched.length - shown.length, skipped: scan.skipped };
 }
 
-/** `15m`, `2h`, `1d`, epoch ms or an ISO time → epoch ms; null when unparseable. */
-export function parseSince(value: string, now = Date.now()): number | null {
-  const rel = /^([1-9][0-9]{0,6})(s|m|h|d)$/.exec(value);
-  if (rel) return now - Number(rel[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[rel[2] as 's' | 'm' | 'h' | 'd'];
-  if (/^[0-9]{1,16}$/.test(value)) return Number.isSafeInteger(Number(value)) ? Number(value) : null;
-  const at = /^\d{4}-\d{2}-\d{2}/.test(value) ? Date.parse(value) : NaN;
-  return Number.isFinite(at) ? at : null;
-}
+/** `--since` / `--before` parser, re-exported for the callers that already load this reader. */
+export { parseSince };
 
 /** Shared validation for CLI flags and API query params. */
 export function parseAgentMessagesQuery(input: { since?: string; before?: string; agent?: string; with?: string; kind?: string; priority?: string; job?: string; thread?: string; contains?: string; from?: string; excludeFrom?: string; inReplyTo?: string; channel?: string; topic?: string; to?: string; id?: string; bodyKind?: string; result?: string; key?: string; repo?: string; limit?: string }, now = Date.now()):

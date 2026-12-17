@@ -32,6 +32,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AshlrConfig, EngineId, EngineCommand, RunStreamEvent } from '../types.js';
 import { withToolEnv } from '../env-bridge.js';
+import { isRecord } from '../util/is-record.js';
 import { assertLocusJobDispatch, hasLocusJobEnv, withLocusJobChildEnv } from '../integrations/locus-job-env.js';
 import {
   applyLocusPreMutateGate,

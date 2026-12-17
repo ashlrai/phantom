@@ -8,14 +8,14 @@
  *   4. Invent prompt — includes ecosystem summary
  *   5. Map-absent → both behave as before (no injection, no throw)
  *
- * Hermetic: HOME relocated to tmp dir. LLM mocked. Each integration test calls
- * vi.doMock + vi.resetModules (in beforeEach) + dynamic import so every test gets
- * a fresh module graph with the correct mock in place.
+ * Hermetic: HOME relocated to tmp dir. LLM mocked. A single hoisted vi.mock
+ * delegates to per-test state reset in beforeEach so strategist.js and
+ * invent.js are loaded once instead of re-imported per test under vi.resetModules().
  *
  * Conventions mirror m162.elite-strategist.test.ts and m179.ecosystem-manager.test.ts.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -28,10 +28,29 @@ import type { AshlrConfig } from '../src/core/types.js';
 const origHome = process.env.HOME;
 let tmpHome: string;
 
+const { mockComplete, mapMock } = vi.hoisted(() => ({
+  mockComplete: vi.fn<[string, string], Promise<string>>(),
+  mapMock: {
+    loadEcosystemMap: (() => null) as () => string | null,
+    ecosystemSummary: (() => '') as () => string,
+  },
+}));
+
+vi.mock('../src/core/ecosystem/map.js', () => ({
+  loadEcosystemMap: () => mapMock.loadEcosystemMap(),
+  ecosystemSummary: () => mapMock.ecosystemSummary(),
+  _resetEcosystemMapCache: vi.fn(),
+  northStarDocSummary: vi.fn(() => ''),
+  _resetNorthStarDocCache: vi.fn(),
+  loadNorthStarDoc: vi.fn(() => null),
+}));
+
 beforeEach(() => {
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-m184-home-'));
   process.env.HOME = tmpHome;
-  vi.resetModules();
+  mockComplete.mockReset();
+  mapMock.loadEcosystemMap = () => null;
+  mapMock.ecosystemSummary = () => '';
 });
 
 afterEach(() => {
@@ -42,12 +61,7 @@ afterEach(() => {
 
 // ---------------------------------------------------------------------------
 // Shared mocks — mirrors m162/m179 exactly.
-// These are top-level vi.mock calls (hoisted by Vitest). Because beforeEach
-// calls vi.resetModules(), each test that does a dynamic import gets a fresh
-// module instance that picks up whatever vi.doMock was registered.
 // ---------------------------------------------------------------------------
-
-const mockComplete = vi.fn<[string, string], Promise<string>>();
 
 vi.mock('../src/core/run/provider-client.js', () => ({
   getActiveClient: vi.fn(async () => ({
@@ -85,6 +99,28 @@ vi.mock('../src/core/quality/health.js', () => ({
 vi.mock('../src/core/fleet/decisions-ledger.js', () => ({
   recordDecision: vi.fn(),
 }));
+
+import * as mockedMapMod from '../src/core/ecosystem/map.js';
+import { runStrategist } from '../src/core/vision/strategist.js';
+import { inventWorkItems } from '../src/core/generative/invent.js';
+
+let realMapMod: typeof import('../src/core/ecosystem/map.js');
+
+beforeAll(async () => {
+  realMapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
+    '../src/core/ecosystem/map.js',
+  );
+});
+
+function setMapPresent(summary = REALISTIC_ECO_SUMMARY, raw = MOCK_ECOSYSTEM_MAP): void {
+  mapMock.loadEcosystemMap = () => raw;
+  mapMock.ecosystemSummary = () => summary;
+}
+
+function setMapAbsent(): void {
+  mapMock.loadEcosystemMap = () => null;
+  mapMock.ecosystemSummary = () => '';
+}
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -179,10 +215,6 @@ const mockCfgBase: AshlrConfig = {
   foundry: { allowedBackends: ['builtin'] },
 } as unknown as AshlrConfig;
 
-beforeEach(() => {
-  mockComplete.mockReset();
-});
-
 // ---------------------------------------------------------------------------
 // 1. loadEcosystemMap — real implementation tests
 //    The repo has docs/ECOSYSTEM-MAP.md so vi.importActual finds it naturally.
@@ -190,22 +222,16 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('M184 — loadEcosystemMap (real impl)', () => {
-  it('never throws — returns string or null', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    expect(() => mapMod.loadEcosystemMap()).not.toThrow();
-    const result = mapMod.loadEcosystemMap();
+  it('never throws — returns string or null', () => {
+    realMapMod._resetEcosystemMapCache();
+    expect(() => realMapMod.loadEcosystemMap()).not.toThrow();
+    const result = realMapMod.loadEcosystemMap();
     expect(result === null || typeof result === 'string').toBe(true);
   });
 
-  it('returns the real docs/ECOSYSTEM-MAP.md contents (file exists in repo)', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const result = mapMod.loadEcosystemMap();
+  it('returns the real docs/ECOSYSTEM-MAP.md contents (file exists in repo)', () => {
+    realMapMod._resetEcosystemMapCache();
+    const result = realMapMod.loadEcosystemMap();
     // The real file exists — it should not be null and should have content
     if (result !== null) {
       expect(typeof result).toBe('string');
@@ -215,38 +241,24 @@ describe('M184 — loadEcosystemMap (real impl)', () => {
     expect(true).toBe(true);
   });
 
-  it('caches result — second call does not re-read', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const a = mapMod.loadEcosystemMap();
-    const b = mapMod.loadEcosystemMap();
+  it('caches result — second call does not re-read', () => {
+    realMapMod._resetEcosystemMapCache();
+    const a = realMapMod.loadEcosystemMap();
+    const b = realMapMod.loadEcosystemMap();
     // Both calls return the same reference (cached)
     expect(a).toBe(b);
   });
 
-  it('_resetEcosystemMapCache clears cache so next call re-reads', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    expect(() => mapMod.loadEcosystemMap()).not.toThrow();
-    mapMod._resetEcosystemMapCache();
-    expect(() => mapMod.loadEcosystemMap()).not.toThrow();
+  it('_resetEcosystemMapCache clears cache so next call re-reads', () => {
+    realMapMod._resetEcosystemMapCache();
+    expect(() => realMapMod.loadEcosystemMap()).not.toThrow();
+    realMapMod._resetEcosystemMapCache();
+    expect(() => realMapMod.loadEcosystemMap()).not.toThrow();
   });
 
-  it('mock returning null → loadEcosystemMap returns null (absent-map path)', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
-    const mapMod = await import('../src/core/ecosystem/map.js');
-    expect(mapMod.loadEcosystemMap()).toBeNull();
+  it('mock returning null → loadEcosystemMap returns null (absent-map path)', () => {
+    setMapAbsent();
+    expect(mockedMapMod.loadEcosystemMap()).toBeNull();
   });
 });
 
@@ -257,43 +269,26 @@ describe('M184 — loadEcosystemMap (real impl)', () => {
 // ---------------------------------------------------------------------------
 
 describe('M184 — ecosystemSummary (real impl)', () => {
-  it('returns empty string when mock says map is absent', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
-    const mapMod = await import('../src/core/ecosystem/map.js');
-    expect(mapMod.ecosystemSummary()).toBe('');
+  it('returns empty string when mock says map is absent', () => {
+    setMapAbsent();
+    expect(mockedMapMod.ecosystemSummary()).toBe('');
   });
 
-  it('is bounded to default 3000-char cap (real file)', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const result = mapMod.ecosystemSummary();
+  it('is bounded to default 3000-char cap (real file)', () => {
+    realMapMod._resetEcosystemMapCache();
+    const result = realMapMod.ecosystemSummary();
     expect(result.length).toBeLessThanOrEqual(3000);
   });
 
-  it('respects a custom maxChars cap (real file)', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const result = mapMod.ecosystemSummary(400);
+  it('respects a custom maxChars cap (real file)', () => {
+    realMapMod._resetEcosystemMapCache();
+    const result = realMapMod.ecosystemSummary(400);
     expect(result.length).toBeLessThanOrEqual(400);
   });
 
-  it('includes capability one-liners when real file present (real file)', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const result = mapMod.ecosystemSummary();
+  it('includes capability one-liners when real file present (real file)', () => {
+    realMapMod._resetEcosystemMapCache();
+    const result = realMapMod.ecosystemSummary();
     if (result.length > 0) {
       // Real file has these tools — at least one should appear
       const hasTools = result.includes('ashlr-hub') ||
@@ -308,12 +303,9 @@ describe('M184 — ecosystemSummary (real impl)', () => {
     }
   });
 
-  it('includes Composition bets section when real file present', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const result = mapMod.ecosystemSummary();
+  it('includes Composition bets section when real file present', () => {
+    realMapMod._resetEcosystemMapCache();
+    const result = realMapMod.ecosystemSummary();
     if (result.length > 0) {
       expect(result).toContain('ECOSYSTEM MAP');
     } else {
@@ -321,12 +313,9 @@ describe('M184 — ecosystemSummary (real impl)', () => {
     }
   });
 
-  it('has ECOSYSTEM MAP header when file is present', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    const result = mapMod.ecosystemSummary();
+  it('has ECOSYSTEM MAP header when file is present', () => {
+    realMapMod._resetEcosystemMapCache();
+    const result = realMapMod.ecosystemSummary();
     if (result.length > 0) {
       expect(result).toContain('ECOSYSTEM MAP');
     } else {
@@ -334,55 +323,30 @@ describe('M184 — ecosystemSummary (real impl)', () => {
     }
   });
 
-  it('MINIMAL_MAP_NO_SECTIONS mock triggers fallback (returns non-empty with ECOSYSTEM MAP header)', async () => {
-    // Use the mock infrastructure to feed MINIMAL content
-    vi.doMock('../src/core/ecosystem/map.js', () => {
-      // Compute the summary inline using the same logic as the real module
-      const minimal = `# Ecosystem\nSome content without the expected sections.\nJust plain text.\n`;
-      const summary = minimal.length > 0
-        ? `=== ECOSYSTEM MAP ===\n${minimal}`.slice(0, 3000)
-        : '';
-      return {
-        loadEcosystemMap: vi.fn(() => minimal),
-        ecosystemSummary: vi.fn(() => summary),
-        _resetEcosystemMapCache: vi.fn(),
-        northStarDocSummary: vi.fn(() => ''),
-        _resetNorthStarDocCache: vi.fn(),
-        loadNorthStarDoc: vi.fn(() => null),
-      };
-    });
-    const mapMod = await import('../src/core/ecosystem/map.js');
-    const result = mapMod.ecosystemSummary();
+  it('MINIMAL_MAP_NO_SECTIONS mock triggers fallback (returns non-empty with ECOSYSTEM MAP header)', () => {
+    const summary = MINIMAL_MAP_NO_SECTIONS.length > 0
+      ? `=== ECOSYSTEM MAP ===\n${MINIMAL_MAP_NO_SECTIONS}`.slice(0, 3000)
+      : '';
+    setMapPresent(summary, MINIMAL_MAP_NO_SECTIONS);
+    const result = mockedMapMod.ecosystemSummary();
     expect(result).toContain('ECOSYSTEM MAP');
     expect(result.length).toBeGreaterThan(0);
   });
 
-  it('never throws — always returns string', async () => {
-    const mapMod = await vi.importActual<typeof import('../src/core/ecosystem/map.js')>(
-      '../src/core/ecosystem/map.js',
-    );
-    mapMod._resetEcosystemMapCache();
-    expect(() => mapMod.ecosystemSummary()).not.toThrow();
-    expect(typeof mapMod.ecosystemSummary()).toBe('string');
+  it('never throws — always returns string', () => {
+    realMapMod._resetEcosystemMapCache();
+    expect(() => realMapMod.ecosystemSummary()).not.toThrow();
+    expect(typeof realMapMod.ecosystemSummary()).toBe('string');
   });
 });
 
 // ---------------------------------------------------------------------------
 // 3. Strategist prompt — ecosystem summary + compositional instruction injected
-//    vi.doMock + vi.resetModules() (in beforeEach) + dynamic import = fresh module
-//    per test with the correct mock in place.
 // ---------------------------------------------------------------------------
 
 describe('M184 — strategist prompt ecosystem injection', () => {
   it('ecosystem summary appears in user prompt when map is present', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     const capturedUsers: string[] = [];
     mockComplete.mockImplementation(async (_sys: string, user: string) => {
@@ -390,7 +354,6 @@ describe('M184 — strategist prompt ecosystem injection', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(capturedUsers.length).toBeGreaterThan(0);
@@ -401,14 +364,7 @@ describe('M184 — strategist prompt ecosystem injection', () => {
   });
 
   it('COMPOSITION DIRECTIVE appears in user prompt when map is present', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     const capturedUsers: string[] = [];
     mockComplete.mockImplementation(async (_sys: string, user: string) => {
@@ -416,21 +372,13 @@ describe('M184 — strategist prompt ecosystem injection', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(capturedUsers[0]).toContain('COMPOSITION DIRECTIVE');
   });
 
   it('prompt instructs to prefer compositional moves (A times B language)', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     const capturedUsers: string[] = [];
     mockComplete.mockImplementation(async (_sys: string, user: string) => {
@@ -438,7 +386,6 @@ describe('M184 — strategist prompt ecosystem injection', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     const prompt = capturedUsers[0]!;
@@ -446,14 +393,7 @@ describe('M184 — strategist prompt ecosystem injection', () => {
   });
 
   it('prompt still contains diagnostic leverage + fleet metrics when ecosystem map is present', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     const capturedUsers: string[] = [];
     mockComplete.mockImplementation(async (_sys: string, user: string) => {
@@ -461,7 +401,6 @@ describe('M184 — strategist prompt ecosystem injection', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     const prompt = capturedUsers[0]!;
@@ -471,18 +410,10 @@ describe('M184 — strategist prompt ecosystem injection', () => {
   });
 
   it('returns valid StrategicBriefing when ecosystem map is present', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing.generatedAt).toBeTruthy();
@@ -497,14 +428,7 @@ describe('M184 — strategist prompt ecosystem injection', () => {
 
 describe('M184 — invent prompt ecosystem injection', () => {
   it('ecosystem summary appears in invent user prompt when map is present', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     const capturedUsers: string[] = [];
     const testComplete = async (_sys: string, user: string): Promise<string> => {
@@ -519,7 +443,6 @@ describe('M184 — invent prompt ecosystem injection', () => {
       ]);
     };
 
-    const { inventWorkItems } = await import('../src/core/generative/invent.js');
     await inventWorkItems(
       { repo: '/fake/repo', repoState: 'a CLI tool', direction: 'leverage ecosystem' },
       { cfg: mockCfgBase },
@@ -534,14 +457,7 @@ describe('M184 — invent prompt ecosystem injection', () => {
   });
 
   it('ecosystem section contains compositional instruction', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => '=== ECOSYSTEM MAP ===\ntools listed here'),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent('=== ECOSYSTEM MAP ===\ntools listed here');
 
     const capturedUsers: string[] = [];
     const testComplete = async (_sys: string, user: string): Promise<string> => {
@@ -549,7 +465,6 @@ describe('M184 — invent prompt ecosystem injection', () => {
       return '[]';
     };
 
-    const { inventWorkItems } = await import('../src/core/generative/invent.js');
     await inventWorkItems(
       { repo: '/fake/repo', repoState: 'tool', direction: 'direction' },
       { cfg: mockCfgBase },
@@ -562,14 +477,7 @@ describe('M184 — invent prompt ecosystem injection', () => {
   });
 
   it('invent still returns bold items when ecosystem context is present', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => MOCK_ECOSYSTEM_MAP),
-      ecosystemSummary: vi.fn(() => REALISTIC_ECO_SUMMARY),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapPresent();
 
     const testComplete = async (_sys: string, _user: string): Promise<string> => {
       return JSON.stringify([
@@ -582,7 +490,6 @@ describe('M184 — invent prompt ecosystem injection', () => {
       ]);
     };
 
-    const { inventWorkItems } = await import('../src/core/generative/invent.js');
     const items = await inventWorkItems(
       { repo: '/fake/repo', repoState: 'a CLI tool', direction: 'leverage ecosystem' },
       { cfg: mockCfgBase },
@@ -601,18 +508,10 @@ describe('M184 — invent prompt ecosystem injection', () => {
 
 describe('M184 — map absent -> no injection, no throw', () => {
   it('strategist succeeds and returns valid briefing when map is absent', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapAbsent();
 
     mockComplete.mockResolvedValueOnce(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     const briefing = await runStrategist(mockCfgBase);
 
     expect(briefing.generatedAt).toBeTruthy();
@@ -621,14 +520,7 @@ describe('M184 — map absent -> no injection, no throw', () => {
   });
 
   it('strategist prompt does NOT contain ECOSYSTEM MAP when map is absent', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapAbsent();
 
     const capturedUsers: string[] = [];
     mockComplete.mockImplementation(async (_sys: string, user: string) => {
@@ -636,7 +528,6 @@ describe('M184 — map absent -> no injection, no throw', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(capturedUsers[0]).not.toContain('ECOSYSTEM MAP');
@@ -644,14 +535,7 @@ describe('M184 — map absent -> no injection, no throw', () => {
   });
 
   it('strategist prompt still contains diagnostic leverage + fleet metrics when map is absent', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapAbsent();
 
     const capturedUsers: string[] = [];
     mockComplete.mockImplementation(async (_sys: string, user: string) => {
@@ -659,7 +543,6 @@ describe('M184 — map absent -> no injection, no throw', () => {
       return makeBriefingJson();
     });
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await runStrategist(mockCfgBase);
 
     expect(capturedUsers[0]).toContain('DIAGNOSTIC: HUMAN LEVERAGE');
@@ -668,14 +551,7 @@ describe('M184 — map absent -> no injection, no throw', () => {
   });
 
   it('inventWorkItems succeeds and returns items when map is absent', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapAbsent();
 
     const testComplete = async (_sys: string, _user: string): Promise<string> => {
       return JSON.stringify([
@@ -688,7 +564,6 @@ describe('M184 — map absent -> no injection, no throw', () => {
       ]);
     };
 
-    const { inventWorkItems } = await import('../src/core/generative/invent.js');
     const items = await inventWorkItems(
       { repo: '/fake/repo', repoState: 'tool', direction: 'direction' },
       { cfg: mockCfgBase },
@@ -700,14 +575,7 @@ describe('M184 — map absent -> no injection, no throw', () => {
   });
 
   it('invent prompt does NOT contain ECOSYSTEM CONTEXT when map is absent', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapAbsent();
 
     const capturedUsers: string[] = [];
     const testComplete = async (_sys: string, user: string): Promise<string> => {
@@ -715,7 +583,6 @@ describe('M184 — map absent -> no injection, no throw', () => {
       return '[]';
     };
 
-    const { inventWorkItems } = await import('../src/core/generative/invent.js');
     await inventWorkItems(
       { repo: '/fake/repo', repoState: 'tool', direction: 'direction' },
       { cfg: mockCfgBase },
@@ -726,21 +593,12 @@ describe('M184 — map absent -> no injection, no throw', () => {
   });
 
   it('neither module throws when map is absent — never-throws contract', async () => {
-    vi.doMock('../src/core/ecosystem/map.js', () => ({
-      loadEcosystemMap: vi.fn(() => null),
-      ecosystemSummary: vi.fn(() => ''),
-      _resetEcosystemMapCache: vi.fn(),
-      northStarDocSummary: vi.fn(() => ''),
-      _resetNorthStarDocCache: vi.fn(),
-      loadNorthStarDoc: vi.fn(() => null),
-    }));
+    setMapAbsent();
 
     mockComplete.mockResolvedValue(makeBriefingJson());
 
-    const { runStrategist } = await import('../src/core/vision/strategist.js');
     await expect(runStrategist(mockCfgBase)).resolves.toBeTruthy();
 
-    const { inventWorkItems } = await import('../src/core/generative/invent.js');
     await expect(
       inventWorkItems(
         { repo: '/fake/repo', repoState: 'tool', direction: 'dir' },

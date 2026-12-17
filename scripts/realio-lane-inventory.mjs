@@ -106,7 +106,9 @@ function resolveRepoSpecifier(fromFile, spec, files) {
 export function colocatedSuiteImporters(colocatedFiles, testSources) {
   const targets = new Set(colocatedFiles.map(canonicalTestPath));
   const importers = new Map();
+  if (targets.size === 0) return importers;
   for (const source of testSources) {
+    if (!source.text.includes('.test')) continue;
     const importer = canonicalTestPath(source.path);
     for (const spec of relativeImportSpecifiers(source.text)) {
       if (!spec.startsWith('.')) continue;

@@ -13,6 +13,4 @@ export {
 } from '../core/agents/bus-edges-mcp.js';
 export type {
   AgentBusEdgesArgs as FleetAgentEdgesArgs,
-  AgentBusEdgesDeps as FleetAgentEdgesDeps,
-  AgentBusEdgesResult as FleetAgentEdgesResult,
 } from '../core/agents/bus-edges-mcp.js';

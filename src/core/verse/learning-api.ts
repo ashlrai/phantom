@@ -34,7 +34,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { VERSE_LEARNING_PATH } from '../learn/harness-types.js';
 import { adoptHarness, buildLearningState, rollbackHarness } from '../learn/harness-registry.js';
 import { readHarnessOutcomes } from '../learn/harness-outcomes.js';

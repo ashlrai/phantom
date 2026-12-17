@@ -3,9 +3,10 @@
  * readout, then budgets, alerts and a wake time that lands just after a reset.
  * Every provider surface is injected, so a tick is deterministic under test.
  */
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { readJsonOrNull } from '../../util/json-read.js';
 import { isCanonicalIsoTimestamp, isUsageRecord, roundTo } from '../resource-usage-types.js';
 import { pullOfficialUsageSensors, type UsageSensorPullOptions } from '../sensor-pull.js';
 import {
@@ -154,9 +155,6 @@ export interface LiveTickResult {
   nextWakeAt: string;
 }
 
-async function readJson(path: string): Promise<unknown> {
-  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
-}
 async function writeAtomic(path: string, body: string): Promise<void> {
   const tmp = `${path}.${process.pid}.tmp`;
   await writeFile(tmp, body, { mode: 0o600 });
@@ -214,7 +212,7 @@ export async function runLiveUsageTick(options: LiveTickOptions): Promise<LiveTi
   await mkdir(options.queueDir, { recursive: true, mode: 0o700 });
   await mkdir(options.busDir, { recursive: true, mode: 0o700 });
   const snapshotPath = join(options.queueDir, 'usage-live.json');
-  const prior = await readJson(snapshotPath);
+  const prior = await readJsonOrNull(snapshotPath);
   const history = parseUsageSensorSnapshot(prior);
   const priorExtras: unknown[] = (prior && typeof prior === 'object' && Array.isArray((prior as { extras?: unknown }).extras)
     ? (prior as { extras: unknown[] }).extras : []);
@@ -275,7 +273,7 @@ export async function runLiveUsageTick(options: LiveTickOptions): Promise<LiveTi
   for (const [site, e] of persistedExtras) if (!freshSites.has(site)) liveExtras.push(e);
 
   // 4. Alerts, deduped across ticks.
-  const state = parseState(await readJson(join(options.queueDir, 'usage-live-state.json')));
+  const state = parseState(await readJsonOrNull(join(options.queueDir, 'usage-live-state.json')));
   const evaluated = evaluateAlerts(report.lanes, liveExtras, state, nowMs);
   const alerts = [...evaluated.alerts];
   const fired = { ...evaluated.state.fired };

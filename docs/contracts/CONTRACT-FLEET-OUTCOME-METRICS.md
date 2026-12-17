@@ -14,6 +14,16 @@ job. Receipt time determines ordering, with ledger order breaking ties.
 Identical receipts at the same timestamp retain their first ledger position.
 Empty-tag sync and backlog discovery share this projection.
 
+The filler-yield, lane-yield and supply readers resolve outcomes through
+`src/core/fleet/jobs-ledger-dialect.ts`'s `ledgerRowOutcome(row)` and read
+job IDs across the `job|job_id|jobId|id` dialect (`ledgerJobId(row)` /
+`ledgerRows`). `ledgerRowOutcome(row)` returns the resolved outcome or null:
+a reconciler's terminal `outcome`/`status` takes precedence over copied
+publish state, and a plain publish claim with no reconciler source does not
+establish a merge. Yield readers credit repeated merge rows once per job;
+supply retains its per-row counts and never counts a resolved reconciler row
+as a fresh `pr_opened`.
+
 `phm fleet metrics --json` (or `metrics series --json`) returns
 `fleet.metrics-series.v1`, shared with the Metrics pane through
 `GET /api/verse/fleet/runs/metrics` (`series`). It streams the same

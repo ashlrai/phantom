@@ -25,7 +25,7 @@ it('loads the default doctor only when its GET route is requested', async () => 
   vi.resetModules();
   vi.doMock('../src/cli/fleet-doctor.js', load);
   // Keep module-reset coverage independent of the full dashboard import graph.
-  vi.doMock('../src/core/web/api.js', () => ({ sendJson: send }));
+  vi.doMock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
   try {
     const { createFleetDoctorApi: create } = await import('../src/core/verse/fleet-doctor-api.js');
     const handler = create();
@@ -41,7 +41,7 @@ it('loads the default doctor only when its GET route is requested', async () => 
     expect(send).toHaveBeenLastCalledWith(res, 200, report);
   } finally {
     vi.doUnmock('../src/cli/fleet-doctor.js');
-    vi.doUnmock('../src/core/web/api.js');
+    vi.doUnmock('../src/core/web/api-http-helpers.js');
     vi.resetModules();
   }
 });

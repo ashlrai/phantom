@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { isRecord } from '../util/is-record.js';
 
 const PAGE_SIZE = 100;
 const MAX_ITEMS = 1000; // GitHub search cannot return more than 1,000 results.
@@ -10,7 +11,6 @@ const REPO_URL = 'https://api.github.com/repos/ashlrai/phantom';
 export type MergeWindowRunner = (file: string, args: string[], options: { timeout: number; maxBuffer: number }) => Promise<{ stdout: string }>;
 type Item = { repo: string; number: number; title: string; openedAt: string | null; mergedAt: string; openToMergeMs: number | null };
 type Sample = { count: number; items: Item[]; observedAt: string; complete: boolean; cached: boolean; sourceState: 'healthy' | 'degraded' };
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const runGh: MergeWindowRunner = async (file, args, options) => promisify(execFile)(file, args, options);
 
 /** Count only validated Phantom merges, never the search total. Partial searches
