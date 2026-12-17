@@ -192,7 +192,7 @@ describe('test-ci watchdog', () => {
       now = 120_000; reporter.onTestCaseResult(completed('unknown'));
       reporter.onTestModuleEnd(module);
       now = 150_000; reporter.onTestCaseResult(completed('passed'));
-    `);
+    `, { idleMs: 4_000, hardMs: 4_500 });
 
     expect(result.status).toBe(0);
     expect(result.error).toBeUndefined();
