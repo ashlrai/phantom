@@ -38,7 +38,7 @@ import { getProviderRegistry } from '../providers.js';
 import { isLocalModel, localModelFit } from '../resources/local-memory-fit.js';
 import { estCostUsd } from './budget.js';
 import {
-  routingModelEntries,
+  KNOWN_MODELS,
   pickModel,
   claude5ExcludeIds,
   claudeCapFallback,
@@ -461,7 +461,7 @@ function learnedEntryForEngine(
   modelTier: ModelRoutingTier,
 ): ModelEntry | null {
   if (!scores || scores.size === 0) return null;
-  const candidates = routingModelEntries().filter((entry) =>
+  const candidates = KNOWN_MODELS.filter((entry) =>
     !entry.historical && !entry.explicitOnly && entry.engine === engine &&
     (engine !== 'codex' || entry.apiModelId === codexModelForTier(modelTier)) &&
     (!capability || entry.capabilities.includes(capability)) &&
@@ -495,7 +495,7 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
   }
   const configured = resolveSelectedEngineModel({ engine, configured: cfg.foundry?.models?.[engine] });
   if (configured) return { engine, model: configured,
-    catalogEntry: routingModelEntries().find(entry => entry.engine === engine &&
+    catalogEntry: KNOWN_MODELS.find(entry => entry.engine === engine &&
       (entry.id === `${engine}:${configured}` || entry.apiModelId === configured)) ?? null,
     reason: 'Explicit configured model for the selected engine.' };
   // Fleet dispatch enrichment has no RoutingContext, so it reads the caps
@@ -528,12 +528,12 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
       const resolved = MODEL_DEFAULTS_BY_TIER.claude[tier === 'computer' ? 'work' : tier];
       const adjusted = applyObservedModelCaps(engine, resolved, cappedModels);
       return { engine, model: adjusted.model,
-        catalogEntry: routingModelEntries().find(entry => entry.id === `claude:${adjusted.model}`) ?? null,
+        catalogEntry: KNOWN_MODELS.find(entry => entry.id === `claude:${adjusted.model}`) ?? null,
         reason: `Claude ${tier} model default.${adjusted.note}` };
     }
     const resolvedSpec = resolveSelectedEngineModel({ engine, spec: resolveEngineSpec(engine, cfg) });
     const adjusted = applyObservedModelCaps(engine, resolvedSpec, cappedModels);
-    return { engine, model: adjusted.model, catalogEntry: adjusted.model ? routingModelEntries().find(entry => entry.engine === engine &&
+    return { engine, model: adjusted.model, catalogEntry: adjusted.model ? KNOWN_MODELS.find(entry => entry.engine === engine &&
       (entry.id === `${engine}:${adjusted.model}` || entry.apiModelId === adjusted.model)) ?? null : null,
       reason: adjusted.model
         ? `Concrete default for the selected engine.${adjusted.note}`
@@ -696,7 +696,7 @@ function banditCandidateArms(
   for (const engine of engines) {
     if (!engineAvailable(engine, cfg, ctx)) continue;
     if (!enginePermitted(engine, cfg).permitted) continue;
-    const entries = routingModelEntries().filter(
+    const entries = KNOWN_MODELS.filter(
       (m) =>
         m.engine === engine &&
         !m.historical &&
@@ -814,7 +814,7 @@ function routeTaskBandit(
     if (!selection) return null;
     const entry =
       candidates.find((c) => c.arm === selection.arm)?.entry ??
-      routingModelEntries().find(
+      KNOWN_MODELS.find(
         (m) => m.engine === selection.arm.provider && modelTagFrom(m.id) === selection.arm.model,
       ) ??
       null;
@@ -970,7 +970,7 @@ function routeTaskUnenforced(
       if (cfgModel) {
         // Find catalog entry for the configured model
         const entry =
-          routingModelEntries().find((m) => m.engine === engine && m.id.endsWith(':' + cfgModel)) ?? null;
+          KNOWN_MODELS.find((m) => m.engine === engine && m.id.endsWith(':' + cfgModel)) ?? null;
         return {
           engine,
           model: cfgModel,
@@ -1061,7 +1061,7 @@ function routeTaskUnenforced(
         const cfgModel = cfg.foundry?.models?.[engine] ?? null;
         if (cfgModel) {
           const entry =
-            routingModelEntries().find((m) => m.engine === engine && m.id.endsWith(':' + cfgModel)) ?? null;
+            KNOWN_MODELS.find((m) => m.engine === engine && m.id.endsWith(':' + cfgModel)) ?? null;
           return { engine, model: cfgModel, catalogEntry: entry, reason: `${reason} (cfg override → ${cfgModel})` };
         }
         // M323: learned cost-aware pick first (flag-gated; null ⇒ static).
@@ -1127,7 +1127,7 @@ function routeTaskUnenforced(
       // Try haiku (cheapest Claude)
       const haiku = available('claude')
         ? (() => {
-            const entry = routingModelEntries().find((m) => m.id === 'claude:haiku');
+            const entry = KNOWN_MODELS.find((m) => m.id === 'claude:haiku');
             if (!entry) return null;
             return {
               engine: 'claude' as EngineId,
@@ -1234,7 +1234,7 @@ function routeTaskUnenforced(
         const costSonnetId = c5Excludes.has('claude:sonnet-5') ? 'claude:sonnet' : 'claude:sonnet-5';
         const sonnet = available('claude')
           ? (() => {
-              const entry = routingModelEntries().find((m) => m.id === costSonnetId);
+              const entry = KNOWN_MODELS.find((m) => m.id === costSonnetId);
               if (!entry) return null;
               return {
                 engine: 'claude' as EngineId,
@@ -1261,7 +1261,7 @@ function routeTaskUnenforced(
         const balSonnetId = c5Excludes.has('claude:sonnet-5') ? 'claude:sonnet' : 'claude:sonnet-5';
         const sonnet = available('claude')
           ? (() => {
-              const entry = routingModelEntries().find((m) => m.id === balSonnetId);
+              const entry = KNOWN_MODELS.find((m) => m.id === balSonnetId);
               if (!entry) return null;
               return {
                 engine: 'claude' as EngineId,
