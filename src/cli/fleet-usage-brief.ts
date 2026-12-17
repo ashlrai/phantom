@@ -12,7 +12,7 @@ const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const usage = `Usage: phm fleet usage-brief [--pool <name>] [--json] [--max-age-seconds <positive integer>] [--stored-only]
 One compact, public-safe usage runway briefing from the measured history (phm fleet usage-history is the full series).
 Prints the generated time and source state, then one line per pool: used share, reset time, runway verdict,
-measured pace and target pace when known. Unknown stays unknown; nothing is estimated.
+measured pace and target pace when known. Unknown runway includes a bounded reason; nothing is estimated.
 This read may record fresh observations locally (metrics/usage-history.json). Reported usage does not
 authorize dispatch and does not certify any provider balance.
 --stored-only projects the already-stored history read-only: no provider is probed, no observation is recorded,
@@ -22,7 +22,7 @@ truncated briefing exits 1. --pool narrows the read to one pool; a selection wit
 --max-age-seconds requires every listed observation to be no older than the budget (inclusive);
 missing, invalid or future observations and empty results fail. Freshness failure exits 1.
 --json prints ${USAGE_BRIEF_SCHEMA} {schema,v,generated_at,source_state,source_mode?,readOnly?,selection?,
-pools:[{pool,used_pct,observed_at,reset_at,verdict,pace_per_hour,pace_6h_per_hour,runway_hours,hours_to_reset,
+pools:[{pool,used_pct,observed_at,reset_at,verdict,reason,pace_per_hour,pace_6h_per_hour,runway_hours,hours_to_reset,
 hours_early,unspent_pct,target_pace_per_hour}],pools_total,pools_omitted,truncated}: an allowlisted summary,
 never the stored observation rows or their free-text fields. source_mode and readOnly appear only for --stored-only.
 Exit status: 0 on healthy or missing evidence with nothing omitted, 1 on degraded or unavailable evidence,
@@ -30,21 +30,31 @@ a missed selection or truncation, 2 on a usage error.`;
 
 type UsageBriefReader = (pool?: string, storedOnly?: boolean) => Promise<UsageHistoryV1>;
 type BriefPool = {
-  pool: string; used_pct: number | null; observed_at: string | null; reset_at: string | null; verdict: string;
+  pool: string; used_pct: number | null; observed_at: string | null; reset_at: string | null; verdict: string; reason: string | null;
   pace_per_hour: number | null; pace_6h_per_hour: number | null; runway_hours: number | null;
   hours_to_reset: number | null; hours_early: number | null; unspent_pct: number | null; target_pace_per_hour: number | null;
 };
 
 const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
 const text = (v: unknown): string | null => typeof v === 'string' ? v.replace(CONTROL, ' ').trim() || null : null;
+const reasons = new Map<string, string>([
+  ['no readings yet', 'no_readings'],
+  ['reset time unknown', 'reset_time_unknown'],
+  ['reset passed; waiting for a new reading', 'reset_passed'],
+  ['only one reading', 'only_one_reading'],
+  ['latest reading is stale', 'latest_reading_stale'],
+  ['readings are identical; no pace yet', 'readings_identical'],
+  ['latest usage change is stale', 'latest_usage_change_stale'],
+]);
 
 /** Allowlist projection: only measured scalars leave the reader's row; free-text and extra keys never do. */
 function briefPool(row: unknown): BriefPool {
   const r = (row ?? {}) as Partial<PoolUsageSeries> & { runway?: unknown };
   const runway = (r.runway ?? {}) as Record<string, unknown>;
+  const verdict = text(runway.verdict) ?? 'unknown';
   return {
     pool: text(r.pool) ?? '', used_pct: num(r.used_pct), observed_at: text(r.observed_at), reset_at: text(r.reset_at),
-    verdict: text(runway.verdict) ?? 'unknown',
+    verdict, reason: verdict === 'unknown' ? reasons.get(typeof runway.reason === 'string' ? runway.reason : '') ?? 'unknown_evidence' : null,
     pace_per_hour: num(runway.pace_per_hour), pace_6h_per_hour: num(runway.pace_6h_per_hour),
     runway_hours: num(runway.runway_hours), hours_to_reset: num(runway.hours_to_reset),
     hours_early: num(runway.hours_early), unspent_pct: num(runway.unspent_pct), target_pace_per_hour: num(runway.target_pace_per_hour),
@@ -57,6 +67,7 @@ const usedText = (v: number | null): string => v === null ? 'used unknown' : `${
 
 function briefLine(pool: BriefPool, nowMs: number): string {
   return `${pool.pool}: ${usedText(pool.used_pct)} · ${resetWords(pool.reset_at, nowMs)} · verdict ${pool.verdict}`
+    + (pool.reason ? ` (${pool.reason.replaceAll('_', ' ')})` : '')
     + ` · pace ${paceText(pool.pace_per_hour)} · target ${paceText(pool.target_pace_per_hour)}`;
 }
 
