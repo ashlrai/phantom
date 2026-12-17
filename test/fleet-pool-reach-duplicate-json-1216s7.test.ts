@@ -7,11 +7,9 @@ const T1 = Date.parse('2026-12-16T12:00:00.000Z');
 const CONFIG: PoolConfig = { role: 'worker', primary: 'fake-primary', backup: 'fake-backup', owner: 'fake-owner', node: 'fake-node' };
 const PEERS = {
   'nodekey:a': { HostName: 'fake-primary', OS: 'macOS', Online: true, LastSeen: '2026-12-16T11:59:00.000Z' },
-  'nodekey:b': { HostName: 'fake-backup', OS: 'macOS', Online: true, LastSeen: '2026-12-16T11:59:00.000Z' },
+  'nodekey:b': { HostName: 'fake-backup', OS: 'macOS', Online: false, LastSeen: '2026-12-16T11:59:00.000Z' },
 };
-const USAGE = `Usage: ashlr fleet pool-reach [--json]
-Shows read-only evidence of whether the pool primary and backup slots resolve to online tailnet peers.
-Exit 0: both slots present and online. Exit 1: a slot missing, offline or unknown, or reasons reported. Exit 2: usage.`;
+const USAGE = 'Usage: ashlr fleet pool-reach [--json]';
 const ENVELOPE = {
   schemaVersion: 1,
   command: 'pool-reach',

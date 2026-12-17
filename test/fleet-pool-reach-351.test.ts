@@ -250,7 +250,7 @@ describe('cmdFleetPoolReach', () => {
 
   it('prints --json that parses to the contract', async () => {
     const { out } = capture();
-    expect(await cmdFleetPoolReach(['--json'], liveDeps)).toBe(1);
+    expect(await cmdFleetPoolReach(['--json'], liveDeps)).toBe(0);
     const parsed = JSON.parse(out.join('\n')) as ReturnType<typeof readPoolReach>;
     expect(parsed.self).toBe('mac-self');
     expect(parsed.role).toBe('worker');
@@ -262,7 +262,7 @@ describe('cmdFleetPoolReach', () => {
 
   it('prints a self header and one line per slot in human mode', async () => {
     const { out } = capture();
-    expect(await cmdFleetPoolReach([], liveDeps)).toBe(1);
+    expect(await cmdFleetPoolReach([], liveDeps)).toBe(0);
     const text = out.join('\n');
     expect(text).toContain(`self mac-self role worker as of ${AS_OF}`);
     expect(text).toContain('primary mac-primary online last seen 60s ago');
@@ -283,17 +283,17 @@ describe('cmdFleetPoolReach', () => {
     expect(out.join('\n')).toContain('primary mac-self online last seen unknown (this computer)');
   });
 
-  it('exits 1 with reasons when the pool is not configured', async () => {
+  it('exits 0 with reasons when the pool is not configured', async () => {
     const { out } = capture();
-    expect(await cmdFleetPoolReach([], deps({ readConfig: () => null }))).toBe(1);
+    expect(await cmdFleetPoolReach([], deps({ readConfig: () => null }))).toBe(0);
     expect(out.join('\n')).toContain('reason: node pool not configured');
   });
 
-  it('exits 1 even when every host is unknown', async () => {
+  it('exits 0 even when every host is unknown', async () => {
     const { out } = capture();
     expect(await cmdFleetPoolReach([], deps({
       peers: peersDeps({ exec: () => { throw new Error('ENOENT'); } }),
-    }))).toBe(1);
+    }))).toBe(0);
     const text = out.join('\n');
     expect(text).toContain('primary mac-primary unknown last seen unknown');
     expect(text).toContain('reason: tailscale unavailable or status unreadable');

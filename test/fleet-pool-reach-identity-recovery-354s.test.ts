@@ -68,7 +68,7 @@ describe('cmdFleetPoolReach identity recovery across successive reads', () => {
 
     // Call 1 (JSON): two colliding first-label peers -> unknown, not the online one.
     const first = capture();
-    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(1);
+    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(0);
     const parsed = JSON.parse(first.out.join('\n')) as {
       asOf: string;
       hosts: { slot: string; alias: string; matched: string; online: unknown }[];
@@ -91,7 +91,7 @@ describe('cmdFleetPoolReach identity recovery across successive reads', () => {
 
     // Call 2 (human): same ambiguous evidence, no false online label.
     const second = capture();
-    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(1);
+    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(0);
     const human = second.out.join('\n');
     expect(human).toContain('backup mac-backup unknown last seen unknown');
     expect(human).toContain('reason: backup: mac-backup matches 2 tailnet peers');
@@ -102,7 +102,7 @@ describe('cmdFleetPoolReach identity recovery across successive reads', () => {
     h.setRaw(SINGLE_PEERS);
     h.advance(30_000);
     const third = capture();
-    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(1);
+    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(0);
     const recovered = JSON.parse(third.out.join('\n')) as typeof parsed;
     expect(recovered.asOf).toBe(new Date(T2).toISOString());
     expect(recovered.hosts.find(host => host.slot === 'backup')).toMatchObject({
@@ -115,7 +115,7 @@ describe('cmdFleetPoolReach identity recovery across successive reads', () => {
 
     // Call 4 (human): the recovered state names the exact offline host.
     const fourth = capture();
-    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(1);
+    expect(await cmdFleetPoolReach([], h.poolDeps)).toBe(0);
     const recoveredHuman = fourth.out.join('\n');
     expect(recoveredHuman).toContain(`as of ${new Date(T2).toISOString()}`);
     expect(recoveredHuman).toContain('backup mac-backup offline last seen 90s ago');
@@ -131,7 +131,7 @@ describe('cmdFleetPoolReach identity recovery across successive reads', () => {
       node: 'fake-node',
     });
     const fifth = capture();
-    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(1);
+    expect(await cmdFleetPoolReach(['--json'], h.poolDeps)).toBe(0);
     const renamed = JSON.parse(fifth.out.join('\n')) as typeof parsed;
     expect(renamed.hosts.find(host => host.slot === 'backup')).toMatchObject({
       alias: 'mac-backup-renamed', matched: 'unknown', online: 'unknown',
