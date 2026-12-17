@@ -125,8 +125,8 @@ describe('claim notice delivery evidence', () => {
       [releasedKey, AT + 1]]);
     const result = await view(dir, store([sent(verifiedKey)]));
     expect(result.sent.recent).toEqual([
-      { state: 'RELEASED', claimId: 'dup', at: AT + 1, delivery: 'no-slack-receipt' },
-      { state: 'VERIFIED', claimId: 'dup', at: AT, delivery: 'slack-sent' }]);
+      { state: 'RELEASED', claimId: 'dup', repo: 'c/d', at: AT + 1, delivery: 'no-slack-receipt' },
+      { state: 'VERIFIED', claimId: 'dup', repo: 'a/b', at: AT, delivery: 'slack-sent' }]);
   });
 
   it('accepts two bindings that resolve to one thread', async () => {
