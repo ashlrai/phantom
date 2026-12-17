@@ -1771,6 +1771,24 @@ jobs:
           path: dist
           key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
 
+      # macOS shared-queue job only: restore the latest prior macOS dist + tsc build
+      # info (saved by mac-general shard 1) so a dist miss compiles incrementally.
+      # Never saved from here, and the exact-key save below skips incremental builds.
+      - name: Restore incremental build state
+        id: incremental
+        if: runner.os == 'macOS' && steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Build
         shell: bash
         env:
@@ -1805,7 +1823,7 @@ jobs:
           printf 'ASHLR_PACK_SMOKE_RECORD_SHA256=%s\n' "$record_sha" >> "$GITHUB_ENV"
 
       - name: Save build cache
-        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.incremental.outputs.cache-matched-key == ''
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:

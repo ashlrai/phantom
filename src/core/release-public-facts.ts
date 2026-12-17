@@ -128,7 +128,7 @@ export const RELEASE_CI_JOBS = Object.freeze([
   'Native macOS broker foundation (Rust 1.97.1)', 'Windows service authority (Server 2022)',
 ]);
 /** Pinned ci.yml revisions that run the Linux exhaustive split; every older pin keeps the legacy role set. */
-const LINUX_SPLIT_CI_WORKFLOW_SHA256: ReadonlySet<string> = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d']);
+const LINUX_SPLIT_CI_WORKFLOW_SHA256: ReadonlySet<string> = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1']);
 const releaseCiJobsFor = (workflowSha: string | undefined): readonly string[] =>
   workflowSha !== undefined && LINUX_SPLIT_CI_WORKFLOW_SHA256.has(workflowSha) ? RELEASE_CI_JOBS : LEGACY_RELEASE_CI_JOBS;
 export function releaseRequiredSteps(name: string, legacy = false): readonly string[] {
@@ -406,6 +406,9 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // outputs of deleted sources and compile incrementally; the exact-key build
   // cache keeps only clean builds. Jobs unchanged. Exact bytes only.
   'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d',
+  // Shared-queue incremental build (Dec 16 2026): ci-shared-macos restores the
+  // latest macOS dist + tsc build info on a dist miss; job inventory unchanged.
+  'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1',
 ]);
 const ISOLATED_SPLIT_CI_JOB_INVENTORY = Object.freeze([
   'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
@@ -447,6 +450,9 @@ export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly s
     ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
     'Linux exhaustive (isolated POSIX)'])],
   ['ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
+    ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
+    'Linux exhaustive (isolated POSIX)'])],
+  ['b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1', Object.freeze([...ISOLATED_SPLIT_CI_JOB_INVENTORY,
     ...Array.from({ length: LINUX_EXHAUSTIVE_SHARDS }, (_, index) => `Linux exhaustive (${index + 1}/${LINUX_EXHAUSTIVE_SHARDS})`),
     'Linux exhaustive (isolated POSIX)'])],
 ]);
