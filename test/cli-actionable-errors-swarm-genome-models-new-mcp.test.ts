@@ -1,7 +1,7 @@
 /**
  * Actionable error messages and --debug stack gating for `phm swarm`,
  * `phm swarms`, `phm recall`, `phm learn`, `phm genome`, `phm models`,
- * `phm new`, and `phm mcp`, plus the shared helpers in `src/cli/errors.ts`.
+ * `phm new`, plus the shared helpers in `src/cli/errors.ts`.
  *
  * Pure unit suite: mocks core dependencies and uses temporary paths so no
  * network, git/ollama binaries, or live user configs are touched.
@@ -168,7 +168,6 @@ import { cmdSwarm, cmdSwarms } from '../src/cli/swarm.js';
 import { cmdRecall, cmdLearn, cmdGenome } from '../src/cli/genome.js';
 import { cmdModels } from '../src/cli/models.js';
 import { cmdNew } from '../src/cli/new.js';
-import { cmdMcp } from '../src/cli/mcp.js';
 import { writeCliError } from '../src/cli/errors.js';
 
 let stdout = '';
@@ -633,58 +632,6 @@ describe('phm new actionable errors', () => {
     });
     expect(await cmdNew(['demo-app', '--here'])).toBe(1);
     expect(stderr).toContain('hiddenInternals');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 14–15. phm mcp
-// ---------------------------------------------------------------------------
-
-describe('phm mcp actionable errors', () => {
-  it('14. mcp gateway error stays stderr-only, suggests `phm mcp doctor`, and gates stacks behind --debug', async () => {
-    mocks.startGateway.mockRejectedValueOnce(errorWithStack('transport closed\n    at stdio.ts:7:2'));
-    expect(await cmdMcp(['run'])).toBe(1);
-    expect(stdout).toBe('');
-    expect(stderr).toContain('MCP gateway failed to start (transport closed)');
-    expect(stderr).toContain('phm mcp doctor');
-    expect(stderr).toContain('phm --debug mcp');
-    expect(stderr).not.toContain('stdio.ts');
-    expect(stderr).not.toContain('hiddenInternals');
-
-    stderr = '';
-    process.argv = ['node', 'phm', '--debug', 'mcp', 'run'];
-    mocks.startGateway.mockRejectedValueOnce(errorWithStack('transport closed'));
-    expect(await cmdMcp(['run'])).toBe(1);
-    expect(stdout).toBe('');
-    expect(stderr).toContain('hiddenInternals');
-  });
-
-  it('15. mcp install target/malformed-JSON/conflict and unknown subcommand give actionable fixes', async () => {
-    expect(await cmdMcp(['install', 'vscode'])).toBe(2);
-    expect(stderr).toContain('Unknown MCP install target "vscode"');
-    expect(stderr).toContain('phm mcp install claude');
-    expect(stderr).toContain('phm wire claude');
-
-    stderr = '';
-    const dir = makeTmpDir('phm-mcp-err-');
-    const badCfg = path.join(dir, 'claude.json');
-    fs.writeFileSync(badCfg, '{ bad json', 'utf8');
-    expect(await cmdMcp(['install', 'claude', '--config', badCfg])).toBe(1);
-    expect(stderr).toContain('not valid JSON');
-    expect(stderr).toContain('left unchanged');
-    expect(stderr).toContain('phm mcp install claude');
-
-    stderr = '';
-    const conflictCfg = path.join(dir, 'conflict.json');
-    fs.writeFileSync(conflictCfg, JSON.stringify({ mcpServers: { 'ashlr-hub': { command: 'other-bin', args: [] } } }), 'utf8');
-    expect(await cmdMcp(['install', 'claude', '--config', conflictCfg])).toBe(1);
-    expect(stderr).toContain('Refusing to overwrite "ashlr-hub"');
-    expect(stderr).toContain('phm mcp install claude');
-
-    stderr = '';
-    expect(await cmdMcp(['bogus'])).toBe(2);
-    expect(stderr).toContain('Unknown mcp subcommand "bogus"');
-    expect(stderr).toContain('phm mcp help');
   });
 });
 

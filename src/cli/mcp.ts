@@ -32,7 +32,6 @@ import { companionExecutableCandidates, companionExecutableKind } from '../core/
 // ---------------------------------------------------------------------------
 
 import { pad, makeColors, isTty } from './ui.js';
-import { cliErrorMessage, writeCliError } from './errors.js';
 import { redactArgs } from '../core/mcp-argv-safety.js';
 export { redactArgs } from '../core/mcp-argv-safety.js';
 
@@ -129,11 +128,8 @@ async function cmdMcpRun(lazy = false): Promise<number> {
     setTimeout(() => process.exit(0), 100).unref();
     return 0;
   } catch (err) {
-    writeCliError(
-      `MCP gateway failed to start (${cliErrorMessage(err)}). ` +
-      'Run `phm mcp doctor` to inspect configured servers, or `phm --debug mcp` for a stack trace.',
-      err,
-    );
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`[ashlr mcp] gateway error: ${msg}\n`);
     return 1;
   }
 }
@@ -405,10 +401,7 @@ async function cmdMcpInstall(args: string[]): Promise<number> {
   const target = positional[0];
 
   if (!target || (target !== 'claude' && target !== 'ashlrcode')) {
-    writeCliError(
-      `${target ? `Unknown MCP install target "${target}"` : 'Missing MCP install target'} because only "claude" and "ashlrcode" config formats are supported. ` +
-      'Run `phm mcp install claude` (or `phm wire claude` for Claude/Codex/Cursor/Gemini).',
-    );
+    console.error(red('error: ') + MCP_INSTALL_USAGE);
     return 2;
   }
 
@@ -435,10 +428,11 @@ async function cmdMcpInstall(args: string[]): Promise<number> {
     existing = parseConfigFile(configPath);
   } catch (err) {
     if (err instanceof ConfigParseError) {
-      writeCliError(
-        `Refusing to write ${err.path} because it is not valid JSON (your file was left unchanged). ` +
-        `Fix the JSON syntax or restore a backup, then re-run \`phm mcp install ${target}\` (or pass \`--config <path>\`).`,
-        err,
+      console.error(
+        red('error: ') +
+        `refusing to write: ${err.path} is not valid JSON, so nothing was changed. ` +
+        `Fix the JSON (or restore its .bak copy if one exists), or write to another file with ` +
+        `\`phm mcp install ${target} --config <path>\`.`,
       );
       return 1;
     }
@@ -493,9 +487,10 @@ async function cmdMcpInstall(args: string[]): Promise<number> {
     }
 
     if (target === 'claude' && !isOwnGatewayEntry(existingEntry)) {
-      writeCliError(
-        `Refusing to overwrite "${serverKey}" in ${configPath} because it points to a different MCP server, not the Phantom gateway. ` +
-        `Rename or remove "${serverKey}" in ${configPath}, then re-run \`phm mcp install ${target}\`.`,
+      console.error(
+        red('error: ') +
+        `refusing to overwrite: "${serverKey}" in ${configPath} is not the Phantom gateway; ` +
+        `rename or remove it, then re-run.`,
       );
       return 1;
     }
@@ -1130,9 +1125,7 @@ export async function cmdMcp(args: string[]): Promise<number> {
   }
 
   // Unknown subcommand
-  writeCliError(
-    `Unknown mcp subcommand "${sub}". Valid subcommands are run, list, doctor, install, ecosystem, fleet, context, and docs. ` +
-    'Run `phm mcp help` for usage.',
-  );
+  console.error(red('error: ') + `unknown subcommand: ${bold(sub)}`);
+  console.error(dim('Run `phm mcp help` to list the subcommands.'));
   return 2;
 }
