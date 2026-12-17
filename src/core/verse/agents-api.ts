@@ -46,7 +46,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { withFolderIo } from './folder-io.js';
 import { GitOpError, openPullRequest } from './git-ops.js';

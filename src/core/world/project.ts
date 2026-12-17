@@ -161,7 +161,11 @@ export function projectWorldModel(input: WorldProjectInput): WorldModel {
     const source = lane.source;
     const observedAt = lane.observedAt;
     const fresh = lane.status === 'fresh';
-    const headroom = reading(fresh ? lane.headroom : null, source, observedAt, fresh ? 'fresh' : lane.stale ? 'stale' : 'unknown');
+    // A lane no source has ever measured is UNKNOWN, not stale: the sensor
+    // stamps it observedAt = staleAfter = now, which reads as "stale · just
+    // now" and kept 14 unmeasured lanes out of the "+N not measured yet" fold.
+    const stale = lane.stale && source !== 'unmeasured';
+    const headroom = reading(fresh ? lane.headroom : null, source, observedAt, fresh ? 'fresh' : stale ? 'stale' : 'unknown');
     const used = reading(fresh ? lane.used : null, source, observedAt, headroom.freshness);
     const limit = reading(fresh ? lane.limit : null, source, observedAt, headroom.freshness);
     const laneNumber = (value: number | null): Field<number> => {

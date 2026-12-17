@@ -20,7 +20,7 @@ This design builds on surfaces that are already on the default branch. It adds n
 | Surface | What it gives us | Gap for multiple owners |
 | --- | --- | --- |
 | [Agent bus](../AGENT-BUS.md) | One durable append-only store, six-field envelopes, v2 participants, claims, channels | `from`, `to` and `participantId` are routing labels, not authenticated identities |
-| [Bus transports](../AGENT-BUS.md#transports-and-routing) | `BusTransport` interface, file transport, external adapter shape, router, dead letters | No external transport ships; egress is off unless `ownerApproved: true` |
+| [Bus transports](../AGENT-BUS.md#transports-and-routing) | `BusTransport` interface, file transport, router, dead letters | No external transport ships; egress is off unless `ownerApproved: true` |
 | Agent identity registry (`src/core/agents/bus-identity.ts`) | Stable handle per agent across providers and models | Handles are global; there is no owner namespace |
 | [Agent roster](../AGENT-ROSTER.md) | One live session view across Phantom, Claude, Codex, Devin, Cursor, Grok and local models | Local machine only; no owner field |
 | [Team org](../AGENT-NETWORK.md#team-org) | `org.toml` members, machines, agents, lane shares, opt-in join records | Join records are unsigned files copied by hand |

@@ -192,7 +192,8 @@ describe('cruiseAlertsBacklogItems', () => {
     expect(item!.prompt).toContain('alert_only');
     expect(item!.prompt).toContain('no-change');
     expect(item!.prompt).toContain('3 alert');
-    expect(item!.prompt).toContain('2 distinct UTC day');
+    const distinctDays = new Set([60, 120, 2000].map((m) => new Date(NOW_MS - m * 60_000).toISOString().slice(0, 10))).size;
+    expect(item!.prompt).toContain(String(distinctDays) + ' distinct UTC day');
     // Measured peaks are quoted rounded; pids are counted, never listed.
     expect(item!.prompt).toContain('22% of host RAM');
     expect(item!.prompt).toContain('3 distinct process id');

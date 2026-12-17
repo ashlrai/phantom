@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { findStandbyReadinessScript, standbyRunsDir, type FleetStandbyDeps, type FleetStandbyExec } from '../../cli/fleet-standby.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export interface FleetStandbyApiDeps extends FleetStandbyDeps { runsDir?: string; now?: () => number }

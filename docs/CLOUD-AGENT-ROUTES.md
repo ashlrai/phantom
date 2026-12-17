@@ -93,7 +93,7 @@ On the host, these CLI reads are also supported (use `--json`):
 | `ashlr fleet bridge-check` | The same READY or BLOCKED reachability verdict (`--json`); exits 0 when READY, 3 when BLOCKED. |
 | `ashlr fleet peer-ledger` | Peer bus rate-limit, capacity and hop budget (`--json`, or `--from-agent` with `--target` for one exact pair). |
 | `ashlr fleet tailnet-peers` | Sanitized tailnet peer evidence. |
-| `ashlr fleet pool-reach` | Primary/backup alias-to-peer reachability evidence. |
+| `ashlr fleet pool-reach` | Primary/backup alias-to-peer reachability evidence (`--json`); exits 0 only when both slots are online with no evidence reasons, 1 otherwise. |
 | `ashlr fleet coordination board` | The separate local advisory coordination ledger: claims, messages, proposals and expired-claim count. |
 
 ## Record a result

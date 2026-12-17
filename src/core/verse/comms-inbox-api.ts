@@ -13,7 +13,7 @@
  * can never disagree on what a value means; the applied filter echoes on the
  * response's `filter` field exactly like the MCP tool's. */
 import type { ApiModule } from './api-modules.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { approveDraft, getDraft, listDrafts, rejectDraft, type Draft } from '../cos/drafts.js';
 import { fixedOwnerRunsDir } from '../comms/owner-channel.js';
 import { markLinkedInAnswered } from '../comms/linkedin-drop.js';

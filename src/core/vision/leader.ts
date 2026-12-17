@@ -711,11 +711,6 @@ export function checkinsOnDay(state: LeaderRunState, ms: number): number {
   return state.checkinDays?.[localDay(ms)] ?? 0;
 }
 
-/** Full (non-check-in) runs on the local day of `ms` — what the 3-a-day cap counts. */
-export function fullRunsOnDay(state: LeaderRunState, ms: number): number {
-  return Math.max(0, runsOnDay(state, ms) - checkinsOnDay(state, ms));
-}
-
 /** Local calendar day (the cadence and the 3-runs-a-day cap are local). */
 export function localDay(ms: number): string {
   const d = new Date(ms);

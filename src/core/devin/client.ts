@@ -397,14 +397,14 @@ export function failureForStatus(status: number): DevinFailureCode {
 
 const STATUS_SENTENCES: Record<DevinFailureCode, string> = {
   'not-enabled': 'The Devin lane is turned off.',
-  'not-connected': 'Devin is not connected. Run `ashlr devin connect`.',
+  'not-connected': 'Devin requests need a locally configured API key. Open an interactive terminal and run `phm devin connect`.',
   auth: 'Devin refused the API key (401). It may be revoked or expired — run `ashlr devin connect` with a new key.',
   forbidden: "Devin says this key can't do that in this organization (403). Check the service user's role.",
   'rate-limited': 'Devin is rate-limiting requests (429). Try again shortly.',
   budget: 'The Devin budget refused this launch.',
   'invalid-request': 'Devin refused the request.',
   server: 'Devin had a server error. Try again shortly.',
-  network: "Devin's API could not be reached.",
+  network: 'Phantom could not reach the Devin API because the connection failed or timed out. Once back online, run `phm devin refresh` to check tracked sessions.',
   unparsed: "Devin answered with something Phantom doesn't recognise, so nothing was changed.",
   'session-error': 'The Devin session ended in an error.',
   unknown: 'Something went wrong talking to Devin.',

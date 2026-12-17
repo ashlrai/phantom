@@ -139,7 +139,8 @@ jobs:
     if: vars.PHANTOM_RELEASE_TRAIN == 'on'
     needs: admit
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Registry verification can take 20 minutes. Leave time for provenance.
+    timeout-minutes: 30
     # One top-level workflow binds npm's publisher identity. No reusable callers.
     environment: phantom-npm
     permissions:

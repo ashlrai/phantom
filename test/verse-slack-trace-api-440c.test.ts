@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 const send = vi.hoisted(() => vi.fn());
-vi.mock('../src/core/web/api.js', () => ({ sendJson: send }));
+vi.mock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
 import { createFleetSlackTraceApi } from '../src/core/verse/fleet-slack-trace-api.js';
 import type { SlackRequestTraceRead, SlackTraceRow } from '../src/core/agents/slack-request-trace.js';
 

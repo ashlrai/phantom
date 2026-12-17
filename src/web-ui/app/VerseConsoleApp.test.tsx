@@ -70,11 +70,19 @@ async function expectShellOnHome(): Promise<void> {
 }
 
 // The signed-in shell mounts once its first-paint chunks are in (or after a
-// bounded wait); load them once here so a cold transform does not eat a test's
-// findBy timeout.
+// bounded wait); load them plus the lazy Fleet/DecisionInbox routes exercised
+// below so cold transforms never eat findBy's timeout or race jsdom teardown.
 beforeAll(async () => {
-  await (await import('./verse-first-paint.js')).firstPaintSurface(30_000);
-});
+  const [{ firstPaintSurface }, { SECTION_MODULES }] = await Promise.all([
+    import('./verse-first-paint.js'),
+    import('../routes/verse/shell/section-modules.js'),
+  ]);
+  await Promise.all([
+    firstPaintSurface(30_000),
+    SECTION_MODULES['./sections/FleetSection.tsx']!(),
+    import('../routes/verse/inbox/DecisionInbox.js'),
+  ]);
+}, 30_000);
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/verse/');
@@ -83,6 +91,8 @@ beforeEach(() => {
   resetVerseStore();
   resetVerseUi();
   clearMutationToken();
+  clearReadSession();
+  forgetRememberedTokens();
   MockEventSource.reset();
   vi.stubGlobal('EventSource', MockEventSource);
   // auth-store's phase is module-level: every test starts on the gate, so the
@@ -99,7 +109,6 @@ afterEach(() => {
 
 describe('PhantomConsoleApp', () => {
   it('opens the decision inbox by desktop deep link and returns to the workspace', async () => {
-    await import('../routes/verse/inbox/DecisionInbox.js');
     window.history.replaceState(null, '', '/verse/#/inbox');
     const net = verseFetch();
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>

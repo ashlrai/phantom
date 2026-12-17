@@ -11,26 +11,25 @@ different purpose, or worse, believe unbuilt work is done because the number
 "exists" in `test/`.
 
 **Ground truth order:** code and tests > this index > `CHANGELOG.md` >
-`docs/contracts/CONTRACT-Mxx.md` > spec docs (`docs/SPEC-*.md`). Spec docs
-describe *design intent at the time they were written*; they are frequently
-stale. If this index and a spec doc disagree, trust this index's cited
+`docs/contracts/CONTRACT-Mxx.md` > remaining design docs. Design docs
+describe *intent at the time they were written*; they are frequently
+stale. If this index and a design doc disagree, trust this index's cited
 `file:line`, or re-verify against the code yourself.
 
 **How this index was built:** every `test/mNNN.*.test.ts` file in the repo
 was enumerated (425 distinct milestone numbers as of 2026-08-16, up from 415
 the pass before), cross-referenced against `docs/contracts/` for existing
-binding contracts and against `docs/SPEC-*.md` for milestone numbers
-documented as planned. The M464–M503 range, the M504–M519 range, and every
+binding contracts. The M464–M503 range, the M504–M519 range, and every
 collision row below were hand-verified against source (see file:line
 citations); the full appendix (§4) is otherwise machine-generated from test
 filenames — treat its "subject" column as a filename-derived hint, not a
-hand-verified description, unless the ID also appears in §2 or §3.
+hand-verified description, unless the ID also appears in §2.
 
 ---
 
 ## 1. What "M83–M88" numbering gap means
 
-`docs/ROADMAP-NEXT.md` (now retired, see that file) planned M83–M88 as the
+The retired `ROADMAP-NEXT` plan originally scheduled M83–M88 as the
 *next* work in June 2026. M84, M85, M86, M87, M88 all have `test/mNN.*`
 evidence in the appendix below. **M83 (Windows CI lane) has no dedicated test
 file** — it shipped as CI configuration only: `windows-latest` appears in the
@@ -41,21 +40,10 @@ job matrix at `.github/workflows/ci.yml:42,59,75,87`. This is a legitimate
 
 ## 2. Confirmed ID collisions
 
-An ID collision means: a spec doc under `docs/SPEC-*.md` assigned this
-milestone number to one feature, and a *different* feature later shipped
-under the same number (visible as `test/mNNN.<unrelated-slug>.test.ts`),
-without anyone renumbering the spec. In every case below, the spec'd feature
-was never built under that number — check the "Unbuilt feature currently sits
-where?" column before assuming it shipped somewhere else under a different
-number; usually it just never shipped at all.
+An ID collision means two unrelated features shipped under the same milestone
+number. The superseded spec-vs-shipped collisions (M258–M275) were retired with
+their spec documents; the one remaining collision is recorded below.
 
-A prior audit flagged 11 of these (M258, M260–M264, M270, M271, M273–M275).
-Re-verification confirmed 10 of the 11 as genuine collisions, found that
-**M264 is a collision between two competing spec docs** rather than a
-spec-vs-shipped mismatch, and surfaced **one additional collision the prior
-audit missed: M259**.
-
-**A thirteenth collision, of a new kind, was introduced on 2026-08-16:**
 M470 was already assigned (see §4) to "proposal capture candidate identity."
 An unrelated runtime-grant implementation reused the number, but its
 self-authorizing trust-root and standing-grant surface was removed during
@@ -65,64 +53,6 @@ authority salvage. Production roots remain compiled empty.
 |----|----------------|-----------------|-------------------------------------|-------------------|
 | **M470** | Proposal capture candidate identity (durable proposal records from sandboxed execution) | `test/m470.proposal-capture-candidate-identity.test.ts` | Rejected runtime self-authorization experiment | Removed; production roots remain compiled empty |
 
-| ID | Spec'd subject | Spec location | Shipped subject | Shipped evidence | Unbuilt feature currently sits where? |
-|----|----------------|---------------|------------------|-------------------|----------------------------------------|
-| **M258** | Two competing spec claims: (a) "Director Acts" — director-initiated goal mutation | `docs/SPEC-ELON-DIRECTOR.md:520` | Ephemeral-path sandbox goal guard + dedupe | `test/m258.sandbox-goal-guard.test.ts` | Neither spec'd M258 feature shipped under this number |
-| | (b) Token-based weekly Claude usage cap | `docs/SPEC-RESOURCE-CONTROL-PLANE.md:440,467` | (same as above) | (same as above) | Not built |
-| **M259** *(newly found — not in the prior audit's 11)* | Director → gateway "Backend Hint Integration" | `docs/SPEC-ELON-DIRECTOR.md:531-537` | Automerge drain-backlog config (`judgePerPass`/dedup/queue-drain) — see `src/core/fleet/automerge-pass.ts` comment "M259: resolve drain config from foundry", `src/core/types.ts:1075` "M259: max frontier-judge calls..." | `test/m259.diff-dedup-producer-credit.test.ts`, `test/m259.queue-drain.test.ts` | Not built |
-| **M260** | Director Dashboard Panel (Mission Control "Director" section) | `docs/SPEC-ELON-DIRECTOR.md:539-546` | Frontier model alias resolution fix (`:default` tag) | `test/m260.resolve-concrete-model.test.ts` | Not built |
-| **M261** | Director Memory (inter-cycle continuity via `'directed'` ledger entries) | `docs/SPEC-ELON-DIRECTOR.md:550-556` | TWO unrelated shipped features under the same number: verify-result persistence, and proposal-mutation locking | `test/m261.verify-result-persistence.test.ts`, `test/m261.proposal-mutation-lock.test.ts` | **Not built — confirmed still absent.** `directorMemory` does not appear anywhere in `src/`. |
-| **M262** | `rate-limit-store.ts` + response-header capture (MVP data-acquisition step 1) | `docs/SPEC-DATA-ACQUISITION.md:599-612` | Visibility panel data (`resourceGrid`, `fleetActivity`, `costSavings`, `director` fields) | `test/m262.visibility.test.ts` | Not built (no `rate-limit-store.ts` in `src/`) |
-| **M263** | ResourceMonitor reads live NIM/OpenAI-compat snapshots | `docs/SPEC-DATA-ACQUISITION.md:614-623` | Judge-drain starvation fix (oldest-first ordering) | `test/m263.drain-starvation.test.ts` | Not built |
-| **M264** | *Cross-spec collision, not spec-vs-shipped:* two docs both claim M264. `SPEC-DATA-ACQUISITION.md:625-634` claims it for "post-dispatch probe for the claude cli-agent path" (unbuilt). `SPEC-ELITE-ENGINE-UTILIZATION.md:295,553,598` claims it for "Elite Context Injection for local-coder" — and that one **did** ship. | both docs above | Elite Context Injection (`local-context.ts`) | `test/m264.local-context.test.ts` | The `SPEC-DATA-ACQUISITION.md` post-dispatch-probe half of M264 never shipped under this number |
-| **M270** | Anthropic historical usage via Admin API | `docs/SPEC-DATA-ACQUISITION.md:671-675` | "Frontier Ambition" — Kimi frontier-promotion config path | `test/m270.frontier-ambition.test.ts` | Not built |
-| **M271** | OpenAI historical usage via org-level key | `docs/SPEC-DATA-ACQUISITION.md:677-679` | Capped-judge fail-closed handling; no archival without a fresh considered verdict | `test/m271.drain-stall.test.ts` | Not built |
-| **M273** | Predictive cache pre-warming | `docs/SPEC-DATA-ACQUISITION.md:686-689` | Judge-unavailable fail-closed handling; proposals stay pending | `test/m273.fleet-drain-dead-zone.test.ts` | Not built |
-| **M274** | `p50LatencyMs` wired from `history.jsonl` | `docs/SPEC-DATA-ACQUISITION.md:693-696` | Frontier judge reachability fix (`resolveJudgeClient`) | `test/m274.judge-reachable.test.ts` | Not built |
-| **M275** | NIM credit-depletion alert | `docs/SPEC-DATA-ACQUISITION.md:698-701` | Execution completeness gate (typecheck/test validation before merge) | `test/m275.completeness-gate.test.ts` | Not built |
-
-**Not a collision (despite being adjacent in the same spec section):** M272
-("agent context enrichment", `getFabricContext()`) and M276 ("SharedStore
-cross-machine rate-limit sync") have no shipped `test/m272.*`/`test/m276.*`
-files at all — the numbers are simply unused so far, spec-only, no collision.
-
----
-
-## 3. Documented as planned or delivered, but not built
-
-Beyond the collision rows above (where the spec'd feature is confirmed
-absent), these ranges are documented elsewhere as spec'd or "delivered" and
-are **not** in `src/`:
-
-- **M34–M40 — Team Command Center** (`docs/SPEC-V3-TEAM.md`). No
-  `test/m34.*`…`test/m40.*` files exist at all (verified: the milestone
-  sequence in `test/` jumps `M33` → `M41` with a real gap, not a renumbering).
-  `hub/v1` (the entire declared team API surface,
-  `docs/SPEC-V3-TEAM.md:124-128`), `ASHLR_API_URL`, and team/remote kill (M39)
-  do not appear anywhere in `src/`. What exists instead is the M30 local-only
-  seam layer, deliberately gated to throw:
-  `src/core/seams/identity.ts:45` (`CloudIdentityProvider` throws
-  `cloudGatedError`) and `src/core/seams/daemon-coordinator.ts:79`
-  (`CloudDaemonCoordinator` — comment: "GATED cloud stub — every method
-  THROWS first"). See the corrected status note in `docs/SPEC-V3-TEAM.md` and
-  `docs/ROADMAP.md`.
-- **M265–M269, M272, M276 — Data Acquisition Phases 2–4**
-  (`docs/SPEC-DATA-ACQUISITION.md` §6.2–6.4): `DataLayerSnapshot`,
-  `queryDataLayer()`, `history.ts`/`appendDataPoint()`, `cap-forecast.ts`,
-  cost-to-green routing, `anomaly.ts`, `getFabricContext()` — all absent from
-  `src/` and `test/`. The spec self-documents this at
-  `docs/SPEC-DATA-ACQUISITION.md:775`: `p50LatencyMs` stays `null` in
-  `BackendResourceState` "until M266 ships" — it hasn't.
-- **M259, M260, M261 (as spec'd) — Director backend-hint integration,
-  dashboard panel, and memory** (`docs/SPEC-ELON-DIRECTOR.md:531-556`): none
-  of the three shipped under their spec'd numbers (see §2). M257 itself (the
-  core director reasoning cycle) **did** ship — see the status correction in
-  `docs/SPEC-ELON-DIRECTOR.md`.
-- **SIMBA prompt optimization** and **DBOS durable suspend/resume**
-  (`docs/SPEC-V6-VERIFICATION.md:66,77`, listed under "The horizon", no
-  milestone number assigned): neither exists in `src/`. GEPA shipped instead
-  (`src/core/fleet/prompt-optimizer.ts`, M150) — SIMBA was never pursued.
-
 ---
 
 ## 4. Full milestone appendix (M2–M519)
@@ -130,9 +60,7 @@ are **not** in `src/`:
 Machine-generated from `test/mNNN.*.test.ts` filenames, one row per number
 that has at least one test file. "Shipped" here means "a test file with this
 number exists" — for anything flagged **collision**, see §2 before trusting
-the subject column; for anything in §3, the *spec'd* feature under that
-number is unbuilt even though the number itself may show up here as shipped
-for a different, unrelated feature (M258–M275 range).
+the subject column.
 
 Contracts exist (`docs/contracts/CONTRACT-Mxx.md`) for a subset of these —
 mostly M3–M33 (v1/v2), M50–M70 (v5), and the M334/M444–M463/M464+ single-
@@ -367,18 +295,18 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M255 | concurrent dispatch | Shipped | `test/m255.*.test.ts` |
 | M256 | workhorse dispatch | Shipped | `test/m256.*.test.ts` |
 | M257 | director | Shipped | `test/m257.*.test.ts` |
-| M258 | sandbox goal guard | Shipped — **collision** (see §2) | `test/m258.*.test.ts` |
-| M259 | diff dedup producer credit; queue drain | Shipped — **collision** (see §2) | `test/m259.*.test.ts` |
-| M260 | resolve concrete model | Shipped — **collision** (see §2) | `test/m260.*.test.ts` |
-| M261 | proposal mutation lock; verify result persistence | Shipped — **collision** (see §2) | `test/m261.*.test.ts` |
-| M262 | visibility | Shipped — **collision** (see §2) | `test/m262.*.test.ts` |
-| M263 | drain starvation | Shipped — **collision** (see §2) | `test/m263.*.test.ts` |
-| M264 | local context | Shipped — **collision** (see §2) | `test/m264.*.test.ts` |
-| M270 | frontier ambition | Shipped — **collision** (see §2) | `test/m270.*.test.ts` |
-| M271 | drain stall | Shipped — **collision** (see §2) | `test/m271.*.test.ts` |
-| M273 | fleet drain dead zone | Shipped — **collision** (see §2) | `test/m273.*.test.ts` |
-| M274 | judge reachable | Shipped — **collision** (see §2) | `test/m274.*.test.ts` |
-| M275 | completeness gate | Shipped — **collision** (see §2) | `test/m275.*.test.ts` |
+| M258 | sandbox goal guard | Shipped — **collision** | `test/m258.*.test.ts` |
+| M259 | diff dedup producer credit; queue drain | Shipped — **collision** | `test/m259.*.test.ts` |
+| M260 | resolve concrete model | Shipped — **collision** | `test/m260.*.test.ts` |
+| M261 | proposal mutation lock; verify result persistence | Shipped — **collision** | `test/m261.*.test.ts` |
+| M262 | visibility | Shipped — **collision** | `test/m262.*.test.ts` |
+| M263 | drain starvation | Shipped — **collision** | `test/m263.*.test.ts` |
+| M264 | local context | Shipped — **collision** | `test/m264.*.test.ts` |
+| M270 | frontier ambition | Shipped — **collision** | `test/m270.*.test.ts` |
+| M271 | drain stall | Shipped — **collision** | `test/m271.*.test.ts` |
+| M273 | fleet drain dead zone | Shipped — **collision** | `test/m273.*.test.ts` |
+| M274 | judge reachable | Shipped — **collision** | `test/m274.*.test.ts` |
+| M275 | completeness gate | Shipped — **collision** | `test/m275.*.test.ts` |
 | M280 | simple conductor | Shipped | `test/m280.*.test.ts` |
 | M281 | delta gate | Shipped | `test/m281.*.test.ts` |
 | M283 | mcp exclude | Shipped | `test/m283.*.test.ts` |
@@ -512,7 +440,7 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M440 | dependency audit ci; runtime release manifest; trajectory join quality | Shipped | `test/m440.*.test.ts` |
 | M441 | runtime release evidence envelope | Shipped | `test/m441.*.test.ts` |
 | M442 | runtime release launch revalidation | Shipped | `test/m442.*.test.ts` |
-| M443 | runtime release launch admission | Shipped | `test/m443.*.test.ts` |
+| M443 | runtime release launch admission | Removed; the module had no production importer | No production effect |
 | M444 | external skill audit | Shipped | `test/m444.*.test.ts` |
 | M445 | external skill shadow eval | Shipped | `test/m445.*.test.ts` |
 | M446 | external skill git capture | Shipped | `test/m446.*.test.ts` |
@@ -555,7 +483,7 @@ part of a batched CHANGELOG entry instead (see `docs/ARCHITECTURE.md`'s
 | M492 | Mission outcome room (fail-closed planning-only projection) | Shipped | `test/m492.*.test.ts` |
 | M493 | Mission observation receipt (signed, durable, no execution authority) | Shipped | `test/m493.*.test.ts` |
 | M494 | Mission reconcile shadow (bounded zero-effect goal-creation suggestions) | Shipped | `test/m494.*.test.ts` |
-| M495 | Ecosystem evidence envelope (Cortex mission candidate + Locus identity validation) | Shipped | `test/m495.*.test.ts` |
+| M495 | Ecosystem evidence envelope (Cortex mission candidate + Locus identity validation) | Removed; the module had no production importer | No production effect |
 | M496 | Mission observation capture (authenticated realized-merge filtering) | Shipped | `test/m496.*.test.ts` |
 | M497 | Vision shadow CLI (evidence-only shadow reconciliation) | Shipped | `test/m497.*.test.ts` |
 | M498 | Best-of-N CLI count boundary validation | Shipped | `test/m498.*.test.ts` |

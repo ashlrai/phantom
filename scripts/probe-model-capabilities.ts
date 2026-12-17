@@ -9,6 +9,7 @@ import {
   modelCapabilitiesPath, parseModelCapabilitiesResponse, readModelCapabilities,
   VERSE_CATALOG_MAX_BYTES, type ModelCapabilitiesCache,
 } from '../src/core/verse/model-windows.js';
+import { anthropicVersionHeaders } from '../src/core/run/model-catalog.js';
 
 const script = fileURLToPath(import.meta.url);
 
@@ -62,7 +63,7 @@ export async function probeWorker(): Promise<void> {
     const url = new URL(`${base.pathname.replace(/\/$/, '')}/v1/models`, base);
     url.searchParams.set('limit', '100');
     if (after) url.searchParams.set('after_id', after);
-    const response = await fetch(url, { headers: { 'x-api-key': credential, 'anthropic-version': '2026-10-21' },
+    const response = await fetch(url, { headers: { 'x-api-key': credential, ...anthropicVersionHeaders('anthropic') },
       signal: AbortSignal.any([deadline, AbortSignal.timeout(15_000)]), redirect: 'error' });
     if (!response.ok || !response.body) throw new Error();
     const chunks: Uint8Array[] = [];

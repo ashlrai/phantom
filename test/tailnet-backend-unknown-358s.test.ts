@@ -54,6 +54,8 @@ describe('tailnet peers with no usable backend state', () => {
     ['null', null],
     ['a number', 4242],
     ['an empty string', ''],
+    ['a padded state', ' Running '],
+    ['a state containing a control character', 'Run\nning'],
     ['a blank string', '   \n\t  '],
     ['an object', { detail: 'PRIVATE-DIAG-7f3a' }],
     ['an array', ['Running']],
@@ -106,7 +108,7 @@ describe('tailnet peers with no usable backend state', () => {
   });
 
   it('keeps explicit stopped behavior: retained online claims are dropped with the state named', () => {
-    for (const state of ['Stopped', 'Starting', 'NeedsLogin']) {
+    for (const state of ['Stopped', 'Starting', 'NeedsLogin', 'NeedsMachineAuth']) {
       const result = readRaw(statusBody(state));
       expect(result.peers).toHaveLength(0);
       expect(result.reasons).toEqual([`tailscale backend not running: ${state}`]);

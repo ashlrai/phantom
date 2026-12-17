@@ -715,19 +715,6 @@ held-out task set are counted in their own buckets and stay OPEN (a
 cancelled or failed run stays re-queueable); `startExperiment` refusals
 are recorded verbatim. It is best-effort, never throws, and writes only
 through `startExperiment`'s own store mutation.
-A `judge-lessons` off-tick job on the same `selfImprove` cadence —
-launched only when `foundry.acePlaybook` is on, the flag that gates the
-judge playbook's render — folds the judge-trace store's qualified
-verdict→outcome pairs into ACE judge lessons
-(`src/core/vision/judge-lessons.ts`): a verdict class that keeps landing
-on its surprising outcome (a `ship` later reverted/rejected, a `noise` or
-`harmful` that merged anyway) earns one stable `addDelta('judge', ...)`
-lesson the manager's JUDGE_SYSTEM then renders, closing the
-judge-starved producer gap. Only systematic patterns clear the sample
-and share bars; unqualified or in-flight outcomes never fold, a missing
-or degraded trace source withholds every lesson, and stable lesson text
-lets addDelta's dedupe reinforce a recurring pattern through hits. It is
-best-effort, never throws, and writes only the playbook journal.
 An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
 the queue/dispatch writer `src/core/improve/activation.ts` names as the
 remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
@@ -1278,7 +1265,6 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `hypothesis-promote` | 1 min        | `TICK_PHASE_HYPOTHESIS_PROMOTE_MS`; resident off-tick OPEN harness hypotheses → bounded experiment-queue drain |
-| `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer and 'routing'-arm → preferred_lane queue-surface hint writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |

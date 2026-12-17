@@ -21,5 +21,4 @@ export {
 export type {
   CommsMasonInboxArgs as FleetMasonInboxArgs,
   CommsMasonInboxDeps as FleetMasonInboxDeps,
-  CommsMasonInboxResult as FleetMasonInboxResult,
 } from '../core/comms/mason-inbox-mcp.js';

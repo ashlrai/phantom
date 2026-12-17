@@ -61,7 +61,7 @@ function simulatedRun(f, role, mutate) {
       assert.equal(Object.hasOwn(options.env, 'ASHLR_TEST_CI_REPORT_DIRECTORY'), false);
     } else {
       assert.equal(command, 'npm'); reports = options.env.ASHLR_TEST_CI_REPORT_DIRECTORY;
-      assert.deepEqual(args, ['run', 'test:ci:sharded', '--', role === 'mac-isolated' ? '--isolated-only' : `--general-shard=${role.slice(-1)}/4`]);
+      assert.deepEqual(args, ['run', 'test:ci:sharded', '--', role === 'mac-isolated' ? '--isolated-only' : role.startsWith('linux-general-') ? `--linux-shard=${role.slice('linux-general-'.length)}/12` : `--darwin-shard=${role.slice(-1)}/4`]);
     }
     assert.notEqual(reports, f.env.ASHLR_TEST_CI_REPORT_DIRECTORY);
     assert.equal(fs.statSync(reports).mode & 0o7777, 0o700);
@@ -358,11 +358,13 @@ for (const [kind, mutate] of Object.entries(invalidReports)) {
 
 test('report names are the exact fixed web, four partition and fourteen isolated inventory', () => {
   assert.deepEqual(reportNames('web'), ['web.json']);
-  for (let index = 1; index <= 4; index++) assert.deepEqual(reportNames(`mac-general-${index}`), [`general-${index}-of-4.json`]);
+  for (let index = 1; index <= 12; index++) assert.deepEqual(reportNames(`linux-general-${index}`), [`general-${index}-of-12.json`]);
+  for (let index = 1; index <= 4; index++) assert.deepEqual(reportNames(`mac-general-${index}`), [`darwin-${index}-of-4.json`]);
+  assert.throws(() => reportNames('linux-general-13')); assert.throws(() => reportNames('mac-general-5'));
   assert.deepEqual(reportNames('mac-isolated'), Array.from({ length: 14 }, (_, index) => `isolated-${String(index + 1).padStart(2, '0')}.json`));
 });
 
-for (const role of ['web', 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated']) {
+for (const role of ['web', 'linux-general-1', 'linux-general-12', 'mac-general-1', 'mac-general-2', 'mac-general-3', 'mac-general-4', 'mac-isolated']) {
   test(`lane ${role} uses fixed arguments and private immutable report output`, { skip: typeof process.getuid !== 'function' }, (t) => {
     const f = fixture(t), before = f.git(['status', '--porcelain']); let calls = 0;
     const run = simulatedRun(f, role); const directory = collectLane({ role, root: f.root, parent: f.parent, env: f.env,
@@ -395,7 +397,7 @@ fs.writeFileSync(join(dirname(reports), 'npm-context.json'), JSON.stringify({
   node: fs.realpathSync(process.execPath), npmNode: fs.realpathSync(process.env.npm_node_execpath),
   lifecycle: process.env.npm_lifecycle_event, reports
 }), { mode: 0o600 });
-fs.writeFileSync(join(reports, 'general-3-of-4.json'), ${JSON.stringify(JSON.stringify(report(f.root)))}, { mode: 0o600 });
+fs.writeFileSync(join(reports, 'darwin-3-of-4.json'), ${JSON.stringify(JSON.stringify(report(f.root)))}, { mode: 0o600 });
 `);
   f.git(['add', '.']); f.commit('inert npm fixture');
   const revision = f.git(['rev-parse', 'HEAD']), tree = f.git(['rev-parse', 'HEAD^{tree}']);
@@ -408,7 +410,7 @@ fs.writeFileSync(join(reports, 'general-3-of-4.json'), ${JSON.stringify(JSON.str
   assert.ok(npmPath, 'installed npm is required for this launch boundary');
   const directory = collectLane({ role: 'mac-general-3', root: f.root, parent: f.parent, env });
   const context = JSON.parse(fs.readFileSync(join(directory, 'npm-context.json')));
-  assert.deepEqual(context.args, ['--general-shard=3/4']);
+  assert.deepEqual(context.args, ['--darwin-shard=3/4']);
   assert.equal(context.lifecycle, 'test:ci:sharded');
   assert.equal(context.npm, fs.realpathSync(npmPath));
   assert.match(context.npm, /[/\\]npm[/\\]bin[/\\]npm-cli\.js$/);
@@ -418,7 +420,7 @@ fs.writeFileSync(join(reports, 'general-3-of-4.json'), ${JSON.stringify(JSON.str
   assert.notEqual(context.reports, f.env.ASHLR_TEST_CI_REPORT_DIRECTORY);
   const lane = JSON.parse(fs.readFileSync(join(directory, 'lane.json')));
   assert.deepEqual(lane.source, { revision, tree, eventSha: revision });
-  assert.deepEqual(lane.reports.map((item) => item.file), ['general-3-of-4.json']);
+  assert.deepEqual(lane.reports.map((item) => item.file), ['darwin-3-of-4.json']);
   assert.equal(f.git(['status', '--porcelain']), '');
   assert.equal(f.git(['rev-parse', 'HEAD']), revision);
 });

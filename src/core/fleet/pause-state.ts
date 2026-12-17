@@ -6,8 +6,8 @@
  * read is "unknown", never "off". Read-only: no probes, no writes.
  */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from './landed-closes-read.js';
 
 export type PauseSwitchState = 'on' | 'off' | 'unknown';
 
@@ -55,11 +55,7 @@ async function readSwitch(path: string): Promise<PauseSwitch> {
   }
 }
 
-export function defaultPauseDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
-
-export async function readPauseState(paths: PausePaths = {}, runsDir = defaultPauseDir()): Promise<PauseState> {
+export async function readPauseState(paths: PausePaths = {}, runsDir = defaultRunsDir()): Promise<PauseState> {
   const [global, local] = await Promise.all([
     readSwitch(paths.pausePath ?? join(runsDir, 'PAUSE')),
     readSwitch(paths.pauseLocalPath ?? join(runsDir, 'PAUSE_LOCAL')),

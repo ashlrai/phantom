@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readCompanyOrg } from '../org/company-view.js';
 
 export function createCompanyOrgApi(read = readCompanyOrg): ApiModule {

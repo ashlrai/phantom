@@ -273,11 +273,7 @@ and kill/budget-bounded.
 
 ## 13. Living-Spec Mechanics
 
-This document is the source of truth; changes go through PRs like any code. After
-import, `ashlr spec import --from docs/SPEC-V5-OPEN-FLEET.md` makes it a
-first-class SpecArtifact. Each milestone updates its row in §7 and ticks its
-invariants in §9 with the test that proves them. The gates in §8 open only when
-their named tests are green on the founders' machines and CI.
+This document is the source of truth; changes go through PRs like any code. Each milestone updates its row in §7 and ticks its invariants in §9 with the test that proves them. The gates in §8 open only when their named tests are green on the founders' machines and CI.
 
 ---
 

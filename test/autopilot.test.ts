@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { cmdAutopilot, parsePrRef, repoFromRemote, splitCommand } from '../src/cli/autopilot.js';
 import { tick, untrustedEnv, verifyPlan } from '../src/core/autopilot/act.js';
@@ -260,9 +260,18 @@ describe('ghCallLabel', () => {
 
 describe('autopilot tick (real git, fake GitHub)', () => {
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+  const previousAshlrHome = process.env['ASHLR_HOME'];
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    if (previousAshlrHome === undefined) delete process.env['ASHLR_HOME'];
+    else process.env['ASHLR_HOME'] = previousAshlrHome;
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
 
   function fixture(fixerBody: string) {
     const root = mkdtempSync(join(tmpdir(), 'autopilot-test-'));
+    tempDirs.push(root);
     process.env['ASHLR_HOME'] = join(root, 'home');
     const origin = join(root, 'origin.git');
     git(root, 'init', '--bare', '-b', 'main', origin);
@@ -333,7 +342,9 @@ describe('autopilot tick (real git, fake GitHub)', () => {
   });
 
   it('refuses before any git command runs a filter driver the fixer planted', async () => {
-    const marker = join(mkdtempSync(join(tmpdir(), 'autopilot-marker-')), 'pwned');
+    const markerDir = mkdtempSync(join(tmpdir(), 'autopilot-marker-'));
+    tempDirs.push(markerDir);
+    const marker = join(markerDir, 'pwned');
     const f = fixture(`echo 'module.exports = (a, b) => a + b;' > sum.js; echo '* filter=evil' > .gitattributes; git config filter.evil.clean "sh -c 'touch ${marker}; cat'"`);
     const gh: Gh = async (args) => (args[args.length - 1]!.endsWith('/pulls/7') ? JSON.stringify({ ...JSON.parse(await f.gh(args)), base: { ref: 'main', sha: 'c'.repeat(40) } }) : f.gh(args));
     const r = await tick({ repo: 'o/r', number: 7, checkout: f.clone, apply: true, fixer: [f.fixer], verify: [], ownedPrefixes: ['improve/'], gh, guards: () => ({ killSwitch: false, paused: false }) });

@@ -14,7 +14,7 @@ its work are distinct steps.
 The primary CLI is `phm`; `ashlr` remains compatible. Current source uses
 `@ashlr/phantom` in `ashlrai/phantom`. Find the current qualified release at
 [GitHub releases](https://github.com/ashlrai/phantom/releases/latest).
-This source tree targets version 4.0.1; check canonical release availability and exact matching assets before installation.
+This source tree targets version 4.0.10; check canonical release availability and exact matching assets before installation.
 The verified 3.25.3 compatibility release remains `@ashlr/hub`.
 Local routes remain `/verse/`, and the published macOS app is `Phantom.app`. See
 [the product naming guide](PHANTOM-BRAND.md).
@@ -72,48 +72,25 @@ Install Node.js 22.15+ and Git, then install the canonical package's promoted re
 
 ```sh
 node --version  # must print v22.15.0 or newer; npm only warns on older Node
-npm install -g @ashlr/phantom
+npm install -g @ashlr/phantom@latest
 phm --version   # report the installed version
 phm verse
 ```
 
-On Windows, one PowerShell command installs per user (no Administrator prompt), checks the package the same way the POSIX installer does, runs `phm doctor`, and registers the logon task:
+The [per-user release installers](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md)
+also attempt to register a daemon on Linux and Windows. Leave fleet setup for
+after your [first interactive task](#make-your-first-useful-turn).
 
-```powershell
-irm https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install.ps1 | iex
-```
-
-On Linux or macOS, the matching command is:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ashlrai/phantom/master/scripts/install-release.sh | sh
-```
-
-Register the per-user daemon after install:
-
-The installers default to the complete npm package and verify the staged
-payload before installing it. See [platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md)
-for version pins, native CLI assets and service troubleshooting.
-
-| OS | Service | Command |
-| --- | --- | --- |
-| macOS | launchd | `phm authority resident start` |
-| Linux | systemd --user | `phm daemon install` |
-| Windows | schtasks logon task | `phm daemon install` |
-
-Phantom opens at `http://127.0.0.1:7777/verse/` and binds to loopback. The CLI
-prints a read token for the browser and asks for a separate mutation token
-before your first chat or other change. Keep both tokens private. Confirm
-the installed version with `phm --version`. Browse
+Leave `phm verse` running while you use the workbench. Phantom binds to loopback
+and opens the browser. If the browser does not open, use the URL printed in the
+terminal. Paste the read token to sign in and enter the separate mutation token
+when the workbench prompts for it. Keep both tokens private. Browse
 [GitHub releases](https://github.com/ashlrai/phantom/releases/latest) and select
-that same version before using desktop installer artifacts.
-Use `npm install -g @ashlr/phantom@latest` for current installation. To reproduce
-a particular release, pin a published version and use its matching desktop
-artifacts; the source candidate is not proof of publication. Package
-installation, desktop installation and fleet activation are separate steps.
+the version reported by `phm --version` before using desktop installer artifacts.
+To reproduce a particular release, pin a published version.
 
 <!-- fresh:begin install-snippet -->
-Source tree targets `4.0.1` (latest dated changelog entry: `4.0.1`, 2026-12-14; verify promoted package availability before pinning an exact version):
+Source tree targets `4.0.10` (latest dated changelog entry: `4.0.10`, 2026-12-17; verify promoted package availability before pinning an exact version):
 
 ```sh
 npm install -g @ashlr/phantom@latest
@@ -265,7 +242,9 @@ does not widen fleet authority.
 
 The optional phone gateway is a separate, Access-protected and Mac-approved
 surface; [set it up](REMOTE-PHONE.md) rather than exposing the main loopback
-console. The per-user daemon starts dormant. Register it with `phm daemon install` on Linux (systemd --user) or Windows (schtasks), or with `phm authority resident start` on macOS (launchd) after a signed grant. Inspect the
+console. The per-user daemon starts dormant. If you choose to set up fleet work,
+follow the [platform service instructions](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md#services-and-onboarding)
+for Linux (systemd --user), Windows (schtasks) or macOS (launchd). Inspect the
 **installed** release with `ashlr authority status` and
 `ashlr authority setup --dry-run --json`, then use the
 [autonomy setup guide](https://github.com/ashlrai/phantom/blob/master/docs/AUTONOMY-SETUP.md) if you want to sign a standing grant.

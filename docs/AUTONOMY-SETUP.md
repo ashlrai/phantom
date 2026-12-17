@@ -134,7 +134,7 @@ Lowering never asks: the switch (Off, Propose, Autonomous) goes down instantly,
 **Stop** writes `~/.ashlr/KILL`, and **Revoke** needs a new grant to resume.
 Every merge happens on GitHub, pinned to the head SHA, after the gates. Ordinary lanes require a judge from a different model family; an explicitly eligible `elite-direct` lane skips that separate judge. CI and a fresh re-run watch it for two
 hours, and a red merge is reverted automatically. The full model is in
-[`docs/STANDING-AUTHORITY.md`](https://github.com/ashlrai/ashlr-hub/blob/master/docs/STANDING-AUTHORITY.md).
+[`docs/STANDING-AUTHORITY.md`](https://github.com/ashlrai/phantom/blob/master/docs/STANDING-AUTHORITY.md).
 
 **Budget modes** decide how much of each seat autonomy may use. They are set in
 `~/.ashlr/budget.json` and from the budget pill on Command. Under **balanced**

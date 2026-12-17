@@ -1,6 +1,7 @@
 {
   "name": "first-verified-change",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "One failing test, one small fix, and evidence another person can check.",
   "scripts": {

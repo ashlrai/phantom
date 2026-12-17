@@ -1641,7 +1641,6 @@ matching — so the fleet read narrows to one addressee without a
 per-identity pass: `wakes --all --to leaders` answers "which hints are
 pending for leaders" and `--to group:<room>:<topic>` isolates the hints
 addressed to one room topic, while on a per-agent read it narrows the
-already addressee-scoped page to the matching address form. `--channel` keeps only hints addressed to
 already addressee-scoped page to the matching address form. `--channel`
 keeps only hints addressed to
 `group:<name>:*` of one channel — the same room prefix `inbox --channel`,
@@ -2937,7 +2936,16 @@ display cap and `truncated` is definitive; `--id` keeps only rows whose
 envelope id matches — the same exact-id rule every bus `--id` read
 applies, `state`/`total` re-derived over the filtered slice — while
 every other filter leaves the section whole, the same "unknown stays
-unfiltered" rule `channels` follows. The open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
+unfiltered" rule `channels` follows. Beside it, `workClaims` lists the
+agent's expired-unsettled rows of the durable work-claim journal - claims
+whose lease lapsed without `complete`/`release`, which the live-only
+`claims` section cannot show - the same read `agents bus work claims
+--state expired --owner <agent>` serves, newest first, 20 shown with
+`matched` the filtered total. The journal read's own filters apply
+(`--job`, `--key`, `--body-kind`, `--from`/`--exclude-from`, `--channel`,
+`--topic`, `--priority`, `--since`/`--before` on the claimed envelope's
+`receivedAt`, `--contains`, `--id`, `--with`); `--result`, `--thread`,
+`--in-reply-to` and `--diverged` leave it whole. The open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
 key; newest 50 shown, `open` keeps the true total) annotated per declared key —
 `freeKeys`/`heldKeys` plus a tri-state
 `claimable` that is `null` whenever hold coverage is `truncated` or `unknown`,
@@ -5318,14 +5326,6 @@ never outgrows the store and an id reused after reclaim is not pre-acked.
 Health is `down` when the store or ledger is unreadable and `degraded` at 90%
 of the store's capacity.
 
-**External adapter shape.** `createExternalAgentTransport({ id, client })` in
-`bus-transport-external.ts` wraps a host-supplied `ExternalAgentClient` (the
-remote service's own API) as an `external` transport. Each call is bounded by a
-timeout that aborts the client's signal. Inbound envelopes are revalidated and
-invalid ones dropped. Client error text never reaches a report; a client marks
-a failure permanent by throwing `ExternalTransportError(false)`. Tests use a
-fake client only.
-
 **Routing.** `createBusRouter({ routes, deadLetter })` takes routes of
 `{ transport, roles, priority }`. An agent addresses a role in `to`; the router
 probes the health of every transport serving that role (a throw or timeout is
@@ -5435,14 +5435,12 @@ report says `recorded: false` if the sink failed, in
 which case the caller still holds the message.
 
 **Egress is off by default.** Outbound to any human or external service needs
-an explicit owner decision, enforced twice:
+an explicit owner decision:
 
 - the router never selects an `external` transport, or probes its health,
   unless it was built with `egress: { ownerApproved: true }` (strictly `true`);
   when only external transports serve a role it returns `held` and nothing is
-  sent or stored;
-- the external adapter refuses `send`, `poll` and `ack`, and reports `down`,
-  without contacting the service unless it was built with the same flag.
+  sent or stored.
 
 The router's `hold` defaults to `localBusHold`: the kill switch and
 communications pause that every local bus write already honours. Either one
@@ -7410,5 +7408,3 @@ full `fleet.edges.v1` report, and `ashlr agents edges --frame <cli>`
 frames the identical block on the agent-namespace alias.
 
 Group-chat projection: [Agent group chat](AGENT-CHAT.md) documents the scoped CLI and local read API.
-
-Local-only preparation component: [Owner note draft composer](AGENT-CHAT-DRAFT.md).

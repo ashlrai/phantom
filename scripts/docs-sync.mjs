@@ -23,6 +23,7 @@
  *                        ashlr/phm command line the pages show against the real
  *                        dispatch switch, verb tables and src/ flags
  *   codemap              docs/CODEMAP.md directory inventory blocks
+ *   config-reference     docs/CONFIG-REFERENCE.md from the JSON Schema
  *   docs-llms            docs/llms.txt generated page index
  *   site-llms            site/llms.txt and site/llms-full.txt
  *
@@ -54,6 +55,7 @@ import { synchronize as syncSiteFreshness } from './site-freshness.mjs';
 import { syncCodemap } from './codemap.mjs';
 import { buildSiteLlms } from './generate-site-llms.mjs';
 import { listDocsPages, renderLlmsTxt } from './lib/docs-pages.mjs';
+import { syncConfigReference } from './lib/config-reference.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const EXTERNAL_TIMEOUT_MS = 240_000;
@@ -87,9 +89,10 @@ const LOCAL_SURFACES = [
   { id: 'markdown-freshness', run: (root, check) => syncMarkdownFreshness(root, { check }) },
   { id: 'site-freshness', run: (root, check) => syncSiteFreshness(root, { check }) },
   { id: 'codemap', run: (root, check) => syncCodemap(root, { check }) },
-  { id: 'docs-llms', run: (root, check) => syncDocsLlms(root, { check }) },
+  { id: 'config-reference', run: (root, check) => syncConfigReference(root, { check }) },
   { id: 'site-llms', run: (root, check) => syncSiteLlms(root, { check }) },
 ];
+const DOCS_INDEX = { id: 'docs-llms', run: (root, check) => syncDocsLlms(root, { check }) };
 
 function tsxLoader() {
   try {
@@ -144,7 +147,7 @@ function runExternal(root, check, spec, home) {
  */
 export function docsSync(root = defaultRoot, { check = false, external = true, surfaces: only = null } = {}) {
   for (const id of only ?? []) {
-    if (![...LOCAL_SURFACES, ...EXTERNAL_SURFACES].some((s) => s.id === id)) throw new Error(`Unknown docs-sync surface: ${id}`);
+    if (![...LOCAL_SURFACES, ...EXTERNAL_SURFACES, DOCS_INDEX].some((s) => s.id === id)) throw new Error(`Unknown docs-sync surface: ${id}`);
   }
   const wanted = (spec) => !only || only.includes(spec.id);
   const surfaces = [];
@@ -168,6 +171,8 @@ export function docsSync(root = defaultRoot, { check = false, external = true, s
       rmSync(home, { recursive: true, force: true });
     }
   }
+  // The index includes reference titles and descriptions from the generated pages.
+  if (wanted(DOCS_INDEX)) runSurface(DOCS_INDEX, DOCS_INDEX.run);
   // ok means "nothing left to do": check mode needs every surface clean;
   // sync mode only needs no surface to have failed.
   return { ok: check ? surfaces.every((s) => s.status === 'clean') : surfaces.every((s) => s.status !== 'error'), check, surfaces };

@@ -169,7 +169,7 @@ function oldDaemonDocument() {
 
 /**
  * The shared fleet inventory document master's loaders resolve at
- * $ASHLR_HOME/fleet/fleet.json (FleetInventoryFileV1). v3.29.15 never wrote
+ * $ASHLR_HOME/fleet/fleet.json (the fleet.json contract in core/fleet/graph-seed.ts). v3.29.15 never wrote
  * this filename — the fixture carries the era's fleet-types.ts vocabulary
  * (FleetEngine, RepoStage, RepoHoldKind, FleetActor) inside the v:1 sections
  * the current readers enumerate.

@@ -22,6 +22,7 @@ import { anchorId } from '../command/nav.js';
 import { Card, CardNote } from '../command/Surface.js';
 import { postFleetLive, type OptionalRead } from '../command/surface-data.js';
 import styles from './fleet.module.css';
+import { isQuietRepo, orderReposForAttention, repoAttentionSummary } from './repo-table-attention.js';
 
 const HOLD_WORD: Record<RepoHold['kind'], string> = {
   quarantine: 'Quarantined',
@@ -158,11 +159,21 @@ export function pausedReposText(paused: FleetLiveSnapshotV1['pausedRepos']): str
 
 const today = (row: FleetRepoRow) => (row.mergesToday === null ? '—' : `${formatMetric(row.mergesToday)}${row.maxMergesPerDay !== null ? ` / ${volumeLimitLabel(row.maxMergesPerDay)}` : ''}`);
 
+function LastMerge({ at, now, quiet }: { at: FleetRepoRow['lastMergeAt']; now: number; quiet: boolean }) {
+  return (
+    <>
+      {at ? formatRelative(at, now) : '—'}
+      {quiet && <span className={styles.muted}> · quiet 24 h+</span>}
+    </>
+  );
+}
+
 export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<FleetLiveSnapshotV1> | undefined; actions: SurfaceActions; now: number; compact: boolean }) {
   const live = read?.value ?? null;
   const rows = live?.repos ?? [];
+  const orderedRows = orderReposForAttention(rows, now).map((row) => ({ row, quiet: isQuietRepo(row, now) }));
   return (
-    <Card title="Repositories" caption={live ? `${rows.length} enrolled · stage is what the grant and rollout allow right now` : undefined}>
+    <Card title="Repositories" caption={live ? `${repoAttentionSummary(rows, now)} · stage is what the grant and rollout allow right now` : undefined}>
       {!read ? (
         <p className={styles.muted} aria-busy="true">Reading repositories…</p>
       ) : !live ? (
@@ -171,17 +182,18 @@ export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<
         <CardNote>No repositories are enrolled.</CardNote>
       ) : compact ? (
         <ul className={styles.repoCards}>
-          {rows.map((row) => (
-            <li key={row.repo} className={styles.repoCard} id={anchorId(`repo-${row.repo}`)}>
+          {orderedRows.map(({ row, quiet }) => (
+            <li key={row.repo} className={styles.repoCard} id={anchorId(`repo-${row.repo}`)} data-quiet={quiet || undefined}>
               <div className={styles.repoCardHead}>
                 <span className={styles.repoName}><RepoName repo={row.repo} /></span>
                 <RepoAction row={row} actions={actions} />
               </div>
               <dl className={styles.facts}>
                 <div><dt>Stage</dt><dd><StageBadge row={row} /></dd></div>
-                <div><dt>Last merge</dt><dd>{row.lastMergeAt ? formatRelative(row.lastMergeAt) : '—'}</dd></div>
+                <div><dt>Last merge</dt><dd><LastMerge at={row.lastMergeAt} now={now} quiet={quiet} /></dd></div>
                 <div><dt>Today</dt><dd>{today(row)}</dd></div>
                 <div><dt>Green 7d</dt><dd><GreenCell row={row} /></dd></div>
+                <div><dt>Open PRs</dt><dd>{row.openFleetPrs ?? '—'}</dd></div>
               </dl>
               <Holds row={row} now={now} />
             </li>
@@ -204,11 +216,11 @@ export function RepoTable({ read, actions, now, compact }: { read: OptionalRead<
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={row.repo} id={anchorId(`repo-${row.repo}`)} data-held={row.holds.length > 0 || undefined}>
+              {orderedRows.map(({ row, quiet }) => (
+                <tr key={row.repo} id={anchorId(`repo-${row.repo}`)} data-held={row.holds.length > 0 || undefined} data-quiet={quiet || undefined}>
                   <th scope="row" className={styles.repoName}><RepoName repo={row.repo} /></th>
                   <td><StageBadge row={row} /></td>
-                  <td>{row.lastMergeAt ? formatRelative(row.lastMergeAt) : '—'}</td>
+                  <td><LastMerge at={row.lastMergeAt} now={now} quiet={quiet} /></td>
                   <td className={styles.num}>{today(row)}</td>
                   <td><GreenCell row={row} /></td>
                   <td className={styles.num}>{row.openFleetPrs ?? '—'}</td>

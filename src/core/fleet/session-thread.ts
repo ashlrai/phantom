@@ -29,6 +29,7 @@ import type { JobLogScan } from './runs-job-detail.js';
 import { sessionReply, type SessionThreadReply } from './session-reply.js';
 import { sessionTask, taskWords, type SessionThreadTask } from './session-task.js';
 import type { SessionKind, SessionNode, SessionState } from './session-tree.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export { sessionReply, type SessionThreadReply } from './session-reply.js';
 export { sessionTask, type SessionThreadTask } from './session-task.js';
@@ -242,7 +243,7 @@ function ownerAt(entry: Pick<InboxEntry, 'at'>): string | null {
 export function sessionOwnerMessages(session: Pick<SessionThreadSession, 'kind' | 'jobId'>, entries: readonly InboxEntry[]): InboxEntry[] {
   if (session.kind === 'leader') return [...entries].reverse();
   if (session.kind !== 'worker' || session.jobId === null) return [];
-  const aimed = new RegExp(`(?:^|\\s)@${session.jobId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9-])`);
+  const aimed = new RegExp(`(?:^|\\s)@${escapeRegExp(session.jobId)}(?![A-Za-z0-9-])`);
   return entries.filter(entry => aimed.test(entry.text)).reverse();
 }
 

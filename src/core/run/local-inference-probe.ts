@@ -10,7 +10,7 @@
  * they match a conservative model-name charset.
  */
 import { parseLocalInferenceConfig, type LocalInferenceProvider, type LocalInferenceRole } from './local-inference.js';
-import { isRecord } from './tool-calls.js';
+import { isRecord } from '../util/is-record.js';
 
 const LOCAL_INFERENCE_PROBE_TIMEOUT_MS = 3_000;
 const MAX_BODY_BYTES = 256 * 1024;

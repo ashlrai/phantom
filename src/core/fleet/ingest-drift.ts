@@ -11,7 +11,9 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DROP_JOB_LANES, INGEST_JOB_HEADER, INGEST_JOB_ID } from './drop-job-writer.js';
+// The contract leaf, not drop-job-writer.js: the writer's graph (family yield,
+// loop metrics, zod) is ~80 source modules that `phm doctor` would load for three constants.
+import { DROP_JOB_LANES, INGEST_JOB_HEADER, INGEST_JOB_ID } from './drop-job-contract.js';
 
 export type IngestDriftField = 'HEAD' | 'ID' | 'LANES';
 /** `match`, `drift: <field>` or `unknown: <reason>`: the whole answer in one string. */

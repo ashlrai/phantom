@@ -103,6 +103,7 @@ import {
   type AutonomySwitch,
   type LedgerEventKind,
   type LeaderGrantClass,
+  type StandingGrantTrustRoot,
   type StandingGrantV1,
 } from '../authority/types.js';
 
@@ -615,17 +616,39 @@ export class AuthorityDraftError extends Error {
   }
 }
 
-/** Which compiled key a new grant must name. */
-async function signingKeyId(): Promise<string> {
-  const roots = STANDING_GRANT_TRUST_ROOTS;
+/**
+ * PURE: the compiled trust root a grant drafted on THIS Mac must name.
+ *
+ * Every Mac signs with its own Secure Enclave key, so the root is chosen by the
+ * local custody helper's key id, never by position. A helper whose key is not
+ * compiled in is refused by name (the Mac needs its trust-root PR). When the
+ * helper's key cannot be read (not installed yet) the draft is only a preview:
+ * it names the first root, and sign-grant refuses any grant whose key is not the
+ * helper's own (custody-client keyid-mismatch), so nothing wrong can be signed.
+ */
+export function signingRootFor(
+  roots: readonly Pick<StandingGrantTrustRoot, 'keyId'>[],
+  helperKeyId: string | null,
+): string {
   if (roots.length === 0) {
     throw new AuthorityDraftError('no-trust-roots', 'No custody key is compiled into this build yet — run `ashlr authority setup` and merge the trust-root PR it opens.');
   }
-  if (roots.length === 1) return roots[0]!.keyId;
-  const custody = await custodySnapshot(true);
-  const match = roots.find((root) => root.keyId === custody.keyId);
-  if (!match) throw new AuthorityDraftError('custody-key-unknown', 'The custody helper\'s key is not one of the compiled trust roots.');
+  if (helperKeyId === null) return roots[0]!.keyId;
+  const match = roots.find((root) => root.keyId === helperKeyId);
+  if (!match) {
+    throw new AuthorityDraftError(
+      'custody-key-unknown',
+      "This Mac's custody helper key (" + helperKeyId + ") is not one of the compiled trust roots. Run 'ashlr authority setup' here and merge the trust-root PR it opens.",
+    );
+  }
   return match.keyId;
+}
+
+/** Which compiled key a new grant must name: the one matching this Mac's custody helper. */
+async function signingKeyId(): Promise<string> {
+  const roots = STANDING_GRANT_TRUST_ROOTS;
+  if (roots.length === 0) return signingRootFor(roots, null);
+  return signingRootFor(roots, (await custodySnapshot(true)).keyId);
 }
 
 /** Enrolled checkouts → GitHub repos, plus the fleet canary. */

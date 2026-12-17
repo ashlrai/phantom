@@ -14,8 +14,8 @@
  * in flight at a time (409 busy). Lock contention inside the run is NOT an
  * error: a contended pass answers 200 with a 'busy' report.
  */
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readSelfTickLast, type SelfTickLastView } from '../fleet/self-tick-last.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import { readMutationBody, sendInvalid } from './api-http.js';
@@ -51,9 +51,6 @@ export interface FleetSelfTickApiDeps {
 }
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention fleet-runs-api uses. */
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
 
 /** The real run: one cmdFleetSelfTick call, its --json line captured. */
 async function runTickInProcess(args: string[]): Promise<FleetSelfTickRunResult> {
