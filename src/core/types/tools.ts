@@ -24,18 +24,6 @@ export interface McpRegistry {
   servers: McpServerSpec[];
 }
 
-/** One downstream tool surfaced through the gateway, namespaced for routing. */
-export interface AggregatedTool {
-  /** Owning downstream server name. */
-  server: string;
-  /** Original (downstream) tool name. */
-  name: string;
-  /** Gateway-facing name: `<server>__<tool>`. */
-  namespaced: string;
-  /** Tool description as reported by the downstream, if any. */
-  description?: string;
-}
-
 /** Health probe result for a single downstream MCP server. */
 export interface McpServerHealth {
   /** Server name probed. */
@@ -71,18 +59,6 @@ export interface ToolsRegistry {
   /** Count of tools where `installed` is true. */
   installedCount: number;
 }
-
-// ---------------------------------------------------------------------------
-// M10: config -> env bridge (ecosystem cohesion) contract
-// ---------------------------------------------------------------------------
-
-/**
- * A flat map of environment-variable name -> value. Used by the env-bridge
- * (core/env-bridge.ts) to project the unified ~/.ashlr/config.json into the
- * environment of spawned ecosystem tools. NON-SECRET ONLY - endpoints, model
- * names, paths, and flags. Never carries secret VALUES (phantom owns secrets).
- */
-export type ToolEnv = Record<string, string>;
 
 // ---------------------------------------------------------------------------
 // M31 - Agent-native surface: orient + native MCP tools

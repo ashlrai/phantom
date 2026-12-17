@@ -1,10 +1,6 @@
 /** RQ-PHX-SLACKOWNERSASK386: exact "owners" ask in the Slack Leader thread. Fake values only. */
 import { describe, expect, it, vi } from 'vitest';
-import { isOwnersAsk } from '../src/core/fleet/owners-ask.js';
-import { isStatusAsk } from '../src/core/fleet/status-ask.js';
-import { isRecheckAsk } from '../src/core/fleet/recheck-ask.js';
-import { isOrdersAsk } from '../src/core/fleet/orders-ask.js';
-import { isReviewAsk } from '../src/core/fleet/review-ask.js';
+import { isOrdersAsk, isOwnersAsk, isRecheckAsk, isReviewAsk, isStatusAsk } from '../src/core/fleet/status-ask.js';
 import { formatSurfaceOwnersReply } from '../src/core/fleet/surface-owners-reply.js';
 import { SURFACES, type SurfaceOwnerReport } from '../src/core/fleet/surface-owner.js';
 import {

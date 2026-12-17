@@ -218,7 +218,7 @@ export function buildFleetLiveMap(inputs: LiveMapInputs): FleetLiveMap {
   if (!usage) gaps.push('Pool usage unknown: the usage ledger could not be read.');
   for (const row of [...usage?.lanes ?? []].sort((a, b) => cmp(a.lane, b.lane))) {
     if (row.window === 'none') continue;
-    const what = row.window === 'weekly' ? 'weekly quota' : 'credits';
+    const what = row.window === 'weekly' ? 'weekly quota' : row.window === '5h' ? '5-hour quota' : 'credits';
     const pct = row.usedPct === null ? null : Math.round(row.usedPct);
     const status = row.deadSignal ? 'exhausted' : pct === null ? 'unknown' : pct >= 100 ? 'exhausted' : 'available';
     const detail = row.window === 'credits' && row.creditsRemaining !== null ? `${row.creditsRemaining} credits left`

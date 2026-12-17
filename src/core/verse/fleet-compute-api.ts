@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readFleetCompute } from '../fleet/compute-view.js';
 
 export function createFleetComputeApi(read = readFleetCompute): ApiModule {

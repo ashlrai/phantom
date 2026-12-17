@@ -35,7 +35,7 @@ import {
   primeStandingPolicyCache,
   type StandingEvaluation,
 } from '../authority/effective-config.js';
-import type { DaemonCapabilityKind } from '../authority/types.js';
+import { grantExpiryMs, type DaemonCapabilityKind } from '../authority/types.js';
 import { readBuildIdentity, type BuildIdentity } from '../build-identity.js';
 import {
   acquireLocalStoreLock,
@@ -46,6 +46,7 @@ import type { AshlrConfig } from '../types.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { diagnoseGuardHealth } from './guard-health.js';
+import { isRecord } from '../util/is-record.js';
 
 const POLICY_VERSION = 'm461-proposal-once-v1';
 const SIGNING_DOMAIN = 'ashlr:daemon-activation-permit:m461:v1\0';
@@ -270,7 +271,7 @@ export function mintResidentStandingCapability(
     };
   }
   const grantId = evaluation.grant.grantId;
-  const expiresAtMs = Date.parse(evaluation.grant.expiresAt);
+  const expiresAtMs = grantExpiryMs(evaluation.grant.expiresAt);
   const capability = Object.freeze({
     kind: 'resident-standing' as const,
     permitId: randomBytes(16).toString('hex'),
@@ -307,10 +308,6 @@ function residentStandingLive(): boolean {
   } catch {
     return false;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {

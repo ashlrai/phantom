@@ -25,6 +25,7 @@ import {
   custodyInit,
   custodyPublicKey,
   custodySignsDevin,
+  custodySignsDurableGrants,
   custodyStatus,
   githubToken,
   keyIdForPublicKeyPem,
@@ -184,6 +185,28 @@ describe('custodyStatus — a probe that never throws', () => {
     const status = await custodyStatus();
     expect(status.grantEngines).toBeNull();
     expect(custodySignsDevin(status)).toBe(false);
+  });
+
+  it('1.4.0: drafts durable, signed-release grants only for a helper that reports both features', async () => {
+    const status = { v: 1, version: '1.4.0', secureEnclave: true, keyInitialized: true, keyId: 'se-p256-0123456789abcdef', githubApp: true, claudeToken: true };
+    install(() => ok({ ...status, grantFeatures: ['durable', 'signed-release', 'future-feature'] }));
+    const fresh = await custodyStatus();
+    expect(fresh.grantFeatures).toEqual(['durable', 'signed-release']);
+    expect(custodySignsDurableGrants(fresh)).toBe(true);
+    _setCustodyRunnerForTest(null);
+    install(() => ok({ ...status, grantFeatures: ['durable'] }));
+    expect(custodySignsDurableGrants(await custodyStatus())).toBe(false);
+    _setCustodyRunnerForTest(null);
+    install(() => ok({ ...status, grantFeatures: 'durable,signed-release' }));
+    const malformed = await custodyStatus();
+    expect(malformed.grantFeatures).toBeNull();
+    expect(custodySignsDurableGrants(malformed)).toBe(false);
+    _setCustodyRunnerForTest(null);
+    install(() => ok({ ...status, version: '1.3.0' }));
+    const older = await custodyStatus();
+    expect(older.grantFeatures).toBeNull();
+    expect(custodySignsDurableGrants(older)).toBe(false);
+    expect(custodySignsDurableGrants(null)).toBe(false);
   });
 
   it('treats malformed helper output as unknown, not as healthy', async () => {

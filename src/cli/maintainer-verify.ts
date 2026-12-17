@@ -19,6 +19,7 @@ import { githubRemoteUrl, runSafeGit } from '../core/sandbox/safe-git.js';
 import { assurePrivateStoragePath } from '../core/util/private-storage.js';
 import { writePrivateFileAtomically } from '../core/util/private-file-write.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { grantLiveAt } from '../core/authority/types.js';
 
 export const MAINTAINER_VERIFY_USAGE = 'ashlr verify-pr <owner/repo> <PR> --confirm-head <40-character SHA> [--json]';
 
@@ -86,7 +87,7 @@ export function defaultMaintainerVerificationDeps(signal?: AbortSignal): Maintai
         const current = host.policy();
         if (signal?.aborted || host.killActive() || !current || policyBinding(current) !== digest || host.killEpoch() !== epoch ||
             !current.repos.some((entry) => entry.nameWithOwner.toLowerCase() === pins.repo.toLowerCase()) ||
-            !Number.isFinite(Date.parse(current.expiresAt)) || Date.parse(current.expiresAt) <= host.nowMs()) throw new Error('verification authority changed, expired or was stopped');
+            !grantLiveAt(current.expiresAt, host.nowMs())) throw new Error('verification authority changed, expired or was stopped');
       };
       assertAuthorized();
       let execution: ExecutionLease | null = null;

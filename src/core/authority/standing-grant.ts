@@ -10,8 +10,10 @@
  *     so what the helper shows in the Touch ID prompt is exactly what runs);
  *   - verifies it (`verifyStandingGrant`, PURE): ES256 over
  *     STANDING_GRANT_SIGNING_DOMAIN ‖ canonicalJson(payload) against a
- *     COMPILED trust root, ≤ 30-day lifetime, host binding, authority-surface
- *     digest, grantSeq ≥ minGrantSeq, not revoked;
+ *     COMPILED trust root, validity (≤ 30 days, or until revoked when
+ *     expiresAt is null), host binding, authority-surface digest (or, under
+ *     surfacePolicy 'signed-release', a publisher-signed release record for
+ *     the running surface), grantSeq ≥ minGrantSeq, not revoked;
  *   - drafts the grant the server asks Mason to sign (the addendum's default
  *     rollout ladder, or a re-approval that continues the current ladder);
  *   - stores the installed grant (grants are signed public data, not
@@ -51,7 +53,13 @@ import {
   writePrivateAtomically,
   type LedgerSnapshot,
 } from './ledger.js';
-import { currentHostBinding, verifyAuthoritySurface, type SurfaceTarget } from './surface.js';
+import {
+  currentHostBinding,
+  verifyAuthoritySurface,
+  verifyReleaseAttestation,
+  type ReleaseAttestation,
+  type SurfaceTarget,
+} from './surface.js';
 import { BURNED_KEY_IDS, STANDING_GRANT_TRUST_ROOTS } from './trust-roots.js';
 import {
   STANDING_GRANT_CEILINGS,
@@ -61,6 +69,7 @@ import {
   STANDING_GRANT_OPTIONAL_KEYS,
   STANDING_GRANT_PATTERNS,
   STANDING_GRANT_SIGNING_DOMAIN,
+  GRANT_SURFACE_POLICIES,
   type LeaderGrantClass,
   type RolloutCriteria,
   type RolloutStage,
@@ -70,7 +79,9 @@ import {
   type StandingGrantSeat,
   type StandingGrantTrustRoot,
   type StandingGrantV1,
+  type GrantSurfacePolicy,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Strict parsing
@@ -86,10 +97,6 @@ const ENFORCEMENTS: readonly RepoEnforcement[] = ['server', 'local'];
 const MERGE_RISKS: readonly MergeRisk[] = ['low', 'medium'];
 
 class GrantSchemaError extends Error {}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function fail(reason: string): never {
   throw new GrantSchemaError(reason);
@@ -254,10 +261,16 @@ function parsePayload(value: unknown): StandingGrantV1 {
   exactKeys(grant, STANDING_GRANT_KEYS.grant, STANDING_GRANT_OPTIONAL_KEYS.grant, 'payload');
   if (grant['v'] !== 1) fail('payload.v must be 1');
   const issuedAt = isoInstant(grant['issuedAt'], 'issuedAt');
-  const expiresAt = isoInstant(grant['expiresAt'], 'expiresAt');
-  const lifetime = Date.parse(expiresAt) - Date.parse(issuedAt);
-  if (lifetime <= 0) fail('expiresAt must be after issuedAt');
-  if (lifetime > STANDING_GRANT_CEILINGS.maxTtlMs) fail('a standing grant may last at most 30 days');
+  // null = until revoked. A dated grant keeps the 30-day ceiling.
+  const expiresAt = grant['expiresAt'] === null ? null : isoInstant(grant['expiresAt'], 'expiresAt');
+  if (expiresAt !== null) {
+    const lifetime = Date.parse(expiresAt) - Date.parse(issuedAt);
+    if (lifetime <= 0) fail('expiresAt must be after issuedAt');
+    if (lifetime > STANDING_GRANT_CEILINGS.maxTtlMs) fail('a dated standing grant may last at most 30 days');
+  }
+  const surfacePolicy = Object.prototype.hasOwnProperty.call(grant, 'surfacePolicy')
+    ? oneOf(grant['surfacePolicy'], GRANT_SURFACE_POLICIES, 'surfacePolicy')
+    : undefined;
 
   if (!Array.isArray(grant['repos']) || grant['repos'].length < 1 || grant['repos'].length > STANDING_GRANT_CEILINGS.maxRepos) {
     fail(`repos must list 1–${STANDING_GRANT_CEILINGS.maxRepos} repos`);
@@ -333,6 +346,7 @@ function parsePayload(value: unknown): StandingGrantV1 {
     expiresAt,
     hostBinding: matching(grant['hostBinding'], STANDING_GRANT_PATTERNS.sha256Hex, 'hostBinding'),
     authoritySurfaceDigest: matching(grant['authoritySurfaceDigest'], STANDING_GRANT_PATTERNS.sha256Hex, 'authoritySurfaceDigest'),
+    ...(surfacePolicy ? { surfacePolicy } : {}),
     repos,
     merge: parsedMerge,
     spend: parsedSpend,
@@ -424,11 +438,68 @@ export interface StandingGrantVerifyContext {
   /** From the ledger: revocations and every accepted grant raise it. */
   minGrantSeq: number;
   revokedGrantIds: ReadonlySet<string>;
+  /**
+   * The publisher-signed release record for the code that would act
+   * (surface.ts verifyReleaseAttestation), already checked against
+   * `surfaceDigest`. null/absent = unsigned or local build: only an exact
+   * surface match can authorize it.
+   */
+  releaseAttestation?: ReleaseAttestation | null;
+  /** From the ledger: release versions this grant already carried to. A carry never goes below the highest. */
+  carriedVersions?: readonly string[];
 }
 
 export type StandingGrantVerification =
-  | { ok: true; grant: StandingGrantV1; envelopeDigest: string }
+  | {
+    ok: true;
+    grant: StandingGrantV1;
+    envelopeDigest: string;
+    /** Set when the grant authorizes a signed release other than the one it was signed for. */
+    carried: ReleaseAttestation | null;
+  }
   | { ok: false; code: GrantRejectCode; reason: string; grant: StandingGrantV1 | null };
+
+/** PURE: strict `x.y.z` comparison; null when either side is not a plain release version. */
+export function compareReleaseVersions(a: string, b: string): number | null {
+  const parse = (v: string): number[] | null => {
+    const m = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/u.exec(v);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i]! < y[i]! ? -1 : 1;
+  return 0;
+}
+
+/**
+ * PURE: may `grant` authorize a surface other than the one it was signed for?
+ * Only under `surfacePolicy: 'signed-release'`, only for a release the
+ * publisher signed for exactly this digest, and never for a version below
+ * one the grant already carried to (no silent downgrade to older authority
+ * code). Returns the reason it may not, or null.
+ */
+export function signedReleaseCarryRefusal(
+  grant: Pick<StandingGrantV1, 'surfacePolicy'>,
+  surfaceDigest: string,
+  attestation: ReleaseAttestation | null | undefined,
+  carriedVersions: readonly string[] = [],
+): string | null {
+  if (grant.surfacePolicy !== 'signed-release') return 'Authority code changed since this grant was signed — re-approve.';
+  if (!attestation) {
+    return 'Authority code changed and this release carries no publisher-signed release record (a local, unsigned or modified build) — re-approve.';
+  }
+  if (attestation.surfaceDigest !== surfaceDigest) {
+    return 'The signed release record names different authority code than this release runs — re-approve.';
+  }
+  for (const carried of carriedVersions) {
+    const order = compareReleaseVersions(attestation.version, carried);
+    if (order === null || order < 0) {
+      return `Release ${attestation.version} is older than ${carried}, which this grant already ran — a downgrade needs a new approval.`;
+    }
+  }
+  return null;
+}
 
 /** A grant may be signed a little ahead of this machine's clock, never more. */
 export const GRANT_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -510,11 +581,12 @@ export function verifyStandingGrant(
   }
   if (!signatureOk) return { ok: false, code: 'bad-signature', reason: 'The grant signature does not verify against its trust root.', grant };
   const issued = Date.parse(grant.issuedAt);
-  const expires = Date.parse(grant.expiresAt);
   if (issued > ctx.nowMs + GRANT_MAX_FUTURE_SKEW_MS) {
     return { ok: false, code: 'not-yet-valid', reason: `The grant was issued in the future (${grant.issuedAt}); check this Mac's clock.`, grant };
   }
-  if (ctx.nowMs >= expires) return { ok: false, code: 'expired', reason: `The grant expired at ${grant.expiresAt}.`, grant };
+  if (grant.expiresAt !== null && ctx.nowMs >= Date.parse(grant.expiresAt)) {
+    return { ok: false, code: 'expired', reason: `The grant expired at ${grant.expiresAt}.`, grant };
+  }
   if (ctx.revokedGrantIds.has(grant.grantId)) return { ok: false, code: 'revoked', reason: 'The grant was revoked.', grant };
   if (grant.grantSeq < ctx.minGrantSeq) {
     return {
@@ -529,10 +601,13 @@ export function verifyStandingGrant(
   if (!ctx.surfaceDigest) {
     return { ok: false, code: 'surface-unverified', reason: ctx.surfaceReason ?? 'The authority code of this release could not be verified.', grant };
   }
+  let carried: ReleaseAttestation | null = null;
   if (grant.authoritySurfaceDigest !== ctx.surfaceDigest) {
-    return { ok: false, code: 'surface-mismatch', reason: 'Authority code changed since this grant was signed — re-approve.', grant };
+    const refusal = signedReleaseCarryRefusal(grant, ctx.surfaceDigest, ctx.releaseAttestation, ctx.carriedVersions);
+    if (refusal) return { ok: false, code: 'surface-mismatch', reason: refusal, grant };
+    carried = ctx.releaseAttestation!;
   }
-  return { ok: true, grant, envelopeDigest: standingGrantEnvelopeDigest(parsed.value) };
+  return { ok: true, grant, envelopeDigest: standingGrantEnvelopeDigest(parsed.value), carried };
 }
 
 // ---------------------------------------------------------------------------
@@ -585,10 +660,18 @@ export interface GrantDraftInput {
    */
   eliteDirect?: boolean;
   /**
-   * Draft lifetime. Absent uses the compiled ceiling. Callers pass the
-   * configured value, which is never above that ceiling.
+   * Draft lifetime: null drafts a grant that lasts until revoked; a number
+   * (never above the compiled ceiling) drafts a dated grant. Absent uses the
+   * compiled policy (cap-policy.ts). Callers pass a number when the custody
+   * helper predates durable grants (custodySignsDurableGrants).
    */
-  lifetimeMs?: number;
+  lifetimeMs?: number | null;
+  /**
+   * `signed-release` lets publisher-signed releases keep the grant across
+   * authority-code changes. Absent drafts a surface-bound grant (what a
+   * helper that predates the field signs).
+   */
+  surfacePolicy?: GrantSurfacePolicy;
   /** Local-enforcement risk bound. Absent uses the compiled ceiling. */
   localEnforcementMaxRisk?: MergeRisk;
 }
@@ -623,9 +706,6 @@ export function eliteDirectStage(
     criteria: criteria(10, 90, 10, 24),
   };
 }
-
-/** ashlr-hub's own repo (package.json repository) — the grant's `merge.selfRepo` rule applies to it. */
-export const SELF_REPO_NAME_WITH_OWNER = 'ashlrai/ashlr-hub';
 
 /** The fleet's drill repo (addendum §7) — created by `ashlr authority setup`. */
 export const FLEET_CANARY_REPO = 'ashlrai/fleet-canary';
@@ -756,6 +836,18 @@ export function grantNamesDevin(grant: Pick<StandingGrantV1, 'engines' | 'spend'
  */
 export const LOCAL_SEAT_WILDCARD = 'local';
 
+/** PURE: a draft's expiresAt — null (until revoked) or issuedAt + a lifetime capped at the ceiling. */
+function draftExpiresAt(input: Pick<GrantDraftInput, 'nowMs' | 'lifetimeMs'>): string | null {
+  const lifetimeMs = input.lifetimeMs === undefined ? configuredGrantLifetimeMs() : input.lifetimeMs;
+  if (lifetimeMs === null) return null;
+  return new Date(input.nowMs + Math.min(lifetimeMs, STANDING_GRANT_CEILINGS.maxTtlMs)).toISOString();
+}
+
+/** Display form of a grant's validity end. */
+export function grantExpiryLabel(expiresAt: string | null): string {
+  return expiresAt ?? 'until revoked';
+}
+
 /**
  * PURE: the default first grant (addendum §11): the §8 ladder over whichever
  * of the planned repos are enrolled, balanced budget, no metered spend, all
@@ -763,9 +855,8 @@ export const LOCAL_SEAT_WILDCARD = 'local';
  */
 export function buildDefaultGrantPayload(input: GrantDraftInput): StandingGrantV1 {
   const issuedAt = new Date(input.nowMs).toISOString();
-  const lifetimeMs = input.lifetimeMs ?? configuredGrantLifetimeMs();
   const localRisk = input.localEnforcementMaxRisk ?? configuredLocalEnforcementRisk();
-  const expiresAt = new Date(input.nowMs + lifetimeMs).toISOString();
+  const expiresAt = draftExpiresAt(input);
   const seen = new Set<string>();
   const planned: { repo: StandingGrantRepo; enter: number; mergeFrom: number }[] = [];
   for (const candidate of input.repos) {
@@ -847,6 +938,7 @@ export function buildDefaultGrantPayload(input: GrantDraftInput): StandingGrantV
     expiresAt,
     hostBinding: input.hostBinding,
     authoritySurfaceDigest: input.authoritySurfaceDigest,
+    ...(input.surfacePolicy ? { surfacePolicy: input.surfacePolicy } : {}),
     repos: planned.map((p) => p.repo),
     merge: { maxFiles: STANDING_GRANT_DEFAULT_VOLUME_LIMITS.maxFiles, maxLines: STANDING_GRANT_DEFAULT_VOLUME_LIMITS.maxLines, selfRepo: 'merge-non-authority' },
     spend: { maxMode: 'balanced', meteredUsdPerDay: CAP_POLICY.meteredUsdPerDay, seats },
@@ -901,7 +993,6 @@ export function buildReapprovalGrantPayload(
   const from = Math.max(0, Math.min(currentStageIndex, current.rollout.stages.length - 1));
   const ceiling = STANDING_GRANT_CEILINGS.localEnforcement;
   const localRisk = input.localEnforcementMaxRisk ?? ceiling.maxRisk;
-  const lifetimeMs = input.lifetimeMs ?? configuredGrantLifetimeMs();
   const repos = current.repos.map((repo) => {
     const state = input.serverEnforcement?.get(repo.nameWithOwner.toLowerCase());
     if (repo.enforcement !== 'server' || !reapprovalDowngrades(state === undefined ? null : { state })) return structuredClone(repo);
@@ -919,11 +1010,14 @@ export function buildReapprovalGrantPayload(
     grantSeq: input.grantSeq,
     keyId: input.keyId,
     issuedAt: new Date(input.nowMs).toISOString(),
-    expiresAt: new Date(input.nowMs + lifetimeMs).toISOString(),
+    expiresAt: draftExpiresAt(input),
     hostBinding: input.hostBinding,
     authoritySurfaceDigest: input.authoritySurfaceDigest,
     rollout: { stages: structuredClone(current.rollout.stages.slice(from)), autoAdvance: true },
   };
+  // The surface policy follows the drafter (what this helper can sign), not the old grant.
+  delete payload.surfacePolicy;
+  if (input.surfacePolicy) payload.surfacePolicy = input.surfacePolicy;
   if (input.seats) {
     const configured = new Set(input.seats.map((seat) => seat.seatId));
     if (input.seats.some((seat) => seat.engine === 'local')) configured.add(LOCAL_SEAT_WILDCARD);
@@ -954,7 +1048,10 @@ export function buildReapprovalGrantPayload(
 /** Plain-language lines describing a grant's scope (CLI confirmation, the Touch ID sheet, logs). */
 export function describeGrantScope(grant: StandingGrantV1, owner = 'the owner'): string[] {
   const lines = [
-    `Grant #${grant.grantSeq} (${grant.grantId.slice(0, 8)}), key ${grant.keyId}, valid ${grant.issuedAt} → ${grant.expiresAt}`,
+    `Grant #${grant.grantSeq} (${grant.grantId.slice(0, 8)}), key ${grant.keyId}, valid ${grant.issuedAt} → ${grantExpiryLabel(grant.expiresAt)}`,
+    grant.surfacePolicy === 'signed-release'
+      ? 'Releases: carries to publisher-signed releases; a local, unsigned or older build needs a new approval'
+      : 'Releases: bound to this authority code; any release that changes it needs a new approval',
     `Engines: ${grant.engines.join(', ')} · budget up to ${grant.spend.maxMode} · metered spend $${grant.spend.meteredUsdPerDay}/day`,
     `Merge caps: ${volumeLimitLabel(grant.merge.maxFiles)} files / ${volumeLimitLabel(grant.merge.maxLines)} lines · ashlr-hub: ${grant.merge.selfRepo}`,
     ...(grant.websitePublication ? [`Website: automatic publication of Phantom website / phm.dev · ${grant.websitePublication.profile} · profile ${grant.websitePublication.profileDigest}`] : []),
@@ -1053,13 +1150,29 @@ export type InstallGrantResult =
   | { ok: true; grant: StandingGrantV1; envelopeDigest: string; recovered: boolean; alreadyInstalled: boolean }
   | { ok: false; code: GrantRejectCode | 'ledger' | 'storage'; reason: string };
 
-function verifyContextFrom(snapshot: LedgerSnapshot, nowMs: number, surface: SurfaceTarget): StandingGrantVerifyContext {
+/**
+ * Whether an (as yet unverified) envelope asks for the signed-release policy.
+ * This only decides whether to look up the release record at all; the
+ * verifier still checks the signed policy, and the attestation is verified on
+ * its own, so a forged claim here can at most cost one file read.
+ */
+function claimsSignedReleasePolicy(envelope: unknown): boolean {
+  if (!envelope || typeof envelope !== 'object') return false;
+  const payload = (envelope as { payload?: unknown }).payload;
+  return !!payload && typeof payload === 'object'
+    && (payload as { surfacePolicy?: unknown }).surfacePolicy === 'signed-release';
+}
+
+function verifyContextFrom(snapshot: LedgerSnapshot, nowMs: number, surface: SurfaceTarget, envelope: unknown): StandingGrantVerifyContext {
   const verified = verifyAuthoritySurface(surface, { fresh: true, nowMs });
   return {
     nowMs,
     hostBinding: currentHostBinding(),
     surfaceDigest: verified.ok ? verified.digest : null,
     surfaceReason: verified.ok ? null : verified.reason,
+    releaseAttestation: verified.ok && claimsSignedReleasePolicy(envelope)
+      ? verifyReleaseAttestation(verified.packageRoot, verified.digest)
+      : null,
     minGrantSeq: snapshot.index.minGrantSeq,
     revokedGrantIds: snapshot.index.revokedGrantIds,
   };
@@ -1080,7 +1193,7 @@ export function installStandingGrant(envelope: unknown, opts: InstallGrantOption
     if (opts.expectedAuthority && !opts.expectedAuthority(snapshot))
       return {ok:false, code:'ledger', reason:'Authority changed after the approval was drafted.'};
     // Verify everything except sequence first: never archive a broken ledger for a grant that is not valid anyway.
-    const ctx = verifyContextFrom(snapshot, nowMs, opts.surface);
+    const ctx = verifyContextFrom(snapshot, nowMs, opts.surface, envelope);
     const verdict = verifyStandingGrant(envelope, { ...ctx, minGrantSeq: 0, revokedGrantIds: snapshot.chain === 'broken' ? new Set() : ctx.revokedGrantIds }, STANDING_GRANT_TRUST_ROOTS);
     if (!verdict.ok) return { ok: false, code: verdict.code, reason: verdict.reason };
     const grant = verdict.grant;
@@ -1122,6 +1235,9 @@ export function installStandingGrant(envelope: unknown, opts: InstallGrantOption
         authoritySurfaceDigest: grant.authoritySurfaceDigest,
         stageIds: grant.rollout.stages.map((stage) => stage.id),
         envelopeDigest: verdict.envelopeDigest,
+        ...(ctx.releaseAttestation && ctx.releaseAttestation.surfaceDigest === grant.authoritySurfaceDigest
+          ? { releaseVersion: ctx.releaseAttestation.version }
+          : {}),
       },
     });
     // Keep the previous grant for the record, then install the new one.

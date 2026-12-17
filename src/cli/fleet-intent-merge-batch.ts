@@ -3,23 +3,43 @@ import { type MergedPullNote } from '../core/intent/evidence.js';
 import { linkMergedPulls, noteMergedPulls } from '../core/intent/merge.js';
 import { validRepo } from '../core/intent/schema.js';
 import { readLedger } from '../core/intent/store.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const usage = 'Usage: ashlr fleet intent-merge-batch --input file [--apply] [--json]';
 const MAX_INPUT = 1024 * 1024;
 const MAX_PULLS = 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+function parseOptionalText(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) throw new Error('Invalid pull metadata.');
+  return value;
+}
+
 function parsePulls(value: unknown): MergedPullNote[] {
   if (!Array.isArray(value) || value.length > MAX_PULLS) throw new Error('Input must be an array of at most 1000 pulls.');
-  return value.map((entry: unknown) => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('Invalid pull metadata.');
-    const row = entry as Record<string, unknown>;
-    if (Object.keys(row).some((key) => !['repo', 'number', 'title', 'branch', 'url', 'at'].includes(key)) ||
-      typeof row.repo !== 'string' || !validRepo(row.repo) || !Number.isSafeInteger(row.number) || (row.number as number) < 1 ||
-      typeof row.title !== 'string' || !row.title.trim() || row.title.length > 4096 ||
-      ['branch', 'url', 'at'].some((key) => row[key] !== undefined && (typeof row[key] !== 'string' || !(row[key] as string).trim() || (row[key] as string).length > 4096)) ||
-      (typeof row.at === 'string' && (!ISO.test(row.at) || Number.isNaN(Date.parse(row.at))))) throw new Error('Invalid pull metadata.');
-    return row as unknown as MergedPullNote;
+  return value.map((entry: unknown): MergedPullNote => {
+    if (!isRecord(entry)) throw new Error('Invalid pull metadata.');
+    if (Object.keys(entry).some((key) => !['repo', 'number', 'title', 'branch', 'url', 'at'].includes(key))) {
+      throw new Error('Invalid pull metadata.');
+    }
+    const { repo, number, title } = entry;
+    if (typeof repo !== 'string' || !validRepo(repo) || typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 ||
+      typeof title !== 'string' || !title.trim() || title.length > 4096) {
+      throw new Error('Invalid pull metadata.');
+    }
+    const branch = parseOptionalText(entry.branch);
+    const url = parseOptionalText(entry.url);
+    const at = parseOptionalText(entry.at);
+    if (at !== undefined && (!ISO.test(at) || Number.isNaN(Date.parse(at)))) throw new Error('Invalid pull metadata.');
+    return {
+      repo,
+      number,
+      title,
+      ...(branch !== undefined ? { branch } : {}),
+      ...(url !== undefined ? { url } : {}),
+      ...(at !== undefined ? { at } : {}),
+    };
   });
 }
 

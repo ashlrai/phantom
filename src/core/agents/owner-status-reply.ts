@@ -1,5 +1,5 @@
 /** Fixed, read-only status answer for a verified owner's short "status" ask. */
-import { isStatusAsk } from '../fleet/status-ask.js';
+import { isBridgeAsk, isOrdersAsk, isOwnersAsk, isRecheckAsk, isReviewAsk, isStatusAsk } from '../fleet/status-ask.js';
 import { buildStatusDigest } from '../leader/status-digest.js';
 import { gatherStatusDigestInput } from '../leader/status-digest-sources.js';
 import { readOwnerDisplayName } from '../owner-display-read.js';
@@ -7,21 +7,16 @@ import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { listWorkBoard, type WorkBoardResult } from '../comms/work-board.js';
 import { summarizeWorkBoard, WORK_BOARD_UNKNOWN_LINE } from '../comms/work-board-summary.js';
-import { isRecheckAsk } from '../fleet/recheck-ask.js';
 import { readFleetRecheck, type FleetRecheck } from '../fleet/fleet-recheck.js';
 import { appendRecheckRecord } from '../fleet/recheck-record.js';
 import { homedir } from 'node:os';
 import { formatRecheckReply } from '../fleet/fleet-recheck-reply.js';
-import { isOrdersAsk } from '../fleet/orders-ask.js';
 import { formatOrdersReply } from '../fleet/orders-reply.js';
 import { readOrderTrace } from '../fleet/order-trace.js';
-import { isReviewAsk } from '../fleet/review-ask.js';
 import { readReviewPick } from '../fleet/review-pick.js';
 import { formatReviewPickReply } from '../fleet/review-pick-reply.js';
-import { isBridgeAsk } from '../fleet/bridge-ask.js';
 import { formatBridgeCheckReply } from '../fleet/bridge-check-reply.js';
 import { readFleetBridgeCheck } from '../../mcp/fleet-bridge-check.js';
-import { isOwnersAsk } from '../fleet/owners-ask.js';
 import { isPeersAsk, parsePeersAsk } from '../fleet/peers-ask.js';
 import { readPeerLedger } from '../agentnet/peer-ledger.js';
 import { formatPeerLedgerReply } from '../fleet/peer-ledger-reply.js';

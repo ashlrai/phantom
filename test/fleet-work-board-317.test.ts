@@ -302,6 +302,24 @@ describe('listWorkBoard on real durable stores', { timeout: 60_000 }, () => {
     expect(scoped.state).toBe('RECEIVED');
   });
 
+  it('filters by the shared repo-scope rule, case-insensitively, with a true matched total', () => {
+    post(filterRequest('req-repo-post', { body: { kind: 'work.post', repo: 'Fake-Org/Fake-Repo', claimKeys: [] } }));
+    now += 1_000;
+    post(filterRequest('req-repo-key', { body: { kind: 'work.post', repo: 'fake-org/other-repo', claimKeys: ['path:fake-org/fake-repo:docs/**'] } }));
+    now += 1_000;
+    post(filterRequest('req-repo-queue', { body: { kind: 'work.post', repo: 'fake-org/other-repo', claimKeys: ['queue:fake-q-7'] } }));
+    now += 1_000;
+    post(filterRequest('req-repo-none', { body: { kind: 'work' } }));
+    now += 1_000;
+    const ids = (result: ReturnType<typeof listWorkBoard>) => result.items.map(item => item.id).sort();
+    // Own repo slug (any case) or a claim key scoped to the repo matches; a
+    // queue: key names no repo and a body naming no repo never matches.
+    expect(ids(listWorkBoard({ root, now, repo: 'fake-org/fake-repo' }))).toEqual(['req-repo-key', 'req-repo-post']);
+    expect(listWorkBoard({ root, now, repo: 'FAKE-ORG/FAKE-REPO' }).matched).toBe(2);
+    expect(ids(listWorkBoard({ root, now, repo: 'fake-org/other-repo' }))).toEqual(['req-repo-key', 'req-repo-queue']);
+    expect(listWorkBoard({ root, now, repo: 'fake-org/absent' })).toMatchObject({ items: [], matched: 0 });
+  });
+
   it('filters by the shared claim-key overlap rule with a true matched total', () => {
     // work.post bodies carry a claimKeys list; work.claim/work.release/
     // work.result bodies carry their own claimKey — every other body kind

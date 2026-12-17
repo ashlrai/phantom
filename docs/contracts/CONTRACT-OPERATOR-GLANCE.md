@@ -18,4 +18,4 @@ and agents. `formatOperatorGlance` is the only reply text.
 
 ## Verify
 
-`test/operator-glance.test.ts` and `src/web-ui/routes/verse/mobile/screens/OperatorGlance.test.tsx`.
+`test/operator-glance.test.ts` and `src/web-ui/routes/verse/fleet/FleetStatusLink.glance.test.tsx`.

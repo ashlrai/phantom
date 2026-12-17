@@ -107,7 +107,7 @@ describe('portfolio shared vocabulary, guards, snapshot-read, and CLI helpers', 
 
     const batchLines = Array.from({ length: 6 }, (_, i) =>
       `- READY RQ-PHANTOM-${i} (repo=${FLEET_REPOS[0]}, pool=devin, tier=work): Touch src/core/a${i}.ts; run npm test.`);
-    const plan = await planRestock(batchLines.join('\n'), async () => ({ code: 0, reason: 'ready' }), { isDir: () => true });
+    const plan = await planRestock(batchLines.join('\n'), async (item) => ({ code: 0, output: `GO ${item.jobId}\n` }), { isDir: () => true });
     expect(plan.jobs).toHaveLength(1);
     const expectedPrefix = rqBacklog.rqDigest(JSON.stringify(batchLines)).slice(0, 12).toUpperCase();
     expect(plan.jobs[0]!.jobId).toBe(`RQ-RESTOCK-PHANTOM-${expectedPrefix}`);

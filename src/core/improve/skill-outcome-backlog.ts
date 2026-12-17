@@ -60,7 +60,9 @@
  *    (retrieval ranking, nudge drafts, distillation), with the usual
  *    no-change escape when the card is already superseded or withdrawn or
  *    the window no longer reproduces. Skill cards are host-signed ledger
- *    records an agent cannot rewrite; withdrawing one is owner-only.
+ *    records an agent cannot rewrite; withdrawing one is the sanctioned
+ *    `phm skills deprecate|revoke` transition (skill-lifecycle.ts), which
+ *    appends an attested successor revision — never an edit.
  *  - Dedup is downstream. The item id embeds a stable hash of the group
  *    identity (skillId + revision — never the counts or timestamps), so a
  *    refresh re-derives the same id and appendUserBacklogItems adds only
@@ -177,7 +179,7 @@ function terminalTally(row: TrajectorySkillOutcomeRow): string {
   return entries.map(([key, count]) => `${key} ${count}`).join(', ');
 }
 
-const NO_CHANGE = 'If the card is already superseded or withdrawn, the projection window has rolled forward, or the cause is owner-only (a card withdrawal is a host-signed ledger act only the owner can take) — report no-change and name the evidence.';
+const NO_CHANGE = 'If the card is already superseded or withdrawn, the projection window has rolled forward, or the withdrawal itself is not warranted by the evidence — report no-change and name the evidence.';
 
 function skillOutcomePrompt(row: TrajectorySkillOutcomeRow, card: SkillCard, windowHours: number): string {
   const name = fieldText(card.name) || fieldText(row.skillId, 160);
@@ -193,7 +195,7 @@ function skillOutcomePrompt(row: TrajectorySkillOutcomeRow, card: SkillCard, win
     '',
     'The evidence is the trajectory-learning projection (`trajectoryLearning.skillOutcomes`, published only after the skill-observation sample gate) over the skill-use ledger (~/.ashlr/skills/uses dated jsonl) joined to the dispatch, outcome, agent-action and post-merge ledgers; `phm skills list --outcomes --json` prints the same per-skill tallies and `phm fleet status --json` exposes trajectoryLearning.skillOutcomes. The card corpus lives under ~/.ashlr/skills/cards (src/core/fleet/skill-records.ts, skill-outcomes.ts; the join is src/core/autonomy/trajectory-records.ts).',
     '',
-    'Selections are observe-only records — the card did not steer those runs, so this is association evidence, not proven causation: the pattern this card captures keeps company with work that did not hold. Find out why: check whether the card\'s guidance (name, summary, trigger, steps, taskKinds, commandKinds and tags under ~/.ashlr/skills/cards) is wrong for the task kinds it selects on, whether retrieval ranking (src/core/fleet/skill-retrieval.ts) keeps surfacing it on the wrong work, or whether the nudge drafts (src/core/fleet/skill-nudge.ts) or distillation (src/core/fleet/skill-library.ts) keep re-teaching the failing pattern. Fix the cause in this repository\'s skill machinery. Skill cards are host-signed ledger records an agent cannot rewrite or withdraw; if the right fix is withdrawing or rewriting this card itself, that is owner-only — report no-change and name the evidence. Run the affected suite. ' + NO_CHANGE,
+    'Selections are observe-only records — the card did not steer those runs, so this is association evidence, not proven causation: the pattern this card captures keeps company with work that did not hold. Find out why: check whether the card\'s guidance (name, summary, trigger, steps, taskKinds, commandKinds and tags under ~/.ashlr/skills/cards) is wrong for the task kinds it selects on, whether retrieval ranking (src/core/fleet/skill-retrieval.ts) keeps surfacing it on the wrong work, or whether the nudge drafts (src/core/fleet/skill-nudge.ts) or distillation (src/core/fleet/skill-library.ts) keep re-teaching the failing pattern. Fix the cause in this repository\'s skill machinery. Skill cards are host-signed append-only ledger records an agent cannot rewrite — but withdrawing one is sanctioned: `phm skills deprecate <skill-id>` (or `revoke` for the stronger verdict) appends an attested successor revision carrying the terminal status, and retrieval never falls back across it. If the evidence warrants withdrawing this card itself, run that transition; if the right fix is only in the machinery that wrote or ranks it, fix that instead. Run the affected suite. ' + NO_CHANGE,
   ].join('\n');
 }
 

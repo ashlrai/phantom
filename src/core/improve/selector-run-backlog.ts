@@ -89,6 +89,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { SELECTOR_SCHEMA } from '../routing/selector.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell set is small and closed. */
 export const SELECTOR_RUN_BACKLOG_MAX_ITEMS = 8;
@@ -138,9 +139,6 @@ export interface SelectorRunItemsOptions {
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 

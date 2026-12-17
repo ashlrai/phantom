@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { isAwaitMs } from '../util/await-support.js';
 import { advanceReleaseCandidate, type ReleaseAdvanceReport } from './release-advance.js';
 import { advanceReleaseCandidateOnce, type ReleaseAdvanceOnceReport } from './release-advance-once.js';
 import type { GitRunner } from '../verse/git-ops.js';
@@ -32,7 +33,7 @@ export interface WaitOptions {
 export const MAX_TIMEOUT_MS = 3_600_000;
 export const MAX_POLL_MS = 60_000;
 export function validWaitDuration(value: number, max: number): boolean {
-  return Number.isSafeInteger(value) && value >= 1 && value <= max;
+  return isAwaitMs(value, max);
 }
 
 interface Observation {

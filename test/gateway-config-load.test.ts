@@ -6,11 +6,16 @@
  *
  * Hermetic: HOME points at a temp dir; no network, no spawn.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gatewaysConfigProblems, loadConfigReadOnly, loadConfigReadOnlyStrict } from '../src/core/config.js';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) };
+});
 
 const SECRET = 'SECRETVALUE';
 let home: string; let savedHome: string | undefined;
@@ -100,11 +105,46 @@ describe('config load', () => {
     const warned = warn.mock.calls.map(call => String(call[0])).filter(text => text.includes('gateways'));
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain('gateways.anthropic: userinfo-not-allowed');
+    expect(warned[0]).toContain(process.platform === 'win32' ? 'notepad' : 'vi ');
     expect(warned[0]).not.toContain(SECRET);
     let message = '';
     try { loadConfigReadOnlyStrict(); } catch (error) { message = (error as Error).message; }
     expect(message).toContain('Refusing autonomous activation');
     expect(message).toContain('gateways.anthropic: userinfo-not-allowed');
+    expect(message).toContain('correct the listed fields');
     expect(message).not.toContain(SECRET);
+  });
+
+  it.each([
+    [SECRET, 'is not valid JSON'],
+    ['[]', 'does not contain a JSON object'],
+    ['{"localInference":{"provider":"unrecognized"}}', 'localInference.provider: must be one of'],
+  ])('warns during normal reads and refuses activation for invalid config (%#)', (raw, reason) => {
+    writeConfig({});
+    const path = join(home, '.ashlr', 'config.json');
+    writeFileSync(path, raw);
+    const command = `${process.platform === 'win32' ? 'notepad' : 'vi'} '${path}'`;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    loadConfigReadOnly();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.lastCall?.[0]).toContain(reason);
+    expect(warn.mock.lastCall?.[0]).toContain(command);
+    expect(warn.mock.lastCall?.[0]).not.toContain(SECRET);
+    expect(() => loadConfigReadOnlyStrict()).toThrow(reason);
+    expect(() => loadConfigReadOnlyStrict()).toThrow(command);
+    expect(() => loadConfigReadOnlyStrict()).not.toThrow(SECRET);
+  });
+
+  it.each([
+    ['EACCES', 'access was denied', process.platform === 'win32' ? 'Get-Acl -LiteralPath' : 'chmod u+r'],
+    ['EISDIR', '(EISDIR)', process.platform === 'win32' ? 'Get-Item -LiteralPath' : 'ls -ld'],
+  ])('gives a specific first step for %s config reads', (code, reason, command) => {
+    writeConfig({});
+    vi.mocked(readFileSync).mockImplementationOnce(() => { throw Object.assign(new Error(SECRET), { code }); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    loadConfigReadOnly();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+    expect(warn.mock.lastCall?.[0]).toContain(command);
+    expect(warn.mock.lastCall?.[0]).not.toContain(SECRET);
   });
 });

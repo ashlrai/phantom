@@ -88,7 +88,7 @@ it('folds a CheckRun rollup into the real CI window', () => {
   expect(window).toEqual({
     startMs: Date.parse('2026-11-28T20:05:00Z'),
     completeMs: Date.parse('2026-11-28T20:20:00Z'),
-    allTerminal: true, checks: 2, pending: 0,
+    allTerminal: true, checks: 2, pending: 0, green: true,
   });
 });
 
@@ -104,7 +104,7 @@ it('keeps pending and StatusContext-only evidence honest', () => {
     checkRun(),
     { __typename: 'StatusContext', context: 'external/ci', state: 'PENDING' },
   ]);
-  expect(gated).toMatchObject({ allTerminal: false, pending: 1 });
+  expect(gated).toMatchObject({ allTerminal: false, pending: 1, green: null });
   // StatusContext-only suites carry no measured boundaries: nothing to stamp.
   const contextsOnly = ciWindowFromRollup([{ __typename: 'StatusContext', context: 'ci', state: 'SUCCESS' }]);
   expect(contextsOnly).toMatchObject({ startMs: null, completeMs: null, allTerminal: true, checks: 1 });
@@ -112,6 +112,9 @@ it('keeps pending and StatusContext-only evidence honest', () => {
   expect(ciWindowFromRollup([])).toMatchObject({ allTerminal: false, checks: 0 });
   expect(ciWindowFromRollup('nope')).toBeNull();
   expect(ciWindowFromRollup([null, 7])).toMatchObject({ pending: 2, allTerminal: false });
+  expect(ciWindowFromRollup([checkRun({ conclusion: 'FAILURE' })])).toMatchObject({ green: false });
+  expect(ciWindowFromRollup([checkRun({ conclusion: null })])).toMatchObject({ green: null });
+  expect(ciWindowFromRollup([checkRun({ conclusion: 'SKIPPED' })])).toMatchObject({ green: null });
 });
 
 it('parses the gh pr view envelope and rejects malformed documents', () => {
@@ -191,7 +194,10 @@ it('stamps ci_start and ci_complete from real check timestamps', async () => {
     event: 'ci_start', job: JOB, ts: '2026-11-28T20:05:00.000Z',
     url: PR_URL, repo: REPO, head: 'abc123def456', checks: 2, source: CI_BOUNDARY_SOURCE,
   });
-  expect(rows[2]).toMatchObject({ event: 'ci_complete', job: JOB, ts: '2026-11-28T20:20:00.000Z' });
+  expect(rows[2]).toMatchObject({
+    event: 'ci_complete', job: JOB, ts: '2026-11-28T20:20:00.000Z',
+    ci_green: true, ci_wall_ms: 900_000, observed_at: new Date(NOW).toISOString(),
+  });
   // State persisted for durable dedup.
   const stateDoc = JSON.parse(await readFile(statePath(root), 'utf8')) as { schema: string; jobs: Record<string, { start: string; complete: string }> };
   expect(stateDoc.schema).toBe(CI_BOUNDARY_SYNC_SCHEMA);

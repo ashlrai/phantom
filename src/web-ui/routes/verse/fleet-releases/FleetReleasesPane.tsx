@@ -61,6 +61,7 @@ export function FleetReleasesPane({ visible }: PaneProps) {
   const refetch = useRefetch(opsReleasesQuery);
   const refetchPr = useRefetch(releasePrQuery);
   const refetchCi = useRefetch(ciRunsQuery);
+  const [prPollingPaused, setPrPollingPaused] = useState(false);
   const [mergeNotices, setMergeNotices] = useState<Record<string, MergeNotice>>({});
   const [now, setNow] = useState(() => Date.now());
   const phantomNotice = Object.entries(mergeNotices).find(([name]) => name === 'phantom' || name.endsWith('/phantom'))?.[1];
@@ -68,7 +69,7 @@ export function FleetReleasesPane({ visible }: PaneProps) {
   const updateStatus = updateRead.data ?? (phantomNotice ? getQuerySnapshot<Awaited<ReturnType<typeof updateStatusQuery.fetch>>>(updateStatusQuery.key).data : undefined);
   const refetchUpdate = useRefetch(updateStatusQuery);
   usePollWhileVisible(refetch, 60_000, { enabled: visible });
-  usePollWhileVisible(refetchPr, 60_000, { enabled: visible });
+  usePollWhileVisible(refetchPr, 60_000, { enabled: visible && !prPollingPaused });
   usePollWhileVisible(() => { setNow(Date.now()); refetchCi(); }, 300_000, { enabled: visible });
   usePollWhileVisible(() => {
     const current = Date.now();
@@ -85,6 +86,7 @@ export function FleetReleasesPane({ visible }: PaneProps) {
   return <section className={styles.root} aria-label="Release train">
     <p className={styles.lead}>{waitingHeadline(data.repos)}</p>
     <p className={styles.header}>{data.repos.length} repos · read {formatRelative(data.generatedAt)}</p>
+    <Button size="sm" onClick={() => setPrPollingPaused(prev => !prev)}>{prPollingPaused ? 'Resume release PR polling' : 'Pause release PR polling'}</Button>
     <p role="status">{pipelineLabel(desktopUpdate?.phase ?? null)}</p>
     {data.sourceState !== 'healthy' && <p className={styles.notice} role="status">Release data may be incomplete.</p>}
     {prRead.status === 'error' && <p className={styles.notice} role="status">Release PR state is unavailable.</p>}
@@ -119,6 +121,7 @@ export function FleetReleasesPane({ visible }: PaneProps) {
         {pr && <div className={styles.prBlock}>
           <div className={styles.headline} data-tone={pr.tone}>{'href' in pr && pr.href ? <a href={pr.href} target="_blank" rel="noopener noreferrer">{pr.headline}</a> : pr.headline}</div>
           {line && <><div role="status" className={styles.headline} data-tone={guard?.blockMerge ? 'warn' : undefined}>{line}</div>{prNumber !== undefined && <Button size="sm" onClick={() => openInterjectDialog({ prefill: releaseTellPrefill(repo.repo, prNumber, line) })}>Tell the leaders</Button>}</>}
+          {releasePr && <div className={styles.muted}>Observed PR head: {releasePr.headSha ? <code title={releasePr.headSha}>{releasePr.headSha.slice(0, 12)}</code> : 'unknown'} · Not proof of release qualification</div>}
           {'checks' in pr && pr.checks.length > 0 && <div className={styles.checks} aria-label="Release PR checks">{pr.checks.map((check, checkIndex) => {
             const label = `${check.name} · ${check.state}`;
             const className = `${styles.chip} ${styles[check.state]}`;

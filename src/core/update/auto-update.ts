@@ -29,6 +29,7 @@
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { readJsonSyncOrNull } from '../util/json-read.js';
 
 export const UPDATER_LABEL = 'ai.ashlr.updater';
 export const DAEMON_LABEL = 'ai.ashlr.daemon';
@@ -49,10 +50,6 @@ function writePrivateJson(path: string, value: unknown): void {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, path);
 }
-function readJson<T>(path: string): T | null {
-  try { return JSON.parse(fs.readFileSync(path, 'utf8')) as T; } catch { return null; }
-}
-
 // ---------------------------------------------------------------------------
 // Learned cadence
 // ---------------------------------------------------------------------------
@@ -91,7 +88,7 @@ export function nextSchedule(prev: UpdateSchedule, latest: string | null, nowMs:
 }
 
 export function readSchedule(home = homedir()): UpdateSchedule {
-  const value = readJson<UpdateSchedule>(schedulePath(home));
+  const value = readJsonSyncOrNull<UpdateSchedule>(schedulePath(home));
   return value?.schema === 'phantom.update.schedule.v1' && Array.isArray(value.seenAt) ? value : emptySchedule();
 }
 export function writeSchedule(schedule: UpdateSchedule, home = homedir()): void { writePrivateJson(schedulePath(home), schedule); }
@@ -134,7 +131,7 @@ export function residentRequest(version: string, releaseRoot: string, status: Re
 }
 
 export function readResidentRequest(home = homedir()): ResidentRequest | null {
-  const value = readJson<ResidentRequest>(residentRequestPath(home));
+  const value = readJsonSyncOrNull<ResidentRequest>(residentRequestPath(home));
   return value?.schema === 'phantom.update.resident-request.v1' ? value : null;
 }
 export function writeResidentRequest(request: ResidentRequest, home = homedir()): void { writePrivateJson(residentRequestPath(home), request); }

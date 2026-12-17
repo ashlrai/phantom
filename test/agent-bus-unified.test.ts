@@ -27,6 +27,7 @@ import { enqueueBusWake } from '../src/core/fleet/bus-wake-queue.js';
 import { publishGroupPresence, subscribeGroup } from '../src/core/fleet/bus-group.js';
 import { busBodyKind, busBodySchema, busBodyThread, busV2ContractSummary } from '../src/core/agents/bus-v2-schema.js';
 import { appendBusHop } from '../src/core/fleet/bus-hoplog.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -3166,7 +3167,9 @@ describe('terminal work.status wakes live claim holders', () => {
     // reports the true distinct-holder total so a bounded fan-out never reads
     // as a complete one.
     expect(done).toMatchObject({ status: 'posted', claimHoldersWoken: 32, claimHolders: 35 });
-  });
+    // 35 claim writes plus 32 wake receipts are real filesystem I/O; a loaded
+    // hosted macOS runner exceeded the 5 s default once (1 of 1,718 files).
+  }, 30_000);
 
   it('reports claim-holders unknown when the coordination table is unreadable', async () => {
     const options = ready();
@@ -5105,7 +5108,7 @@ describe('CLI session adapters', () => {
         // substring would also pass on a longer sibling export that merely
         // shares the prefix (runCodexBusAdapterV2 for runCodexBusAdapter).
         const source = readFileSync(fileURLToPath(new URL(`../${adapter.engine.module}`, import.meta.url)), 'utf8');
-        const entry = adapter.engine.entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const entry = escapeRegExp(adapter.engine.entry);
         expect(source).toMatch(new RegExp(`export\\s+async\\s+function\\s+${entry}(?![A-Za-z0-9_$])`));
       }
     }

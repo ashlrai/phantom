@@ -36,6 +36,7 @@ import { releaseLaneHold, type LaneHoldOptions } from './runs-lane-hold.js';
 import type { LaneTargetsV1 } from './runs-lane-targets.js';
 import type { appendBusInbox } from './bus-inbox.js';
 import { postResetReleaseNotice, type ResetReleaseBusPost } from './reset-release-bus-notice.js';
+import { errorMessage } from '../util/errors.js';
 
 export const RESET_RELEASES_FILE = 'queue/reset-releases.jsonl';
 const DISPATCH_EVENTS_FILE = 'dispatch-events.log';
@@ -82,7 +83,6 @@ export interface StartResetReleaseOptions {
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
 const text = (value: unknown): string | null => typeof value === 'string' ? value : null;
-const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 /** The only lanes Phantom may release on its own. A manual hold is never a candidate. */
 export function planResetReleases(rows: UsageResetRow[]): UsageResetRow[] {
@@ -122,7 +122,7 @@ export async function runResetReleaseOnce(opts: RunResetReleaseOptions = {}): Pr
     try {
       await release(row.lane, { runsDir, now: () => new Date(nowMs), changedBy: RELEASED_BY, reason });
     } catch (error) {
-      result.errors.push({ lane: row.lane, message: message(error) });
+      result.errors.push({ lane: row.lane, message: errorMessage(error) });
       continue;
     }
     const released: ResetReleaseRow = {
@@ -135,7 +135,7 @@ export async function runResetReleaseOnce(opts: RunResetReleaseOptions = {}): Pr
       await mkdir(join(runsDir, 'queue'), { recursive: true });
       await appendLine(join(runsDir, RESET_RELEASES_FILE), `${JSON.stringify(record)}\n`);
     } catch (error) {
-      result.errors.push({ lane: row.lane, message: `release recorded but audit append failed: ${message(error)}` });
+      result.errors.push({ lane: row.lane, message: `release recorded but audit append failed: ${errorMessage(error)}` });
     }
     result.bus.push(postResetReleaseNotice(record, opts.postBus, { root: opts.busRoot, now: () => nowMs }));
     // Observational only — releaseLaneHold audits lane-target-changes.log but
@@ -174,7 +174,7 @@ export function startResetReleaseLoop(opts: StartResetReleaseOptions = {}): void
         loopState.lastRunAt = run.at;
         loopState.lastError = run.errors.length ? run.errors.map((e) => `${e.lane}: ${e.message}`).join('; ') : null;
       })
-      .catch((error: unknown) => { loopState.lastError = message(error); })
+      .catch((error: unknown) => { loopState.lastError = errorMessage(error); })
       .finally(() => { tickInFlight = null; });
   };
   timer = scheduler.set(fire, intervalMs);

@@ -1,9 +1,13 @@
 /** Fleet apps tools are installed only by the MCP CLI entry point. */
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { registerNativeTools, type NativeToolImpl } from './mcp-native.js';
+import { registerNativeToolPreparation, registerNativeTools, type NativeToolImpl } from './mcp-native.js';
 import { FLEET_APPS } from './fleet/app-await.js';
-import './comms/unified-inbox-apps-recovery.js';
+
+// The apps-recovery source for the unified inbox. Installing it loads the
+// inbox's ~250-module graph, so it waits for the first tool call instead of
+// riding every gateway start and `phm mcp list`.
+const installAppsRecovery = (): Promise<unknown> => import('./comms/unified-inbox-apps-recovery.js');
 
 const runsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 
@@ -181,4 +185,5 @@ const tools: NativeToolImpl[] = [
 
 export function registerFleetNativeTools(): void {
   registerNativeTools(tools);
+  registerNativeToolPreparation(installAppsRecovery);
 }

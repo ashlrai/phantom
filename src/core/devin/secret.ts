@@ -25,6 +25,7 @@
  */
 import { spawn } from 'node:child_process';
 
+import { readKeychainSecret } from '../secrets/keychain-read.js';
 import { DEVIN_KEY_PATTERN } from './types.js';
 
 export const DEVIN_KEYCHAIN_SERVICE = 'ai.ashlr.devin' as const;
@@ -127,13 +128,19 @@ export async function storeDevinKey(key: string, deps: DevinKeyStoreDeps = {}): 
 export async function readDevinKey(deps: DevinKeyStoreDeps = {}): Promise<string | null> {
   if (!supported(deps)) return null;
   try {
-    const result = await (deps.run ?? defaultSecurityRunner)(
-      ['find-generic-password', '-s', DEVIN_KEYCHAIN_SERVICE, '-a', DEVIN_KEYCHAIN_ACCOUNT, '-w'],
-      null,
+    // One shared, prompt-guarded reader (breaker, process-group kill, dialog
+    // cleanup): see src/core/secrets/keychain-read.ts. An injected runner is a test double.
+    const result = await readKeychainSecret(
+      { service: DEVIN_KEYCHAIN_SERVICE, account: DEVIN_KEYCHAIN_ACCOUNT },
+      {
+        platform: 'darwin',
+        ...(deps.run === undefined ? {} : {
+          run: async (args: string[]) => deps.run!(args, null),
+        }),
+      },
     );
-    if (result.timedOut || result.code !== 0) return null;
-    const key = result.stdout.trim();
-    return isDevinApiKey(key) ? key : null;
+    if (!result.ok) return null;
+    return isDevinApiKey(result.value.trim()) ? result.value.trim() : null;
   } catch {
     return null;
   }

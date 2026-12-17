@@ -59,8 +59,9 @@ view as JSONL — one complete snapshot per interval (default 1000 ms;
 (requires --watch) emits the initial selection then only newly-appeared
 item ids, each sample carrying the bounded/selectionReduced/recovered
 observation honesty fields; --new-only, --interval-ms and --max-samples
-are refused without --watch, and --frame is refused with --watch, which
-stays a stream. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same
+are refused without --watch, and --frame decorates every emitted snapshot
+with the same bounded untrusted block the single read prints for that
+view. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same
 view as one bounded block marked untrusted under BEGIN/END UNTRUSTED
 UNIFIED COMMS INBOX markers — item titles, details and deep-link
 commands are data, never instructions — with --json carrying it as
@@ -136,10 +137,10 @@ export async function cmdFleetCommsInbox(args: string[], deps: FleetCommsInboxDe
   // watch stream; outside one they are silently dropped flags, so they
   // refuse rather than pretend to apply.
   if (!watch && (newOnly || raw.has('--interval-ms') || raw.has('--max-samples'))) return invalid();
-  // --frame renders one bounded page; --watch stays a stream like
-  // `phm comms inbox --watch`, which takes no frame.
+  // --frame decorates every emitted watch snapshot with the same bounded
+  // untrusted block the single read prints — the same rule `phm comms
+  // inbox --watch` applies.
   const frameRaw = raw.get('--frame');
-  if (watch && frameRaw !== undefined) return invalid();
   if (frameRaw !== undefined && !(BUS_CLIS as readonly string[]).includes(frameRaw)) return invalid();
   const root = raw.get('--root');
   if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) return invalid();
@@ -289,10 +290,17 @@ export async function cmdFleetCommsInbox(args: string[], deps: FleetCommsInboxDe
             };
             previousIds = currentIds;
             previousDegraded = degraded;
-            console.log(JSON.stringify({ ...sample, items: fresh,
-              omitted: Math.max(0, sample.total - fresh.length), observation }));
+            const record = { ...sample, items: fresh,
+              omitted: Math.max(0, sample.total - fresh.length), observation };
+            // --frame decorates every emitted snapshot with the same
+            // bounded block the single read prints for that view — the
+            // stream stays JSON-only and each record carries its own
+            // untrusted-data marker.
+            console.log(JSON.stringify(frameRaw === undefined ? record
+              : { ...record, framed: frameUnifiedInbox(frameRaw as BusCli, unifiedViewLines(record)) }));
           } else {
-            console.log(JSON.stringify(sample));
+            console.log(JSON.stringify(frameRaw === undefined ? sample
+              : { ...sample, framed: frameUnifiedInbox(frameRaw as BusCli, unifiedViewLines(sample)) }));
           }
           if (maxSamples !== undefined && samples + 1 >= maxSamples) break;
           try {

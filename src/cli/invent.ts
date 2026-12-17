@@ -23,9 +23,21 @@ async function loadCfg(): Promise<AshlrConfig> {
     return loadConfig();
   } catch {
     return {
-      provider: 'anthropic',
-      models: { ollama: 'http://127.0.0.1:11434' },
-    } as unknown as AshlrConfig;
+      version: 1,
+      roots: [],
+      editor: 'cursor',
+      staleDays: 30,
+      categories: {},
+      tidyRules: [],
+      keepers: [],
+      models: {
+        lmstudio: 'http://localhost:1234',
+        ollama: 'http://127.0.0.1:11434',
+        providerChain: ['anthropic'],
+      },
+      telemetry: {},
+      tools: {},
+    };
   }
 }
 

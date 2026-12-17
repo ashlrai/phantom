@@ -45,6 +45,19 @@ prove that no provider work occurred. Native Windows workers report
 `worker-kill-cancellation-unsupported` before launch because owned cancellation
 is not implemented there; the local HTTP worker remains supported.
 
+### Spend each pool down before it resets
+
+`phm pools` gives every connected pool a burn target: what is left divided by
+the hours to its reset, so a pool spent at that pace ends its window at about
+100%. `phm pools --watch` re-reads the view every 30 seconds (`--interval` sets
+5 to 3600) and opens each frame with an `ALERT` line for any pool whose current
+reading projects over 10% unused at its reset. The desktop Pools pane shows the
+same alerts above its cards. Both are read-only: they say which pool needs work,
+and the scheduler's burn-down plan decides the spend order (pools that would
+waste soonest first, metered credit only up to its included balance). Pools you
+connect beyond the built-in ones go in [custom resources](#custom-resources).
+`phm pools --help` lists every view.
+
 ## Live resource inventory and evidence
 
 `phm usage resource-live --json` collects readings into
@@ -69,7 +82,7 @@ This does not enroll a worker, authorize overage, or reserve spend.
 | Cursor | Agent check of personal usage and cycle | [Cursor Dashboard](https://cursor.com/dashboard?tab=usage); the [Cursor Admin API](https://cursor.com/docs/account/teams/admin-api) documents team usage and is not proof of this personal entitlement. |
 | Grok Bot desktop | Agent check of the separate Bot allowance and reset | [Grok Bot FAQ](https://docs.x.ai/grok-bot/faq). Do not copy the Grok Build allowance or assume a link grants a Bot balance. |
 | Devin Cloud / Devin CLI SWE-2 Flash | Official org usage and sessions, and a separate native model catalog reading for the CLI preview | [Devin API overview](https://docs.devin.ai/api-reference/overview) and [Devin CLI models](https://docs.devin.ai/cli/models). Preview availability is not a Cloud ACU balance. |
-| Z.ai GLM Coding Lite | Derived from the lane's own recorded calls; signed-in page fallback | [GLM Coding Plan](https://docs.z.ai/devpack/overview) and [subscription management](https://z.ai/manage-apikey/subscription). |
+| Z.ai GLM Coding Lite | The configured `zai` lane's five-hour quota publication, with a weekly reading when available | [GLM Coding Plan](https://docs.z.ai/devpack/overview) and [subscription management](https://z.ai/manage-apikey/subscription). |
 | LM Studio and Ollama | Official loopback model inventories | [LM Studio `GET /v1/models`](https://lmstudio.ai/docs/developer/openai-compat/models) and [Ollama `GET /api/tags`](https://docs.ollama.com/api/tags). Model counts, not token caps; no request generates model output. |
 
 The resident reader runs only `agy -p "/usage" --output-format json`, with a
@@ -614,7 +627,7 @@ KILL, pauses, uncertainty holds and account reserves remain authoritative. This
 command does not authenticate accounts, install a service, renew allowance or
 deploy production. A usable evaluator must offer meaningful additional headroom:
 an already-passing binary test cannot prove repeated strict improvement. The
-[Hub verification benchmark proposal](https://github.com/ashlrai/ashlr-hub/blob/master/artifacts/hub-verification-benchmark-plan.md)
+[Hub verification benchmark proposal](https://github.com/ashlrai/phantom/blob/master/artifacts/hub-verification-benchmark-plan.md)
 records a candidate graded metric and its still-unfinished evaluator requirements.
 
 ### Inspect a completed predecessor
@@ -3020,11 +3033,37 @@ the standalone resource-pool CLI.
 
 ## Z.ai GLM Coding Lite lane
 
-Phantom runs coding tasks on Z.ai models through a lane mapped to queue
-tiers. The lane exposes two models, glm-5.3 (work) and glm-5.3-flash
-(fast). See [Z.ai GLM Coding Lite lane](lanes/zai.md) for models, credit
-formula, included allowance, rolling-window pacing, error classes, and test
-fixtures.
+Use the existing `zai` lane and `glm-lite` resource ID. The macOS dispatcher
+uses its configured slot target and the shared market's capability, tier,
+clearance and hold rules. With a fresh five-hour reading and unused allowance,
+eligible work gets deadline priority when the pool is projected to leave
+credits unused, or while there are too few readings to forecast burn. An
+exhausted five-hour reading holds the lane until the window ends or a newer reading shows
+headroom. Claude Code runs `glm-5.3-flash` for `fast` and `glm-5.3` for `work`
+through the [Z.ai Coding Plan endpoint](https://docs.z.ai/devpack/tool/claude).
+The launcher's local pacer reserves headroom against both quota limits.
+
+`phm pools`, `phm pools --watch` and the desktop Pools pane use the same
+`zai` reading from `<runs>/queue/resources.json`. The row includes `used_frac`
+and `reset_at` for the five-hour window. A `weekly` object with those same
+fields adds the weekly window beside it. Use the actual reset from the
+[subscription view](https://z.ai/manage-apikey/subscription), where the weekly
+cycle is anchored to the account's subscription. `observed_at` gives the
+capture time for the row. Older publications use the file's modification time.
+The pools view requires a reading less than 15 minutes old with a future reset
+within the window. After the reset it waits for a fresh reading. Lane activity
+continues to come from dispatcher status.
+
+Enrollment uses the operator's existing `zai` executor slot with
+`executor_ready`, declared capabilities and its lane-owned credential store.
+With a fleet profile, authorize the `zai` lane against `glm-lite`. The dispatcher
+checks only the store's file metadata and holds the lane if it is missing or
+unsafe. The Security-pinned launcher passes the credential to Claude Code
+through a child-only environment from the existing `~/.zai-lane/api_key` file.
+The reader, scheduler and console work with quota metadata. Z.ai documents
+that the Coding Plan endpoint stops at the included quota. [Z.ai quota FAQ](https://docs.z.ai/devpack/faq)
+
+See [Z.ai GLM Coding Lite lane](lanes/zai.md) for custody and pacing details.
 
 ## Provider research and billing boundaries
 

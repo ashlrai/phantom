@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultStrayReaders, readStraySlots, STRAY_ID_PATTERN } from '../core/fleet/stray-slots.js';
 import { stopStray, StrayStopError, type StrayStopDeps } from '../core/fleet/stray-stop.js';
-import { actOnStuckJobs, defaultRunsDir, stuckNote, type StuckActionDeps, type StuckActionResult } from '../core/fleet/running-stuck.js';
+import { actOnStuckJobs, stuckNote, type StuckActionDeps, type StuckActionResult } from '../core/fleet/running-stuck.js';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 
 const DEFAULT_MAX = 20;

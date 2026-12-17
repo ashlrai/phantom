@@ -1,22 +1,17 @@
 /**
  * data/queue-stats/source.ts: pluggable data sources for `queue.stats.v1`.
  *
- * fixture: works today. queue-now: CI Efficiency's interim `queue_now.v1`
+ * queue-now: CI Efficiency's interim `queue_now.v1`
  * output (payload or loader), mapped to v1. command: stub for `phm queue stats --json` (needs a
  * native or daemon bridge; RQ-QUEUE-3). http: stub for a web route that serves
  * the same JSON. Every source returns parsed, whitelisted data only.
  */
 import { parseQueueStats, type ParseResult } from './schema.js';
-import { QUEUE_STATS_NORMAL } from './fixtures.js';
 import { queueNowToStats } from './queue-now.js';
 
 export interface QueueStatsSource {
-  readonly kind: 'fixture' | 'queue-now' | 'command' | 'http';
+  readonly kind: 'queue-now' | 'command' | 'http';
   load(): Promise<ParseResult>;
-}
-
-export function fixtureQueueStatsSource(payload: unknown = QUEUE_STATS_NORMAL): QueueStatsSource {
-  return { kind: 'fixture', load: async () => parseQueueStats(payload) };
 }
 
 /** CI Efficiency's interim estimator (queue-now.json). `load` returns the raw JSON. */

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getEventListeners } from 'node:events';
+import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { canonical, digest } from '../src/core/universe/artifacts.js';
 import type { UniverseCampaignReadiness } from '../src/core/universe/campaign-readiness.js';
@@ -11,7 +12,9 @@ vi.mock('../src/core/universe/campaign-readiness.js', () => ({ readUniverseCampa
 vi.mock('../src/core/universe/campaign.js', () => ({ runUniverseCampaign: hooks.run }));
 vi.mock('../src/core/universe/resource-runtime-check.js', () => ({ checkResourceGenerationRuntime: hooks.runtime }));
 
-const options = (): UniverseCampaignSupervisorOptions => ({ root: '/private/fixture-store', maxDurationMs: 5_000, pollIntervalMs: 50 });
+// Native canonical fixture paths (resolve) so Windows accepts the valid inputs; invalid ones below stay POSIX-shaped.
+const ROOT = resolve('/private/fixture-store'); const RUNTIME = resolve('/private/runtime.json');
+const options = (): UniverseCampaignSupervisorOptions => ({ root: ROOT, maxDurationMs: 5_000, pollIntervalMs: 50 });
 function report(id: string): UniverseCampaignReadiness {
   return { schemaVersion: 1, readinessScope: 'recorded-campaign-evidence', campaignId: id, universeId: `universe-${id}`,
     observedState: 'ready', sourceState: 'healthy', disposition: 'startable', reasonCode: 'never-started', automaticAction: 'run',
@@ -49,7 +52,7 @@ describe('foreground campaign supervisor input envelope', () => {
   });
 
   it('rejects accessors without invoking them', async () => {
-    const getter = vi.fn(() => '/private/fixture-store');
+    const getter = vi.fn(() => ROOT);
     const input = Object.defineProperty(options(), 'root', { get: getter });
     await expect(superviseUniverseCampaigns(['a'], input)).rejects.toThrow();
     const ids = ['a']; Object.defineProperty(ids, '0', { get: getter });
@@ -58,7 +61,7 @@ describe('foreground campaign supervisor input envelope', () => {
   });
 
   it('detaches caller options and IDs before observations and sends no runtime to readiness', async () => {
-    const f = fixture(); const ids = ['a', 'b']; const config = { ...options(), resourceRuntime: '/private/runtime.json' };
+    const f = fixture(); const ids = ['a', 'b']; const config = { ...options(), resourceRuntime: RUNTIME };
     hooks.read.mockImplementationOnce((id: string) => {
       ids.splice(0); config.root = '/changed'; config.resourceRuntime = '/changed/runtime.json'; config.maxDurationMs = 1;
       return structuredClone(f.reports.get(id)!);
@@ -66,8 +69,8 @@ describe('foreground campaign supervisor input envelope', () => {
     const result = await superviseUniverseCampaigns(ids, config);
     expect(result.status).toBe('completed');
     expect(result.outcomes.map((value) => value.campaignId)).toEqual(['a', 'b']);
-    expect(hooks.read.mock.calls.every(([, value]) => canonical(value) === canonical({ root: '/private/fixture-store' }))).toBe(true);
-    expect(hooks.run.mock.calls.every(([, value]) => value.root === '/private/fixture-store' && value.resourceRuntime === '/private/runtime.json')).toBe(true);
+    expect(hooks.read.mock.calls.every(([, value]) => canonical(value) === canonical({ root: ROOT }))).toBe(true);
+    expect(hooks.run.mock.calls.every(([, value]) => value.root === ROOT && value.resourceRuntime === RUNTIME)).toBe(true);
     expect(JSON.stringify(result)).not.toMatch(/private|runtime\.json|resourceRuntime/);
   });
 });
@@ -167,7 +170,7 @@ describe('bounded explicit enrollment', () => {
     const f = fixture(['a', 'b', 'c']);
     f.reports.get('a')!.resourceRuntimeRequired = true; f.reports.get('c')!.resourceRuntimeRequired = true;
     hooks.runtime.mockReturnValue({ status: 'invalid', checks: [{ code: 'workspace', status: 'failed' }] });
-    const result = await superviseUniverseCampaigns(['a', 'b', 'c'], { ...options(), resourceRuntime: '/private/runtime.json' });
+    const result = await superviseUniverseCampaigns(['a', 'b', 'c'], { ...options(), resourceRuntime: RUNTIME });
     expect(result.status).toBe('incomplete');
     expect(result.outcomes[0]).toMatchObject({ status: 'held', attempted: false, reasonCode: 'resource-runtime-invalid:workspace' });
     expect(result.outcomes[1]).toMatchObject({ status: 'completed', attempted: true });
@@ -182,7 +185,7 @@ describe('bounded explicit enrollment', () => {
     const f = fixture(['a', 'b']);
     for (const value of f.reports.values()) value.resourceRuntimeRequired = true;
     hooks.runtime.mockReturnValue({ status: 'valid', counts: { eligibleWorkers: 0 }, warnings: ['quota-refresh-not-configured'] });
-    const result = await superviseUniverseCampaigns(['a', 'b'], { ...options(), resourceRuntime: '/private/runtime.json' });
+    const result = await superviseUniverseCampaigns(['a', 'b'], { ...options(), resourceRuntime: RUNTIME });
     expect(result.status).toBe('completed'); expect(hooks.run).toHaveBeenCalledTimes(2);
     expect(hooks.runtime).toHaveBeenCalledOnce();
   });
@@ -197,7 +200,7 @@ describe('bounded explicit enrollment', () => {
       else now = 5_001;
       return { status: 'valid' };
     });
-    const result = await superviseUniverseCampaigns(['a'], { ...options(), resourceRuntime: '/private/runtime.json', signal: controller.signal });
+    const result = await superviseUniverseCampaigns(['a'], { ...options(), resourceRuntime: RUNTIME, signal: controller.signal });
     expect(result.status).toBe(status === 'queued-cancel' ? 'cancelled' : status); expect(hooks.run).not.toHaveBeenCalled();
     expect(result.outcomes[0]).toMatchObject({ status: 'cancelled', attempted: false });
     expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
@@ -208,14 +211,14 @@ describe('bounded explicit enrollment', () => {
     f.reports.get('a')!.resourceRuntimeRequired = state !== 'non-resource';
     if (state === 'completed') f.finish('a');
     if (state === 'cancelled') controller.abort();
-    await superviseUniverseCampaigns(['a'], { ...options(), resourceRuntime: '/private/runtime.json', signal: controller.signal });
+    await superviseUniverseCampaigns(['a'], { ...options(), resourceRuntime: RUNTIME, signal: controller.signal });
     expect(hooks.runtime).not.toHaveBeenCalled();
   });
 
   it('does not preflight while a pristine campaign is still owned elsewhere', async () => {
     const f = fixture(['a']); const controller = new AbortController();
     Object.assign(f.reports.get('a')!, { resourceRuntimeRequired: true, disposition: 'owned', reasonCode: 'owner-active' });
-    const result = await superviseUniverseCampaigns(['a'], { ...options(), resourceRuntime: '/private/runtime.json', signal: controller.signal,
+    const result = await superviseUniverseCampaigns(['a'], { ...options(), resourceRuntime: RUNTIME, signal: controller.signal,
       onTransition(event) { if (event.status === 'waiting') controller.abort(); } });
     expect(result.status).toBe('cancelled'); expect(hooks.runtime).not.toHaveBeenCalled();
   });

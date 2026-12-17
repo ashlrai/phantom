@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { evictAll, refetchQuery } from '../../../data/cache.js';
 import type { PaneProps } from '../panes/pane-registry.js';
 import { FleetReleasesPane } from './FleetReleasesPane.js';
@@ -105,7 +105,7 @@ const prFixture = () => ({ v: 1, generatedAt: '2026-10-31T12:00:00Z', sourceStat
   { repo: 'AshlrAI/Phantom', path: '/fixture', notes: ['Fixture note'], pr: {
     number: 1479, title: 'chore(master): release 3.30.0', version: '3.30.0',
     url: 'https://github.com/ashlrai/phantom/pull/1479', openedAt: '2026-10-28T12:00:00Z',
-    updatedAt: '2026-10-31T12:00:00Z', mergeable: 'UNKNOWN', blocked: true, pending: 0,
+    headSha: 'a'.repeat(40), updatedAt: '2026-10-31T12:00:00Z', mergeable: 'UNKNOWN', blocked: true, pending: 0,
     failing: ['Dependency audit (root + Raycast)'], summary: '3.30.0 blocked by Dependency audit (root + Raycast)',
     checks: [{ name: 'Dependency audit (root + Raycast)', state: 'fail', url: 'https://github.com/ashlrai/phantom/actions/runs/1' }],
   } },
@@ -152,4 +152,29 @@ it('keeps tags visible when the release PR read fails or is unsupported', async 
   render(<FleetReleasesPane {...props} />);
   expect(await screen.findByText('Version: 1.2.3 · Tag: v1.2.3')).toBeInTheDocument();
   expect(screen.queryByText('Release PR state is unavailable.')).not.toBeInTheDocument();
+});
+
+it('shows the observed head and pauses only future release PR polling', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-10-31T12:00:00Z'));
+  const fetcher = vi.fn(async (url: string) =>
+    Response.json(url.includes('/release-pr') ? prFixture() : fixture()));
+  vi.stubGlobal('fetch', fetcher);
+  await act(async () => { render(<FleetReleasesPane {...props} />); });
+  const calls = () => fetcher.mock.calls.filter(([url]) => url.includes('/release-pr')).length;
+  expect(screen.getByText('a'.repeat(12))).toHaveAttribute('title', 'a'.repeat(40));
+  expect(screen.getByText(/Not proof of release qualification/)).toBeInTheDocument();
+  const before = calls();
+  expect(before).toBeGreaterThan(0);
+  const pause = screen.getByRole('button', { name: 'Pause release PR polling' });
+  pause.focus();
+  expect(pause).toHaveFocus();
+  fireEvent.click(pause);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(calls()).toBe(before);
+  const resume = screen.getByRole('button', { name: 'Resume release PR polling' });
+  expect(resume).toHaveFocus();
+  fireEvent.click(resume);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(calls()).toBe(before + 1);
 });

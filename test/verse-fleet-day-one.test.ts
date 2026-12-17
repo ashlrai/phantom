@@ -157,7 +157,7 @@ const opsRunner = async (bin: string, args: readonly string[]): Promise<string |
 const AUTHORITY: AuthorityStatusV1 = {
   v: 1, checkedAt: iso(NOW), switch: 'propose', effectiveSwitch: 'off', maxSwitchWithoutGrant: 'off',
   kill: false, rollout: null, policy: null,
-  grant: { state: 'none', reason: null, grantId: null, grantSeq: null, keyId: null, issuedAt: null, expiresAt: null, repos: [], engines: [], maxMode: null, stageIds: [] },
+  grant: { state: 'none', reason: null, grantId: null, grantSeq: null, keyId: null, issuedAt: null, expiresAt: null, surfacePolicy: null, carriedTo: null, repos: [], engines: [], maxMode: null, stageIds: [] },
   ledger: { state: 'empty', head: null, reason: null },
   custody: { installed: null, keyInitialized: null, githubApp: null, claudeToken: null } };
 const NOOP = { ok: false as const, reason: 'not exercised by the day-one smoke' };

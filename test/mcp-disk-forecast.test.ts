@@ -46,11 +46,11 @@ describe('fleet disk forecast', () => {
     history(150);
     expect(await readFleetDiskForecast(root)).toMatchObject({ forecast: { status: 'reached' }, advice: 'avoid-large-writes' });
   });
-  it('reports unknown when either file is missing', async () => {
+  it('reports unknown without history and keeps the forecast without job context', async () => {
     expect(await readFleetDiskForecast(root)).toMatchObject({ forecast: { status: 'unknown' }, advice: 'unknown' });
     history(200);
     rmSync(join(root, 'metrics', 'jobs.jsonl'));
-    expect(await readFleetDiskForecast(root)).toMatchObject({ forecast: { status: 'unknown' }, advice: 'unknown' });
+    expect(await readFleetDiskForecast(root)).toMatchObject({ forecast: { status: 'projected', launchedJobs: null, confidence: 'low' }, advice: 'avoid-large-writes' });
   });
   it('uses the injected reader', async () => {
     history(200);

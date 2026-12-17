@@ -464,30 +464,3 @@ export async function classifyEngineError(
     classifierMs,
   };
 }
-
-/**
- * One-line, secret-free audit string for a classification. Callers persist or
- * log this so the path that produced a decision is recoverable later.
- *
- * Contains only the label set, confidences and provenance — never the stderr
- * that was classified, which can contain paths and tokens.
- */
-export function describeEngineErrorClassification(c: EngineErrorClassification): string {
-  const parts = [
-    `kind=${c.kind}`,
-    `retryable=${c.retryable}`,
-    `source=${c.source}`,
-    `confidence=${c.confidence.toFixed(2)}`,
-  ];
-  if (c.source !== 'classifier' && c.classifierKind) {
-    parts.push(`classifierKind=${c.classifierKind}`);
-  }
-  if (c.classifierConfidence !== undefined && c.source !== 'classifier') {
-    parts.push(`classifierConfidence=${c.classifierConfidence.toFixed(2)}`);
-  }
-  if (c.retryProbability !== undefined) parts.push(`retryP=${c.retryProbability.toFixed(2)}`);
-  if (c.unavailableReason) parts.push(`why=${c.unavailableReason}`);
-  if (c.model) parts.push(`model=${c.model}`);
-  if (c.classifierMs > 0) parts.push(`classifierMs=${c.classifierMs}`);
-  return parts.join(' ');
-}

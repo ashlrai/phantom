@@ -383,7 +383,7 @@ export async function authorSpec(
   const now = new Date().toISOString();
 
   // Check if v1 already exists for this id — if so, return it (idempotent)
-  const existing = loadSpec(id);
+  const existing = loadSpec(id, project ?? undefined);
   if (existing && existing.meta.version === 1) {
     return existing.meta;
   }

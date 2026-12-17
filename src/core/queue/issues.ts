@@ -1,5 +1,6 @@
 import { isFailedJob } from './replay.js';
-import { escapeRegExp, type QueueDocument, type QueueJob } from './schema.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
+import type { QueueDocument, QueueJob } from './schema.js';
 import type { QueueStore } from './store.js';
 
 export interface IssueGroup {

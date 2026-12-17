@@ -28,6 +28,12 @@ import type {
   RollbackSnapshot,
 } from '../core/types.js';
 import { pad, makeColors, isTty, isStderrTty } from './ui.js';
+import {
+  cliErrorMessage,
+  configLoadErrorMessage,
+  moduleUnavailableMessage,
+  writeCliError,
+} from './errors.js';
 import { parsePositiveInt } from './args.js';
 
 // ---------------------------------------------------------------------------
@@ -119,12 +125,35 @@ type RollbackMod = {
   ) => Promise<{ ok: boolean; detail: string }>;
 };
 
-async function importRollback(): Promise<RollbackMod | null> {
+async function importRollback(): Promise<RollbackMod> {
+  return import('../core/swarm/rollback.js') as Promise<RollbackMod>;
+}
+
+async function loadSwarmStore(command: string): Promise<StoreMod | null> {
   try {
-    return await import('../core/swarm/rollback.js') as RollbackMod;
-  } catch {
+    return await importStore();
+  } catch (err) {
+    writeCliError(moduleUnavailableMessage(command, 'the swarm store'), err);
     return null;
   }
+}
+
+async function loadSwarmConfig(): Promise<import('../core/types.js').AshlrConfig | null> {
+  try {
+    const { loadConfig } = await importConfig();
+    return loadConfig();
+  } catch (err) {
+    writeCliError(configLoadErrorMessage(err), err);
+    return null;
+  }
+}
+
+function reportSwarmNotFound(id: string): number {
+  writeCliError(
+    `Swarm "${id}" was not found because no saved record exists in ~/.ashlr/swarms (under $ASHLR_HOME when set). ` +
+    'Run `phm swarms` to list available swarm ids.',
+  );
+  return 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +202,9 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
         noCapture: false,
         yes: false,
         force: false,
-        usageError: 'Usage: ashlr swarm verify <id>',
+        usageError:
+          '`phm swarm verify` requires a swarm id to check task signatures. ' +
+          'Run `phm swarms` to list ids, then `phm swarm verify <id>`.',
       };
     }
     return {
@@ -203,7 +234,9 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
         noCapture: false,
         yes: false,
         force: false,
-        usageError: 'Usage: ashlr swarm approve <id>',
+        usageError:
+          '`phm swarm approve` takes exactly one swarm id and no extra flags so an approval never runs with mistyped options. ' +
+          'Run `phm swarms` to list ids, then `phm swarm approve <id>`.',
       };
     }
     return {
@@ -231,7 +264,9 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
         noCapture: false,
         yes: false,
         force: false,
-        usageError: 'Usage: ashlr swarm rollback <id> [--yes] [--force]',
+        usageError:
+          '`phm swarm rollback` requires a swarm id before any flags so Phantom knows which snapshot to restore. ' +
+          'Run `phm swarms` to list ids, then `phm swarm rollback <id> [--yes] [--force]`.',
       };
     }
     const rest = args.slice(2);
@@ -248,7 +283,9 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
         noCapture: false,
         yes: false,
         force: false,
-        usageError: `unknown flag for rollback: ${unknown}`,
+        usageError:
+          `Unknown flag for rollback: ${unknown}. Only --yes and --force are accepted so rollback never acts on a mistyped option. ` +
+          `Run \`phm swarm rollback ${subId} [--yes] [--force]\` or \`phm swarm --help\`.`,
       };
     }
     return {
@@ -277,7 +314,9 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
         noCapture: false,
         yes: false,
         force: false,
-        usageError: 'Usage: ashlr swarm show <id>',
+        usageError:
+          '`phm swarm show` requires a swarm id to display. ' +
+          'Run `phm swarms` to list ids, then `phm swarm show <id>`.',
       };
     }
     return {
@@ -334,14 +373,19 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
       const parallel = raw !== undefined && /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
       // parseInt accepts fractional/trailing text and unsafe counts; do not truncate this preference.
       if (!Number.isSafeInteger(parallel) || parallel < 1) {
-        result.usageError = `--parallel requires a positive safe integer, got: ${raw ?? '(missing)'}`;
+        result.usageError =
+          `--parallel requires a positive safe integer, got: ${raw ?? '(missing)'}. ` +
+          'Run `phm swarm "<goal>" --parallel 3` or `phm swarm --help`.';
         return result;
       }
       result.parallel = parallel;
       i++;
     } else if (arg === '--resume') {
       const val = args[++i];
-      if (!val) { result.usageError = '--resume requires a swarm id'; return result; }
+      if (!val) {
+        result.usageError = '--resume requires a swarm id. Run `phm swarms` to list ids, then `phm swarm --resume <id>`.';
+        return result;
+      }
       result.resumeId = val;
       i++;
     } else if (arg === '--no-capture') {
@@ -353,19 +397,24 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
       i++;
     } else if (arg === '--project') {
       const val = args[++i];
-      if (!val) { result.usageError = '--project requires a path'; return result; }
+      if (!val) {
+        result.usageError = '--project requires a directory path. Run `phm swarm "<goal>" --project <path>`.';
+        return result;
+      }
       result.project = val;
       i++;
     } else if (!arg.startsWith('--')) {
       // positional = goal or specId
       if (result.goalOrSpecId !== undefined) {
-        result.usageError = `unexpected positional argument: ${arg}`;
+        result.usageError =
+          `Unexpected extra argument "${arg}" because \`phm swarm\` takes one quoted goal or spec id. ` +
+          'Wrap multi-word goals in quotes: `phm swarm "<goal>"`.';
         return result;
       }
       result.goalOrSpecId = arg;
       i++;
     } else {
-      result.usageError = `unknown flag: ${arg}`;
+      result.usageError = `Unknown flag "${arg}" for \`phm swarm\`. Run \`phm swarm --help\` to see supported options.`;
       return result;
     }
   }
@@ -373,13 +422,8 @@ function parseSwarmArgs(args: string[]): ParsedSwarmArgs {
   // goal/specId is required unless --resume is set
   if (!result.goalOrSpecId && !result.resumeId) {
     result.usageError =
-      'Usage: ashlr swarm "<goal>" | <specId> [--budget N] [--parallel N]\n' +
-      '              [--background] [--resume <id>] [--dry-run] [--allow-cloud]\n' +
-      '              [--project <path>] [--json] [--no-capture]\n' +
-      '       ashlr swarm show <id>\n' +
-      '       ashlr swarm verify <id>\n' +
-      '       ashlr swarm approve <id>\n' +
-      '       ashlr swarm rollback <id> [--yes] [--force]';
+      'Missing goal or spec id for `phm swarm`. ' +
+      'Run `phm swarm "<goal>"`, `phm swarm --resume <id>`, or `phm swarm --help` for subcommands.';
   }
 
   return result;
@@ -623,16 +667,8 @@ function printDryRunPlan(plan: SwarmRun['plan'], opts: { json: boolean }): void 
 // ---------------------------------------------------------------------------
 
 async function cmdSwarmShow(id: string, jsonMode: boolean): Promise<number> {
-  let store: StoreMod;
-  try {
-    store = await importStore();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm store (M12 module not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const store = await loadSwarmStore('swarm show');
+  if (!store) return 1;
 
   const swarm = store.loadSwarm(id);
 
@@ -668,36 +704,14 @@ async function cmdSwarmShow(id: string, jsonMode: boolean): Promise<number> {
  * fail or the swarm is not found.
  */
 async function cmdSwarmVerify(id: string): Promise<number> {
-  // Load store
-  let store: StoreMod;
-  try {
-    store = await importStore();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm store: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const store = await loadSwarmStore('swarm verify');
+  if (!store) return 1;
 
   const swarm = store.loadSwarm(id);
-  if (!swarm) {
-    process.stderr.write(red('error: ') + `Swarm not found: ${id}\n`);
-    return 1;
-  }
+  if (!swarm) return reportSwarmNotFound(id);
 
-  // Load config (needed for verifyOutput key resolution)
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await importConfig();
-    cfg = loadConfig();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const cfg = await loadSwarmConfig();
+  if (!cfg) return 1;
 
   // Load sign module (M17 — may not yet be built)
   const signMod = await importSign();
@@ -826,23 +840,11 @@ async function cmdSwarmVerify(id: string): Promise<number> {
  * Exit 0 on successful resume, 1 if not found or not awaiting approval.
  */
 async function cmdSwarmApprove(id: string): Promise<number> {
-  // Load store
-  let store: StoreMod;
-  try {
-    store = await importStore();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm store: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const store = await loadSwarmStore('swarm approve');
+  if (!store) return 1;
 
   const swarm = store.loadSwarm(id);
-  if (!swarm) {
-    process.stderr.write(red('error: ') + `Swarm not found: ${id}\n`);
-    return 1;
-  }
+  if (!swarm) return reportSwarmNotFound(id);
 
   if (swarm.status !== 'needs-approval') {
     // Nothing to approve
@@ -914,28 +916,14 @@ async function cmdSwarmApprove(id: string): Promise<number> {
   console.log(`  ${cyan('Resuming swarm…')}`);
   console.log('');
 
-  // Load config
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await importConfig();
-    cfg = loadConfig();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const cfg = await loadSwarmConfig();
+  if (!cfg) return 1;
 
-  // Load runner
   let runner: RunnerMod;
   try {
     runner = await importRunner();
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm runner: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('swarm approve', 'the swarm runner'), err);
     return 1;
   }
 
@@ -978,51 +966,34 @@ async function cmdSwarmApprove(id: string): Promise<number> {
  *  - Exit 0 on success, 1 on refusal/failure/not-found.
  */
 async function cmdSwarmRollback(id: string, yes: boolean, force: boolean): Promise<number> {
-  // Load store
-  let store: StoreMod;
-  try {
-    store = await importStore();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm store: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const store = await loadSwarmStore('swarm rollback');
+  if (!store) return 1;
 
   const swarm = store.loadSwarm(id);
-  if (!swarm) {
-    process.stderr.write(red('error: ') + `Swarm not found: ${id}\n`);
-    return 1;
-  }
+  if (!swarm) return reportSwarmNotFound(id);
 
   const snap = swarm.rollback;
 
   if (!snap) {
-    process.stderr.write(
-      red('error: ') +
-      `Swarm ${id} has no rollback snapshot.\n` +
-      `  This swarm was either created before M17, had no project dir, ` +
-      `or the project was not a git repo.\n`,
+    writeCliError(
+      `Swarm "${id}" has no rollback snapshot because it had no project directory, the project was not a git repository, or it was saved before snapshots existed. ` +
+      `Run \`phm swarm show ${id}\` to inspect what changed, or \`git log -n 5\` in your repo.`,
     );
     return 1;
   }
 
   if (!snap.isRepo) {
-    process.stderr.write(
-      red('error: ') +
-      `Cannot rollback: the project directory is not a git repository.\n` +
-      `  Project: ${snap.project ?? '(none)'}\n` +
-      `  Snapshot taken: ${snap.ts}\n`,
+    writeCliError(
+      `Cannot roll back swarm "${id}" because its project directory (${snap.project ?? '(none)'}) was not a git repository when the snapshot was taken (${snap.ts}). ` +
+      `Inspect the swarm record with \`phm swarm show ${id}\`.`,
     );
     return 1;
   }
 
   if (!snap.head) {
-    process.stderr.write(
-      red('error: ') +
-      `Cannot rollback: snapshot has no HEAD commit recorded (detached or empty repo).\n` +
-      `  Snapshot taken: ${snap.ts}\n`,
+    writeCliError(
+      `Cannot roll back swarm "${id}" because the snapshot (${snap.ts}) has no recorded HEAD commit (detached or empty repository). ` +
+      `Check repository state with \`git status\` and \`git log -n 5\`.`,
     );
     return 1;
   }
@@ -1085,14 +1056,12 @@ async function cmdSwarmRollback(id: string, yes: boolean, force: boolean): Promi
     console.log('');
   }
 
-  // ── Load rollback module (M17) ────────────────────────────────────────────
-  const rollbackMod = await importRollback();
-  if (!rollbackMod) {
-    process.stderr.write(
-      red('error: ') +
-      'rollback module (core/swarm/rollback.ts) is not available.\n' +
-      '  It may not have been built yet (M17 agent not complete).\n',
-    );
+  // ── Load rollback module ──────────────────────────────────────────────────
+  let rollbackMod: RollbackMod;
+  try {
+    rollbackMod = await importRollback();
+  } catch (err) {
+    writeCliError(moduleUnavailableMessage('swarm rollback', 'the rollback module'), err);
     return 1;
   }
 
@@ -1102,9 +1071,10 @@ async function cmdSwarmRollback(id: string, yes: boolean, force: boolean): Promi
   try {
     rollbackResult = await rollbackMod.rollbackTo(snap, { force });
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'rollbackTo threw unexpectedly: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
+    writeCliError(
+      `Could not roll back swarm "${id}" (${cliErrorMessage(err)}). ` +
+      `Run \`git status\` to inspect your working tree, or \`phm --debug swarm rollback ${id}\` for a stack trace.`,
+      err,
     );
     return 1;
   }
@@ -1222,7 +1192,7 @@ export async function cmdSwarm(args: string[]): Promise<number> {
   const parsed = parseSwarmArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
@@ -1248,17 +1218,8 @@ export async function cmdSwarm(args: string[]): Promise<number> {
   }
 
   // Load config
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await importConfig();
-    cfg = loadConfig();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load config: ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const cfg = await loadSwarmConfig();
+  if (!cfg) return 1;
 
   // Resolve goal and specId from the positional arg.
   // If goalOrSpecId looks like a spec id (no spaces, no quotes), try to load
@@ -1272,17 +1233,19 @@ export async function cmdSwarm(args: string[]): Promise<number> {
       const store = await importStore();
       const prior = store.loadSwarm(parsed.resumeId);
       if (!prior) {
-        process.stderr.write(
-          red('error: ') + `Cannot resume: swarm not found: ${parsed.resumeId}\n`,
+        writeCliError(
+          `Cannot resume swarm "${parsed.resumeId}" because it was not found in ~/.ashlr/swarms (under $ASHLR_HOME when set). ` +
+          'Run `phm swarms` to list resumable swarms.',
         );
         return 1;
       }
       goal  = prior.goal;
       specId = prior.specId ?? undefined;
     } catch (err) {
-      process.stderr.write(
-        red('error: ') + `Failed to load swarm ${parsed.resumeId}: ` +
-        (err instanceof Error ? err.message : String(err)) + '\n',
+      writeCliError(
+        `Could not load saved swarm "${parsed.resumeId}" because its state file could not be read (${cliErrorMessage(err)}). ` +
+        `Run \`phm swarms\` to inspect saved swarms, or \`phm --debug swarm --resume ${parsed.resumeId}\` for a stack trace.`,
+        err,
       );
       return 1;
     }
@@ -1321,12 +1284,12 @@ export async function cmdSwarm(args: string[]): Promise<number> {
 
   // Pass --no-capture so captureFromSwarm skips genome auto-capture for this swarm.
   if (parsed.noCapture) {
-    (swarmOpts as SwarmOptions & { noCapture?: boolean }).noCapture = true;
+    swarmOpts.noCapture = true;
   }
 
   // Pass --over-budget so checkGovernanceSwarm lets an over-cap swarm proceed (M19).
   if (parsed.overBudget) {
-    (swarmOpts as SwarmOptions & { overBudget?: boolean }).overBudget = true;
+    swarmOpts.overBudget = true;
   }
 
   // M32: --estimate — pre-flight cost prediction; prints and exits 0 (no swarm).
@@ -1364,10 +1327,7 @@ export async function cmdSwarm(args: string[]): Promise<number> {
   try {
     runner = await importRunner();
   } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm runner (M12 module not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
+    writeCliError(moduleUnavailableMessage('swarm', 'the swarm runner'), err);
     return 1;
   }
 
@@ -1383,17 +1343,17 @@ export async function cmdSwarm(args: string[]): Promise<number> {
   try {
     swarm = await runner.runSwarm({ goal, specId }, cfg, swarmOpts, sink);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = cliErrorMessage(err);
     // Surface cloud refusal clearly
     if (/local.first|cloud.provider|allow.cloud|no local/i.test(msg)) {
       const lines = [
         '',
         `  ${red('Local-first refusal:')} ${msg}`,
         '',
-        `  ashlr swarm only uses LOCAL providers (Ollama / LM Studio) by default.`,
+        `  phm swarm only uses LOCAL providers (Ollama / LM Studio) by default.`,
         `  To allow a cloud provider, pass ${bold('--allow-cloud')} and ensure the API key is set.`,
         '',
-        `  Example: ashlr swarm "<goal>" --allow-cloud`,
+        `  Example: phm swarm "<goal>" --allow-cloud`,
         '',
       ].join('\n');
       if (parsed.json) {
@@ -1403,7 +1363,10 @@ export async function cmdSwarm(args: string[]): Promise<number> {
       }
       return 3;
     }
-    process.stderr.write(red('error: ') + msg + '\n');
+    writeCliError(
+      `Swarm failed (${msg}). Run \`phm doctor\` to check provider and config health, or \`phm --debug swarm "<goal>"\` for a stack trace.`,
+      err,
+    );
     return 1;
   }
 
@@ -1484,22 +1447,17 @@ export async function cmdSwarms(args: string[]): Promise<number> {
   }
   const jsonMode = args.includes('--json');
 
-  let store: StoreMod;
-  try {
-    store = await importStore();
-  } catch (err) {
-    process.stderr.write(
-      red('error: ') + 'Failed to load swarm store (M12 module not yet built): ' +
-      (err instanceof Error ? err.message : String(err)) + '\n',
-    );
-    return 1;
-  }
+  const store = await loadSwarmStore('swarms');
+  if (!store) return 1;
 
   // `swarms show <id>` is also routed here via index.ts dispatch
   if (args[0] === 'show') {
     const id = args[1];
     if (!id) {
-      process.stderr.write(red('error: ') + 'Usage: ashlr swarms show <id>\n');
+      writeCliError(
+        '`phm swarms show` requires a swarm id to display. ' +
+        'Run `phm swarms` to list ids, then `phm swarms show <id>`.',
+      );
       return 2;
     }
     return cmdSwarmShow(id, jsonMode);
