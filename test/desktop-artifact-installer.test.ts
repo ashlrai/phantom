@@ -1,5 +1,5 @@
 /** Real private files/parsers/transaction, with inert GitHub and macOS command ports. No live admission claim. */
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import * as fs from 'node:fs';
 import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -564,10 +564,13 @@ describe.skipIf(process.platform==='win32')('manual closed identity bridge',()=>
   });
 });
 
-/** Original full hosted validator + genuine test-key signature, with only
- * official API/attestation and the fixed own implementation ports inert. */
-function publishedFixture() {
-  const f=fixture(), hosted=qualifiedFixture({after:(fn:()=>void)=>finalizers.push(fn)});
+/** Read-only git/bundle/qualification base built once per suite so each test
+ * gets fresh in-memory mocks and manifests without re-initializing git/tarballs. */
+function publishedFixtureBase(suiteFinalizers: Array<() => void>) {
+  const rootsBefore = roots.length;
+  const f=fixture();
+  for (const root of roots.splice(rootsBefore)) suiteFinalizers.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  const hosted=qualifiedFixture({after:(fn:()=>void)=>suiteFinalizers.push(fn)});
   // A historical release is attested as the candidate commit. The live fixture's
   // synthetic master tip is a different sha, which the trusted-master lookup
   // correctly refuses once master moves. Align the attestor with the candidate
@@ -581,13 +584,32 @@ function publishedFixture() {
     if (endpoint.includes('/runs/300/')) return { ...(baseRead(endpoint) as object), head_sha: candidate };
     return baseRead(endpoint);
   };
-  const receipt=realHosted.verifyArtifact({ ...hosted.options, policy: historicalPolicy, githubRead: alignedRead }), m=structuredClone(f.m);
+  const receipt=realHosted.verifyArtifact({ ...hosted.options, policy: historicalPolicy, githubRead: alignedRead });
   const original=JSON.parse(fs.readFileSync(join(hosted.out,'manifest.json'),'utf8'));
-  m.version='3.24.3';m.source=receipt.source;
-  m.cli={...m.cli,filename:original.package.filename,url:`https://github.com/ashlrai/ashlr-hub/releases/download/v3.24.3/${original.package.filename}`,bytes:original.package.bytes,sha256:original.package.sha256};
-  m.app.filename='Phantom_3.24.3_aarch64.app.tar.gz';m.app.url=`https://github.com/ashlrai/ashlr-hub/releases/download/v3.24.3/${m.app.filename}`;
-  m.qualification={manifestSha256:receipt.manifestSha256,archiveSha256:receipt.archiveSha256,packageSha256:receipt.packageSha256,qualificationSha256:receipt.qualificationSha256,
-    producer:{runId:100,runAttempt:1,eventSha:receipt.official.eventSha},attestor:receipt.attestor,audit:{runId:400,runAttempt:1,revision:m.source.revision}};
+  const baseManifest=structuredClone(f.m);
+  baseManifest.version='3.24.3';baseManifest.source=receipt.source;
+  baseManifest.cli={...baseManifest.cli,filename:original.package.filename,url:`https://github.com/ashlrai/ashlr-hub/releases/download/v3.24.3/${original.package.filename}`,bytes:original.package.bytes,sha256:original.package.sha256};
+  baseManifest.app.filename='Phantom_3.24.3_aarch64.app.tar.gz';baseManifest.app.url=`https://github.com/ashlrai/ashlr-hub/releases/download/v3.24.3/${baseManifest.app.filename}`;
+  baseManifest.qualification={manifestSha256:receipt.manifestSha256,archiveSha256:receipt.archiveSha256,packageSha256:receipt.packageSha256,qualificationSha256:receipt.qualificationSha256,
+    producer:{runId:100,runAttempt:1,eventSha:receipt.official.eventSha},attestor:receipt.attestor,audit:{runId:400,runAttempt:1,revision:baseManifest.source.revision}};
+  const initialCalls=[...hosted.calls];
+  return { f, hosted, baseManifest, receipt, historicalPolicy, initialCalls };
+}
+
+/** Original full hosted validator + genuine test-key signature, with only
+ * official API/attestation and the fixed own implementation ports inert. */
+function publishedFixture(base: ReturnType<typeof publishedFixtureBase>) {
+  const { f, receipt, historicalPolicy } = base;
+  const m=structuredClone(base.baseManifest);
+  const calls=[...base.initialCalls];
+  const attestRun=(...args: any[]) => {
+    const before = base.hosted.calls.length;
+    const out = base.hosted.options.attestRun(...args);
+    for (const item of base.hosted.calls.slice(before)) calls.push(item);
+    base.hosted.calls.length = before;
+    return out;
+  };
+  const hosted={ ...base.hosted, calls, options: { ...base.hosted.options, attestRun } };
   let manifestText=canonicalJson(m), signed=signature(Buffer.from(manifestText)), master='d'.repeat(40);
   ownPorts.trust=trust;
   const rules=['pull_request','non_fast_forward','deletion'].map(type=>({type,ruleset_id:1,ruleset_source_type:'Repository',ruleset_source:'ashlrai/ashlr-hub',
@@ -615,8 +637,12 @@ function publishedFixture() {
 }
 
 describe.skipIf(process.platform==='win32')('commissioned public historical manual proof',()=> {
+  const suiteFinalizers: Array<() => void> = [];
+  let sharedBase: ReturnType<typeof publishedFixtureBase>;
   let publicationFixture: ReturnType<typeof publishedFixture>;
-  beforeEach(() => { publicationFixture=publishedFixture(); },5_000);
+  beforeAll(() => { sharedBase = publishedFixtureBase(suiteFinalizers); }, 30_000);
+  afterAll(() => { for (const fn of suiteFinalizers.splice(0).reverse()) fn(); });
+  beforeEach(() => { publicationFixture=publishedFixture(sharedBase); },5_000);
   it('overlaps independent reads within fresh observation brackets and retains the synchronous third proof',async()=> {
     const p=publicationFixture,timings:any[]=[];let active=0,peak=0;
     const batch=vi.fn(async(endpoints:string[])=>Promise.all(endpoints.map(async endpoint=>{
