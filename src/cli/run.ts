@@ -18,7 +18,6 @@
 
 import type { AshlrConfig, EngineId, RunOptions, RunState, RunTask, RunStep } from '../core/types.js';
 import { isRouterModelFlag } from '../core/router-gateway/config.js';
-import { cmdRunRouted } from './router-gateway.js';
 import {
   DEFAULT_MAX_TOKENS,
   DEFAULT_MAX_STEPS,
@@ -551,7 +550,9 @@ export async function cmdRun(args: string[]): Promise<number> {
   }
 
   // `--model auto` or `--model <lane>:<model>` is one routed completion, not a goal run.
-  if (routedModelFlag(args)) return cmdRunRouted(args);
+  // Loaded only for a routed model flag: the gateway is about 110 modules that
+  // `phm run` on a local engine and `phm runs` never use.
+  if (routedModelFlag(args)) return (await import('./router-gateway.js')).cmdRunRouted(args);
 
   let engineConfig: AshlrConfig | undefined;
   if (args.includes('--engine')) {

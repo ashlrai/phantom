@@ -3167,7 +3167,9 @@ describe('terminal work.status wakes live claim holders', () => {
     // reports the true distinct-holder total so a bounded fan-out never reads
     // as a complete one.
     expect(done).toMatchObject({ status: 'posted', claimHoldersWoken: 32, claimHolders: 35 });
-  });
+    // 35 claim writes plus 32 wake receipts are real filesystem I/O; a loaded
+    // hosted macOS runner exceeded the 5 s default once (1 of 1,718 files).
+  }, 30_000);
 
   it('reports claim-holders unknown when the coordination table is unreadable', async () => {
     const options = ready();

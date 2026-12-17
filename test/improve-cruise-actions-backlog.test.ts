@@ -153,7 +153,9 @@ describe('foldCruiseActions', () => {
 describe('cruiseActionsBacklogItems', () => {
   let home: string;
   let saved: { HOME?: string; ASHLR_HOME?: string; ASHLR_RUNS_DIR?: string };
-  const NOW_MS = Date.now();
+  // Anchor to the most recent 12:00 UTC: with Date.now() in the two hours after midnight UTC the
+  // 60- and 120-minute samples straddle midnight and the fixture spans three UTC days instead of two.
+  const NOW_MS = Math.floor((Date.now() - 12 * 3_600_000) / 86_400_000) * 86_400_000 + 12 * 3_600_000;
   const sec = (msAgo: number): number => (NOW_MS - msAgo * 60_000) / 1000;
 
   beforeEach(async () => {

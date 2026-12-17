@@ -326,7 +326,7 @@ describe('ledger recording, CLI and file', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const reader = vi.fn(async () => snapshot);
     expect(await cmdFleetUsageHistory(['--pool', 'claude', '--json'], reader)).toBe(0);
-    expect(reader).toHaveBeenCalledWith('claude');
+    expect(reader).toHaveBeenCalledWith('claude', false);
     expect(JSON.parse(String(log.mock.calls[0]![0])).schema).toBe(USAGE_HISTORY_SCHEMA);
     expect(await cmdFleetUsageHistory([], reader)).toBe(0);
     const text = String(log.mock.calls[1]![0]);
@@ -341,7 +341,7 @@ describe('ledger recording, CLI and file', () => {
     // ledger reading into metrics/usage-history.json.
     expect(await cmdFleetUsageHistory(['--bogus', '--json'], reader)).toBe(2);
     expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
-      schema: USAGE_HISTORY_SCHEMA, error: 'Usage: phm fleet usage-history [--pool <name>] [--json]',
+      schema: USAGE_HISTORY_SCHEMA, error: 'Usage: phm fleet usage-history [--pool <name>] [--stored-only] [--json]',
     });
     expect(await cmdFleetUsageHistory(['--help'], reader)).toBe(0);
   });

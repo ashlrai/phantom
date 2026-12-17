@@ -1192,7 +1192,10 @@ echo pending=true; exit 2
     expect(isolated).toContain('run: |');
     expect(isolated).toContain('node .github/scripts/ci-qualification-combine-isolated.mjs');
     expect(isolatedShards).toContain('run: node .github/scripts/ci-qualification-lane.mjs mac-isolated-${{ matrix.shard }}');
-    expect(isolatedShards).toContain('shard: [1, 2]');
+    expect(isolatedShards).toContain("- { shard: 1, os: macos-15, name: 'Mac exhaustive (isolated shard 1/2)' }");
+    expect(isolatedShards).toContain("- { shard: 2, os: macos-15, name: 'Mac exhaustive (isolated shard 2/2)' }");
+    expect(isolatedShards).toContain("- { shard: 3, os: ubuntu-latest, name: 'Linux exhaustive (isolated POSIX)' }");
+    expect(isolatedShards).toContain("if: always() && runner.os == 'macOS'");
     expect(isolatedShards).toContain("ASHLR_TEST_CI_ISOLATED_CONCURRENCY: '1'");
     expect(general).not.toContain('ASHLR_TEST_CI_ISOLATED_CONCURRENCY');
     for (const job of [general, isolated]) {
@@ -1213,9 +1216,17 @@ echo pending=true; exit 2
     }
     expect(qualificationLane).toContain("['run', 'test:ci:sharded', '--'");
     expect(pkg.scripts?.['test:ci:sharded']).toBe('node scripts/test-ci-sharded.mjs');
-    expect(qualificationLane).toContain("role === 'mac-isolated' ? '--isolated-only' : role.startsWith('mac-isolated-') ? `--isolated-shard=${role.slice(-1)}/2` : `--general-shard=${role.slice(-1)}/4`");
+    expect(qualificationLane).toContain("role === 'mac-isolated' ? '--isolated-only' : role.startsWith('mac-isolated-') ? (role === 'mac-isolated-3' ? '--isolated-shard=3/3' : `--isolated-shard=${role.slice(-1)}/2`) : role.startsWith('linux-general-') ? `--linux-shard=${role.slice('linux-general-'.length)}/12` : `--darwin-shard=${role.slice(-1)}/4`");
     expect(qualificationLane).toContain('ASHLR_TEST_CI_REPORT_DIRECTORY = reports');
-    expect(qualificationLane).toContain('general-${general[1]}-of-4.json');
+    expect(qualificationLane).toContain('general-${linux[1]}-of-12.json');
+    expect(qualificationLane).toContain('darwin-${darwin[1]}-of-4.json');
+    const linux = workflowJob('linux-general');
+    expect(linux).toContain('name: Linux exhaustive (${{ matrix.shard }}/12)');
+    expect(linux).toContain('runs-on: ubuntu-latest');
+    expect(linux).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]');
+    expect(linux).toContain('run: node .github/scripts/ci-qualification-lane.mjs linux-general-${{ matrix.shard }}');
+    expect(linux).toContain('name: ashlr-qualification-linux-general-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(linux).not.toMatch(/--testNamePattern|(?:^|\s)-t(?:\s|$)|--project|--exclude/);
     expect(qualificationLane).toContain('length: 14');
   });
 
@@ -1317,7 +1328,7 @@ echo pending=true; exit 2
       expect(observations[0]).toContain('ASHLR_SHADOW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}');
       expect(observations[1]).toContain("if: success() && steps.shadow.outputs.shadow_dir != ''");
       expect(observations[1]).toContain('name: phantom-impact-shadow-');
-      const full = job.match(/^ {6}- name: Test (?:web operator console|complete Mac [^\n]+|Mac isolated shard)\n[\s\S]*?(?=^ {6}- name:)/m)?.[0] ?? '';
+      const full = job.match(/^ {6}- name: Test (?:web operator console|complete Mac [^\n]+|macOS-specific general partition|Mac isolated shard)\n[\s\S]*?(?=^ {6}- name:)/m)?.[0] ?? '';
       expect(full).not.toBe('');
       expect(full).not.toContain('continue-on-error');
       expect(job.indexOf(observations[0])).toBeGreaterThan(job.indexOf(full));
@@ -1425,12 +1436,13 @@ echo pending=true; exit 2
     expect(shared.strategy!['fail-fast']).toBe(false);
     const names = Object.values(jobs).flatMap((job) => {
       const matrix = job.strategy?.matrix;
-      if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label));
+      if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label).replace('${{ matrix.name }}', String((row as Record<string, unknown>).name)));
       if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
       return [job.name];
     });
-    expect(names).toHaveLength(46);
-    expect(new Set(names).size).toBe(46);
+    expect(names).toHaveLength(59);
+    expect(new Set(names).size).toBe(59);
+    expect(names).toContain('Linux exhaustive (isolated POSIX)');
     expect(names).toContain('Gate (linux)');
     expect(names).toContain('Gate (windows)');
     expect(names).toContain('Gate (macos)');
@@ -1548,7 +1560,8 @@ echo pending=true; exit 2
   });
 
   it('runs Ubuntu exhaustively through deterministic shards with fixed Windows and macOS portability partitions', () => {
-    expect(ciYml.match(/os:\s*ubuntu-latest/g)).toHaveLength(3);
+    // Three portability rows plus the Linux isolated POSIX lane.
+    expect(ciYml.match(/os:\s*ubuntu-latest/g)).toHaveLength(4);
     expect(ciYml.match(/os:\s*windows-latest/g)).toHaveLength(4);
     expect(ciYml.match(/os:\s*macos-latest/g)).toHaveLength(1);
     for (const shard of ['1/3', '2/3', '3/3']) {
@@ -2224,8 +2237,9 @@ echo pending=true; exit 2
 
 
 describe('complete Mac job runtime envelope', () => {
-  it('matches the existing ninety-minute wrapper without changing test bounds or isolated jobs', () => {
-    expect(workflowJob('mac-general')).toMatch(/timeout-minutes: 90/);
+  it('bounds the macOS-specific partitions at 45 minutes without changing test bounds or isolated jobs', () => {
+    expect(workflowJob('mac-general')).toMatch(/timeout-minutes: 45/);
+    expect(workflowJob('linux-general')).toMatch(/timeout-minutes: 30/);
     expect(workflowJob('mac-general')).toContain("ASHLR_TEST_CI_TIMEOUT_MS: '5400000'");
     expect(workflowJob('mac-general')).toContain("ASHLR_VITEST_TEST_TIMEOUT_MS: '5000'");
     expect(workflowJob('mac-general')).toContain('shard: [1, 2, 3, 4]');

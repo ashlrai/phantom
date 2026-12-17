@@ -1,6 +1,7 @@
 /** Private durable allocation evidence; neither an allocation ID nor a signature is a lease. */
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { lstatSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
+import { pathExistsStrict as exists } from '../util/fs-probes.js';
 import { join } from 'node:path';
 import { loadExistingProvenanceKeyReadOnly } from '../foundry/provenance.js';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
@@ -40,9 +41,6 @@ function exact(value: unknown, required: string[], optional: string[] = []): val
 }
 function rootPath(value: unknown): value is string {
   return isCanonicalAbsolutePath(value, { maxLength: 4_096 });
-}
-function exists(path: string): boolean {
-  try { lstatSync(path); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 function snapshot(value: unknown): unknown {
   const result = snapshotBoundedJson(value, { maxStringBytes: MAX_RECORD_BYTES, errorMessage: 'Allocation data invalid' });
