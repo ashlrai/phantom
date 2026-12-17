@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readLaneTargets } from '../core/fleet/runs-lane-targets.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const USAGE = 'Usage: phm fleet hold-check [--json]';
 export const FLEET_HOLD_CHECK_SCHEMA = 'fleet.hold-check.v1';
@@ -46,8 +47,6 @@ export interface HoldCheckOptions {
   runsDir?: string;
   now?: () => Date;
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** Per-lane used_frac; the whole map is null when the file is missing or malformed. */
 async function readUsage(runsDir: string): Promise<{ state: HoldCheckSource; fracs: Map<string, number> }> {

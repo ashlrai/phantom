@@ -7,7 +7,9 @@ assignees: ''
 ---
 
 <!-- Check open issues and pull requests for similar proposals. Link anything
-     related and keep examples free of credentials and private details. -->
+     related and keep examples free of credentials and private details.
+     Report vulnerabilities privately using
+     https://github.com/ashlrai/phantom/blob/master/SECURITY.md. -->
 
 ## Problem
 
