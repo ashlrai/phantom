@@ -269,13 +269,12 @@ if (hostedPlan !== null) {
     const isolatedFiles = new Set([...isolatedSuites, isolatedAcceptance]);
     const general = collected.filter((file) => !isolatedFiles.has(file));
     assertExactFilters(general, collected);
-    let selected = general;
-    if (hostedPlan.kind === 'darwin') {
-      const { DARWIN_TEST_FILES } = await import(new URL('../test/config/darwin-lane-membership.mjs', import.meta.url).href);
-      const darwin = new Set(DARWIN_TEST_FILES);
-      selected = general.filter((file) => darwin.has(file));
-      if (selected.length !== darwin.size) throw new Error('darwin list names files outside the general inventory');
-    }
+    // Each general file runs on exactly one host: macOS-specific files on Mac,
+    // every other general file on Linux.
+    const { DARWIN_TEST_FILES } = await import(new URL('../test/config/darwin-lane-membership.mjs', import.meta.url).href);
+    const darwin = new Set(DARWIN_TEST_FILES);
+    if (general.filter((file) => darwin.has(file)).length !== darwin.size) throw new Error('darwin list names files outside the general inventory');
+    const selected = general.filter((file) => darwin.has(file) === (hostedPlan.kind === 'darwin'));
     const plan = planShards(selected, readDurations(), hostedPlan.count);
     const { files, estimatedMs } = plan.shards[hostedPlan.shard - 1];
     console.error(`[test-ci:sharded] ${hostedPlan.kind} shard ${hostedPlan.shard}/${hostedPlan.count}: ${files.length} of ${selected.length} files ~${Math.round(estimatedMs / 1000)}s`);

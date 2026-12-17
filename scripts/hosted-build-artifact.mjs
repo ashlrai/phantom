@@ -666,6 +666,8 @@ export function isolatedScope(root) {
 export function validateCoverage({ root, bundle, source, producer, lanes }) {
   assert.equal(lanes.length, ROLES.length); assert.deepEqual(lanes.map((lane) => lane.role).sort(), [...ROLES].sort());
   const { suites, marker } = isolatedScope(root); const excluded = new Set([...suites, marker]);
+  const darwinList = boundedBytes(join(root, 'test/config/darwin-lane-membership.mjs'), 1024 * 1024).toString();
+  const expectedDarwin = [...darwinList.matchAll(/^\s*'(test\/[^']+\.test\.ts)',$/gm)].map((m) => m[1]).sort(); const darwinSet = new Set(expectedDarwin);
   const generalFiles = new Set(); const darwinFiles = new Set(); const webFiles = new Set(); const markerReports = []; const closure = [];
   for (const ref of lanes) {
     const expectedPath = `coverage/${ref.role}/lane.json`; assert.equal(ref.path, expectedPath); safePath(ref.path);
@@ -713,7 +715,7 @@ export function validateCoverage({ root, bundle, source, producer, lanes }) {
         assert.deepEqual(actual.map((m) => m.file), [expected]); if (expected === marker) markerReports.push(actual[0]);
       }
       if (ref.role.startsWith('linux-general-')) for (const module of actual) {
-        assert.ok(!excluded.has(module.file) && !generalFiles.has(module.file), 'duplicate or isolated general module'); generalFiles.add(module.file);
+        assert.ok(!excluded.has(module.file) && !darwinSet.has(module.file) && !generalFiles.has(module.file), 'duplicate or isolated general module'); generalFiles.add(module.file);
       }
       if (ref.role.startsWith('mac-general-')) for (const module of actual) {
         assert.ok(!excluded.has(module.file) && !darwinFiles.has(module.file), 'duplicate or isolated macOS module'); darwinFiles.add(module.file);
@@ -730,9 +732,7 @@ export function validateCoverage({ root, bundle, source, producer, lanes }) {
   assert.equal(base, "'**/node_modules/**','**/dist/**','myapp/**','**/.ashlrcode/**',", 'backend exclusion contract changed');
   const expectedGeneral = source.tracked.map((entry) => entry.path).filter((path) => /^test\/.*\.test\.ts$/.test(path) &&
     !/(?:^|\/)(?:node_modules|dist|\.ashlrcode)\//.test(path) && !excluded.has(path)).sort();
-  assert.deepEqual([...generalFiles].sort(), expectedGeneral, 'Linux full module inventory incomplete');
-  const darwinList = boundedBytes(join(root, 'test/config/darwin-lane-membership.mjs'), 1024 * 1024).toString();
-  const expectedDarwin = [...darwinList.matchAll(/^\s*'(test\/[^']+\.test\.ts)',$/gm)].map((m) => m[1]).sort();
+  assert.deepEqual([...generalFiles].sort(), expectedGeneral.filter((file) => !darwinSet.has(file)), 'Linux full module inventory incomplete');
   assert.ok(expectedDarwin.length > 0 && expectedDarwin.every((file) => expectedGeneral.includes(file)), 'macOS module list invalid');
   assert.deepEqual([...darwinFiles].sort(), expectedDarwin, 'macOS module inventory incomplete');
   const webConfig = boundedBytes(join(root, 'vitest.config.web.ts'), 1024 * 1024).toString();

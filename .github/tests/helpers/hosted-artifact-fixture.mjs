@@ -43,7 +43,7 @@ export function fixture(t, complete = false, repository = hub.legacyName, packag
       fs.mkdirSync(join(root, p, '..'), { recursive: true }); fs.copyFileSync(new URL(`../../../${p}`, import.meta.url), join(root, p));
     }
     const { suites, marker } = isolatedScope(root);
-    for (const p of [...suites, marker, 'src/web-ui/example.test.tsx', ...Array.from({ length: 12 }, (_, i) => `test/general-${i + 1}.test.ts`)]) {
+    for (const p of [...suites, marker, 'src/web-ui/example.test.tsx', ...Array.from({ length: 16 }, (_, i) => `test/general-${i + 1}.test.ts`)]) {
       fs.mkdirSync(join(root, p, '..'), { recursive: true }); fs.writeFileSync(join(root, p), '// synthetic fixture; never executed\n');
     }
     // The first four general files stand in for the macOS-specific list.
@@ -82,7 +82,7 @@ function laneFiles(f, role, directory, timings = false, tree = f.git('rev-parse'
   const scope = isolatedScope(f.root);
   const files = role === 'web' ? [{ file: 'web.json', module: 'src/web-ui/example.test.tsx' }] : role === 'mac-isolated' ?
     [...scope.suites, scope.marker, scope.marker].map((module, i) => ({ file: `isolated-${String(i + 1).padStart(2, '0')}.json`, module })) :
-    role.startsWith('linux-general-') ? [{ file: `general-${role.slice(14)}-of-12.json`, module: `test/general-${role.slice(14)}.test.ts` }] :
+    role.startsWith('linux-general-') ? [{ file: `general-${role.slice(14)}-of-12.json`, module: `test/general-${Number(role.slice(14)) + 4}.test.ts` }] :
     [{ file: `darwin-${role.at(-1)}-of-4.json`, module: `test/general-${role.at(-1)}.test.ts` }];
   const reports = files.map(({ file, module }, index) => {
     const rows = module === scope.marker ? ['automatic seed measurement: false', 'automatic seed measurement: true'].map((fullName, j) =>
