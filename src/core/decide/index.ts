@@ -119,8 +119,3 @@ export type { ExtractedJudgeRubric, ExtractedTasteScore } from './verdict.js';
 export { adviseResourceChoice } from './resource-choice.js';
 
 export { rankJevImpact } from './impact.js';
-
-export {
-  decideJobDone, decideLaneStall, decidePrSuperseded, GUARDRAIL_STALL, jobDoneHeuristic, laneStallHeuristic, prSupersededHeuristic,
-} from './fleet-triage.js';
-export type { JobDoneState, JobEvidence, LaneEvidence, LaneStallState, PrEvidence, PrSupersededState, PrSupersedeContext } from './fleet-triage.js';
