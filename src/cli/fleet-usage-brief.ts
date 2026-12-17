@@ -1,4 +1,5 @@
 /** `phm fleet usage-brief [--pool <name>] [--stored-only] [--json]`: one bounded, public-safe runway briefing from the measured usage history, ready to paste into the shared bus. Thin: core/fleet/usage-history.ts. */
+import { isAbsolute } from 'node:path';
 import { readUsageHistory, resetWords, type PoolUsageSeries, type UsageHistoryV1 } from '../core/fleet/usage-history.js';
 import { readStoredUsageBrief } from '../core/fleet/usage-brief-stored.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -9,7 +10,7 @@ const USAGE_BRIEF_MAX_POOLS = 40;
 const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
-const usage = `Usage: phm fleet usage-brief [--pool <name>] [--json] [--max-age-seconds <positive integer>] [--stored-only]
+const usage = `Usage: phm fleet usage-brief [--pool <name>] [--json] [--max-age-seconds <positive integer>] [--stored-only] [--runs-dir <absolute-path>]
 One compact, public-safe usage runway briefing from the measured history (phm fleet usage-history is the full series).
 Prints the generated time and source state, then one line per pool: used share, reset time, runway verdict,
 measured pace and target pace when known. Unknown stays unknown; nothing is estimated.
@@ -17,6 +18,7 @@ This read may record fresh observations locally (metrics/usage-history.json). Re
 authorize dispatch and does not certify any provider balance.
 --stored-only projects the already-stored history read-only: no provider is probed, no observation is recorded,
 and generated time is projection time, never a fresh measurement time.
+--runs-dir selects an existing snapshot and requires --stored-only.
 At most ${USAGE_BRIEF_MAX_POOLS} pools are shown; the report names the total and the omitted count, and a
 truncated briefing exits 1. --pool narrows the read to one pool; a selection with no matching observation exits 1.
 --max-age-seconds requires every listed observation to be no older than the budget (inclusive);
@@ -28,7 +30,7 @@ never the stored observation rows or their free-text fields. source_mode and rea
 Exit status: 0 on healthy or missing evidence with nothing omitted, 1 on degraded or unavailable evidence,
 a missed selection or truncation, 2 on a usage error.`;
 
-type UsageBriefReader = (pool?: string, storedOnly?: boolean) => Promise<UsageHistoryV1>;
+type UsageBriefReader = (pool?: string, storedOnly?: boolean, runsDir?: string) => Promise<UsageHistoryV1>;
 type BriefPool = {
   pool: string; used_pct: number | null; observed_at: string | null; reset_at: string | null; verdict: string;
   pace_per_hour: number | null; pace_6h_per_hour: number | null; runway_hours: number | null;
@@ -65,6 +67,7 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
   let json = false;
   let storedOnly = false;
   let pool: string | undefined;
+  let runsDir: string | undefined;
   let maxAgeSeconds: number | undefined;
   // --json can sit after the flag that fails, so the usage refusal reads it
   // off raw argv; the refusal is one parseable sanitized document on stdout.
@@ -77,15 +80,21 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
     if (arg === '--json' && !json) json = true;
     else if (arg === '--stored-only' && !storedOnly) storedOnly = true;
     else if (arg === '--pool' && pool === undefined && POOL.test(args[i + 1] ?? '')) pool = args[++i]!;
+    else if (arg === '--runs-dir' && runsDir === undefined) {
+      const value = args[i + 1];
+      if (!value || !value.trim() || value.startsWith('-') || !isAbsolute(value) || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) return usageFail();
+      runsDir = value; i++;
+    }
     else if (arg === '--max-age-seconds' && maxAgeSeconds === undefined && /^[0-9]+$/.test(args[i + 1] ?? '')) {
       const value = Number(args[++i]);
       if (!Number.isSafeInteger(value) || value <= 0) return usageFail();
       maxAgeSeconds = value;
     } else return usageFail();
   }
+  if (runsDir !== undefined && !storedOnly) return usageFail();
   let history: UsageHistoryV1;
   try {
-    history = storedOnly ? await read(pool, true) : await read(pool);
+    history = runsDir !== undefined ? await read(pool, true, runsDir) : storedOnly ? await read(pool, true) : await read(pool);
   } catch {
     // Fixed diagnostic only: a thrown read can carry paths or account identifiers.
     const error = 'Unable to read the usage briefing.';
@@ -149,8 +158,8 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
 // (scripts/gen-fleet-registry.mjs) leaves this verb unlisted until a registry
 // owner regenerates it; the contract — cmdFleetUsageBrief(args): Promise<number>
 // — matches the loader convention.
-export function cmdFleetUsageBrief(args: string[], read: UsageBriefReader = (pool, storedOnly) => storedOnly
-  ? readStoredUsageBrief(pool === undefined ? {} : { pool })
+export function cmdFleetUsageBrief(args: string[], read: UsageBriefReader = (pool, storedOnly, runsDir) => storedOnly
+  ? readStoredUsageBrief({ ...(pool === undefined ? {} : { pool }), ...(runsDir === undefined ? {} : { runsDir }) })
   : readUsageHistory(pool === undefined ? {} : { pool })): Promise<number> {
   return runUsageBrief(args, read);
 }
