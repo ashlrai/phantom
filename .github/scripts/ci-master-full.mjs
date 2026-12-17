@@ -13,7 +13,7 @@ export const FULL_CRONS = Object.freeze([FULL_CRON, '17 1,3,5,7,9,10,13,15,17,19
 export const FULL_CHECK = 'Master full qualification';
 export const FULL_REQUIRED = Object.freeze([
   'secret-shape', 'secret-scan', 'classify', 'ci', 'ci-shared-macos',
-  'mac-general', 'mac-isolated', 'native-macos-broker-foundation',
+  'linux-general', 'mac-general', 'mac-isolated', 'native-macos-broker-foundation',
   'windows-service-authority', 'merge-gate',
 ]);
 export const FULL_SKIPPED = Object.freeze(['quick', 'clean-tree', 'authority-drift', 'fast-gate', 'site', 'docs', 'release-build']);

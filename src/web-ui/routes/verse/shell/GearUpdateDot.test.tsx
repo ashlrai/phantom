@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../components/primitives/Toast.js';
 import { MockEventSource } from '../fixtures.test-support.js';
@@ -45,6 +45,8 @@ describe('GearUpdateDot', () => {
     const app = <ToastProvider><PhantomApp /></ToastProvider>;
     const view = render(app);
     try {
+      // Flush the lazy rail components before starting the accessibility queries.
+      await act(async () => { await vi.dynamicImportSettled(); });
       const gear = await screen.findByRole('button', { name: `Settings and more, update: ${label}` });
       expect(await screen.findByTestId('gear-update-dot')).toHaveAttribute('title', label);
       vi.mocked(useSelfUpdateBadge).mockReturnValue(null);
