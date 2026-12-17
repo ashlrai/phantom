@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { readEnvironmentCredential } from '../integrations/secrets.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { collectLoopGithub, loopGh, type LoopGh } from './loop-github.js';
@@ -85,7 +86,7 @@ export async function refreshLoopReport(options: LoopOptions = {}): Promise<Loop
   persistLoop(path, report);
   report.telemetry = await emitLoopEvents(report, {
     ...options,
-    posthogToken: options.posthogToken ?? process.env['PHANTOM_POSTHOG_TOKEN'],
+    posthogToken: options.posthogToken ?? readEnvironmentCredential('PHANTOM_POSTHOG_TOKEN'),
     posthogHost: options.posthogHost ?? process.env['PHANTOM_POSTHOG_HOST'],
   });
   if (report.telemetry !== 'disabled') persistLoop(path, report);
