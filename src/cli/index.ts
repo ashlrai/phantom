@@ -3724,9 +3724,15 @@ async function main(): Promise<void> {
         console.error(red(`Unknown command: ${cmd}`));
         // M31: "did you mean" — best-effort, never blocks the error path.
         try {
-          const { didYouMean } = await import('./completions.js');
-          const suggestion = didYouMean(cmd);
-          if (suggestion) console.error(`Did you mean ${cyan(`phm ${suggestion}`)}?`);
+          const { unknownCommandRedirect } = await import('./errors.js');
+          const redirect = unknownCommandRedirect(cmd);
+          if (redirect) {
+            console.error(redirect);
+          } else {
+            const { didYouMean } = await import('./completions.js');
+            const suggestion = didYouMean(cmd);
+            if (suggestion) console.error(`Did you mean ${cyan(`phm ${suggestion}`)}?`);
+          }
         } catch { /* suggestion is best-effort */ }
         console.error(dim('Run `phm help` for usage.'));
         process.exit(2);
