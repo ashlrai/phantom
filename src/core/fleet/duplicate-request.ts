@@ -28,12 +28,11 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { activeLaunchJobs } from './active-attempts.js';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a duplicate-request deferral. */
 export const DUPLICATE_REQUEST = 'duplicate_request';
-
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const sha256Hex = (text: string): string =>
   createHash('sha256').update(text, 'utf8').digest('hex');
@@ -60,7 +59,7 @@ export function repairTargetIdent(job: string, repo: string): [string, string] |
   if (!/^[a-z0-9][a-z0-9-]*$/.test(repo)) return null;
   const base = job.endsWith('-CR1') ? job.slice(0, -'-CR1'.length) : job;
   const match = new RegExp(
-    `^RQ-(FIXUP|REBASE|RECUT)-${escapeRe(repo)}-([1-9][0-9]*)(?:-([0-9a-f]{7}))?$`,
+    `^RQ-(FIXUP|REBASE|RECUT)-${escapeRegExp(repo)}-([1-9][0-9]*)(?:-([0-9a-f]{7}))?$`,
   ).exec(base);
   return match === null ? null : [match[1]!, match[2]!];
 }
@@ -131,7 +130,7 @@ export function requestHash(job: string, repo: string, prompt: string): string |
   // astral character would count as two UTF-16 units against the 16-char
   // bound and admit a task text dispatchd rejects.
   const match = new RegExp(
-    `^${escapeRe(job)} \\(([^)]*)\\):${PY_WS_STAR}(.{16,})$`, 'u',
+    `^${escapeRegExp(job)} \\(([^)]*)\\):${PY_WS_STAR}(.{16,})$`, 'u',
   ).exec(task);
   if (match === null) return null;
   const attrs = match[1]!
@@ -146,7 +145,7 @@ export function requestHash(job: string, repo: string, prompt: string): string |
   // `before` is everything ahead of the task line, so the \A anchor is the
   // prompt's own start.
   before = before.replace(new RegExp(
-    `^Job ${escapeRe(job)} \\(pool [^,\\n]+, tier [^,\\n]+, repo [^)\\n]+\\)\\.`
+    `^Job ${escapeRegExp(job)} \\(pool [^,\\n]+, tier [^,\\n]+, repo [^)\\n]+\\)\\.`
     + ' Task from the Ashlr router queue, verbatim:\\n\\n',
   ), '');
   let text = match[2]!;

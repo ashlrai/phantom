@@ -9,7 +9,7 @@
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import * as nodeModule from 'node:module';
-import { tmpdir, userInfo } from 'node:os';
+import { freemem, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
@@ -66,17 +66,31 @@ const heartbeatIntervalMs = readPositiveDuration(
   DEFAULT_HEARTBEAT_INTERVAL_MS,
 );
 
-const memoryJob = boundedVitestJob(process.env, process.argv.slice(2));
-// Diagnose hosted Darwin capacity without changing the production policy inputs.
-// Copied watchdog fixtures may omit the optional observer; never expose its errors.
+// Hosted macOS reports only free pages through os.freemem(), so the shared
+// policy saw 1.7 GiB on a 7 GiB runner and serialized every project. On a
+// hosted Darwin runner at normal pressure, the policy instead sees reclaimable
+// memory (free + inactive + speculative pages); the same per-worker
+// budget and CPU cap still apply. Copied watchdog fixtures may omit the
+// optional observer; never expose its errors.
+let hostedDarwin = null;
 if (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
   try {
-    const { darwinCapacityDiagnostics } = await import('./test-ci-capacity-diagnostics.mjs');
-    console.error(`[test-ci-capacity] ${JSON.stringify({ ...darwinCapacityDiagnostics(),
-      selectedMaxWorkers: memoryJob.maxWorkers,
-      selectedUnitWorkers: Number(memoryJob.env.ASHLR_VITEST_UNIT_MAX_WORKERS),
-      policySerializesAllProjects: memoryJob.maxWorkers === 1 })}`);
+    const { darwinCapacityDiagnostics, darwinReclaimableBytes } = await import('./test-ci-capacity-diagnostics.mjs');
+    const sample = darwinCapacityDiagnostics();
+    const reclaimable = darwinReclaimableBytes(sample);
+    const reported = Math.min(freemem(), process.availableMemory());
+    hostedDarwin = { sample, freeBytes: reclaimable !== null && reclaimable > reported ? reclaimable : null };
   } catch { console.error('[test-ci-capacity] observer unavailable'); }
+}
+const memoryJob = hostedDarwin?.freeBytes == null
+  ? boundedVitestJob(process.env, process.argv.slice(2))
+  : boundedVitestJob(process.env, process.argv.slice(2), hostedDarwin.freeBytes);
+if (hostedDarwin) {
+  console.error(`[test-ci-capacity] ${JSON.stringify({ ...hostedDarwin.sample,
+    policyFreeBytes: hostedDarwin.freeBytes,
+    selectedMaxWorkers: memoryJob.maxWorkers,
+    selectedUnitWorkers: Number(memoryJob.env.ASHLR_VITEST_UNIT_MAX_WORKERS),
+    policySerializesAllProjects: memoryJob.maxWorkers === 1 })}`);
 }
 const extraArgs = memoryJob.args;
 const home = mkdtempSync(join(tmpdir(), 'ashlr-test-ci-home-'));

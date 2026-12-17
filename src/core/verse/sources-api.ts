@@ -37,7 +37,7 @@ import type { VerseApiContext } from './verse-api.js';
 import type { AshlrConfig } from '../types.js';
 import type { VerseSession } from './types.js';
 import { verseSessionRoots } from './types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { withFolderIo } from './folder-io.js';
 import { checkWorkspaceRootPathAsync, expandHomePrefix, MAX_GUARDED_PATH_CHARS } from './path-guard.js';
 

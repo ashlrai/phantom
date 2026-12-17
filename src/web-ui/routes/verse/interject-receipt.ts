@@ -24,7 +24,13 @@ export interface InterjectReceipt {
 
 /** Bus receivedAt is stamped by the server; allow some clock skew. */
 const SKEW_MS = 5 * 60_000;
-const REPLY_KEYS = ['inReplyTo', 'in_reply_to', 'replyTo'] as const;
+// Prefer the canonical citation when a legacy alias also appears on the body.
+export function busReplyId(body: Record<string, unknown> | null): string | null {
+  for (const id of [body?.inReplyTo, body?.in_reply_to, body?.replyTo]) {
+    if (typeof id === 'string' && id.length > 0) return id;
+  }
+  return null;
+}
 
 const body = (row: AgentBusReceipt): Record<string, unknown> | null => {
   const b = row.envelope.body;
@@ -61,7 +67,7 @@ export function buildInterjectReceipt(send: InterjectSend, busEvents: readonly A
   const base = `${received} · ${inbox} · bus event ${shortBusId(busEventId)}`;
   const ack = [...busEvents]
     .filter(row => row.cursor > mirror.cursor && row.envelope.id !== busEventId && row.envelope.from !== 'mason'
-      && REPLY_KEYS.some(key => body(row)?.[key] === busEventId))
+      && busReplyId(body(row)) === busEventId)
     .sort((a, c) => a.cursor - c.cursor)[0];
   if (!ack) return { state: 'received', inboxWritten: true, busEventId, text: base };
   const ackAt = clockTime(ack.receivedAt);

@@ -26,10 +26,10 @@ import {
   nextCompiled,
   readCompiled,
   readLedger,
-  runsRoot,
   savings,
   writeCompiled,
 } from '../core/codemode/store.js';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import type { Runner } from '../core/codemode/types.js';
 
 export const CODEMODE_USAGE = [
@@ -71,7 +71,7 @@ export async function runCodemodeCli(args: string[], deps: CodemodeDeps = {}): P
     out(CODEMODE_USAGE);
     return 0;
   }
-  const runs = deps.runs ?? runsRoot();
+  const runs = deps.runs ?? defaultRunsDir();
   const now = deps.now ?? (() => new Date());
   const json = args.includes('--json');
   const [verb] = args;

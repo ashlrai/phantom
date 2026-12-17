@@ -79,7 +79,7 @@ import {
 } from '../fleet/build-stale.js';
 import { daemonServiceInstallOptions } from '../daemon/service-config.js';
 import { generateServiceDefinition, serviceStatus } from '../daemon/service.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { buildControlEssentials, type ControlEssentials } from '../web/control.js';
 import type { CachedFleetStatus } from '../web/fleet-status-cache.js';
 import type { ReadProjectionReader } from '../web/read-projections.js';
@@ -153,6 +153,7 @@ import {
   type VerseScope,
   type VerseScopeResult,
 } from './control-types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Route matching
@@ -302,10 +303,6 @@ function sendError(res: ServerResponse, code: VerseControlErrorCode, error: stri
 
 function sendInvalid(res: ServerResponse, error: string): void {
   sendError(res, 'VERSE_INVALID', error);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** readBody() + JSON.parse with the contract's error shape. Null after responding. */

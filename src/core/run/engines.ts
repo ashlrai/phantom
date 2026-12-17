@@ -32,6 +32,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AshlrConfig, EngineId, EngineCommand, RunStreamEvent } from '../types.js';
 import { withToolEnv } from '../env-bridge.js';
+import { isRecord } from '../util/is-record.js';
 import { assertLocusJobDispatch, hasLocusJobEnv, withLocusJobChildEnv } from '../integrations/locus-job-env.js';
 import {
   applyLocusPreMutateGate,
@@ -612,10 +613,6 @@ const MUTATING_TOOL_RE = /(write|edit|create|replace|patch|insert|delete|remove|
 const TOOL_ARGS_MAX_CHARS = 2_000;
 const TOOL_INPUT_JSON_MAX_CHARS = 64 * 1024;
 const SEEN_TOOL_IDS_MAX = 4_096;
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
 
 /** The file a mutating tool names in its input, if any (bounded; display only). */
 function toolTargetPath(input: unknown): string | undefined {

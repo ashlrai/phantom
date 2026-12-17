@@ -58,6 +58,35 @@ This is a staged, idle update, not an in-flight session migration. See
 [the signed idle update flow](../desktop/README.md#signed-idle-updates) and
 `src/core/desktop/qualified-update.ts`.
 
+### Owner-confirmed upgrade without a standing grant
+
+`phm desktop install --upgrade --apply` holds with `update-grant-unavailable`
+when the host has no active standing grant. Two kinds of host can never clear
+that hold themselves: a host with no grant installed (`grantState` `none`) and
+a node-pool worker, which may never hold a standing grant. On those hosts only,
+`phm desktop install --upgrade --apply --owner-confirm` approves one manual
+upgrade:
+
+- It needs an interactive terminal. An unattended run holds with
+  `owner-confirmation-required`; no environment variable, config key, file or
+  flag stands in for the signature.
+- Stop must be engaged and the app quit before Touch ID is requested.
+- This Mac's custody helper (`sign-desktop-update`) signs a binding of the
+  transaction, the publisher-signed release digest, the authority surface and
+  an expiry. The approval must verify against a compiled standing-grant trust
+  root for the key in the signed grant, be bound to this Mac, and match the
+  candidate exactly. Anything else holds with `owner-confirmation-unverified`; a
+  missing or old helper, or a drafter that refuses, holds with
+  `owner-confirmation-unavailable`.
+- The carrier grant the helper signs is never installed. The resident is not
+  resumed and autonomy is not raised; restart stays with the owner.
+- The upgrade then follows the manual path unchanged: quiescence checks,
+  signed artifact verification and the paired app install.
+
+Paused, expired and revoked grants keep the hold: re-approve on that host.
+The code is in `src/core/desktop/consumer-upgrade.ts` (`confirmManualUpgrade`)
+and `src/core/desktop/consumer-approval.ts`.
+
 ### Acceptance criteria for a future live UI-only upgrade
 
 Before permitting an update with work in flight, demonstrate with a signed

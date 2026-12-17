@@ -18,8 +18,11 @@ import { probeLocalInference, type ProbeFetch } from './run/local-inference-prob
 import {
   extractLocusConfigFirm,
   locusAgentReport,
+  locusAgentReportAsync,
   locusAvailable,
+  locusAvailableAsync,
   resolveLocusEnforceMode,
+  type LocusProbeResult,
 } from './integrations/locus.js';
 import { companionExecutableState } from './companion-inventory.js';
 // H7 — 5 NEW read-only probes share the SAME read-only readiness facets that
@@ -702,7 +705,7 @@ export function checkIngestDriftDoctor(report: () => IngestDriftReport = checkIn
  * protected or unpinned (human must `locus enter` / `locus agent setup`). Pass
  * only when ready + healthy oneline. Names/status only — never secret values.
  */
-export function checkLocus(opts: { available?: boolean } = {}): DoctorCheck {
+export function checkLocus(opts: { available?: boolean; probe?: LocusProbeResult } = {}): DoctorCheck {
   try {
     // A bootstrap launcher (the npm locus-cli shim runs `cargo install` on any
     // invocation, even a probe) is never executed: locusAvailable() and
@@ -734,7 +737,7 @@ export function checkLocus(opts: { available?: boolean } = {}): DoctorCheck {
       );
     }
 
-    const probe = locusAgentReport();
+    const probe = opts.probe ?? locusAgentReport();
     if (!probe.report) {
       return check(
         'locus',
@@ -769,6 +772,21 @@ export function checkLocus(opts: { available?: boolean } = {}): DoctorCheck {
       'warn',
       `Could not determine locus status: ${String(err)}`,
     );
+  }
+}
+
+/**
+ * Probe locus off the event loop so its spawns overlap the rest of the doctor
+ * wave. A bootstrap launcher is never executed (see {@link checkLocus}): in
+ * that case nothing is probed and checkLocus refuses it up front.
+ */
+async function probeLocusAsync(): Promise<{ available: boolean; probe?: LocusProbeResult }> {
+  try {
+    if (companionExecutableState('locus') === 'unsupported-launcher') return { available: false };
+    const available = await locusAvailableAsync();
+    return available ? { available, probe: await locusAgentReportAsync() } : { available };
+  } catch {
+    return { available: false };
   }
 }
 
@@ -1555,7 +1573,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
   // plugin check and the loopback local-inference probe run here too so their
   // imports and bounded waits overlap the rest of the wave instead of sitting
   // in a serial tail; results land at their original position in `checks`.
-  const [mcpRegistry, toolsRegistry, budgetRollup, genomeHealth, identity, governance, telemetrySinkInfo, poolCliChecks, receiptMod, reaperMod, pluginsCheck, localInferenceCheck, codexResetBank] = await Promise.all([
+  const [mcpRegistry, toolsRegistry, budgetRollup, genomeHealth, identity, governance, telemetrySinkInfo, poolCliChecks, receiptMod, reaperMod, pluginsCheck, localInferenceCheck, codexResetBank, locusProbe] = await Promise.all([
     tryDiscoverMcpServers(),
     tryGetToolsRegistry(),
     tryGetBudgetAlert(cfg),
@@ -1569,6 +1587,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
     checkPlugins(cfg),
     checkLocalInference(cfg),
     checkCodexResetBank(),
+    probeLocusAsync(),
   ]);
 
   // --- Synchronous checks ---
@@ -1590,8 +1609,8 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
   checks.push(checkPhantomPreflight({ status: phantom }));
   checks.push(checkReceiptVerify({ status: receiptMod?.receiptStatus }));
   // One `which locus` spawn serves both locus checks.
-  const locusAvail = locusAvailable();
-  checks.push(checkLocus({ available: locusAvail }));
+  const locusAvail = locusProbe.available;
+  checks.push(checkLocus({ available: locusAvail, probe: locusProbe.probe }));
   checks.push(checkLocusFirm(cfg, { available: locusAvail }));
   // Upgraded: also accepts discovery via discoverMcpServers (mcpRegistry)
   const mcpPlugin = checkMcpPlugin(mcpRegistry);

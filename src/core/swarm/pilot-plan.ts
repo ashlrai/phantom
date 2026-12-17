@@ -39,6 +39,13 @@ const lane = (v: unknown, worker = false): v is WorkerLane =>
 const files = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 &&
   v.length <= QUEUE_TIER_SCOPE.frontier.maxFiles && v.every(validFileOperationsPath) &&
   new Set(v.map(fileOperationsPathKey)).size === v.length;
+const workerLanes = (v: unknown): v is WorkerLane[] =>
+  Array.isArray(v) && v.length >= 1 && v.length <= 16 && v.every(w => lane(w, true));
+const oracleCommand = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.length >= 1 && v.length <= 16 &&
+  v.every((arg): arg is string => text(arg, 4096)) && isAbsolute(v[0]!);
+const idList = (v: unknown, maxExclusive: number): v is string[] =>
+  Array.isArray(v) && v.length < maxExclusive && v.every(id) && new Set(v).size === v.length;
 
 export function readSwarmPilotSpec(v: unknown): SwarmPilotSpec {
   const planner = object(v) ? v.planner : null;
@@ -47,22 +54,34 @@ export function readSwarmPilotSpec(v: unknown): SwarmPilotSpec {
     !object(v.seed) || !exact(v.seed, ['repo', 'revision']) || !text(v.seed.repo, 4096) || !isAbsolute(v.seed.repo) ||
     !text(v.seed.revision, 64) || !UNIVERSE_GIT_OID_RE.test(v.seed.revision) ||
     !text(v.githubRepo, 201) || !/^[\w-]+\/[\w.-]+$/.test(v.githubRepo) ||
-    !lane(planner) || planner.tier !== 'frontier' || !Array.isArray(v.workers) || v.workers.length < 1 ||
-    v.workers.length > 16 || !v.workers.every(w => lane(w, true)) || v.workers.some(w => w.tier === 'frontier' || w.workerId === planner.workerId) ||
+    !lane(planner) || planner.tier !== 'frontier' || !workerLanes(v.workers) ||
+    v.workers.some(w => w.tier === 'frontier' || w.workerId === planner.workerId) ||
     new Set(v.workers.map(w => w.workerId)).size !== v.workers.length || !files(v.files) ||
     !object(v.oracles) || Object.keys(v.oracles).length > 16 || !id(v.integrationOracle) ||
     !Object.hasOwn(v.oracles, v.integrationOracle) || !(v.baselineUsdEstimate === null ||
       typeof v.baselineUsdEstimate === 'number' && Number.isFinite(v.baselineUsdEstimate) && v.baselineUsdEstimate >= 0)) {
     throw new Error('invalid-swarm-pilot-spec');
   }
+  const oracles: Record<string, Oracle> = {};
   for (const [key, oracle] of Object.entries(v.oracles)) {
     if (!id(key) || !object(oracle) || !exact(oracle, ['command', 'executableDigest']) || !isSha256Hex(oracle.executableDigest) ||
-      !Array.isArray(oracle.command) || oracle.command.length < 1 || oracle.command.length > 16 ||
-      !oracle.command.every((arg: unknown) => text(arg, 4096)) || !isAbsolute(oracle.command[0]!)) {
+      !oracleCommand(oracle.command)) {
       throw new Error('invalid-pinned-oracle');
     }
+    oracles[key] = { command: oracle.command, executableDigest: oracle.executableDigest };
   }
-  return v as unknown as SwarmPilotSpec;
+  return {
+    id: v.id,
+    goal: v.goal,
+    seed: { repo: v.seed.repo, revision: v.seed.revision },
+    githubRepo: v.githubRepo,
+    planner,
+    workers: v.workers,
+    files: v.files,
+    oracles,
+    integrationOracle: v.integrationOracle,
+    baselineUsdEstimate: v.baselineUsdEstimate,
+  };
 }
 
 export function parseSwarmPilotGraph(output: string, spec: SwarmPilotSpec): SwarmPilotNode[] {
@@ -72,8 +91,7 @@ export function parseSwarmPilotGraph(output: string, spec: SwarmPilotSpec): Swar
   const nodes = new Map<string, SwarmPilotNode>();
   for (const v of raw) {
     if (!object(v) || !exact(v, ['id', 'task', 'dependsOn', 'files', 'oracle', 'tier']) ||
-      !id(v.id) || v.id.length > 16 || nodes.has(v.id) || !text(v.task, 1200) || !Array.isArray(v.dependsOn) ||
-      v.dependsOn.length >= raw.length || !v.dependsOn.every(id) || new Set(v.dependsOn).size !== v.dependsOn.length ||
+      !id(v.id) || v.id.length > 16 || nodes.has(v.id) || !text(v.task, 1200) || !idList(v.dependsOn, raw.length) ||
       !files(v.files) || !v.files.every(f => spec.files.includes(f) && !assigned.has(f)) ||
       !id(v.oracle) || v.oracle === spec.integrationOracle || !Object.hasOwn(spec.oracles, v.oracle) ||
       !text(v.tier, 8) || !isQueueTier(v.tier) || v.tier === 'frontier' || !spec.workers.some(w => w.tier === v.tier) ||
@@ -82,7 +100,14 @@ export function parseSwarmPilotGraph(output: string, spec: SwarmPilotSpec): Swar
       throw new Error('invalid-swarm-graph-node');
     }
     v.files.forEach(f => assigned.add(f));
-    nodes.set(v.id, v as unknown as SwarmPilotNode);
+    nodes.set(v.id, {
+      id: v.id,
+      task: v.task,
+      dependsOn: v.dependsOn,
+      files: v.files,
+      oracle: v.oracle,
+      tier: v.tier,
+    });
   }
   const ordered: SwarmPilotNode[] = [];
   const done = new Set<string>();

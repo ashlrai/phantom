@@ -1,5 +1,4 @@
 import { isRecord } from './util/is-record.js';
-
 /**
  * ui-settings-schema.ts — the pure half of ~/.ashlr/ui.json: the schema,
  * defaults and the total, never-throwing normalizer. No node: imports, so the

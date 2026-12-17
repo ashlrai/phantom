@@ -277,16 +277,22 @@ describe('release workflow', () => {
     expect(ciSteps.find((step) => step.name === 'Lint')?.run).toBe('npm run lint');
     expect(ciSteps.find((step) => step.name === 'Lint')?.if)
       .toBe(`matrix.label == '${sharedChecksLabel}'`);
-    expect(ciSteps.find((step) => step.name === 'Build')?.run).toBe('npm run build');
-    // #13847 skips Build on Windows when the restored dist cache hit; every other runner still builds.
-    expect(ciSteps.find((step) => step.name === 'Build')?.if)
-      .toBe("runner.os != 'Windows' || steps.win_dist.outputs.cache-hit != 'true'");
+    // Build always concludes success (never skipped) so hosted attestation stays valid.
+    // ubuntu, authority 1/3 always runs a fresh `npm run build` before snapshotting;
+    // other roles may reuse a content-hashed dist cache while refreshing version/identity.
+    const buildStep = ciSteps.find((step) => step.name === 'Build');
+    expect(buildStep?.if).toBeUndefined();
+    expect(buildStep?.run).toContain('npm run build');
+    expect(buildStep?.run).toContain('npm run check:version');
+    expect(buildStep?.run).toContain('node scripts/build-identity.mjs');
+    expect(buildStep?.run).toContain('ubuntu, authority 1/3');
+    const restoreBuild = ciSteps.find((step) => step.name === 'Restore build cache');
+    expect(restoreBuild?.if).toBe("matrix.label != 'ubuntu, authority 1/3'");
     const snapshot = ciSteps.find((step) => step.name === 'Capture pack smoke build snapshot');
     const packSmoke = ciSteps.find((step) => step.name === 'Pack smoke (exports map)');
     expect(snapshot?.if).toBe("matrix.label == 'ubuntu, authority 1/3'");
-    // #13847 saves the Windows build right after Build, so the snapshot follows that save step.
-    expect(ciSteps[ciSteps.findIndex((step) => step.name === 'Build') + 1]?.name).toBe('Save Windows build');
-    expect(ciSteps.indexOf(snapshot!)).toBe(ciSteps.findIndex((step) => step.name === 'Build') + 2);
+    expect(ciSteps.indexOf(snapshot!)).toBe(ciSteps.findIndex((step) => step.name === 'Build') + 1);
+    expect(ciSteps[ciSteps.findIndex((step) => step.name === 'Build') + 2]?.name).toBe('Save build cache');
     expect(ciSteps.indexOf(snapshot!)).toBeLessThan(ciSteps.findIndex((step) => step.name === 'Test (hermetic)'));
     const releaseScripts = pkg['scripts'] as Record<string, string>;
     expect(releaseScripts['check:pack-contracts']).toBe([

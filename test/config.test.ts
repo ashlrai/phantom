@@ -644,6 +644,8 @@ describe('saveConfig', () => {
     symlinkSync(outside, join(ashlrDir, 'config.json'));
 
     expect(() => saveConfig(defaultConfig())).toThrow(/unsafe config file/i);
+    // The refusal says what the check needs and how to inspect the path.
+    expect(() => saveConfig(defaultConfig())).toThrow(/not a symlink.*Inspect it with `(ls -ld|Get-Item -LiteralPath) '/);
     expect(readFileSync(outside, 'utf8')).toBe('outside stays unchanged\n');
     expect(readdirSync(ashlrDir)).toEqual(['config.json']);
   });
@@ -655,6 +657,42 @@ describe('saveConfig', () => {
 
     expect(() => saveConfig(defaultConfig())).toThrow(/unsafe config directory/i);
     expect(readdirSync(outsideDir)).toEqual([]);
+  });
+
+  it('names the chmod that repairs a group-writable config directory', () => {
+    const ashlrDir = join(tmpHome, '.ashlr');
+    mkdirSync(ashlrDir);
+    chmodSync(ashlrDir, 0o777);
+    if (process.platform === 'win32') {
+      // Windows has no POSIX mode check, so the same directory is accepted there.
+      saveConfig(defaultConfig());
+      expect(existsSync(join(ashlrDir, 'config.json'))).toBe(true);
+      return;
+    }
+
+    let message = '';
+    try { saveConfig(defaultConfig()); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain(`Refusing to use unsafe config directory: ${ashlrDir}`);
+    expect(message).toContain('not writable by group or others');
+    expect(message).toContain(`\`chmod 700 '${ashlrDir}'\``);
+    expect(message).not.toMatch(/\n\s+at /);
+    expect(readdirSync(ashlrDir)).toEqual([]);
+  });
+
+  it('says to wait and re-run when another process holds the config write lock', async () => {
+    const { acquireLocalStoreLock, releaseLocalStoreLock } = await import('../src/core/fleet/local-store-lock.js');
+    const ashlrDir = join(tmpHome, '.ashlr');
+    mkdirSync(ashlrDir, { mode: 0o700 });
+    const held = acquireLocalStoreLock(join(ashlrDir, '.config-write.lock'));
+    expect(held).not.toBeNull();
+    try {
+      expect(() => saveConfig(defaultConfig())).toThrow(
+        /being updated by another process, so this change was not saved\. Wait for the other phm command to finish, then re-run this one\./,
+      );
+      expect(existsSync(join(ashlrDir, 'config.json'))).toBe(false);
+    } finally {
+      releaseLocalStoreLock(held);
+    }
   });
 
   it('keeps the live config and removes its unique temp when rename fails', () => {

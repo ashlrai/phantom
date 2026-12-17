@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cmdDesktop } from '../src/cli/desktop.js';
+import { cmdDesktop, parseDesktopInstallArgs } from '../src/cli/desktop.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -43,5 +43,16 @@ describe('managed desktop install availability', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdDesktop(['--help'])).toBe(0);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('On Windows or Linux, run phm verse'));
+  });
+
+  it('prints usage for install --help (documented in QUICKSTART) and never installs', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const emit = vi.fn();
+    for (const args of [['install', '--help'], ['install', '-h'], ['install', '--apply', '--help'], ['install', '--upgrade', '--to', '-h']]) {
+      expect(parseDesktopInstallArgs(args)).toBeNull();
+      expect(await cmdDesktop(args, undefined, emit)).toBe(0);
+    }
+    expect(emit).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('usage: phm desktop install [--apply]'));
   });
 });

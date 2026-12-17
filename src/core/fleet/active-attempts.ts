@@ -1,5 +1,4 @@
 import { isRecord } from '../util/is-record.js';
-
 /**
  * active-attempts.ts — dispatchd's ACTIVE_LAUNCHES gate
  * (contrib/mac/launch_precheck.py `update_launch_state`, applied per

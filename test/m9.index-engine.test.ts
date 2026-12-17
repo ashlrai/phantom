@@ -52,7 +52,7 @@ vi.mock('../src/core/config.js', () => ({
 }));
 
 // Import after mock so the module picks up the mocked constants.
-import { buildIndex } from '../src/core/index-engine.js';
+import { buildIndex, buildIndexAsync } from '../src/core/index-engine.js';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -292,5 +292,31 @@ describe('buildIndex incremental mode', () => {
 
     const prevIndex = makePrevIndex(new Date(), []);
     expect(() => buildIndex(makeConfig(tmp), { previousIndex: prevIndex })).not.toThrow();
+  });
+});
+
+// ─── git facts: sync and async builders agree ────────────────────────────────
+
+describe('buildIndexAsync', () => {
+  let tmp: string;
+
+  beforeEach(() => { tmp = makeTmp(); });
+  afterEach(() => cleanup(tmp));
+
+  it('returns the same items as buildIndex, with git facts and remote org filled in', async () => {
+    for (const name of ['alpha', 'beta', 'gamma']) {
+      const dir = join(tmp, name);
+      initRepo(dir);
+      execSync('git remote add origin https://github.com/acme/' + name + '.git', { cwd: dir, stdio: 'pipe' });
+      writeFileSync(join(dir, 'dirty.txt'), 'x');
+    }
+    const sync = buildIndex(makeConfig(tmp));
+    const async_ = await buildIndexAsync(makeConfig(tmp));
+    const strip = (idx: typeof sync) => idx.items.map((i) => ({ ...i }));
+    expect(strip(async_)).toEqual(strip(sync));
+    const alpha = async_.items.find((i) => i.name === 'alpha')!;
+    expect(alpha.org).toBe('acme');
+    expect(alpha.remote).toBe('https://github.com/acme/alpha.git');
+    expect(alpha.git?.dirty).toBe(1);
   });
 });

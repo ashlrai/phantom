@@ -48,6 +48,7 @@ import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { repairTargetIdent } from './duplicate-request.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 import { isRecord } from '../util/is-record.js';
 
 /** The DONE-NOOP reason codes dispatchd records, in its check order, spelled
@@ -56,8 +57,6 @@ import { isRecord } from '../util/is-record.js';
  * already use underscores). */
 export const TERMINAL_ALREADY_MERGED = 'already_merged';
 export const TERMINAL_SOURCE_PRS = 'source_prs_terminal';
-
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Python str.splitlines() boundaries: \n \r \r\n \x0b \x0c \x1c-\x1e \x85 \u2028 \u2029. */
 // eslint-disable-next-line no-control-regex -- Python's splitlines break set is the point
@@ -105,7 +104,7 @@ export function landSources(job: string, repo: string, prompt: string): number[]
   for (const [, n] of qualified) sources.add(Number(n));
   for (const n of bare) sources.add(Number(n));
   for (const n of prAttrs) sources.add(Number(n));
-  const target = new RegExp(`^(?:RQ-)?LAND-(?:(?:RECUT-)?${escapeRe(repo)}-|PR)([1-9][0-9]*)$`).exec(job);
+  const target = new RegExp(`^(?:RQ-)?LAND-(?:(?:RECUT-)?${escapeRegExp(repo)}-|PR)([1-9][0-9]*)$`).exec(job);
   if (target !== null) sources.add(Number(target[1]));
   return sources.size <= 8 ? [...sources].sort((a, b) => a - b) : [];
 }
@@ -135,7 +134,7 @@ export function terminalTarget(
   for (const m of envelope.matchAll(/(?:^|[(,\s])pr=([1-9][0-9]*)(?=[,\s)]|$)/gi)) targets.add(m[1]!);
   // terminal_target's drain leg is stricter than dispatchd's drain_target:
   // it fullmatches the job id directly with NO -CR1 strip.
-  const drain = new RegExp(`^RQ-DRAIN-${escapeRe(repo)}-([1-9][0-9]*)-[0-9a-fA-F]{7}$`).exec(job);
+  const drain = new RegExp(`^RQ-DRAIN-${escapeRegExp(repo)}-([1-9][0-9]*)-[0-9a-fA-F]{7}$`).exec(job);
   if (drain !== null) targets.add(drain[1]!);
   const repair = repairTargetIdent(job, repo);
   if (repair !== null) targets.add(repair[1]);

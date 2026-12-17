@@ -117,8 +117,11 @@ describe('M30 CI workflow', () => {
     expect(classifier).toContain('run: node .github/scripts/ci-site-lane.mjs');
     expect(classifier).toContain('run: node .github/scripts/ci-source-binding.mjs');
     expect(classifier).toContain('fetch-depth: 1');
+    expect(classifier).toContain("- name: Fetch the candidate range\n        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'");
     expect(classifier).toContain('node .github/scripts/ci-fetch-range.mjs');
     expect(classifier).toContain('filter: blob:none');
+    expect(classifier).toContain("- name: Classify OS-sensitive paths\n        id: os\n        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+    expect(classifier).toContain("- name: Select daily Mac rotation\n        id: mac\n        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
     expect(site).toContain('run: node .github/scripts/ci-source-binding.mjs');
     expect(site).toContain('run: node --test .github/tests/ci-site-lane.test.mjs');
     expect(site).toContain('run: npm run test:ci -- test/site-ecosystem-smoke.test.ts');
@@ -166,14 +169,15 @@ describe('M30 CI workflow', () => {
     const steps = gate.steps as { env: Record<string, string>; run: string }[];
     expect(steps).toHaveLength(1);
     expect(steps[0]!.env.GATE_NEEDS).toBe('${{ toJSON(needs) }}');
+    expect(steps[0]!.env.SCHEDULE).toBe('${{ github.event.schedule }}');
     const source = steps[0]!.run.match(/node <<'NODE'\n([\s\S]*?)\nNODE(?:\n|$)/)?.[1];
     expect(source).toBeTruthy();
-    const execute = (event: string, lane: string, outcomes: Record<string, string>, drop?: string, ref = '', release = false, ready = true) => {
+    const execute = (event: string, lane: string, outcomes: Record<string, string>, drop?: string, ref = '', release = false, ready = true, schedule = '') => {
       const dependencies = Object.fromEntries(keys.filter((k) => k !== drop).map((name) => [name, {
         result: outcomes[name] ?? 'skipped', ...(name === 'classify' ? { outputs: { lane, release_gate: String(release) } } : name === 'release-build' ? { outputs: { ready: String(ready) } } : {}),
       }]));
       return () => runInNewContext(source!, {
-        process: { env: { GATE_NEEDS: JSON.stringify(dependencies), EVENT_NAME: event, REF: ref } }, console: { log: () => {} },
+        process: { env: { GATE_NEEDS: JSON.stringify(dependencies), EVENT_NAME: event, REF: ref, SCHEDULE: schedule } }, console: { log: () => {} },
       });
     };
     const ok = { 'secret-shape': 'success', 'secret-scan': 'success', classify: 'success' };
@@ -235,6 +239,36 @@ describe('M30 CI workflow', () => {
         for (const outcome of ['failure', 'cancelled', 'skipped', 'neutral']) {
           expect(execute(event, 'full', { ...complete, [name]: outcome }), `${name}: ${outcome}`).toThrow();
         }
+      }
+    }
+    // Every declared schedule cron must match either the full-suite or OS-gate
+    // Merge Gate contract so a newly added cron cannot fail Merge Gate on master
+    // and poison Auto-tag.
+    const fullCrons = ['17 */6 * * *', '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *'];
+    const osGateCrons = ['17 11 * * *', '41 5 * * *'];
+    const declaredCrons = ((parse(ciYml) as { on: { schedule: Array<{ cron: string }> } }).on.schedule).map((entry) => entry.cron);
+    expect(declaredCrons).toEqual([...fullCrons, ...osGateCrons]);
+    for (const cron of fullCrons) {
+      expect(execute('schedule', 'full', complete, undefined, 'refs/heads/master', false, true, cron), `full cron ${cron}`).not.toThrow();
+      expect(execute('schedule', 'full', ok, undefined, 'refs/heads/master', false, true, cron), `full cron ${cron} skipped ci`).toThrow();
+    }
+    for (const cron of osGateCrons) {
+      expect(execute('schedule', 'full', ok, undefined, 'refs/heads/master', false, true, cron), `os-gate cron ${cron}`).not.toThrow();
+      for (const required of ['secret-shape', 'secret-scan', 'classify']) {
+        for (const outcome of ['failure', 'cancelled', 'skipped', 'neutral']) {
+          expect(execute('schedule', 'full', { ...ok, [required]: outcome }, undefined, 'refs/heads/master', false, true, cron), `${cron} ${required} ${outcome}`).toThrow();
+        }
+      }
+      for (const excluded of ['quick', 'fast-gate', 'site', 'docs', ...full, 'release-build']) {
+        for (const outcome of ['success', 'failure']) {
+          expect(execute('schedule', 'full', { ...ok, [excluded]: outcome }, undefined, 'refs/heads/master', false, true, cron), `${cron} ${excluded} ${outcome}`).toThrow();
+        }
+      }
+      expect(execute('schedule', 'full', { ...ok, 'clean-tree': 'failure' }, undefined, 'refs/heads/master', false, true, cron), `${cron} clean-tree failure`).toThrow();
+      expect(execute('schedule', 'full', { ...ok, 'release-build': 'success' }, undefined, 'refs/heads/master', true, true, cron), `${cron} release_gate`).toThrow();
+      // OS-gate crons must never bypass Merge Gate on non-schedule events.
+      for (const event of ['pull_request', 'merge_group', 'push', 'workflow_dispatch']) {
+        expect(execute(event, 'full', ok, undefined, 'refs/heads/master', false, true, cron), `${event} spoofed ${cron}`).toThrow();
       }
     }
     // Release mode reuses prior push CI, but still requires preparation and smoke.
@@ -309,6 +343,7 @@ describe('M30 CI workflow', () => {
       .filter(([, job]) => (job as { permissions?: unknown }).permissions !== undefined)
       .map(([name, job]) => [name, (job as { permissions: unknown }).permissions]);
     expect(permissionJobs).toEqual([
+      ['mac-isolated', { contents: 'read', actions: 'read' }],
       ['release-build', { contents: 'read', actions: 'read' }],
       ['release-suites', { contents: 'read' }],
       ['release-gate-autotag', { actions: 'write' }],
@@ -317,7 +352,11 @@ describe('M30 CI workflow', () => {
     ]);
     // Release-gate dispatches share one group per tag so a second train queues
     // behind the first (#4592); every other run keeps its PR or run_id group.
-    expect(ciYml).toContain("concurrency:\n  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id)) }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+    expect(ciYml).toContain("concurrency:\n  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) || (github.event_name == 'schedule' && github.ref == 'refs/heads/master' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *')) && 'ci-full-dispatch-master' || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id))) }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) }}");
+    // A plain full-suite workflow_dispatch on master shares one group, so a newer
+    // dispatch cancels an older queued or running one instead of queueing behind
+    // it in the Mac FIFO pools. Release-gate, install-smoke, windows-fast and
+    // autorevert-selftest dispatches keep their own run group.
     // Master pushes run the seconds-fast gate only so the required Merge Gate
     // exists on the exact commit for auto-tag; full suites stay daily.
     expect(ciYml).toMatch(/^ {2}push:\n {4}branches: \[master\]$/m);
@@ -359,6 +398,7 @@ describe('M30 CI workflow', () => {
     type Job = {
       'runs-on': string;
       if?: string;
+      needs?: string | string[];
       strategy?: { matrix?: { include?: Array<{ os: string }> } };
     };
     const { jobs } = parse(ciYml) as { jobs: Record<string, Job> };
@@ -380,6 +420,7 @@ describe('M30 CI workflow', () => {
         .replace(/\bneeds\.classify\.outputs\.xplat_install\b/g, 'xplatInstall')
         .replace(/\bneeds\.classify\.outputs\.os_sensitive\b/g, 'osSensitive')
         .replace(/\bneeds\.classify\.outputs\.lane\b/g, 'lane')
+        .replace(/\bneeds\.classify\.outputs\.mac_slice\b/g, 'macSlice')
         .replace(/\bneeds\.classify\.outputs\.release_gate\b/g, 'release')
         .replace(/\bneeds\.release-build\.outputs\.ready\b/g, 'ready')
         .replace(/\binputs\.windows_fast\b/g, 'windowsFast')
@@ -389,7 +430,7 @@ describe('M30 CI workflow', () => {
       expect(expression).not.toMatch(/\$\{\{|\}\}|github\.|needs\.|always|contains|fromJSON/);
       return Boolean(runInNewContext(`(${expression})`, {
         event, lane, draft: false, ref, release, ready, osSensitive, installSmoke, xplatInstall, windowsFast, releasePr, windowsInstall, schedule: '17 */6 * * *',
-        startsWith: (value: unknown, prefix: unknown) => String(value).startsWith(String(prefix)),
+        startsWith: (value: unknown, prefix: unknown) => String(value).startsWith(String(prefix)), macSlice: '',
       }));
     };
     const fastEvents = ['pull_request', 'merge_group'];
@@ -525,10 +566,11 @@ describe('M30 CI workflow', () => {
         .replaceAll('always()', 'true')
         .replaceAll('github.event_name', 'event').replaceAll('github.event.schedule', 'schedule')
         .replaceAll('github.ref', 'ref').replaceAll('needs.classify.outputs.lane', "'full'")
-        .replaceAll('needs.classify.outputs.release_gate', "'false'");
+        .replaceAll('needs.classify.outputs.release_gate', "'false'")
+        .replaceAll('needs.classify.outputs.mac_slice', "''");
       return Boolean(runInNewContext(`(${condition})`, {
         event, ref, schedule,
-        startsWith: (value: unknown, prefix: unknown) => String(value).startsWith(String(prefix)),
+        startsWith: (value: unknown, prefix: unknown) => String(value).startsWith(String(prefix)), macSlice: '',
       }));
     };
     const lanes = ['ci', 'site', 'docs', 'ci-shared-macos', 'mac-general', 'mac-isolated',
@@ -547,7 +589,7 @@ describe('M30 CI workflow', () => {
     expect(receipt.name).toBe('Master full qualification');
     expect(receipt.permissions).toBeUndefined();
     expect(receipt.needs.slice().sort()).toEqual(Object.keys(jobs).filter(id =>
-      !['master-full', 'fixup-queue', 'release-suites', 'release-gate-autotag',
+      !['master-full', 'fixup-queue', 'mac-isolated-shards', 'release-suites', 'release-gate-autotag',
         'fast-windows-1', 'fast-windows-2', 'fast-windows-3', 'fast-windows-4', 'fast-macos', 'install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos',
         'gate-linux', 'gate-windows', 'gate-macos', 'security-gate', 'autorevert', 'autorevert-selftest'].includes(id)).sort());
     expect(runs('master-full', 'schedule', 'refs/heads/master')).toBe(true);
@@ -694,14 +736,15 @@ echo pending=true; exit 2
     expect(restore.with.path.trim().split('\n')).toEqual([
       'node_modules/.cache/phantom-backend.tsbuildinfo',
       'node_modules/.cache/phantom-web.tsbuildinfo',
+      'node_modules/.cache/phantom-desktop.tsbuildinfo',
     ]);
-    const prefix = 'master-typecheck-v3-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-';
+    const prefix = 'master-typecheck-v4-${{ runner.os }}-${{ steps.compiler_inputs.outputs.hash }}-';
     expect(restore.with['restore-keys']).toBe(prefix + 'master-');
     expect(restore.with.key).toBe(prefix + '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}');
     const inputs = quick.steps.find((step: { id?: string }) => step.id === 'compiler_inputs');
     expect(inputs.env.BASE_SHA).toBe('${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}');
     expect(inputs.run).toContain("execFileSync('git', ['show', `${base}:${file}`])");
-    expect(inputs.run).toContain("['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json']");
+    expect(inputs.run).toContain("['package-lock.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'desktop/tsconfig.json']");
     const pointer = quick.steps.find((step: { name?: string }) => step.name === 'Publish current-master compiler pointer');
     expect(pointer.with.key).toBe(prefix + 'master-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(pointer.uses).toBe('actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809');
@@ -716,17 +759,28 @@ echo pending=true; exit 2
     expect(compiler.run).toContain('$GITHUB_STEP_SUMMARY');
     expect(compiler.run).toContain('test -s "$graph"');
     expect(compiler.run).toContain('test "$graph" -nt "$RUNNER_TEMP/compiler-check-start"');
-    expect(compiler.run).toContain('rm -f node_modules/.cache/phantom-{backend,web}.tsbuildinfo');
+    // Rebuild only individual stale project graph(s) rather than wiping all three.
+    expect(compiler.run).not.toContain('rm -f node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo');
+    for (const project of ['backend', 'web', 'desktop']) {
+      expect(compiler.run).toContain(`rm -f node_modules/.cache/phantom-${project}.tsbuildinfo`);
+    }
+    // fast-gate already publishes phantom-dep-graph-v2 on push to master; quick does not duplicate it.
+    for (const dup of ['Restore published dependency graph', 'Publish dependency graph', 'Save published dependency graph']) {
+      expect(quick.steps.find((step: { name?: string }) => step.name === dup), `${dup} duplicated in quick`).toBeUndefined();
+    }
     expect(compiler['continue-on-error']).toBeUndefined();
     expect(save.with.path).toBe(restore.with.path);
     for (const config of ['tsconfig.json', 'src/web-ui/tsconfig.json']) {
       expect(JSON.parse(readFileSync(resolve(repoRoot, config), 'utf8')).compilerOptions.incremental).toBe(true);
     }
+    const desktopConfig = JSON.parse(readFileSync(resolve(repoRoot, 'desktop/tsconfig.json'), 'utf8'));
+    expect(desktopConfig.extends).toBe('../src/web-ui/tsconfig.json');
+    expect(desktopConfig.compilerOptions.tsBuildInfoFile).toBe('../node_modules/.cache/phantom-desktop.tsbuildinfo');
     // The no-emit gate runs the native compiler (#4600; parity is proven by
     // scripts/tsgo-parity.mjs). Emission stays on tsc in the build script.
-    expect(pkg.scripts.typecheck).toBe('tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop');
-    expect(pkg.scripts['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
-    expect(pkg.scripts['typecheck:desktop']).toBe('tsgo --noEmit -p desktop/tsconfig.json');
+    expect(pkg.scripts?.typecheck).toBe('tsgo --noEmit && npm run typecheck:web && npm run typecheck:desktop');
+    expect(pkg.scripts?.['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
+    expect(pkg.scripts?.['typecheck:desktop']).toBe('tsgo --noEmit -p desktop/tsconfig.json');
     // The two split-out steps must not run twice: they no longer live in quick.
     for (const name of ['Check authority drift (hermetic)', 'Check generated files']) {
       expect(quick.steps.find((step: { name?: string }) => step.name === name), `${name} left in quick`).toBeUndefined();
@@ -814,16 +868,24 @@ echo pending=true; exit 2
     // source-identical proof is gone with the duplicate it used to skip.
     expect(quick.steps.find((entry) => entry.id === 'history')).toBeUndefined();
     expect(quick.steps.some((entry) => (entry.if ?? '').includes('steps.history'))).toBe(false);
-    const runs = (condition: string, event: string, mcpOutput = 'false'): boolean => Boolean(runInNewContext(
-      `(${condition.replace(/github\.event_name/g, JSON.stringify(event)).replace(/steps\.mcp_selection\.outputs\.mcp_output/g, JSON.stringify(mcpOutput))})`,
+    const runs = (condition: string, event: string, mcpOutput = 'false', modulesHit = 'false'): boolean => Boolean(runInNewContext(
+      `(${condition
+        .replace(/github\.event_name/g, JSON.stringify(event))
+        .replace(/steps\.mcp_selection\.outputs\.mcp_output/g, JSON.stringify(mcpOutput))
+        .replace(/steps\.modules\.outputs\.cache-hit/g, JSON.stringify(modulesHit))})`,
     ));
     for (const name of ['Hash protected-branch compiler inputs', 'Restore protected-branch compiler state', 'Core no-emit type check']) {
       const condition = step(name).if!;
       expect(runs(condition, 'push'), `${name} on push`).toBe(true);
       for (const event of ['pull_request', 'merge_group']) expect(runs(condition, event), `${name} on ${event}`).toBe(false);
     }
+    const setupNode = step('Set up Node.js 22').if!;
+    expect(runs(setupNode, 'push')).toBe(true);
+    expect(runs(setupNode, 'pull_request')).toBe(false);
+    expect(runs(setupNode, 'pull_request', 'true')).toBe(true);
     const install = step('Install dependencies').if!;
     expect(runs(install, 'push')).toBe(true);
+    expect(runs(install, 'push', 'false', 'true')).toBe(false);
     expect(runs(install, 'pull_request')).toBe(false);
     expect(runs(install, 'pull_request', 'true')).toBe(true);
     expect(runs(install, 'merge_group', 'true')).toBe(true);
@@ -1012,9 +1074,18 @@ echo pending=true; exit 2
     expect(job.steps.indexOf(typecheck!)).toBeLessThan(job.steps.indexOf(tests!));
     expect(job.steps.find((step) => step.name === 'Select affected tests')?.run).toContain('node .github/scripts/ci-fast-select.mjs');
     const restore = job.steps.find((step) => step.name === 'Restore protected-branch compiler state');
-    expect(restore?.with?.key).toContain('master-typecheck-v3-');
+    expect(restore?.with?.key).toContain('master-typecheck-v4-');
+    expect(restore?.with?.key).toContain('|| github.sha');
+    expect(restore?.with?.path?.trim().split('\n')).toEqual([
+      'node_modules/.cache/phantom-backend.tsbuildinfo',
+      'node_modules/.cache/phantom-web.tsbuildinfo',
+      'node_modules/.cache/phantom-desktop.tsbuildinfo',
+    ]);
     expect(restore?.with?.['restore-keys']).toContain('-master-');
-    expect(String(restore?.with?.['restore-keys'])).not.toMatch(/master-typecheck-v3-\$\{\{ runner\.os \}\}-$/);
+    expect(String(restore?.with?.['restore-keys'])).not.toMatch(/master-typecheck-v4-\$\{\{ runner\.os \}\}-$/);
+    expect(job.steps.find((step) => step.name === 'Restore affected-test result')?.if).toBe("steps.select.outputs.mode != 'docs'");
+    expect(job.steps.find((step) => step.name === 'Decide affected-test reuse')?.if).toBe("steps.select.outputs.mode != 'docs'");
+    expect(job.steps.find((step) => step.name === 'Set up Node.js 22')?.with?.cache).toBeUndefined();
     // Required on the per-PR gate, and it does not displace the GATE-SPLIT checks.
     const needs = jobs['merge-gate']!.needs ?? [];
     for (const id of ['secret-shape', 'secret-scan', 'classify', 'clean-tree', 'fast-gate']) {
@@ -1113,20 +1184,31 @@ echo pending=true; exit 2
     const isolated = workflowJob('mac-isolated');
     expect(general).toContain('name: Mac exhaustive (${{ matrix.shard }}/4)');
     expect(general).toContain('shard: [1, 2, 3, 4]');
-    expect(general).toContain('max-parallel: 2');
+    expect(general).toContain('max-parallel: 4');
     expect(general).toContain('fail-fast: false');
     expect(general).toContain('run: node .github/scripts/ci-qualification-lane.mjs mac-general-${{ matrix.shard }}');
     expect(isolated).toContain('name: Mac exhaustive (isolated)');
-    expect(isolated).toContain('run: node .github/scripts/ci-qualification-lane.mjs mac-isolated');
-    expect(isolated).toContain("ASHLR_TEST_CI_ISOLATED_CONCURRENCY: '2'");
+    const isolatedShards = workflowJob('mac-isolated-shards');
+    expect(isolated).toContain('run: |');
+    expect(isolated).toContain('node .github/scripts/ci-qualification-combine-isolated.mjs');
+    expect(isolatedShards).toContain('run: node .github/scripts/ci-qualification-lane.mjs mac-isolated-${{ matrix.shard }}');
+    expect(isolatedShards).toContain("- { shard: 1, os: macos-15, name: 'Mac exhaustive (isolated shard 1/2)' }");
+    expect(isolatedShards).toContain("- { shard: 2, os: macos-15, name: 'Mac exhaustive (isolated shard 2/2)' }");
+    expect(isolatedShards).toContain("- { shard: 3, os: ubuntu-latest, name: 'Linux exhaustive (isolated POSIX)' }");
+    expect(isolatedShards).toContain("if: always() && runner.os == 'macOS'");
+    expect(isolatedShards).toContain("ASHLR_TEST_CI_ISOLATED_CONCURRENCY: '1'");
     expect(general).not.toContain('ASHLR_TEST_CI_ISOLATED_CONCURRENCY');
     for (const job of [general, isolated]) {
       expect(job).toContain('runs-on: macos-15');
       expect(job).toContain("ASHLR_VITEST_TEST_TIMEOUT_MS: '5000'");
       expect(job).toContain("ASHLR_RUN_NATIVE_LAUNCHD_TEST: '1'");
       expect(job).toContain("node-version: '22.22.3'");
-      expect(job).toContain('run: npm ci');
-      expect(job).toContain('run: npm run build');
+      expect(job).toContain('name: Restore node_modules');
+      expect(job).toContain('npm ci');
+      expect(job).toContain('name: Restore macOS build');
+      expect(job).toContain('npm run build');
+      expect(job).toContain('npm run check:version');
+      expect(job).toContain('node scripts/build-identity.mjs');
       expect(job).toContain('if-no-files-found: error');
       expect(job).toContain('if: always()');
       expect(job).toContain('run: node scripts/cleanup-launchd-test.mjs');
@@ -1134,9 +1216,17 @@ echo pending=true; exit 2
     }
     expect(qualificationLane).toContain("['run', 'test:ci:sharded', '--'");
     expect(pkg.scripts?.['test:ci:sharded']).toBe('node scripts/test-ci-sharded.mjs');
-    expect(qualificationLane).toContain("role === 'mac-isolated' ? '--isolated-only' : `--general-shard=${role.slice(-1)}/4`");
+    expect(qualificationLane).toContain("role === 'mac-isolated' ? '--isolated-only' : role.startsWith('mac-isolated-') ? (role === 'mac-isolated-3' ? '--isolated-shard=3/3' : `--isolated-shard=${role.slice(-1)}/2`) : role.startsWith('linux-general-') ? `--linux-shard=${role.slice('linux-general-'.length)}/12` : `--darwin-shard=${role.slice(-1)}/4`");
     expect(qualificationLane).toContain('ASHLR_TEST_CI_REPORT_DIRECTORY = reports');
-    expect(qualificationLane).toContain('general-${general[1]}-of-4.json');
+    expect(qualificationLane).toContain('general-${linux[1]}-of-12.json');
+    expect(qualificationLane).toContain('darwin-${darwin[1]}-of-4.json');
+    const linux = workflowJob('linux-general');
+    expect(linux).toContain('name: Linux exhaustive (${{ matrix.shard }}/12)');
+    expect(linux).toContain('runs-on: ubuntu-latest');
+    expect(linux).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]');
+    expect(linux).toContain('run: node .github/scripts/ci-qualification-lane.mjs linux-general-${{ matrix.shard }}');
+    expect(linux).toContain('name: ashlr-qualification-linux-general-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(linux).not.toMatch(/--testNamePattern|(?:^|\s)-t(?:\s|$)|--project|--exclude/);
     expect(qualificationLane).toContain('length: 14');
   });
 
@@ -1226,7 +1316,7 @@ echo pending=true; exit 2
   });
 
   it('keeps advisory impact shadow separate from full qualification and accepted artifacts', () => {
-    for (const id of ['ci', 'mac-general', 'mac-isolated']) {
+    for (const id of ['ci', 'mac-general', 'mac-isolated', 'mac-isolated-shards']) {
       const job = workflowJob(id);
       const observations = [...job.matchAll(/^ {6}- name: (?:Observe|Upload) advisory [^\n]+\n[\s\S]*?(?=^ {6}- name:|$(?![\s\S]))/gm)].map((match) => match[0]);
       expect(observations).toHaveLength(2);
@@ -1238,7 +1328,7 @@ echo pending=true; exit 2
       expect(observations[0]).toContain('ASHLR_SHADOW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}');
       expect(observations[1]).toContain("if: success() && steps.shadow.outputs.shadow_dir != ''");
       expect(observations[1]).toContain('name: phantom-impact-shadow-');
-      const full = job.match(/^ {6}- name: Test (?:web operator console|complete Mac [^\n]+)\n[\s\S]*?(?=^ {6}- name:)/m)?.[0] ?? '';
+      const full = job.match(/^ {6}- name: Test (?:web operator console|complete Mac [^\n]+|macOS-specific general partition|Mac isolated shard)\n[\s\S]*?(?=^ {6}- name:)/m)?.[0] ?? '';
       expect(full).not.toBe('');
       expect(full).not.toContain('continue-on-error');
       expect(job.indexOf(observations[0])).toBeGreaterThan(job.indexOf(full));
@@ -1297,8 +1387,10 @@ echo pending=true; exit 2
     });
     expect(jobs.classify?.needs).toBeUndefined();
     expect(jobs.classify?.if).toBeUndefined();
+    expect(jobs.classify?.steps.find((step) => step.name === 'Classify OS-sensitive paths')?.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+    expect(jobs.classify?.steps.find((step) => step.name === 'Select daily Mac rotation')?.if).toBe("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'");
     expect(jobs.site?.needs).toBe('classify');
-    expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')");
+    expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')");
     expect(shared, 'shared Mac still requires its own complete named gate').toBeDefined();
     // Each Mac gate queues straight after classify: chaining one Mac job behind
     // another adds a whole Mac queue wait to the PR's wall clock.
@@ -1309,20 +1401,25 @@ echo pending=true; exit 2
     // on a PR or merge-queue commit. Mac and Windows service lanes also skip the
     // caller's push event (reusable call from a tag push); `ci` keeps running on
     // that call but skips direct master pushes, which take the fast gate only.
-    for (const id of ['ci', 'ci-shared-macos', 'mac-general', 'mac-isolated', 'native-macos-broker-foundation', 'windows-service-authority']) {
-      expect(jobs[id]!.needs).toBe('classify');
+    for (const id of ['ci', 'ci-shared-macos', 'mac-general', 'mac-isolated', 'mac-isolated-shards', 'native-macos-broker-foundation', 'windows-service-authority']) {
+      if (id === 'mac-isolated') expect(jobs[id]!.needs).toEqual(['classify', 'mac-isolated-shards']);
+      else expect(jobs[id]!.needs).toBe('classify');
       const push = id === 'ci' ? " && !(github.event_name == 'push' && github.ref == 'refs/heads/master')" : " && github.event_name != 'push'";
-      expect(jobs[id]!.if).toBe(`needs.classify.outputs.lane == 'full'${push} && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')`);
+      // The isolated aggregator also waits for its shards and runs even when a
+      // shard fails, so a failed shard fails the lane instead of skipping it.
+      const prefix = id === 'mac-isolated' ? 'always() && ' : '';
+      const slice = id === 'mac-isolated-shards' ? " && needs.classify.outputs.mac_slice == ''" : '';
+      expect(jobs[id]!.if).toBe(`${prefix}needs.classify.outputs.lane == 'full'${push} && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')${slice}`);
     }
-    expect((parse(ciYml) as { on: { schedule: unknown } }).on.schedule).toEqual([{ cron: '17 */6 * * *' }, { cron: '17 11 * * *' }, { cron: '41 5 * * *' }]);
+    expect((parse(ciYml) as { on: { schedule: unknown } }).on.schedule).toEqual([{ cron: '17 */6 * * *' }, { cron: '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *' }, { cron: '17 11 * * *' }, { cron: '41 5 * * *' }]);
     expect(jobs['mac-general']!.strategy!.matrix.shard).toEqual([1, 2, 3, 4]);
-    expect(jobs['mac-general']!.strategy!['max-parallel']).toBe(2);
+    expect(jobs['mac-general']!.strategy!['max-parallel']).toBe(4);
     // Daily Mac rotation (RQ-DAILY-15-PHANTOM-2): only the scheduled or a sliced
     // dispatch run rotates; the complete qualification steps run otherwise.
     expect(ciYml).toContain("exclude: ${{ fromJSON(needs.classify.outputs.mac_general_exclude || '[]') }}");
     for (const id of ['mac-general', 'mac-isolated']) {
       const job = workflowJob(id);
-      expect(job.match(/if: needs\.classify\.outputs\.mac_slice == ''/g)).toHaveLength(3);
+      expect(job.match(/if: needs\.classify\.outputs\.mac_slice == ''/g)).toHaveLength(id === 'mac-isolated' ? 4 : 3);
       expect(job).toContain("if: needs.classify.outputs.mac_slice != ''");
       expect(job).toContain(`run: node .github/scripts/ci-mac-rotation.mjs run ${id === 'mac-general' ? 'general' : 'isolated'}`);
     }
@@ -1339,12 +1436,13 @@ echo pending=true; exit 2
     expect(shared.strategy!['fail-fast']).toBe(false);
     const names = Object.values(jobs).flatMap((job) => {
       const matrix = job.strategy?.matrix;
-      if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label));
+      if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label).replace('${{ matrix.name }}', String((row as Record<string, unknown>).name)));
       if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
       return [job.name];
     });
-    expect(names).toHaveLength(44);
-    expect(new Set(names).size).toBe(44);
+    expect(names).toHaveLength(59);
+    expect(new Set(names).size).toBe(59);
+    expect(names).toContain('Linux exhaustive (isolated POSIX)');
     expect(names).toContain('Gate (linux)');
     expect(names).toContain('Gate (windows)');
     expect(names).toContain('Gate (macos)');
@@ -1368,7 +1466,7 @@ echo pending=true; exit 2
     expect(names).toContain('Merge Gate');
     expect(names).toContain('Auto-revert red master');
     expect(names).toContain('Auto-revert selftest');
-    expect(names.filter((name) => name.startsWith('Mac exhaustive ('))).toHaveLength(5);
+    expect(names.filter((name) => name.startsWith('Mac exhaustive ('))).toHaveLength(7);
     expect(names).toContain('CI (Node 22, macos, shared queue authority)');
     expect(names).toContain('Native macOS broker foundation (Rust 1.97.1)');
   });
@@ -1444,7 +1542,7 @@ echo pending=true; exit 2
     // in a no-emit step. Neither a transpile-only build nor a masked failure
     // can stand in for that compiler invocation.
     expect(pkg.scripts?.build).toBe('node scripts/build.mjs');
-    expect(NPM_BUILD_STEPS.slice(0, 2).map(step => step.command)).toEqual(['npm run check:version', 'tsc -p tsconfig.json']);
+    expect(NPM_BUILD_STEPS.slice(0, 2).map((step: { command: string }) => step.command)).toEqual(['npm run check:version', 'tsc -p tsconfig.json']);
     expect(pkg.scripts?.['typecheck:web']).toBe('tsgo --noEmit -p src/web-ui/tsconfig.json');
     expect(ciYml).toContain('npm run lint');
     const docs = ciYml.match(/^ {6}- name: Check documentation\n[\s\S]*?(?=^ {6}- name:)/gm) ?? [];
@@ -1462,7 +1560,8 @@ echo pending=true; exit 2
   });
 
   it('runs Ubuntu exhaustively through deterministic shards with fixed Windows and macOS portability partitions', () => {
-    expect(ciYml.match(/os:\s*ubuntu-latest/g)).toHaveLength(3);
+    // Three portability rows plus the Linux isolated POSIX lane.
+    expect(ciYml.match(/os:\s*ubuntu-latest/g)).toHaveLength(4);
     expect(ciYml.match(/os:\s*windows-latest/g)).toHaveLength(4);
     expect(ciYml.match(/os:\s*macos-latest/g)).toHaveLength(1);
     for (const shard of ['1/3', '2/3', '3/3']) {
@@ -1489,7 +1588,7 @@ echo pending=true; exit 2
     // Resolve the shared source-only preflight when accounting for whole-file
     // invocations; the contract above pins its exact membership and flags.
     const expandedCi = ciYml.replaceAll('npm run check:release', pkg.scripts?.['check:release'] ?? '');
-    const declaredFiles = expandedCi.match(/test\/(?:[\w.-]+\/)*[\w.-]+\.test\.ts/g) ?? [];
+    const declaredFiles: string[] = expandedCi.match(/test\/(?:[\w.-]+\/)*[\w.-]+\.test\.ts/g) ?? [];
     const nativeMatrixEntries =
       ciYml.match(
         /^ {10}- os: (?:ubuntu|windows|macos)-latest[\s\S]*?(?=^ {10}- os: |^ {4}runs-on:)/gm,
@@ -2025,6 +2124,111 @@ echo pending=true; exit 2
     expect(ciYml).not.toMatch(/vercel|netlify|gh-pages|pages-deploy/i);
   });
 
+  it('keeps gate checkouts sparse, skips PR-only steps on scheduled fast-macos, and hashes real dist build inputs', () => {
+    type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown> };
+    const workflow = parse(ciYml) as { jobs: Record<string, { steps: Step[] }> };
+    for (const gateId of ['gate-linux', 'gate-windows', 'gate-macos']) {
+      const checkout = workflow.jobs[gateId]!.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+      expect(checkout?.with?.filter, gateId).toBe('blob:none');
+      expect(checkout?.with?.['sparse-checkout'], gateId).toBe('.github/scripts/ci-os-gate.mjs');
+      expect(checkout?.with?.['sparse-checkout-cone-mode'], gateId).toBe(false);
+    }
+    const fastMacSteps = workflow.jobs['fast-macos']!.steps;
+    for (const name of [
+      'Fetch the candidate range',
+      'Restore dependency graph',
+      'Update dependency graph',
+      'Save dependency graph',
+      'Select affected tests',
+      'Hash typecheck inputs',
+      'Core no-emit type check',
+    ]) {
+      const found = fastMacSteps.find((step) => step.name === name);
+      expect(found?.if, `fast-macos ${name}`).toContain("github.event_name != 'schedule'");
+    }
+    expect(fastMacSteps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
+    expect(workflow.jobs['authority-drift']!.steps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
+    const ciSteps = workflow.jobs.ci!.steps;
+    expect(ciSteps.find((step) => step.name === 'Restore web compiler state')?.if).toBe("matrix.label == 'ubuntu, authority 3/3'");
+    expect(ciSteps.find((step) => step.name === 'Restore ESLint cache')?.if).toBe("matrix.label == 'ubuntu, authority 3/3'");
+    expect(ciSteps.find((step) => step.name === 'Save ESLint cache')?.if).toContain("matrix.label == 'ubuntu, authority 3/3'");
+    expect(ciSteps.find((step) => step.name === 'Save ESLint cache')?.if).toContain("github.ref == 'refs/heads/master'");
+    // fast-windows-1 and fast-windows-2 never run on non-release PRs or merge_group,
+    // so they omit dead PR-affected selection and dep-graph steps.
+    for (const id of ['fast-windows-1', 'fast-windows-2'] as const) {
+      const names = workflow.jobs[id]!.steps.map((step) => step.name);
+      for (const dead of ['Fetch the candidate range', 'Restore dependency graph', 'Update dependency graph', 'Select affected tests', 'Hash typecheck inputs', 'Decide whether this pull request shard has tests', 'Core no-emit type check', 'Run affected tests (shard 1/2)', 'Run affected tests (shard 2/2)']) {
+        expect(names, `${id} still carries dead step ${dead}`).not.toContain(dead);
+      }
+    }
+    // fast-gate reuses a single green typecheck receipt even when PROJECTS=both/none.
+    const fastGateTc = workflow.jobs['fast-gate']!.steps.find((step) => step.name === 'Core no-emit type check');
+    expect(fastGateTc?.run).toContain('elif [ "$backend_ok" = yes ]; then');
+    expect(fastGateTc?.run).toContain('elif [ "$web_ok" = yes ]; then');
+    const distCacheSteps = [
+      ...workflow.jobs['fast-windows-1']!.steps,
+      ...workflow.jobs['fast-windows-2']!.steps,
+      ...workflow.jobs['fast-windows-3']!.steps,
+      ...workflow.jobs['fast-macos']!.steps,
+      ...workflow.jobs.ci!.steps,
+      ...workflow.jobs['mac-general']!.steps,
+      ...workflow.jobs['mac-isolated']!.steps,
+      ...workflow.jobs['windows-service-authority']!.steps,
+    ].filter((step) => /^((Restore|Save) (Windows|macOS|build) (build|cache))$/.test(step.name ?? ''));
+    expect(distCacheSteps.length).toBeGreaterThanOrEqual(16);
+    for (const step of distCacheSteps) {
+      const key = String(step.with?.key ?? '');
+      expect(key).toContain('phantom-dist-v3-');
+      expect(key).toContain("'src/web-ui/tsconfig.json'");
+      expect(key).toContain("'vite.config.web.ts'");
+      expect(key).toContain("'!src/**/*.test.ts'");
+      expect(key).toContain("'!src/raycast/**'");
+      expect(key).toContain("'scripts/local-app-transaction.mjs'");
+      expect(key).toContain("'scripts/run-verify-command.mjs'");
+      expect(key).toContain("'scripts/sync-candidate-version.mjs'");
+      expect(key).toContain("'scripts/evaluators/**'");
+    }
+    // Authority surface delta uses sparse checkout, content-hashed base cache, and master push warm-up.
+    const deltaText = readFileSync(resolve(repoRoot, '.github/workflows/authority-surface-delta.yml'), 'utf8');
+    const deltaWf = parse(deltaText) as { on: { push?: { branches?: string[]; paths?: string[] } }; jobs: Record<string, { steps: Step[] }> };
+    expect(deltaWf.on.push?.branches).toEqual(['master']);
+    expect(deltaWf.on.push?.paths).toContain('src/**');
+    const deltaSteps = deltaWf.jobs['authority-surface-delta']!.steps;
+    const deltaCheckout = deltaSteps.find((s) => s.name === 'Checkout');
+    expect(deltaCheckout?.with?.['fetch-depth']).toBe(1);
+    expect(deltaCheckout?.with?.filter).toBe('blob:none');
+    expect(String(deltaCheckout?.with?.['sparse-checkout'] ?? '')).toContain('scripts/authority-surface-delta.mjs');
+    expect(deltaSteps.find((s) => s.name === 'Fetch the candidate range')?.run).toContain('ci-fetch-range.mjs');
+    expect(deltaSteps.find((s) => s.id === 'surface_inputs')).toBeDefined();
+    expect(deltaSteps.find((s) => s.name === 'Materialize full tree')).toBeDefined();
+    expect(deltaSteps.find((s) => s.name === 'Restore node_modules')).toBeDefined();
+    const deltaRestore = deltaSteps.find((s) => s.name === 'Restore base authority surface');
+    const deltaSave = deltaSteps.find((s) => s.name === 'Save base authority surface');
+    expect(String(deltaRestore?.with?.key ?? '')).toContain('phantom-authority-surface-v3-');
+    expect(String(deltaRestore?.with?.key ?? '')).toContain('steps.surface_inputs.outputs.base_hash');
+    expect(String(deltaSave?.with?.key ?? '')).toBe(String(deltaRestore?.with?.key ?? ''));
+    const buildStep = deltaSteps.find((s) => s.name === 'Build head and base, then post the surface delta');
+    expect(buildStep?.run).toContain('tsgo -p tsconfig.json --declaration false --sourceMap false --incremental false');
+    expect(buildStep?.run).toContain('node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"');
+    for (const step of deltaSteps.filter((s) => s.uses)) {
+      expect(step.uses).toMatch(/@[0-9a-f]{40}\b/);
+    }
+    // Auxiliary workflows reuse dist/node_modules caches and avoid duplicated builds.
+    const installSmokeWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/install-smoke.yml'), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    const linuxInstallSmokeRuns = installSmokeWf.jobs['install-smoke-linux']!.steps.map((s) => String(s.run ?? ''));
+    expect(linuxInstallSmokeRuns.some((r) => r.includes('bash install.sh'))).toBe(true);
+    expect(linuxInstallSmokeRuns.some((r) => r.includes('npm run build'))).toBe(false);
+    expect(installSmokeWf.jobs['install-smoke-windows']!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-dist-v3-'))).toBe(true);
+    const companionWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/companion-smoke.yml'), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    expect(companionWf.jobs.published!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-node-modules-v1-'))).toBe(true);
+    expect(companionWf.jobs.published!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-dist-v3-'))).toBe(true);
+    const perfWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/perf-budget.yml'), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    expect(perfWf.jobs['perf-budget']!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-dist-v3-'))).toBe(true);
+    const docsRefWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/docs-reference.yml'), 'utf8')) as { on: { push?: { paths?: string[] }; schedule?: unknown[] } };
+    expect(docsRefWf.on.push?.paths).toEqual(expect.arrayContaining(['src/**', 'schema/**', 'docs/**', 'scripts/**']));
+    expect(docsRefWf.on.schedule).toHaveLength(1);
+  });
+
   it('package.json engines field declares the supported Node floor', () => {
     // Keep npm metadata aligned with install.sh, CI, and release workflows.
     expect(pkg.engines?.node).toBe('>=22.15.0');
@@ -2033,12 +2237,13 @@ echo pending=true; exit 2
 
 
 describe('complete Mac job runtime envelope', () => {
-  it('matches the existing ninety-minute wrapper without changing test bounds or isolated jobs', () => {
-    expect(workflowJob('mac-general')).toMatch(/timeout-minutes: 90/);
+  it('bounds the macOS-specific partitions at 45 minutes without changing test bounds or isolated jobs', () => {
+    expect(workflowJob('mac-general')).toMatch(/timeout-minutes: 45/);
+    expect(workflowJob('linux-general')).toMatch(/timeout-minutes: 30/);
     expect(workflowJob('mac-general')).toContain("ASHLR_TEST_CI_TIMEOUT_MS: '5400000'");
     expect(workflowJob('mac-general')).toContain("ASHLR_VITEST_TEST_TIMEOUT_MS: '5000'");
     expect(workflowJob('mac-general')).toContain('shard: [1, 2, 3, 4]');
-    expect(workflowJob('mac-isolated')).toContain('timeout-minutes: 30');
+    expect(workflowJob('mac-isolated-shards')).toContain('timeout-minutes: 30');
   });
 });
 
@@ -2059,7 +2264,7 @@ describe('combined Ubuntu authority runtime envelope', () => {
     expect(workflowJob('ci')).toContain('node .github/scripts/ci-qualification-lane.mjs web');
     expect(workflowJob('ci')).toContain('npm run test:ci -- ${{ matrix.test_args }}');
     expect(readFileSync(resolve(repoRoot, 'scripts/test-ci.mjs'), 'utf8')).toContain('const DEFAULT_HARD_TIMEOUT_MS = 30 * 60_000;');
-    expect(workflowJob('mac-isolated')).toContain('timeout-minutes: 30');
+    expect(workflowJob('mac-isolated-shards')).toContain('timeout-minutes: 30');
   });
 });
 
@@ -2071,12 +2276,14 @@ describe('full Mac runner capacity shared across workflow runs', () => {
   const reservationJobs = () => (parse(ciYml) as { jobs: Record<string, ReservedJob> }).jobs;
   const checkReservation = (jobs: Record<string, ReservedJob>) => {
     const general = jobs['mac-general']!;
-    expect(general.strategy['max-parallel']).toBe(2);
+    // Four parallel partitions (MAS-31): the public repo's macOS runners are free,
+    // and up to 9 macOS jobs ran at once across recent full runs.
+    expect(general.strategy['max-parallel']).toBe(4);
     expect(general.strategy['fail-fast']).toBe(false);
     expect(general.strategy.matrix.shard).toEqual([1, 2, 3, 4]);
     const groups: Record<string, string> = {
-      'mac-general': "ci-full-mac-general-${{ contains(fromJSON('[1,3]'), matrix.shard) && 'odd' || 'even' }}",
-      'mac-isolated': 'ci-full-mac-isolated',
+      'mac-general': 'ci-full-mac-general-${{ matrix.shard }}',
+      'mac-isolated-shards': "ci-full-mac-isolated-${{ matrix.shard }}",
       'ci-shared-macos': 'ci-full-mac-shared-and-broker',
       'native-macos-broker-foundation': 'ci-full-mac-shared-and-broker',
     };
@@ -2084,23 +2291,25 @@ describe('full Mac runner capacity shared across workflow runs', () => {
       expect(jobs[name]!.concurrency).toEqual({ group, queue: 'max', 'cancel-in-progress': false });
       expect(group).not.toMatch(/run_id|github\.ref/);
     }
-    const generalPools = general.strategy.matrix.shard.map(shard => shard % 2 ? 'general-odd' : 'general-even');
-    expect(new Set([...generalPools, groups['mac-isolated'], groups['ci-shared-macos'], groups['native-macos-broker-foundation']]).size).toBe(4);
+    const generalPools = general.strategy.matrix.shard.map(shard => `general-${shard}`);
+    // The isolated lane runs as two shards, each in its own FIFO pool.
+    expect(jobs['mac-isolated']!.concurrency).toBeUndefined();
+    expect(new Set([...generalPools, 'ci-full-mac-isolated-1', 'ci-full-mac-isolated-2', groups['ci-shared-macos'], groups['native-macos-broker-foundation']]).size).toBe(7);
   };
-  it('keeps all four shards and every existing body in four bounded FIFO pools', () => {
+  it('keeps all four shards and every existing body in seven bounded FIFO pools', () => {
     checkReservation(reservationJobs());
   });
-  it.each(['missing queue', 'single pending', 'cancel pending', 'per-run group', 'fifth pool', 'missing shard', 'duplicate shard', 'four parallel'])(
+  it.each(['missing queue', 'single pending', 'cancel pending', 'per-run group', 'fifth pool', 'missing shard', 'duplicate shard', 'two parallel'])(
     'refuses capacity drift: %s', mutation => {
       const jobs = reservationJobs();
       if (mutation === 'missing queue') delete jobs['mac-general']!.concurrency.queue;
-      if (mutation === 'single pending') jobs['mac-isolated']!.concurrency.queue = 'single';
-      if (mutation === 'cancel pending') jobs['mac-isolated']!.concurrency['cancel-in-progress'] = true;
+      if (mutation === 'single pending') jobs['mac-isolated-shards']!.concurrency.queue = 'single';
+      if (mutation === 'cancel pending') jobs['mac-isolated-shards']!.concurrency['cancel-in-progress'] = true;
       if (mutation === 'per-run group') jobs['mac-general']!.concurrency.group += '-${{ github.run_id }}';
       if (mutation === 'fifth pool') jobs['native-macos-broker-foundation']!.concurrency.group += '-separate';
       if (mutation === 'missing shard') jobs['mac-general']!.strategy.matrix.shard.pop();
       if (mutation === 'duplicate shard') jobs['mac-general']!.strategy.matrix.shard[3] = 3;
-      if (mutation === 'four parallel') jobs['mac-general']!.strategy['max-parallel'] = 4;
+      if (mutation === 'two parallel') jobs['mac-general']!.strategy['max-parallel'] = 2;
       expect(() => checkReservation(jobs)).toThrow();
     },
   );

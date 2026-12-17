@@ -17,6 +17,7 @@ import type { QueueJob } from '../queue/schema.js';
 import type { QueueStore } from '../queue/store.js';
 import type { AshlrConfig } from '../types.js';
 import { scrubSecrets } from '../util/scrub-secrets.js';
+import { isEnoent } from '../util/errors.js';
 
 export const SIGNAL_KINDS = ['error', 'log-anomaly', 'bug-notice'] as const;
 export type SignalKind = typeof SIGNAL_KINDS[number];
@@ -144,7 +145,6 @@ function buildJob(signal: IncidentSignal, id: string, fingerprint: string, sever
   };
 }
 
-const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const defaultDir = (): string => join(homedir(), '.ashlr-runs', 'incidents');
 
 async function withLedger<T>(dir: string, timeoutMs: number, run: (ledger: IncidentLedger) => Promise<T>): Promise<T> {
@@ -167,7 +167,7 @@ async function withLedger<T>(dir: string, timeoutMs: number, run: (ledger: Incid
       const parsed = JSON.parse(await readFile(path, 'utf8')) as IncidentLedger;
       if (parsed.schema !== 'incident.v1' || !Array.isArray(parsed.entries) || !Array.isArray(parsed.admissions)) throw new Error('Invalid incident ledger');
       ledger = parsed;
-    } catch (error) { if (!missing(error)) throw error; }
+    } catch (error) { if (!isEnoent(error)) throw error; }
     const result = await run(ledger);
     const temp = `${path}.${randomUUID()}.tmp`;
     const file = await open(temp, 'wx', 0o600);
@@ -176,7 +176,7 @@ async function withLedger<T>(dir: string, timeoutMs: number, run: (ledger: Incid
     return result;
   } finally {
     await lock.close().catch(() => undefined);
-    await unlink(lockPath).catch(error => { if (!missing(error)) throw error; });
+    await unlink(lockPath).catch(error => { if (!isEnoent(error)) throw error; });
   }
 }
 

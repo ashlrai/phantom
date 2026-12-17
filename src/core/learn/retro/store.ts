@@ -28,6 +28,7 @@ import { appendFile, lstat, mkdir, open, readdir, readFile, rename, stat, unlink
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { isRecord } from '../../util/is-record.js';
 import { scrubPrivateText } from '../../util/scrub.js';
 import { acquireLocalStoreLock, ownsLocalStoreLock, releaseLocalStoreLock } from '../../fleet/local-store-lock.js';
 import { writePrivateFileAtomicallyAsync } from '../../util/private-file-write.js';
@@ -319,10 +320,6 @@ export function normalizeScope(raw: unknown): KnowledgeScope | null {
     if (!taskKinds.includes(k as TaskKind)) taskKinds.push(k as TaskKind);
   }
   return { repo, pathGlobs, taskKinds };
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isRetro(raw: unknown): raw is RetroV1 {

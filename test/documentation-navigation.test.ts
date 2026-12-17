@@ -2,7 +2,6 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symli
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-// @ts-expect-error Standalone Node documentation checker has no declaration output.
 import { checkDocumentation, inspectMarkdown, OPERATOR_DOCUMENTATION } from '../scripts/check-documentation.mjs';
 
 const roots: string[] = [];
@@ -300,6 +299,13 @@ describe('operator documentation navigation', () => {
 
   it('keeps checked source entrypoints and their heading targets navigable', () => {
     const result = checkDocumentation({ root: process.cwd() });
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.externalRequests).toBe(0);
+  });
+
+  it('keeps examples/quickstart.md and ARCHITECTURE.md links navigable in the checkout', () => {
+    const result = checkDocumentation({ root: process.cwd(), entrypoints: ['examples/quickstart.md', 'ARCHITECTURE.md'] });
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.externalRequests).toBe(0);

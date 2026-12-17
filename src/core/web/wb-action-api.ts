@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { passesMutationGate, readBody } from './api.js';
+import { passesMutationGate, readBody } from './api-http-helpers.js';
 import { isWebRecord } from './api-http-helpers.js';
 import { sendJson } from './read-session.js';
 import { scrubSecrets } from '../util/scrub.js';

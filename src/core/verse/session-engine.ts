@@ -711,6 +711,22 @@ function knownErrorCode(value: unknown): VerseEventErrorCode | null {
     : null;
 }
 
+function devinLaunchAdapterInfrastructureFailure(input: {
+  session: VerseSession;
+  turn: Pick<RunningTurn, 'isRecovery' | 'sawOutput' | 'sawError'>;
+  exitCode: number | null;
+  nativeFromOutput: string | null;
+  tail: string;
+}): string | null {
+  if (input.session.engine !== 'devin' || input.turn.isRecovery) return null;
+  if (input.exitCode !== 1) return null;
+  if (input.turn.sawOutput || input.turn.sawError) return null;
+  if (input.session.nativeSessionId !== null || input.nativeFromOutput !== null) return null;
+  return input.tail
+    ? `Devin's launch adapter failed before it started a session: ${input.tail}`
+    : 'Devin\'s launch adapter failed before it started a session.';
+}
+
 /**
  * Why the ENGINE ended a turn. `cancelled`/`closed` are Stop (not failures);
  * the rest are failures with an engine-authored message:
@@ -2151,10 +2167,23 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
       // would scrub a forwarded CLAUDE_CODE_OAUTH_TOKEN, on the disk path
       // nothing did.
       const tail = scrubSecrets(redact(turn.stderrTail.join('\n'), turn.redactions)).trim().slice(-STDERR_TAIL_CHARS);
+      const nativeFromOutput = turn.parser.nativeSessionId();
+      const infrastructureFailure = devinLaunchAdapterInfrastructureFailure({
+        session,
+        turn,
+        exitCode,
+        nativeFromOutput,
+        tail,
+      });
       const code = turn.recoverable ?? (tail ? classifyVerseFailure(tail) : null);
-      // A lost / locked native conversation: one retry on a fresh native
-      // session, inside the SAME turn. On success nothing below runs for
-      // this attempt — the retry's own finalize closes the turn.
+      // A lost / locked native conversation, or a Devin launch adapter that
+      // exited before starting anything real: one retry on a fresh native
+      // session, inside the SAME turn. On success nothing below runs for this
+      // attempt — the retry's own finalize closes the turn.
+      if (!closed && recoverNativeThreads && infrastructureFailure && attemptRecovery(id, turn, session, 'adapter-infrastructure')) {
+        detachChild(turn);
+        return;
+      }
       if (code && recoverNativeThreads && !turn.isRecovery && !closed && attemptRecovery(id, turn, session, code)) {
         detachChild(turn);
         return;
@@ -2166,7 +2195,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
         emit(id, {
           type: 'error',
           turnId: turn.turnId,
-          message: tail ? `${lastError}: ${tail}` : lastError,
+          message: infrastructureFailure ?? (tail ? `${lastError}: ${tail}` : lastError),
           ...(code ? { code } : {}),
         });
       }
@@ -2230,23 +2259,30 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
     session.usage.autoCompactAt = budget.autoCompactAt;
   }
 
+  type RecoveryTrigger = VerseEventErrorCode | 'adapter-infrastructure';
+
   /**
    * Retry a failed turn ONCE on a new native session.
    *
    * The vendor conversation is gone (`native-thread-missing`: Claude deletes
    * transcripts after 30 idle days, a codex rollout was pruned) or its id is
    * locked (`session-in-use`: a Stop before the first reply left the id
-   * claimed). Both used to break the chat for good. Instead: mint a fresh
-   * native id, and — when the chat has history — seed the retry with the
-   * deterministic handoff note built from this session's own log (zero
-   * spend, no git subprocess), followed by the operator's text. A `recovered`
-   * event records it. The adapter is handed the session with turnCount 0, so
-   * every CLI starts a NEW conversation (`--session-id` / fresh `exec`).
+   * claimed). Devin also gets one bounded retry when its launch adapter exits
+   * before it names any session or prints any durable output: that is confirmed
+   * local infrastructure failure, so a fresh start is safe and cannot duplicate
+   * remote work.
+   *
+   * Instead: mint a fresh native id, and — when the chat has history — seed
+   * the retry with the deterministic handoff note built from this session's own
+   * log (zero spend, no git subprocess), followed by the operator's text. A
+   * `recovered` event records it. The adapter is handed the session with
+   * turnCount 0, so every CLI starts a NEW conversation (`--session-id` /
+   * fresh `exec`).
    *
    * Returns false (and changes nothing) when a retry cannot be launched; the
    * caller then reports the original failure.
    */
-  function attemptRecovery(id: string, turn: RunningTurn, session: VerseSession, code: VerseEventErrorCode): boolean {
+  function attemptRecovery(id: string, turn: RunningTurn, session: VerseSession, code: RecoveryTrigger): boolean {
     try {
       const prior = store.readEvents(id).filter((event) => event.seq < turn.userSeq);
       const hadConversation = prior.some((event) => event.type === 'assistant-message'
@@ -2268,16 +2304,18 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
       const nativeSessionId = backendFor(session.engine).capabilities.providerAssignedSessionId ? null : randomUUID();
       const fresh: VerseSession = { ...cloneSession(session), nativeSessionId, turnCount: 0 };
       const turnLaunch = adapterFor(session.engine).buildLaunch(fresh, text, turn.seatLaunch);
-      const lost = code === 'native-thread-missing'
+      const recovered = code === 'native-thread-missing'
         ? 'the native conversation no longer exists'
-        : 'the native session id was locked';
+        : code === 'session-in-use'
+          ? 'the native session id was locked'
+          : 'the launch adapter failed before it started a real conversation';
       emit(id, {
         type: 'recovered',
         turnId: turn.turnId,
         how,
         message: how === 'handoff'
-          ? `${lost}; retried on a new native session seeded with a handoff note from this chat`
-          : `${lost}; retried on a new native session`,
+          ? `${recovered}; retried on a new native session seeded with a handoff note from this chat`
+          : `${recovered}; retried on a new native session`,
       });
       session.nativeSessionId = nativeSessionId;
       save(session);

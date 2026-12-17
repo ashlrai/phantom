@@ -11,8 +11,7 @@
  *
  * --since takes a duration: <n>s | <n>m | <n>h | <n>d (default 24h).
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { readDesktopErrors, type DesktopErrorGroup } from '../core/verse/desktop-error-report.js';
 
 const usage = 'usage: ashlr fleet desktop-errors [--since 24h] [--json]';
@@ -20,11 +19,6 @@ const DEFAULT_SINCE_MS = 24 * 3_600_000;
 const LIMIT = 50;
 const DURATION = /^(\d{1,4})([smhd])$/;
 const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-
-/** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention. */
-function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
 
 function parseSince(raw: string): number | null {
   const match = DURATION.exec(raw);

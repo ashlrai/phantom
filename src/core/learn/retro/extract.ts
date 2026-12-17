@@ -19,7 +19,8 @@
  * better. Teaching engines about it would be noise; the retro still records it
  * (the chart shows it) so Mason can fix the setup.
  */
-import { cleanText, isRecord, RETRO_ID_PATTERN, RETRO_REPO_PATTERN, retroIdFor } from './store.js';
+import { cleanText, RETRO_ID_PATTERN, RETRO_REPO_PATTERN, retroIdFor } from './store.js';
+import { isRecord } from '../../util/is-record.js';
 import { KNOWLEDGE_EVIDENCE_MAX } from './types.js';
 import type {
   KnowledgeCandidate,

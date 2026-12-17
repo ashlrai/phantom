@@ -4,6 +4,35 @@ import type { RunStep, RunTokenEvidence, RunTokenBasis, RunUsage } from '../type
 const BASES = ['reported', 'estimated', 'reserved', 'unknown'] as const;
 const REQUESTS = [...BASES, 'noContact'] as const;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const sumCounts = (field: Record<(typeof BASES)[number], number>): number =>
+  field.reported + field.estimated + field.reserved + field.unknown;
+
+/**
+ * Objects whose evidence shape was already proven — built by this module or
+ * validated once. Re-validating one needs only the numeric predicates; the
+ * shape cannot regress on a plain record, so the descriptor walk is skipped.
+ * The rollup merges evidence four times per event, which made
+ * getOwnPropertyDescriptors the hot-loop cost (~1 s on a busy machine).
+ */
+const provenEvidence = new WeakSet<object>();
+
+/** Same predicates as the cold validate path, on a shape-proven object. */
+function validProvenEvidence(e: RunTokenEvidence, tokensIn: number, tokensOut: number): boolean {
+  try {
+    if (![Object.prototype, null].includes(Object.getPrototypeOf(e)) || Reflect.ownKeys(e).length !== 6 ||
+        Reflect.ownKeys(e.input).length !== BASES.length || Reflect.ownKeys(e.output).length !== BASES.length ||
+        Reflect.ownKeys(e.requests).length !== REQUESTS.length ||
+        e.schemaVersion !== 1 || e.scope !== 'recorded-model-requests' || typeof e.unclassified !== 'boolean') return false;
+    const fields = [e.input.reported, e.input.estimated, e.input.reserved, e.input.unknown,
+      e.output.reported, e.output.estimated, e.output.reserved, e.output.unknown,
+      e.requests.reported, e.requests.estimated, e.requests.reserved, e.requests.unknown, e.requests.noContact];
+    if (!fields.every(count)) return false;
+    if (sumCounts(e.input) !== tokensIn || sumCounts(e.output) !== tokensOut ||
+        !Number.isSafeInteger(fields[8]! + fields[9]! + fields[10]! + fields[11]! + fields[12]!)) return false;
+    for (const basis of BASES) if ((e.input[basis] + e.output[basis]) > 0 && e.requests[basis] === 0 && !(basis === 'unknown' && e.unclassified)) return false;
+    return true;
+  } catch { return false; }
+}
 
 function data(value: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
   try {
@@ -32,10 +61,12 @@ export function reportedTokenPair(value: unknown): { tokensIn: number; tokensOut
 }
 
 export function neutralTokenEvidence(): RunTokenEvidence {
-  return { schemaVersion: 1, scope: 'recorded-model-requests',
+  const evidence: RunTokenEvidence = { schemaVersion: 1, scope: 'recorded-model-requests',
     input: { reported: 0, estimated: 0, reserved: 0, unknown: 0 },
     output: { reported: 0, estimated: 0, reserved: 0, unknown: 0 },
     requests: { reported: 0, estimated: 0, reserved: 0, unknown: 0, noContact: 0 }, unclassified: false };
+  provenEvidence.add(evidence);
+  return evidence;
 }
 
 /** A single known logical boundary. A zero no-contact observation is not generation. */
@@ -51,6 +82,20 @@ export function requestTokenEvidence(basis: RunTokenBasis, tokensIn: number, tok
   return out;
 }
 
+/**
+ * An already-proven evidence object carrying only unclassified totals: every
+ * classified bucket is zero, no requests were ever recorded, `unclassified` is
+ * set, and the unknown buckets equal exactly `tokensIn`/`tokensOut`. This is
+ * the steady state of the rollup accumulators, whose events mostly carry no
+ * evidence at all.
+ */
+function pureUnknownEvidence(e: RunTokenEvidence, tokensIn: number, tokensOut: number): boolean {
+  if (!provenEvidence.has(e) || e.unclassified !== true) return false;
+  return e.input.reported === 0 && e.input.estimated === 0 && e.input.reserved === 0 && e.input.unknown === tokensIn &&
+    e.output.reported === 0 && e.output.estimated === 0 && e.output.reserved === 0 && e.output.unknown === tokensOut &&
+    e.requests.reported === 0 && e.requests.estimated === 0 && e.requests.reserved === 0 && e.requests.unknown === 0 && e.requests.noContact === 0;
+}
+
 /** Original unclassified totals remain visible without guessing logical request counts. */
 function unknownEvidence(tokensIn: number, tokensOut: number): RunTokenEvidence | undefined {
   if (!count(tokensIn) || !count(tokensOut) || !Number.isSafeInteger(tokensIn + tokensOut)) return;
@@ -61,6 +106,14 @@ function unknownEvidence(tokensIn: number, tokensOut: number): RunTokenEvidence 
 /** Strict cold-reader and writer gate, including equality to accounted totals. */
 export function validateTokenEvidence(value: unknown, tokensIn: unknown, tokensOut: unknown): RunTokenEvidence | undefined {
   if (!count(tokensIn) || !count(tokensOut) || !Number.isSafeInteger(tokensIn + tokensOut)) return;
+  if (value !== null && typeof value === 'object' && provenEvidence.has(value)) {
+    const e = value as RunTokenEvidence;
+    // Same numeric predicates as the cold path; the descriptor walk already ran.
+    if (!validProvenEvidence(e, tokensIn, tokensOut)) return;
+    const copy = { ...e };
+    provenEvidence.add(copy); // the copy is shape-identical — keep it on the fast path
+    return copy;
+  }
   const row = data(value, ['schemaVersion', 'scope', 'input', 'output', 'requests', 'unclassified']);
   if (!row || row['schemaVersion'] !== 1 || row['scope'] !== 'recorded-model-requests' || typeof row['unclassified'] !== 'boolean') return;
   const input = data(row['input'], BASES); const output = data(row['output'], BASES); const requests = data(row['requests'], REQUESTS);
@@ -68,7 +121,9 @@ export function validateTokenEvidence(value: unknown, tokensIn: unknown, tokensO
   const sum = (values: Record<string, unknown>) => Object.values(values).reduce<number>((n, value) => n + (value as number), 0);
   if (sum(input) !== tokensIn || sum(output) !== tokensOut || !Number.isSafeInteger(sum(requests))) return;
   for (const basis of BASES) if ((input[basis] as number) + (output[basis] as number) > 0 && requests[basis] === 0 && !(basis === 'unknown' && row['unclassified'])) return;
-  return { schemaVersion: 1, scope: 'recorded-model-requests', input, output, requests, unclassified: row['unclassified'] } as RunTokenEvidence;
+  const evidence = { schemaVersion: 1, scope: 'recorded-model-requests', input, output, requests, unclassified: row['unclassified'] } as RunTokenEvidence;
+  provenEvidence.add(evidence);
+  return evidence;
 }
 
 /** V2 ledger envelopes are an explicit downgrade hold, never a token permission. */
@@ -88,6 +143,24 @@ export function tokenEnvelopeCurrent(event: Record<string, unknown>, cold: boole
 
 export function mergeTokenEvidence(a: Pick<RunUsage, 'tokensIn' | 'tokensOut' | 'tokenEvidence'>,
   b: Pick<RunUsage, 'tokensIn' | 'tokensOut' | 'tokenEvidence'>): RunTokenEvidence | undefined {
+  // Hot path: the rollup merges one evidence-less event at a time into an
+  // unclassified-only accumulator — the merged result is provably pure-unknown
+  // with summed totals, so the full three-validate round trip is skipped. The
+  // count guards replicate every rejection the general path would produce.
+  if (b.tokenEvidence === undefined &&
+      (a.tokenEvidence === undefined
+        ? count(a.tokensIn) && count(a.tokensOut) && Number.isSafeInteger(a.tokensIn + a.tokensOut)
+        : pureUnknownEvidence(a.tokenEvidence as RunTokenEvidence, a.tokensIn, a.tokensOut)) &&
+      count(b.tokensIn) && count(b.tokensOut) && Number.isSafeInteger(b.tokensIn + b.tokensOut)) {
+    const tokensIn = a.tokensIn + b.tokensIn;
+    const tokensOut = a.tokensOut + b.tokensOut;
+    if (!count(tokensIn) || !count(tokensOut) || !Number.isSafeInteger(tokensIn + tokensOut)) return;
+    const out = neutralTokenEvidence();
+    out.input.unknown = tokensIn;
+    out.output.unknown = tokensOut;
+    out.unclassified = true;
+    return out;
+  }
   const left = validateTokenEvidence(a.tokenEvidence, a.tokensIn, a.tokensOut) ?? unknownEvidence(a.tokensIn, a.tokensOut);
   const right = validateTokenEvidence(b.tokenEvidence, b.tokensIn, b.tokensOut) ?? unknownEvidence(b.tokensIn, b.tokensOut);
   if (!left || !right) return;
