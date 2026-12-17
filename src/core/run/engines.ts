@@ -57,7 +57,6 @@ import { spawnSessionChild } from '../verse/process-registry.js';
 // what makes "no cloud spend is possible" true rather than true-for-the-paths-
 // we-remembered. See src/core/policy/local-only.ts.
 import { binPermitted } from '../policy/local-only.js';
-import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // RunEvent — normalised event emitted by a streaming engine subprocess
