@@ -29,7 +29,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 /** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
 const JOBS_TAIL_BYTES = 32 * 1024 * 1024;
-const USAGE = `Usage: ashlr fleet launchable [--json]
+const USAGE = `Usage: ashlr fleet launchable [--json] [--lane <name>]
 Count ready jobs that can start per lane and compare them with free slots.
 Lane-open ready rows are shared supply for the lanes that accept open
 work — never the local lanes, which need an explicit hint. Reads
@@ -50,12 +50,14 @@ flags marketMeasured false, and text mode names the fallback. The report
 carries status.json's last_tick as statusAsOf and flags statusFresh false
 when the tick is older than two minutes, in the future, missing or not a
 dispatchd status document — a stale snapshot is reported as the last
-published state, never as live. Exit 1 if any lane has more free slots
-than launchable jobs plus lane-open supply on a fresh snapshot; exit 2
-when the verdict is unknown or queue data cannot be read — a missing,
-unreadable or invalid status.json names the probed path. The gate folds
-read only the newest 32 MiB of metrics/jobs.jsonl and the report carries
-ledgerTruncated when older rows were cut.`;
+published state, never as live. --lane <name> reports only that lane's
+row and verdict — an unknown lane exits 2 — while openRows stays the
+fleet-wide lane-open count. Exit 1 if any reported lane has more free
+slots than launchable jobs plus lane-open supply on a fresh snapshot;
+exit 2 when the verdict is unknown or queue data cannot be read — a
+missing, unreadable or invalid status.json names the probed path. The
+gate folds read only the newest 32 MiB of metrics/jobs.jsonl and the
+report carries ledgerTruncated when older rows were cut.`;
 
 async function read(path: string, optional = false, maxBytes = MAX_BYTES): Promise<string> {
   try {
@@ -83,15 +85,35 @@ const COMMAND = 'phm fleet launchable';
 /** Read-only: never changes holds or launches work. */
 export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
-    // --json still answers with the report envelope — read off raw argv since
-    // the refusal can fire before a later --json token is consumed — so a
-    // --json consumer never parses the stderr usage text for the verdict.
+  // --json and --lane <name>/--lane=<name> compose in either order; a stray
+  // positional, an unknown flag, a missing or repeated --lane value or a
+  // repeated --json keeps the usage refusal. --json still answers with the
+  // report envelope — read off raw argv since the refusal can fire before a
+  // later --json token is consumed — so a --json consumer never parses the
+  // stderr usage text for the verdict.
+  let json = false;
+  let lane: string | null = null;
+  let refused = false;
+  for (let i = 0; i < args.length && !refused; i++) {
+    const arg = args[i]!;
+    if (arg === '--json') {
+      if (json) refused = true;
+      else json = true;
+    } else if (arg === '--lane') {
+      const value = args[i + 1];
+      if (lane !== null || value === undefined || value.startsWith('-') || value.trim() === '') refused = true;
+      else { lane = value; i += 1; }
+    } else if (arg.startsWith('--lane=')) {
+      const value = arg.slice('--lane='.length);
+      if (lane !== null || value.trim() === '') refused = true;
+      else lane = value;
+    } else refused = true;
+  }
+  if (refused) {
     if (args.includes('--json')) console.log(JSON.stringify({ schema: SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }
-  const json = args.includes('--json');
   const runsDir = process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs');
   const queue = join(runsDir, 'queue');
   const statusPath = join(queue, 'status.json');
@@ -283,18 +305,33 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     // ready rows are counted invalid, never fatal.
     return fail(queueStatusFailureMessage(COMMAND, statusPath, 'invalid'));
   }
-  const rows = plan.lanes;
   const openRows = plan.openRows;
+  // --lane filters only the reported rows and the exit verdict's lane set:
+  // the market replay, the freshness/measurement flags and the fleet-wide
+  // openRows count stay exactly what the unselected report computed. An
+  // unknown lane is an error, never a silent fall back to every lane.
+  let rows = plan.lanes;
+  let verdictPlan = plan;
+  if (lane !== null) {
+    const selected = plan.lanes.find(entry => entry.lane === lane);
+    if (selected === undefined) {
+      return fail(`Unknown lane "${lane}": the dispatcher status snapshot lists ${plan.lanes.map(entry => entry.lane).join(', ') || 'no lanes'}.`);
+    }
+    rows = [selected];
+    verdictPlan = { ...plan, lanes: rows };
+  }
   if (json) console.log(JSON.stringify({
     schema: SCHEMA, readOnly: true, fillerHold: hold, openRows,
     statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh,
     marketMeasured: plan.marketMeasured,
     ledgerTruncated: jobsRead?.truncated === true, lanes: rows,
+    ...(lane === null ? {} : { selection: { lane } }),
   }));
   else {
     const note = jobsTailNote(jobsRead?.truncated === true, JOBS_TAIL_BYTES);
     const body = rows.map(l => laneText(l)).join('\n') || 'No lanes.';
-    console.log([note, body].filter((part): part is string => part !== null).join('\n'));
+    console.log([lane === null ? null : `Selected lane: ${lane}`, note, body]
+      .filter((part): part is string => part !== null).join('\n'));
     if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane that accepts open work.`);
     // The market replay is fleet-wide: when slots.json or the market inputs
     // were unreadable every lane's launchable/openSupply is the
@@ -311,7 +348,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
         : `Status snapshot is stale: last dispatcher tick ${plan.statusAsOf}; counts above are the last published state, not live.`);
     }
   }
-  return launchableExitCode(plan);
+  return launchableExitCode(verdictPlan);
 }
 
 /** One plain clause for a lane's market rejection codes, mirroring lane-starve's top-three tally. */
