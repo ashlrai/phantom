@@ -35,6 +35,7 @@ async function observe(lastTick: string | undefined, unreadable = false) {
     if (unreadable) throw Object.assign(new Error('fake unreadable detail'), { code: 'EACCES' });
     return JSON.stringify({
       schema: 'dispatchd.status.v1', last_tick: lastTick,
+      admission: { cap: 8, running: 1 },
       lanes: { 'fake-lane': { running: 1, target: 3, queued: 2, held: false } },
       unrelated: 'fake-private-payload',
     });
