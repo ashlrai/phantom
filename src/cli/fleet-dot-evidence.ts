@@ -81,7 +81,8 @@ export async function cmdFleetDotEvidence(
   const packet = buildDotEvidencePacket(deps ?? packetDeps(await resolveOwnerWithDeadline(cliDeps)));
   const code = packet.missing.length === 0 ? 0 : 1;
   if (json) { console.log(JSON.stringify(packet, null, 2)); return code; }
-  const s = (v: unknown): string => JSON.stringify(v);
+  const s = (v: unknown): string => JSON.stringify(v).replace(/[\u007f-\u009f\u2028\u2029]/g,
+    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   console.log([
     `runtime: ${s(packet.runtime)}`,
     `tailnet: ${s(packet.tailnet)}`,
