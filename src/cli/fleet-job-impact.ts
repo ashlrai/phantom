@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { validJobRef } from '../core/fleet/job-path-history.js';
-import { pathJobHistory } from '../core/fleet/path-job-history.js';
+import { pathJobHistory, validJobRef } from '../core/fleet/job-path-history.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const exec = promisify(execFile);

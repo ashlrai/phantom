@@ -58,7 +58,7 @@ import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from '.
 import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, MARKET_LANE_ID, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
@@ -96,6 +96,8 @@ export interface LaunchableLane {
 }
 
 export interface LaunchablePlan {
+  /** Requested per-job lane alternatives. Null means the market or live status is unknown. */
+  failover?: LaneFailoverJob[] | null;
   /** Lanes sorted by name; `launchable` counts only rows whose prompt file exists. */
   lanes: LaunchableLane[];
   /**
@@ -131,6 +133,15 @@ export interface LaunchablePlan {
    * stay honest rather than guessing a zero.
    */
   marketMeasured: boolean;
+}
+
+export interface LaneFailoverJob {
+  job: string;
+  lane: string;
+  tier: string;
+  reasons: string[];
+  /** Independent alternatives at the observed tick, not reserved slots. */
+  alternatives: Array<{ lane: string; free: number }>;
 }
 
 export interface LaunchableInputs {
@@ -170,6 +181,8 @@ export interface LaunchableInputs {
 }
 
 export interface LaunchableOptions {
+  /** Include job-level eligibility for blocked preferred lanes. */
+  failover?: boolean;
   /** queue/FILLER_HOLD exists: filler rows are held. */
   fillerHold?: boolean;
   /** Prompt path -> whether the file exists; the only IO the plan needs. */
@@ -207,6 +220,38 @@ const ELIGIBLE = 'deferred_after_selection';
  * rewrites any of them to the observed disk verdict.
  */
 const DISK_DEFER_CODES: ReadonlySet<string> = new Set([ELIGIBLE, FIX_MAIN_IN_FLIGHT, DRAIN_IN_FLIGHT]);
+
+function planFailover(
+  rows: readonly ReadyMarketRow[], views: ReadonlyMap<string, ReturnType<typeof marketLaneView>>,
+  slots: Record<string, unknown>, health: ReadonlyMap<string, boolean>, sharedFree: number | null,
+  diskGuarded: ReadonlySet<string> | null | undefined,
+): LaneFailoverJob[] {
+  const candidates = [...views].filter(([lane]) => MARKET_LANE_ID.test(lane)).map(([lane, view]) => {
+    const slot = slots[lane];
+    const target = isRecord(slot)
+      ? laneLaunchTarget(laneLaunchTarget(view.target, count(slot.target) ? slot.target : null), count(slot.hard_cap) ? slot.hard_cap : null)
+      : view.target;
+    const unavailable = health.get(lane) === false || (isRecord(slot) && slot.executor_ready === false) ? 'lane_unhealthy'
+      : slot !== undefined && !isRecord(slot) ? 'lane_unknown' : null;
+    const free = Math.max(0, Math.min(target - view.running, sharedFree ?? Infinity));
+    return { lane, view: { ...view, target }, unavailable, free };
+  });
+  return rows.flatMap(row => {
+    if (row.hint === null) return [];
+    const codes = (candidate: typeof candidates[number]): string[] => candidate.unavailable
+      ? [candidate.unavailable] : derivedRowCodes(row, candidate.lane, candidate.view);
+    const source = candidates.find(candidate => candidate.lane === row.hint);
+    const reasons = source ? codes(source) : ['lane_missing'];
+    if (reasons.length === 1 && reasons[0] === ELIGIBLE) return [];
+    const alternatives = diskGuarded?.has(row.id) ? [] : candidates.filter(candidate => {
+      if (candidate.lane === row.hint || candidate.free === 0) return false;
+      if (candidate.view.costClass === 'metered' && row.maxCostClass !== 'metered') return false;
+      const verdict = codes(candidate);
+      return verdict.length === 1 && verdict[0] === ELIGIBLE;
+    }).map(({ lane, free }) => ({ lane, free })).sort((a, b) => b.free - a.free || a.lane.localeCompare(b.lane));
+    return [{ job: row.id, lane: row.hint, tier: row.tier, reasons, alternatives }];
+  });
+}
 
 /**
  * The launchable supply plan. Throws on an unreadable status snapshot —
@@ -346,6 +391,9 @@ export async function planLaunchable(
     statusAsOf,
     statusFresh,
     marketMeasured: ctx !== null,
+    ...(options.failover ? { failover: ctx !== null && statusFresh === true
+      ? planFailover(surviving, views, ctx.slots, laneHealthy, sharedFree, marksLive ? inputs.diskGuarded : null)
+      : null } : {}),
   };
 }
 

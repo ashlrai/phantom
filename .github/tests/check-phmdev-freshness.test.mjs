@@ -3,31 +3,35 @@ import { test } from 'node:test';
 import { URL } from 'node:url';
 import { checkPhmDev } from '../scripts/check-phmdev-freshness.mjs';
 
-const latest = '4.0.0';
+const latest = '4.0.10';
+const audited = '4.0.0';
 
-function fixture({ homepage = latest, manifest = latest, npm = latest,
+function fixture({ homepage = latest, manifest = latest, evidence = audited, npm = latest,
   command = 'npm install -g @ashlr/phantom@latest', status = 200 } = {}) {
   return async (url) => {
     const { hostname, pathname } = new URL(url);
     if (hostname === 'registry.npmjs.org') return globalThis.Response.json({ name: '@ashlr/phantom', version: npm });
     if (pathname === '/') return new globalThis.Response(`<a data-workbench-version="${homepage}">v${homepage}</a><code>${command}</code>`, { status });
-    if (pathname === '/docs/manifest.json') return globalThis.Response.json({ publishedWorkbenchRelease: { version: manifest } });
+    if (pathname === '/docs/manifest.json') return globalThis.Response.json({
+      publishedWorkbenchRelease: { version: evidence },
+      currentWorkbenchRelease: manifest === null ? undefined : { version: manifest },
+    });
     assert.fail(`Unexpected URL: ${url}`);
   };
 }
 
-test('confirms the rendered and machine-readable versions against npm', async () => {
+test('confirms the rendered and current manifest versions against npm with older audit evidence', async () => {
   assert.equal(await checkPhmDev(undefined, fixture()), latest);
 });
 
 test('fails when either public version is stale or missing', async () => {
   await assert.rejects(checkPhmDev(undefined, fixture({ homepage: '3.30.136' })), /homepage displays 3\.30\.136/);
-  await assert.rejects(checkPhmDev(undefined, fixture({ manifest: null })), /manifest reports no version/);
-  await assert.rejects(checkPhmDev(undefined, fixture({ manifest: '3.30.136' })), /manifest reports 3\.30\.136/);
+  await assert.rejects(checkPhmDev(undefined, fixture({ manifest: null, evidence: latest })), /manifest reports no version/);
+  await assert.rejects(checkPhmDev(undefined, fixture({ manifest: audited, evidence: latest })), /manifest reports 4\.0\.0/);
 });
 
 test('rejects a pinned install, malformed npm response, or failed request', async () => {
-  await assert.rejects(checkPhmDev(undefined, fixture({ command: 'npm install -g @ashlr/phantom@4.0.0' })), /missing the @latest/);
+  await assert.rejects(checkPhmDev(undefined, fixture({ command: `npm install -g @ashlr/phantom@${latest}` })), /missing the @latest/);
   await assert.rejects(checkPhmDev(undefined, fixture({ npm: '4.0.1-rc.1' })), /stable Phantom version/);
   await assert.rejects(checkPhmDev(undefined, fixture({ status: 503 })), /returned HTTP 503/);
 });

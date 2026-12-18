@@ -18,6 +18,10 @@ import { isNodeCapacity } from '../src/core/drive/nodes/state.js';
 import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 import { cmdNodeBeatWatch, type NodeBeatWatchDeps } from '../src/cli/node-beat-watch.js';
 import { cmdNode } from '../src/cli/node.js';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as privateStorage from '../src/core/util/private-storage.js';
 
 const GIB = 1024 ** 3;
 const ready: NodeCapacity = { ramBytes: 16 * GIB, slots: 11, held: null };
@@ -55,6 +59,74 @@ const baseDeps = (ac: AbortController, extra: Partial<NodeBeatWatchDeps> = {}): 
   now: () => 1_700_000_000_000,
   host: () => 'watch-node',
   ...extra,
+});
+
+describe('standalone node storage bootstrap', () => {
+  let home: string;
+  function fixtureDirectory() {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'node-bootstrap-')));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('ASHLR_HOME', home);
+    return path.join(home, 'nodes');
+  }
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const enqueue = () => cmdNode(['enqueue', '--job', 'sample', '--owner', 'scope', '--json']);
+
+  it.each(['fresh', 'existing'] as const)('uses the lock to check a %s Windows directory', async state => {
+    const directory = fixtureDirectory();
+    if (state === 'existing') fs.mkdirSync(directory);
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    // Exercise the real lock with a synthetic ACL verdict. The fixture starts
+    // untrusted and only a newly created directory can receive a private ACL.
+    const modes: privateStorage.PrivateStorageMode[] = [];
+    let secured = false;
+    vi.spyOn(privateStorage, 'assurePrivateStoragePath').mockImplementation((target, kind, mode, options) => {
+      if (target !== directory || kind !== 'directory') return { ok: true, reason: 'fixture' };
+      expect(options?.anchorPath).toBe(home);
+      modes.push(mode);
+      if (mode === 'secure-created') secured = true;
+      return { ok: secured, reason: 'fixture' };
+    });
+    const lines = capture();
+    if (state === 'fresh') {
+      expect(await cmdNode(['beat', '--node', 'ghost', '--session', '1', '--json'], {
+        beatSample: { measure: () => ready, hostStats: () => stats, host: () => 'fixture' },
+      })).toBe(1);
+      expect(lastJson(lines).error.code).toBe('session-expired');
+    }
+    const code = await enqueue();
+    if (state === 'fresh') {
+      expect(modes[0]).toBe('secure-created');
+      expect(code).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ jobId: 'sample', enqueued: true });
+      expect(await enqueue()).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ jobId: 'sample', enqueued: false });
+      expect(fs.readdirSync(directory)).toEqual(['nodes.json']);
+    } else {
+      expect(new Set(modes)).toEqual(new Set(['inspect-existing']));
+      expect(code).toBe(1);
+      expect(lastJson(lines).error.code).toBe('rejected');
+      expect(fs.readdirSync(directory)).toEqual([]);
+    }
+  });
+
+  it('refuses a loose POSIX directory without changing its mode', async () => {
+    const directory = fixtureDirectory();
+    fs.mkdirSync(directory);
+    fs.chmodSync(directory, 0o755);
+    const mode = fs.statSync(directory).mode & 0o777;
+    expect(mode & 0o077).not.toBe(0);
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    const lines = capture();
+    expect(await enqueue()).toBe(1);
+    expect(lastJson(lines).error.message).toContain('private directory');
+    expect(fs.statSync(directory).mode & 0o777).toBe(mode);
+    expect(fs.readdirSync(directory)).toEqual([]);
+  });
 });
 
 describe('phm node beat --watch', () => {

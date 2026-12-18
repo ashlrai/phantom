@@ -6,7 +6,7 @@
  * itself to owner.
  */
 import { readFleetBoard, type FleetBoard, type FleetCoordinationOptions } from './coordination.js';
-import { pathJobHistory } from './path-job-history.js';
+import { pathJobHistory } from './job-path-history.js';
 import { isHubRepositoryLabel } from '../authority/repository-binding.js';
 import { scrubSecrets } from '../util/scrub.js';
 

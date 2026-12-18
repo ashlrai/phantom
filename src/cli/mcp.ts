@@ -104,7 +104,7 @@ function fleetEngineMcpIsolationEnabled(): boolean {
   return process.env['ASHLR_MCP_HOST'] === FLEET_ENGINE_MCP_HOST;
 }
 
-function discoverRegistryForMcpHost(discoverMcpServers: () => McpRegistry): McpRegistry {
+async function discoverRegistryForMcpHost(discoverMcpServers: () => Promise<McpRegistry>): Promise<McpRegistry> {
   // The sandboxed fleet's strict Claude MCP config launches only `ashlr mcp`.
   // That nested gateway must not re-scan the user's global/home MCP configs.
   if (fleetEngineMcpIsolationEnabled()) return { servers: [] };
@@ -119,9 +119,9 @@ async function cmdMcpRun(lazy = false): Promise<number> {
   await registerFleetTools();
   // Pure stdio — log only to stderr, never stdout
   try {
-    const { discoverMcpServers } = await importRegistry();
+    const { discoverMcpServersAsync } = await importRegistry();
     const { startGateway } = await importGateway();
-    const registry = discoverRegistryForMcpHost(discoverMcpServers);
+    const registry = await discoverRegistryForMcpHost(discoverMcpServersAsync);
     process.stderr.write(`[ashlr mcp] starting gateway with ${registry.servers.length} discovered server(s)\n`);
     await startGateway(registry, undefined, { lazy });
     // The CLI dispatcher only sets exitCode; unrelated handles may still exist.
@@ -139,14 +139,25 @@ async function cmdMcpRun(lazy = false): Promise<number> {
 // ---------------------------------------------------------------------------
 
 async function cmdMcpList(args: string[]): Promise<number> {
-  await registerFleetTools();
   const jsonMode = args.includes('--json');
 
-  const { discoverMcpServers } = await importRegistry();
-  const { getToolsRegistry } = await importToolsRegistry();
-
-  const registry = discoverRegistryForMcpHost(discoverMcpServers);
-  const toolsReg = getToolsRegistry();
+  // Overlap the three independent inputs: fleet-tool registration (imports the
+  // native registry), config discovery (reads the known MCP config paths —
+  // ~/.claude.json alone is routinely several MB), and the ecosystem tool
+  // probes. The probes go through the parallel, in-process-PATH variant —
+  // serially spawning `which` + `--version` per binary was the slowest part of
+  // this command.
+  const [registry, toolsReg] = await Promise.all([
+    (async () => {
+      const { discoverMcpServersAsync } = await importRegistry();
+      return discoverRegistryForMcpHost(discoverMcpServersAsync);
+    })(),
+    (async () => {
+      const { getToolsRegistry } = await importToolsRegistry();
+      return getToolsRegistry({ parallel: true, nativePath: true });
+    })(),
+    registerFleetTools(),
+  ]);
 
   // M31: native ashlr tools served by the gateway itself (no probe needed).
   const { nativeToolDefs } = await import('../core/mcp-native.js');
@@ -260,14 +271,14 @@ async function cmdMcpDoctor(args: string[]): Promise<number> {
   const jsonMode  = args.includes('--json');
   const timeoutMs = 8000;
 
-  const { discoverMcpServers } = await importRegistry();
+  const { discoverMcpServersAsync } = await importRegistry();
   const {
     diagnoseMcpServers,
     hasRequiredMcpServerDown,
     REQUIRED_MCP_DOCTOR_SERVERS,
   } = await import('../core/mcp-doctor.js');
 
-  const registry = discoverRegistryForMcpHost(discoverMcpServers);
+  const registry = await discoverRegistryForMcpHost(discoverMcpServersAsync);
 
   if (!jsonMode) {
     console.log('');

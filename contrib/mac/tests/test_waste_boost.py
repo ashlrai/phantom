@@ -7,7 +7,8 @@ from test_work_market import market
 source = Path(__file__).resolve().parents[1] / 'dispatchd.py'
 nodes = [n for n in ast.parse(source.read_text()).body
          if isinstance(n, ast.FunctionDef) and n.name in
-         ('waste_risk', 'waste_boost', 'pace_behind', 'live_allowance', 'antigravity_window', 'promo_window')]
+         ('waste_risk', 'waste_boost', 'pace_behind', 'live_allowance',
+          'antigravity_window', 'subscription_window', 'promo_window')]
 namespace = {'work_market': market}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), namespace)
 EXECUTOR = {'cost_class': 'included', 'tiers': ['fast', 'mid', 'work', 'frontier']}

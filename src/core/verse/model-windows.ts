@@ -563,7 +563,6 @@ export function readGrokCatalog(nativeStatePath: string): GrokCatalogEntry[] | n
 /** Grok 0.2.118's catalog, for a seat that has none yet. Names are the catalog's. */
 const GROK_DOCUMENTED_MODELS: readonly GrokCatalogEntry[] = [
   ['grok-4.7', 'Grok 4.7'],
-  ['grok-4.7-build-fast', 'Grok 4.7 Fast'],
   ['grok-4.6', 'Grok 4.6'],
   ['grok-4.5', 'Grok 4.5'],
 ].map(([id, name]) => ({

@@ -40,6 +40,24 @@ const MAX_BYTES = 512 * 1024;
  */
 const COORDINATION_LOCK_WAIT_MS = 2_000;
 const TEAM_MAX_LEASE_MS = 24 * 60 * 60 * 1000;
+
+interface CoordinationStoreTestHooks {
+  /** Test-only override that may shrink, never widen, the bounded writer wait. */
+  lockWaitMs?: number;
+}
+
+let coordinationStoreTestHooks: CoordinationStoreTestHooks | undefined;
+
+export function setCoordinationStoreTestHooksForTests(hooks?: CoordinationStoreTestHooks): void {
+  if (hooks?.lockWaitMs !== undefined && (!Number.isSafeInteger(hooks.lockWaitMs) || hooks.lockWaitMs < 0 || hooks.lockWaitMs > COORDINATION_LOCK_WAIT_MS)) {
+    throw new RangeError(`lockWaitMs must be an integer between 0 and ${COORDINATION_LOCK_WAIT_MS}`);
+  }
+  coordinationStoreTestHooks = hooks;
+}
+
+function coordinationLockWaitMs(): number {
+  return coordinationStoreTestHooks?.lockWaitMs ?? COORDINATION_LOCK_WAIT_MS;
+}
 const RESOURCE_MAX_LEASE_MS = 3_600_000;
 const LABEL = /^[\x21-\x7e]{1,256}$/;
 
@@ -433,7 +451,7 @@ function withStore<T>(root: string | undefined, now: number, work: (data: StoreF
   let lock: ReturnType<typeof acquireLocalStoreLockWithOutcome> | undefined;
   try {
     const opened = readStore(resolved);
-    lock = acquireLocalStoreLockWithOutcome(join(opened.directory, 'writer.lock'), COORDINATION_LOCK_WAIT_MS, { anchorPath: resolved, exactPrivateStorage: true });
+    lock = acquireLocalStoreLockWithOutcome(join(opened.directory, 'writer.lock'), coordinationLockWaitMs(), { anchorPath: resolved, exactPrivateStorage: true });
     if (lock.state !== 'acquired') return { status: lock.state === 'contended' ? 'unavailable' : 'unavailable' };
     const fresh = readStore(resolved);
     const result = work(fresh.data);

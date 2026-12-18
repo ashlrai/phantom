@@ -4,7 +4,7 @@ import { contextSection, readCompanyContext, writeCompanyContext } from '../core
 export function cmdCompanyContext(args: string[]): void {
   const [verb, ...rest] = args;
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
-    console.log('Usage: phm context read [--section NAME] [--max-tokens N] [--json]\n       phm context write --section NAME --text TEXT --source SOURCE [--id ID] [--expires ISO] [--json]\nSections: decisions, priorities, clients, people, fleet-state. Read never writes; --help takes no action.');
+    console.log('Usage: phm context read [--section NAME] [--max-tokens N] [--json]\n       phm context write --section NAME --text TEXT --source SOURCE [--id ID] [--expires ISO] [--json]\n       phm context --for-agent <lane> [--json]\n       phm context pack <goal-text|prompt-file> [--max-files 12] [--json]\nSections: decisions, priorities, clients, people, fleet-state. Read never writes; --help takes no action.');
     return;
   }
   const { values } = parseArgs({ args: rest, options: {

@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { JOB_LIMIT_MAX, JOB_SCAN_BOUND, validJobId } from './job-path-history.js';
-import { parseBridgeSubject } from './path-job-history.js';
+import { JOB_LIMIT_MAX, JOB_SCAN_BOUND, parseBridgeSubject, validJobId } from './job-path-history.js';
 
 const exec = promisify(execFile);
 /** At most this many distinct exact job ids share one bounded scan. */

@@ -184,7 +184,6 @@ dictionary whose values also carry a per-model `api_key` field; Phantom reads **
 | Id | Label (`info.name`) | Window | Compacts at |
 |---|---|---:|---:|
 | `grok-4.7` | Grok 4.7 | 500,000 | 400,000 |
-| `grok-4.7-build-fast` | Grok 4.7 Fast | 500,000 | 400,000 |
 | `grok-4.6` | Grok 4.6 | 500,000 | 400,000 |
 | `grok-4.5` | Grok 4.5 | 500,000 | 400,000 |
 
