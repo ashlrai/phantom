@@ -16,6 +16,14 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.14](https://github.com/ashlrai/phantom/compare/v4.0.13...v4.0.14) (2026-12-18)
+
+
+### Changes
+
+* **RQ-LF-DEADCODE-PHANTOM-121801038:** BRIDGE_NOTES — RQ-LF-DEADCODE-PHANTOM-121801038 (phantom dea ([#14578](https://github.com/ashlrai/phantom/issues/14578)) ([d6330b4](https://github.com/ashlrai/phantom/commit/d6330b49ccf02f5eb2e3fad39978dab3e2bfaab2))
+* **RQ-PHX-IDENTITYHTTPAGE1218S6:** RQ-PHX-IDENTITYHTTPAGE1218S6 ([#14580](https://github.com/ashlrai/phantom/issues/14580)) ([6ab327a](https://github.com/ashlrai/phantom/commit/6ab327a5f77e3e3ec3de38881e6ec770eccc57ed))
+
 ## [Unreleased]
 
 ### Documentation
