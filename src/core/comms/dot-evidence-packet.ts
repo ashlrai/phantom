@@ -41,15 +41,24 @@ export interface DotEvidencePacket {
 
 const UNAVAILABLE: Unavailable = { state: 'unavailable' };
 const iso = (ms: number): string => Number.isFinite(ms) ? new Date(ms).toISOString() : 'unknown';
+const parseIsoMs = (value: string): number | null => {
+  const text = value.trim();
+  if (text === '') return null;
+  const ms = new Date(text).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
 
 export function buildDotEvidencePacket(deps: DotEvidenceDeps): DotEvidencePacket {
   const missing: string[] = [];
+  const pushMissing = (reason: string): void => {
+    if (!missing.includes(reason)) missing.push(reason);
+  };
   const guard = <T>(reason: string, read: () => T | null): T | Unavailable => {
     try {
       const value = read();
       if (value !== null) return value;
     } catch { /* fixed reason only */ }
-    missing.push(reason);
+    pushMissing(reason);
     return UNAVAILABLE;
   };
   const now = deps.now();
@@ -57,12 +66,22 @@ export function buildDotEvidencePacket(deps: DotEvidenceDeps): DotEvidencePacket
 
   const runtime = guard('runtime-identity-unavailable', () => {
     const r = deps.readRuntime();
-    if (r.host === 'unknown' || r.fleetState.ageSeconds === 'unknown') return null;
-    if (r.fleetState.stale === true) missing.push('fleet-state-stale');
-    return {
+    if (r.host.trim() === '' || r.host === 'unknown') return null;
+
+    const ageSeconds: number | 'unknown' = typeof r.fleetState.ageSeconds === 'number' && Number.isFinite(r.fleetState.ageSeconds) && r.fleetState.ageSeconds >= 0
+      ? r.fleetState.ageSeconds
+      : 'unknown';
+    const stale: boolean | 'unknown' = r.fleetState.stale === true || r.fleetState.stale === false ? r.fleetState.stale : 'unknown';
+    const runtimeEvidence = {
       host: r.host, installedVersion: r.installedVersion, sourceVersion: r.sourceVersion,
-      versionDrift: r.versionDrift, fleetState: { ageSeconds: r.fleetState.ageSeconds, stale: r.fleetState.stale },
+      versionDrift: r.versionDrift, fleetState: { ageSeconds, stale },
     };
+
+    const asOfMs = parseIsoMs(r.asOf);
+    const freshnessQualified = ageSeconds !== 'unknown' && stale === false && Number.isFinite(nowMs) && asOfMs !== null && asOfMs <= nowMs;
+    if (stale === true) pushMissing('fleet-state-stale');
+    else if (!freshnessQualified) pushMissing('runtime-freshness-unqualified');
+    return runtimeEvidence;
   });
   const tailnet = guard('tailnet-unavailable', () => {
     const t = deps.readTailnet();
