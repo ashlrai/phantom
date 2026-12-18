@@ -258,7 +258,7 @@ function sourcePackageEvidence(bytes: Buffer) {
     blob: { sha, encoding: 'base64', size: bytes.length, content: bytes.toString('base64').match(/.{1,60}/g)!.join('\n') + '\n' } };
 }
 // Older pinned ci.yml revisions qualify with the role set before the Linux exhaustive split.
-const LINUX_SPLIT_WORKFLOW_SHAS = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1', '06e7e4d37f7a4ef005495cbf7ce6beafa48dd7a648612fe985209edd0ed1175e']);
+const LINUX_SPLIT_WORKFLOW_SHAS = new Set(['148fc9cc58bdc0f00b710ec6815d9fc45e134ff77ad3b5abba8310df524249ef', '515956e2e0b0090d69381c8efcb3c87f831f8604afd325de50e3153cc82997a5', '2a5684989e66d674ad47e1f4794d1cd6a13e91d8b8c338f393e55e9a31173c37', 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d', 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1', '06e7e4d37f7a4ef005495cbf7ce6beafa48dd7a648612fe985209edd0ed1175e', '9fb8e21da66063de5973d2071ff4c8ec57f9f6a061cd31a9bf1974e14d3c69aa']);
 const LEGACY_RELEASE_JOBS = RELEASE_CI_JOBS.filter(name => !name.startsWith('Linux exhaustive'));
 function fixtureReader(change?: (endpoint: string, value: unknown) => unknown,
   options: { repository?: typeof REPO | 'ashlrai/phantom'; packageName?: '@ashlr/hub' | '@ashlr/phantom'; packageBytes?: Buffer; workflowBytes?: Buffer } = {}): ReleasePublicReader {
@@ -603,6 +603,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   const INCREMENTAL_BUILD_SHA = 'ee50f9bfebf6cc9ecf26317c1417f38c2f198d5957b44df23ac138e4d270603d';
   const SHARED_MACOS_INCREMENTAL_SHA = 'b4704f40f9d3bd798c30433ff7dec083cfadc7755061731866886239fcee2df1';
   const FULL_2H_NO_10_SHA = '06e7e4d37f7a4ef005495cbf7ce6beafa48dd7a648612fe985209edd0ed1175e';
+  const FAST_GATE_PREFETCH_SHA = '9fb8e21da66063de5973d2071ff4c8ec57f9f6a061cd31a9bf1974e14d3c69aa';
   const v4Fixture = (): Buffer => readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
   // The full v4.0.0 run inventory: the 24-job complete inventory plus every other ci.yml job, skipped.
   function withV4Jobs(endpoint: string, raw: unknown, drop: readonly string[] = []): unknown {
@@ -638,7 +639,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS.filter(job => !job.startsWith('Linux exhaustive'))]) expect(pinned).toContain(name);
     expect(pinned.some(name => name.includes('*') || name.includes('${'))).toBe(false);
     // Older pins are not in the map and keep their exact derived 24-name inventory.
-    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, OS_GATE_SCHEDULE_SHA, COMBINER_RERUN_SHA, MAC_GENERAL_FOUR_SHA, SCHEDULE_NO_CANCEL_SHA, LINUX_SPLIT_SHA, PROVENANCE_QUEUE_SHA, ISOLATED_POSIX_SHA, INCREMENTAL_BUILD_SHA, SHARED_MACOS_INCREMENTAL_SHA, FULL_2H_NO_10_SHA]);
+    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, OS_GATE_SCHEDULE_SHA, COMBINER_RERUN_SHA, MAC_GENERAL_FOUR_SHA, SCHEDULE_NO_CANCEL_SHA, LINUX_SPLIT_SHA, PROVENANCE_QUEUE_SHA, ISOLATED_POSIX_SHA, INCREMENTAL_BUILD_SHA, SHARED_MACOS_INCREMENTAL_SHA, FULL_2H_NO_10_SHA, FAST_GATE_PREFETCH_SHA]);
   });
   it('refuses the old 24-name inventory and any missing job for the v4.0.0 pin', async () => {
     const old = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: v4Fixture() });
