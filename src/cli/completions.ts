@@ -109,6 +109,9 @@ const SUBCOMMANDS: Record<string, string[]> = {
   org: ['show', 'join', 'plan', 'init', 'leave', '--file', '--json', '--text', '--minutes', '--member', '--machine', '--name', '--lane', '--agent', '--queue', '--help'],
   team: ['list', 'add', 'show', 'view', 'join', 'invite', 'remove', 'role', 'link', 'approve', 'deny', 'claim', 'release', 'say', 'export', 'import',
     '--team', '--as', '--json', '--pools', '--lanes', '--seats', '--share', '--repos', '--slack', '--email', '--phone', '--verified', '--role', '--branch', '--path', '--reason', '--ttl-min', '--dry-run', '--apply', '--out', '--file', '--help'],
+  // Mirror the verb switch in src/cli/improve.ts (cmdImprove).
+  improve: ['propose', 'register', 'measure', 'outcomes', 'sync-backlog', 'discover', 'observe', 'promote', 'lessons', 'knowledge', 'nightly', 'learning', 'experiment', 'proposal-prs',
+    '--team', '--open-pr', '--repo', '--repeat', '--dry-run', '--queue-merge', '--limit', '--json', '--help'],
   onboard: ['--yes', '--json', '--rollback', '--kill', '--locus-firm', '--ecosystem', '--grant', '--plan', '--select', '--help'],
   map: ['edges', 'replay', '--json', '--help'],
   role: ['status', 'decide', 'claim', 'heartbeat', 'release', 'leader', 'planner', 'reviewer',
@@ -165,7 +168,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   notify: ['test', 'session', 'route', 'rules'],
   telemetry: ['status', 'test', 'routing', 'merge-throughput'],
   tune: ['prepare', 'evaluate', 'drills', 'grade'],
-  node: ['bootstrap', 'join', 'beat', 'enqueue', 'plan', 'pull', 'renew', 'complete', 'release', 'withdraw', 'result', 'bridge', 'list', 'status', 'leave', 'pool', 'watch', 'worker', 'run-once', 'rpc', 'lanes', 'capacity', 'route', 'measure', 'task-digest', 'self-update', 'light', 'replica', '--leader', 'contributor'],
+  node: ['bootstrap', 'join', 'beat', 'enqueue', 'plan', 'pull', 'renew', 'complete', 'release', 'withdraw', 'result', 'bridge', 'list', 'status', 'leave', 'pool', 'watch', 'worker', 'run-once', 'rpc', 'lanes', 'capacity', 'route', 'measure', 'readiness', 'task-digest', 'self-update', 'light', 'replica', '--leader', 'contributor'],
   pool: ['runway', 'admission', 'gate', 'why', 'help', '--json', '--runs-dir', '--help'],
   worktrees: ['report', 'prune', '--json', '--reap', '--dry-run', '--apply', '--plan', '--status', '--stale-hours', '--dir', '--help'],
   route: ['explain', 'seats', 'decide', 'failover', 'fit', 'shadow', '--json', '--input', '--root', '--failed-lane', '--failure', '--attempted', '--record', '--worktree', '--help'],
@@ -191,7 +194,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     // passes test/cli-help-no-side-effects; a registry verb whose --help still
     // misbehaves stays out until it is fixed.
     'activity', 'admission', 'agent-conversations', 'agent-follow', 'agent-inbox', 'agent-roster', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
-    'bin-diff', 'board', 'bot-seats', 'bots', 'brains', 'bridge-check', 'brief-send', 'bus-adapters', 'bus-claim', 'bus-claim-key', 'bus-claims', 'bus-dead-letters', 'bus-follow', 'bus-group', 'bus-hops', 'bus-mailbox', 'bus-read', 'bus-reply', 'bus-reply-stdin', 'bus-send', 'bus-show', 'bus-status', 'bus-thread', 'bus-transport', 'caps-route', 'channel-health', 'channel-list', 'channel-presence', 'channel-read', 'channels-status', 'chat', 'chief-of-staff', 'ci-nightly', 'ci-plan', 'ci-receipt-await', 'ci-receipt-await-batch', 'ci-resume-inputs',
+    'bin-diff', 'board', 'bot-seats', 'bots', 'brains', 'bridge-check', 'brief-send', 'bus-adapters', 'bus-claim', 'bus-claim-key', 'bus-claims', 'bus-dead-letters', 'bus-follow', 'bus-group', 'bus-hops', 'bus-mailbox', 'bus-read', 'bus-reply', 'bus-reply-stdin', 'bus-send', 'bus-show', 'bus-status', 'bus-thread', 'bus-transport', 'caps-route', 'channel-health', 'channel-list', 'channel-presence', 'channel-read', 'channels-overview', 'channels-status', 'chat', 'chief-of-staff', 'ci-nightly', 'ci-plan', 'ci-receipt-await', 'ci-receipt-await-batch', 'ci-resume-inputs',
     'claim-bind', 'claim-drift', 'claim-execution', 'claim-notices', 'comms-agent', 'comms-diagnose', 'comms-health', 'comms-inbox', 'comms-readiness', 'comms-requests', 'comms-status', 'config', 'conflict-risk', 'context-drain', 'coordination',
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',
     'disk-forecast', 'disk-sweep', 'dispatch-events', 'done-evaluate', 'done-plan', 'dot-handoff', 'drafts', 'drift', 'edges',
@@ -206,7 +209,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'mission', 'needs', 'needs-answer', 'needs-resolve', 'needs-you', 'notify-route', 'notify-rules', 'open-prs', 'orchestrate', 'orchestration-read', 'order-notices', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
     'output-eval', 'outside-outcomes', 'owner-history', 'owner-live', 'owner-pair', 'owner-pull', 'owner-thread', 'pace', 'path-cochanges', 'path-history', 'peer-inbox', 'peer-ledger', 'pool-reach', 'pools', 'processes', 'profile', 'proof',
     'publication-evidence', 'pulse', 'queue-age', 'queue-counts', 'queue-latency', 'queue-lint', 'queue-parked', 'queue-repeats',
-    'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-candidate', 'release-chain', 'repin-queue',
+    'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-candidate', 'release-chain', 'repin-queue', 'replay',
     'reply-state', 'republish', 'resources', 'restock', 'returns-check', 'review-pick', 'roster', 'router-weights',
     'running', 'runtime', 'runtime-identity', 'seat-handoffs', 'seat-message', 'self-tick', 'send-owner', 'session-handoffs', 'slack', 'slack-evidence', 'slack-trace', 'starved', 'status-api',
     'stranded', 'stray-slots', 'stray-stop', 'stuck',

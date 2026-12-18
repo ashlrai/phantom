@@ -58,13 +58,13 @@ import {
   writeSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
 import { isFiniteNumber } from '../util/is-finite-number.js';
 import { isRecord } from '../util/is-record.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { readJsonSyncOrNull } from '../util/json-read.js';
 import { basename, dirname, join } from 'node:path';
 import { isPersistedManagerEvent } from './manager-conversation.js';
+import { defaultVerseRoot } from './preferences.js';
 
 import {
   verseSessionRoots,
@@ -1038,7 +1038,7 @@ export function createVerseSessionStore(root: string): VerseSessionStore {
 }
 
 /** Host-only current association lookup: no engine creation, launch read, store repair or raw conversation. */
-export function readOutcomeManagerSessionMetadata(id: string, root = join(homedir(), '.ashlr', 'verse')):
+export function readOutcomeManagerSessionMetadata(id: string, root = defaultVerseRoot()):
   { id: string; roots: string[]; seatId: string; model: string; engine: string; status: string } | null {
   if (!isValidSessionId(id)) return null;
   const read = readStableRegularFile(join(root, 'sessions', `${id}${SESSION_SUFFIX}`), {

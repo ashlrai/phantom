@@ -2,6 +2,10 @@
 import type { VerifySubprocessOptions } from '../run/verify-commands.js';
 import { compareCliVersions } from '../verse/model-windows.js';
 
+export interface ResetWindowLike {
+  resetsAt: string | null;
+}
+
 export const POOL_CLI_MIN_VERSIONS = Object.freeze({
   // Claude Code 2.1.311 bundles Agent SDK 0.3.311 — the Agent SDK floor.
   claude: Object.freeze({ label: 'Claude Code', minimum: '2.1.311' }),
@@ -71,14 +75,40 @@ export async function probePoolCliVersion(provider: PoolCliProvider, command: re
 export const CLAUDE_RETRY_WATCHDOG_MIN_VERSION = '2.1.311';
 /** Loosest cadence the recheck interval may take; a wait may be shorter. */
 export const CLAUDE_WATCHDOG_RECHECK_MAX_MS = 3_600_000;
+/** Claude ignores smaller values; the binary warns that the minimum is 100k tokens. */
+export const CLAUDE_AUTO_COMPACT_WINDOW_MIN_TOKENS = 100_000;
+/** Larger prompt envelopes, especially with MEMORY, can keep a roomier working set. */
+export const CLAUDE_AUTO_COMPACT_WINDOW_LARGE_PROMPT_BYTES = 16 * 1024;
+/** A large MEMORY block means more durable prompt bytes are re-sent every turn. */
+export const CLAUDE_AUTO_COMPACT_WINDOW_MEMORY_BYTES = 4 * 1024;
+/** Short jobs should compact earlier so the handoff and retry path stays smaller. */
+export const CLAUDE_AUTO_COMPACT_WINDOW_SHORT_JOB_TOKENS = CLAUDE_AUTO_COMPACT_WINDOW_MIN_TOKENS;
+/** Large jobs can afford a roomier cap without matching the full 400k Verse default. */
+export const CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS = 200_000;
+
+/**
+ * The nearest future reset across provider windows, in ms.
+ * Missing, invalid, or lapsed reset times contribute nothing.
+ */
+export function nearestResetWindowMs(windows: readonly ResetWindowLike[], nowMs: number): number | null {
+  let nearest: number | null = null;
+  for (const window of windows) {
+    if (window.resetsAt === null) continue;
+    const delta = Date.parse(window.resetsAt) - nowMs;
+    if (!Number.isFinite(delta) || delta <= 0) continue;
+    if (nearest === null || delta < nearest) nearest = delta;
+  }
+  return nearest;
+}
 
 /**
  * The watchdog env for one spawned claude CLI, or none.
- * `usageLimitWaitMs` is the caller's own bound on waiting at a usage limit —
+ * `usageLimitWaitMs` is the caller's own bound on waiting at a usage limit:
  * a seat's nearest reset horizon in Verse, a pool task's remaining deadline in
- * the pool worker — so a far-off refusal ends the request instead of parking
- * the slot. The recheck cadence is a tenth of that wait, capped; polls stay
- * proportional to the horizon rather than fixed regardless of budget.
+ * the pool worker, or a native account proof's current freshness window, so a
+ * far-off refusal ends the request instead of parking the slot. The recheck
+ * cadence is a tenth of that wait, capped; polls stay proportional to the
+ * horizon rather than fixed regardless of budget.
  */
 export function claudeRetryWatchdogEnv(cliVersion: string | null, usageLimitWaitMs: number): Record<string, string> {
   if (cliVersion === null || compareCliVersions(cliVersion, CLAUDE_RETRY_WATCHDOG_MIN_VERSION) < 0 ||
@@ -87,5 +117,22 @@ export function claudeRetryWatchdogEnv(cliVersion: string | null, usageLimitWait
     CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS: String(usageLimitWaitMs),
     CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS:
       String(Math.min(Math.max(1, Math.floor(usageLimitWaitMs / 10)), CLAUDE_WATCHDOG_RECHECK_MAX_MS)),
+  };
+}
+
+/** A bounded prompt-size heuristic for unattended claude -p runs with MEMORY. */
+export function claudeAutoCompactWindowEnv(input: {
+  cliVersion: string | null;
+  promptBytes: number;
+  memoryBytes: number;
+}): Record<string, string> {
+  const { cliVersion, promptBytes, memoryBytes } = input;
+  if (cliVersion === null || compareCliVersions(cliVersion, CLAUDE_RETRY_WATCHDOG_MIN_VERSION) < 0 ||
+    !Number.isSafeInteger(promptBytes) || promptBytes < 1 || !Number.isSafeInteger(memoryBytes) || memoryBytes < 0) return {};
+  const window = promptBytes >= CLAUDE_AUTO_COMPACT_WINDOW_LARGE_PROMPT_BYTES || memoryBytes >= CLAUDE_AUTO_COMPACT_WINDOW_MEMORY_BYTES
+    ? CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS
+    : CLAUDE_AUTO_COMPACT_WINDOW_SHORT_JOB_TOKENS;
+  return {
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(Math.max(CLAUDE_AUTO_COMPACT_WINDOW_MIN_TOKENS, window)),
   };
 }

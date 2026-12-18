@@ -1,7 +1,6 @@
 /** Draft-job paths compared with a git ref. No process spawn lives here. */
 import { isBulkCommit } from './bulk-commit.js';
-import { parseBridgeSubject } from './path-job-history.js';
-import { validJobId } from './job-path-history.js';
+import { parseBridgeSubject, validJobId } from './job-path-history.js';
 
 const SKIP_LINE = /do not edit|never touch/i;
 /** Repo-relative file with a known prefix and an extension. Segments cannot be `.` or `..`. */

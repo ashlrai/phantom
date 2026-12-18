@@ -66,7 +66,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerLane } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
@@ -84,8 +84,6 @@ export const BACKOFF_SKIP_WINDOW_HOURS = 168;
 export const BACKOFF_SKIP_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: backoff-skip evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the producer writes — the same bounded shape outcomes.ts applies to wall lanes. */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 /** The job-id shape a row must carry to be attributable; a looser prompt-safe shape gates quoting. */
@@ -160,11 +158,6 @@ export interface BackoffSkipCell {
   /** ISO bounds of the cell's recorded rows; null when none carried a usable timestamp. */
   firstSeen: string | null;
   lastSeen: string | null;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function dayOf(ms: number): string {

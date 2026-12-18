@@ -53,7 +53,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   frictionItemFires,
@@ -68,8 +68,6 @@ export const FRICTION_MAX_ITEMS = 8;
 const FRICTION_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: friction evidence is this repo's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Named 7-day signal fields quoted inside one prompt before the remainder is summarized. */
 const MAX_SIGNAL_FIELDS = 12;
 
@@ -84,11 +82,6 @@ export interface FrictionItemsOptions {
   limit?: number;
   /** Clock anchoring the fold's 7-day window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** A firing item no operator note has suppressed: open, or regressed after a fix that did not hold. */

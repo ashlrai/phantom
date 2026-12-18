@@ -15,7 +15,9 @@
  *     GHSA-xjj6-f33q-929c, GHSA-4w7w-5xrc-9h26, GHSA-2m5v-pch6-74hx,
  *     GHSA-qrxm-fqhp-jwvm, GHSA-9fm3-97px-rjf6, GHSA-55wc-3pg8-jfw6 —
  *     all range <7.30.1)
- *   vite >= 8.2.4                 (Dependabot alert 72, high; range <8.2.4)
+ *   vite >= 8.2.6                 (Dependabot alert 72, high; range <8.2.4;
+ *     GHSA-p4f5-76q4-ffq7 / CVE-2026-140097 critical, range >=8.2.0 <8.2.5;
+ *     8.2.5 is not published on npm, 8.2.6 is the first installable 8.2.x fix)
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -28,7 +30,7 @@ const FLOORS: ReadonlyArray<readonly [string, string]> = [
   ['body-parser', '2.4.0'],
   ['systeminformation', '5.33.16'],
   ['undici', '7.30.1'],
-  ['vite', '8.2.4'],
+  ['vite', '8.2.6'],
 ];
 
 function versionParts(version: string): number[] {

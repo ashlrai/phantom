@@ -101,7 +101,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   CI_PENDING_GRACE_MS,
@@ -112,8 +112,6 @@ import {
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** The fleet's own repository label: watch-store health is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: invalid, capacity, and per-repo stall cells. */
 export const POST_MERGE_WATCH_MAX_ITEMS = 8;
 /**
@@ -156,11 +154,6 @@ export interface PostMergeWatchItemsOptions {
   nowMs?: number;
   /** Most items one call emits (default POST_MERGE_WATCH_MAX_ITEMS). */
   limit?: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

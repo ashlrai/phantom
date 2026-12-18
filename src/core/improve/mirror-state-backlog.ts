@@ -104,7 +104,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { mirrorSlug, mirrorStateRoot, parseNameWithOwner } from '../fleet/mirrors.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -143,8 +143,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_UNREADABLE_FILES = 8;
 /** Recorded error strings quoted inside prompts, after a defensive re-scrub. */
 const MAX_ERROR_CHARS = 400;
-/** The fleet's own repository label: mirror state is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** headSha shape — the same 40-or-64 lowercase hex the writer validates (SHA_RE in mirrors.ts). */
 const HEAD_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
@@ -421,11 +419,6 @@ function syncFailingPrompt(cell: Extract<MirrorStateCell, { kind: 'sync-failing'
     '',
     `Find why the last ensureMirror attempt for ${record.nameWithOwner} failed: the recorded lastError is the writer's own scrubbed reason — a fetch/clone failure (token availability, a renamed or deleted upstream, a force-pushed or renamed base, network), a mirror-layout quarantine (something non-mirror sat at the path), or, when the deps verdict is 'failed', the lockfile install inside prepareMirrorDependencies (a sibling pin that moved mid-install records key:null and retries next sync). Check the mirror's own state under ~/.ashlr/fleet/mirrors/${mirrorSlug(record.nameWithOwner)} — the writer rewrites .git/config from a fixed template each sync and runs git under an argv that pins the https transport — whether the repo still exists at origin under the recorded base, disk space under ~/.ashlr, and the daemon's mirror-prep phase notes. If the repo left the standing grant, the daemon stopped ticking, or the newest record shows lastSyncOk:true — ${NO_CHANGE}`,
   ].join('\n');
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

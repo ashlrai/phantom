@@ -11,11 +11,17 @@ select `XAI_API_KEY` even when a separate subscription profile is configured.
 
 ## Allowance, resets, and billing
 
-[Cursor's Grok Bot billing guide](https://cursor.com/help/grok-bot/plans), checked
-2026-10-09, describes included **weekly usage** on the signed-in Cursor account.
-That allowance resets weekly and is separate from Grok Build's native CLI usage.
-Linking SuperGrok or X Premium+ grants Bot access on that same Cursor account;
-it does not add a second meter or stack extra allowance onto a Cursor plan.
+[Grok Bot plans and billing](https://cursor.com/help/grok-bot/plans) (the same
+text is served at [docs.x.ai/grok-bot/faq](https://docs.x.ai/grok-bot/faq)),
+rechecked 2026-12-17, says Grok Bot signs in with your Grok Build account and
+that billing depends on the plan. On **The X Subscription**, where new customers
+start, Grok Bot "draws from the same weekly usage pool as Grok Build and the
+Grok apps", and prepaid credit covers usage past the pool. On a **legacy Grok
+Build plan**, Grok Bot usage "is metered on your Grok Build account". An older
+announcement ([Grok Bot is now included with more plans](https://x.ai/news/grok-bot-more-plans))
+said Grok Bot came with its own usage, separate from Grok and Cursor plans; the
+current billing guide supersedes that for The X Subscription. Linking SuperGrok
+or X Premium+ on a legacy account does not stack extra allowance.
 
 **On-demand usage can incur charges.** When included usage runs out, enabled
 on-demand usage continues with billing through Cursor. Its monthly limit is
@@ -127,7 +133,7 @@ security contract:
 
 - [Grok Bot overview](https://docs.x.ai/grok-bot/overview) and
   [plans](https://x.ai/news/grok-bot-more-plans) describe the cloud computer,
-  mobile app, and separate usage.
+  mobile app, and plan usage.
 - [Create and manage Bots](https://docs.x.ai/grok-bot/bots) describes durable
   roles, memory, shared computer, and template sharing.
 - [Settings and notifications](https://docs.x.ai/grok-bot/settings-and-notifications)

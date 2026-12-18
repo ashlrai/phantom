@@ -80,7 +80,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   IDEA_VERDICTS_FILE,
@@ -112,8 +112,6 @@ export const IDEA_VERDICT_MAX_ITEMS = 4;
 const IDEA_VERDICT_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: verdict evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * Idea ids are producer-minted `<repo>:<source>:<hash>` strings, but the
  * verdict field itself is owner-supplied text bounded only by
@@ -166,11 +164,6 @@ export interface IdeaVerdictCell {
   examples: string[];
   /** True when the verdicts file's bounded tail cut older lines: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

@@ -4095,21 +4095,29 @@ export function registerNativeTools(tools: readonly NativeToolImpl[]): void {
   }
 }
 
-const PREPARATIONS = new Map<() => Promise<unknown>, Promise<unknown> | null>();
+const PREPARATIONS = new Map<
+  () => Promise<unknown>,
+  { when?: (toolName: string) => boolean; run: Promise<unknown> | null }
+>();
 
 /**
  * Register entry-point setup that tool handlers need but tools/list does not.
- * It runs once, before the first handler, so its import graph stays off gateway
- * startup. A failed preparation is not retried and never fails the call.
+ * It runs once, before the first matching handler, so its import graph stays
+ * off gateway startup and unrelated tool calls. A failed preparation is not
+ * retried and never fails the call.
  */
-export function registerNativeToolPreparation(prepare: () => Promise<unknown>): void {
-  if (!PREPARATIONS.has(prepare)) PREPARATIONS.set(prepare, null);
+export function registerNativeToolPreparation(
+  prepare: () => Promise<unknown>,
+  when?: (toolName: string) => boolean,
+): void {
+  if (!PREPARATIONS.has(prepare)) PREPARATIONS.set(prepare, { when, run: null });
 }
 
-async function runNativeToolPreparations(): Promise<void> {
-  for (const [prepare, started] of PREPARATIONS) {
-    const run = started ?? prepare().catch(() => undefined);
-    PREPARATIONS.set(prepare, run);
+async function runNativeToolPreparations(toolName: string): Promise<void> {
+  for (const [prepare, entry] of PREPARATIONS) {
+    if (entry.when && !entry.when(toolName)) continue;
+    const run = entry.run ?? prepare().catch(() => undefined);
+    entry.run = run;
     await run;
   }
 }
@@ -4453,7 +4461,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
   }
 
   try {
-    await runNativeToolPreparations();
+    await runNativeToolPreparations(tool.name);
     const payload = await tool.handler(args, cfg);
     if (name === 'phantom_fleet_apps_follow') {
       const failed = isRefusalPayload(payload);

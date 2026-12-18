@@ -36,6 +36,7 @@ import { resolveDotBridgeOwner } from '../core/comms/dot-bridge-owner.js';
 import { defaultDotEvidenceDeps } from './fleet-dot-evidence.js';
 import { createClaimNoticeTick } from './channels-slack-claim-tick.js';
 import { createSlackNoticeHealth } from './slack-notice-health.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 /** Read-only Dot evidence for a long live-evidence ask (runtime, claims, bridge owner). */
 const dotEvidenceReply = async (now: Date): Promise<string> =>
@@ -177,11 +178,6 @@ async function cmdSlackTransport(args: string[], run: boolean): Promise<number> 
   let disconnected = false;
   const stop = (): void => { stopped = true; controller.abort(); socket?.close(); };
   const deadlineTimer = run ? setTimeout(stop, seconds * 1000) : undefined;
-  const sleep = (): Promise<void> => new Promise(resolve => {
-    if (controller.signal.aborted) { resolve(); return; }
-    const done = (): void => { clearTimeout(timer); controller.signal.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, 1000); controller.signal.addEventListener('abort', done, { once: true });
-  });
   const counts = { sent: 0, duplicate: 0, uncertain: 0, refused: 0 };
   // Run mode only: proactive ASSIGNED / RELEASED / BLOCKED / VERIFIED notices.
   // The pass appends bus notes that the drain below delivers under its gates.
@@ -237,9 +233,9 @@ async function cmdSlackTransport(args: string[], run: boolean): Promise<number> 
           counts[result.status]++;
           // The channel API permits roughly one post/second. Never spin on an
           // uncertain outcome; a future pass performs read-only reconciliation.
-          await sleep();
+          await abortableSleep(1000, controller.signal);
         }
-        await sleep();
+        await abortableSleep(1000, controller.signal);
       }
       if (disconnected) throw new Error('slack-socket-disconnected');
     }

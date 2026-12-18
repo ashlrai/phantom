@@ -11,6 +11,7 @@ import { cmdFleetRecutSweep } from '../src/cli/fleet-recut-sweep.js';
 import * as gitOps from '../src/core/verse/git-ops.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
+import { inspectDirtyLandedBatch, withScratchRepo, type DirtyRow } from '../src/core/fleet/dirty-landed-inspect.js';
 
 const row = (number: number, headRefOid: string, mergeStateStatus = 'DIRTY', title = `pr ${number}`) => ({
   number, title, mergeable: mergeStateStatus === 'DIRTY' ? 'CONFLICTING' : 'MERGEABLE',
@@ -62,7 +63,7 @@ function fixture() {
   writeFileSync(join(dir, 'base-only.txt'), 'new base history\n');
   git('add', '.'); git('commit', '-qm', 'master moves');
   for (const [n, sha] of [[1, t1], [2, t2], [3, t3], [4, t1]] as const) git('update-ref', `refs/pull/${n}/head`, sha);
-  return { dir, t1, t2, t3 };
+  return { dir, git, t1, t2, t3 };
 }
 
 function ghReturning(rows: unknown[]): NonNullable<FleetDirtyLandedDeps['gh']> {
@@ -81,6 +82,63 @@ describe('classifyDirtyLanded', () => {
 });
 
 describe('fleet dirty-landed', () => {
+  it('shares fetched refs across repeated checks and refreshes changed remote refs on demand', async () => {
+    const { dir, git, t1, t2, t3 } = fixture();
+    const rows: DirtyRow[] = [t1, t2, t3].map((headSha, i) => ({
+      ...row(i + 1, headSha), headSha, baseRef: 'master',
+    }));
+    const unreadable = { ...rows[0]!, headSha: '' };
+    const checks = [...rows, ...Array.from({ length: 22 }, () => unreadable), rows[0]!];
+    const runner = vi.spyOn(gitOps, 'defaultGitRunner');
+    const fetches = () => runner.mock.calls.filter(([, args]) => args.includes('fetch')).length;
+    const base = git('rev-parse', 'master');
+    await withScratchRepo(async scratch => {
+      const first = await inspectDirtyLandedBatch(scratch, checks, dir);
+      expect(fetches()).toBe(1);
+      expect(first.slice(0, 3).map(pr => pr.class)).toEqual(['landed', 'partly-landed', 'needs-recut']);
+      expect(first.slice(0, 3).every(pr => pr.baseSha === base)).toBe(true);
+      expect(first.slice(3, 25).every(pr => pr.reason === 'row-unreadable')).toBe(true);
+      expect(first[25]).toEqual(first[0]);
+
+      writeFileSync(join(dir, 'c.txt'), 'c.txt: new\n');
+      git('commit', '-qam', 'land PR 3');
+      const refreshedBase = git('rev-parse', 'master');
+      git('update-ref', 'refs/pull/2/head', refreshedBase);
+      const refreshed = await inspectDirtyLandedBatch(scratch, rows, dir);
+      expect(fetches()).toBe(2);
+      expect(refreshed[1]).toMatchObject({ class: 'unknown', reason: 'head-moved' });
+      expect(refreshed[2]).toMatchObject({ class: 'landed', baseSha: refreshedBase });
+
+      git('update-ref', '-d', 'refs/pull/1/head');
+      const vanished = await inspectDirtyLandedBatch(scratch, [rows[0]!], dir);
+      expect(vanished[0]).toMatchObject({ class: 'unknown', reason: 'fetch-failed' });
+    });
+  });
+
+  it('keeps the first base tip while later batches fetch additional pull refs', async () => {
+    const { dir, git, t1, t3 } = fixture();
+    const first = { ...row(1, t1), headSha: t1, baseRef: 'master' };
+    const later = { ...row(3, t3), headSha: t3, baseRef: 'master' };
+    const padding = Array.from({ length: 24 }, () => ({ ...first, headSha: '' }));
+    const base = git('rev-parse', 'master');
+    const real = gitOps.defaultGitRunner;
+    const fetchSpecs: string[][] = [];
+    vi.spyOn(gitOps, 'defaultGitRunner').mockImplementation(async (bin, args, opts) => {
+      const result = await real(bin, args, opts);
+      if (args.includes('fetch')) {
+        fetchSpecs.push(args.filter(arg => arg.startsWith('+refs/')).map(spec => spec.split(':')[0]!));
+        if (fetchSpecs.length === 1) git('update-ref', 'refs/heads/master', t3);
+      }
+      return result;
+    });
+    await withScratchRepo(async scratch => {
+      const report = await inspectDirtyLandedBatch(scratch, [first, ...padding, later], dir);
+      expect(fetchSpecs).toEqual([['+refs/heads/master', '+refs/pull/1/head'], ['+refs/pull/3/head']]);
+      expect(report[0]).toMatchObject({ class: 'landed', baseSha: base });
+      expect(report[25]).toMatchObject({ class: 'needs-recut', baseSha: base });
+    });
+  });
+
   it.each(['base', 'topic'])('preserves missing work across a %s rename', async side => {
     const dir = mkdtempSync(join(tmpdir(), 'recut-rename-')); dirs.push(dir);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -173,10 +231,12 @@ describe('fleet dirty-landed', () => {
 
   it('classifies landed, partly-landed, needs-recut and unknown per dirty PR', async () => {
     const { dir, t1, t2, t3 } = fixture();
+    const runner = vi.spyOn(gitOps, 'defaultGitRunner');
     const gh = ghReturning([
       row(1, t1), row(2, t2), row(3, t3), row(4, t3), row(5, t1), row(6, ''), row(7, t1, 'CLEAN'),
     ]);
     expect(await cmdFleetDirtyLanded(['--json'], { gh, remote: dir })).toBe(0);
+    expect(runner.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(2);
     const report = JSON.parse(output[0]!) as DirtyLandedReport;
     expect(report.schema).toBe('fleet.dirty-landed.v1');
     expect(report).toMatchObject({ open: 7, dirty: 6, complete: true });
@@ -198,6 +258,14 @@ describe('fleet dirty-landed', () => {
     expect(report.prs[3]).toMatchObject({ reason: 'head-moved' });
     expect(report.prs[4]).toMatchObject({ reason: 'fetch-failed' });
     expect(report.prs[5]).toMatchObject({ reason: 'row-unreadable' });
+  });
+
+  it('inspects only the exact selected conflict heads', async () => {
+    const { dir, t1, t2, t3 } = fixture();
+    const gh = ghReturning([row(1, t1), row(2, t2), row(3, t3)]);
+    const only = new Set([`1:${t1}`, `2:${t3}`]);
+    expect(await cmdFleetDirtyLanded(['--json'], { gh, remote: dir, only })).toBe(0);
+    expect((JSON.parse(output[0]!) as DirtyLandedReport).prs).toMatchObject([{ number: 1, class: 'landed' }]);
   });
 
   it.each([1, 2, 3, 4, 5, 6])('PR recut-check reports content evidence or retains uncertain source %s', async n => {

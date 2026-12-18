@@ -33,6 +33,78 @@ const row = (id: string, lane: string, prompt: string) => [id, 'repo', lane, 'wo
 const report = () => JSON.parse(String(log.mock.calls.at(-1)?.[0]));
 
 describe('fleet launchable', () => {
+  it('proposes only tier- and security-compatible failover for two queued Claude API jobs', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'fixture');
+    const ids = ['RQ-CLAUDE-API-WORK', 'RQ-CLAUDE-API-FRONTIER'];
+    const rows = ids.map((id, i) => {
+      const tier = i === 0 ? 'work' : 'frontier';
+      return [id, 'phantom', 'claude', tier, prompt, JSON.stringify({ preferred_lane: 'claude-api',
+        needs: ['gh'], min_tier: tier, max_tier: tier, data_class: 'confidential', max_cost_class: 'included' })].join('\t');
+    });
+    const ready = rows.concat(rows[0]!, row('RQ-OPEN', '', prompt), row('RQ-PARKED', 'PARKED-DEP.claude', prompt)).join('\n');
+    const slot = { cost_class: 'included', data_class: 'confidential', capabilities: ['gh'], repos: ['phantom'],
+      executor_ready: true, target: 1, ceiling: 1, hard_cap: 1 };
+    const slots = {
+      'claude-api': { ...slot, auth_failed: true },
+      'codex-personal': { ...slot, tiers: ['work'] },
+      agy: { ...slot, tiers: ['frontier'] },
+      claude: { ...slot, capabilities: [] },
+      devin: { ...slot, cost_class: 'metered' },
+      'codex-local': { ...slot, cost_class: 'local' },
+      cursor: { ...slot, data_class: 'public' },
+      grok: { ...slot, repos: ['other'] },
+      zai: { ...slot, hard_cap: 0 },
+    };
+    const lanes = Object.fromEntries(Object.keys(slots).map(lane => [lane, { running: 0, target: 1, held: false }]));
+    lanes['claude-api'] = { running: 0, target: 0, held: true };
+    status(lanes);
+    writeFileSync(join(queue, 'slots.json'), JSON.stringify(slots));
+    writeFileSync(join(queue, 'ready.tsv'), ready);
+    expect(await cmdFleetLaunchable(['--failover', '--json'])).toBe(1);
+    expect(report().failover).toEqual([
+      { job: ids[0], lane: 'claude-api', tier: 'work', reasons: expect.arrayContaining(['held', 'auth_failed_or_zero_quota', 'saturated']), alternatives: [{ lane: 'codex-personal', free: 1 }] },
+      { job: ids[1], lane: 'claude-api', tier: 'frontier', reasons: expect.arrayContaining(['held', 'auth_failed_or_zero_quota', 'saturated']), alternatives: [{ lane: 'agy', free: 1 }] },
+    ]);
+    expect(await cmdFleetLaunchable(['--failover'])).toBe(1);
+    expect(log.mock.calls.flat().join('\n')).toContain('Alternatives: agy (1 free)');
+    expect(await import('node:fs/promises').then(fs => fs.readFile(join(queue, 'ready.tsv'), 'utf8'))).toBe(ready);
+
+    // Both otherwise eligible destinations have lost their capacity.
+    lanes['codex-personal'] = { running: 1, target: 1, held: false };
+    lanes.agy = { running: 0, target: 1, held: true };
+    status(lanes);
+    expect(await cmdFleetLaunchable(['--json', '--failover'])).toBe(1);
+    expect(report().failover.map((job: { alternatives: unknown[] }) => job.alternatives)).toEqual([[], []]);
+    // Stale or missing market evidence cannot produce a live recommendation.
+    status(lanes, { last_tick: new Date(Date.now() - 180_000).toISOString() });
+    expect(await cmdFleetLaunchable(['--failover', '--json'])).toBe(2);
+    expect(report().failover).toBeNull();
+    status(lanes);
+    rmSync(join(queue, 'slots.json'));
+    expect(await cmdFleetLaunchable(['--failover', '--json'])).toBe(2);
+    expect(report().failover).toBeNull();
+  });
+
+  it('keeps local execution local and suppresses alternatives at the shared admission cap', async () => {
+    const now = Date.now();
+    const lanes = { 'codex-personal': { running: 0, target: 2 }, 'codex-local': { running: 0, target: 0 } };
+    const readyTsv = [
+      ['RQ-LOCAL', 'phantom', 'codex-local', 'mid', '/fixture.md'].join('\t'),
+      ['RQ-MISSING', 'phantom', 'claude-api', 'work', '/fixture.md'].join('\t'),
+      ['RQ-HEALTHY', 'phantom', 'codex-personal', 'work', '/fixture.md'].join('\t'),
+    ].join('\n');
+    const plan = (admission: unknown) => planLaunchable({
+      statusJson: JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(now).toISOString(), lanes, admission }),
+      readyTsv, market: { slots: '{}' },
+    }, { now, promptExists: () => true, failover: true });
+    expect((await plan({ cap: 2, running: 0 })).failover).toEqual([
+      { job: 'RQ-LOCAL', lane: 'codex-local', tier: 'mid', reasons: ['saturated'], alternatives: [] },
+      { job: 'RQ-MISSING', lane: 'claude-api', tier: 'work', reasons: ['lane_missing'], alternatives: [{ lane: 'codex-personal', free: 2 }] },
+    ]);
+    expect((await plan({ cap: 2, running: 2 })).failover?.map(job => job.alternatives)).toEqual([[], []]);
+  });
+
   it('counts eligible rows and compares each lane with its free slots', async () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');

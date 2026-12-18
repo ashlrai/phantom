@@ -64,7 +64,7 @@
  *    pinned/owner-side causes (the stores the sources read are this
  *    repo's own; ops-side host state and owner-only decisions are not).
  */
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readRetroSweeps,
@@ -87,8 +87,6 @@ export const RETRO_SWEEP_MIN_ROWS = 3;
 export const RETRO_SWEEP_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: sweep evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface RetroSweepItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -288,11 +286,6 @@ function sourceItem(cell: RetroSweepSourceCell, fold: RetroSweepFold, journal: R
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

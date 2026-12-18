@@ -15,8 +15,12 @@
 
 import type { SpecArtifact, AshlrConfig } from '../core/types.js';
 import { pad, makeColors, isTty } from './ui.js';
-import { cliErrorMessage } from './errors.js';
-import { scrubSecrets } from '../core/util/scrub-secrets.js';
+import {
+  cliErrorMessage,
+  configLoadErrorMessage,
+  moduleUnavailableMessage,
+  writeCliError,
+} from './errors.js';
 
 // ---------------------------------------------------------------------------
 // Lazy imports — spec-store is built by another M12 agent
@@ -44,17 +48,7 @@ async function importConfig() {
 // ---------------------------------------------------------------------------
 
 const cl = makeColors(isTty());
-const { bold, dim, red, green, yellow, cyan, gray, blue } = cl;
-
-const STACK_FRAME = /^\s+at /;
-
-function writeCliError(message: string, error?: unknown): void {
-  process.stderr.write(red('error: ') + message + '\n');
-  if (process.argv[2] === '--debug' && error instanceof Error) {
-    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
-    if (frames?.length) process.stderr.write(scrubSecrets(frames.join('\n')) + '\n');
-  }
-}
+const { bold, dim, green, yellow, cyan, gray, blue } = cl;
 
 function reportSpecFailure(action: string, subcommand: string, error: unknown): number {
   writeCliError(
@@ -370,11 +364,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     const { loadConfig } = await importConfig();
     cfg = loadConfig();
   } catch (err) {
-    writeCliError(
-      `Could not load Phantom configuration (${cliErrorMessage(err)}). ` +
-      'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then verify with `phm config list` or `phm doctor`.',
-      err,
-    );
+    writeCliError(configLoadErrorMessage(err), err);
     return 1;
   }
 
@@ -383,11 +373,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
   try {
     store = await importSpecStore();
   } catch (err) {
-    writeCliError(
-      `\`phm spec ${parsed.sub}\` could not load the spec store, so this Phantom install looks incomplete or out of date. ` +
-      `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug spec ${parsed.sub}\` for a stack trace.`,
-      err,
-    );
+    writeCliError(moduleUnavailableMessage(`spec ${parsed.sub}`, 'the spec store'), err);
     return 1;
   }
 

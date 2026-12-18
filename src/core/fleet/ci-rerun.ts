@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync, readSync, readFileSync, fstatSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync, readSync, fstatSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import type { CloudGh } from '../cloud/pr-actions.js';
@@ -7,6 +7,7 @@ import { displaySurfaceTarget, evaluateStandingAuthority } from '../authority/ef
 import { readKillSwitch } from '../sandbox/policy.js';
 import { analyzeCiBaseline, enqueueBaselineFixes, type CiBaselineDegradedReads } from './ci-baseline.js';
 import { enqueueFlakeFixes, JOURNAL_TEST_MAX, recurringFlakes, RECURRING_FLAKE_WINDOW_MS } from './ci-flakes.js';
+import { readJsonSyncOrNull } from '../util/json-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { defaultCiGh } from './ci-failure-groups.js';
 
@@ -237,7 +238,7 @@ export function readCiReruns(path = ciRerunPaths().journalPath, now = Date.now()
 }
 
 export function readCiRerunStatus(path = ciRerunPaths().statusPath): { lastRunAt: string; status: string; repos: Record<string, RepoStatus> } | null {
-  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
+  return readJsonSyncOrNull<{ lastRunAt: string; status: string; repos: Record<string, RepoStatus> }>(path);
 }
 
 export async function runCiRerunMaintenance(opts: CiRerunOptions) {

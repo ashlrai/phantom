@@ -64,7 +64,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { USAGE_EVENTS, USAGE_POOLS, type UsageEvent } from '../fabric/usage-signal-writer.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -81,8 +81,6 @@ export const USAGE_READINGS_MIN_ROWS = 3;
 export const USAGE_READINGS_MIN_DAYS = 2;
 /** Bounded no-follow tail; the writer caps the file at 8 MiB and never compacts. */
 export const USAGE_READINGS_TAIL_BYTES = 1024 * 1024;
-/** The fleet's own repository label: usage-signal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
 const SKEW_MS = 300_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -109,11 +107,6 @@ export interface UsageReadingsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

@@ -7,13 +7,13 @@
  */
 
 import {
-  createHash,
   createPublicKey,
   verify as verifySignature,
   type KeyObject,
 } from 'node:crypto';
 
 import type { ExternalSkillGitCaptureResult } from './external-skill-git-capture.js';
+import { sha256Hex } from '../util/sha256.js';
 
 const DIGEST = /^[0-9a-f]{64}$/;
 const POLICY_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -211,10 +211,6 @@ export type ExternalSkillCustodyAttestationResult = ExternalSkillCustodyAttestat
   }
 );
 
-function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
 function exactPlainRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -342,7 +338,7 @@ function trustPolicyShape(value: unknown): value is ExternalSkillCustodyTrustPol
 }
 
 function trustPolicyDigest(policy: ExternalSkillCustodyTrustPolicy): string {
-  return sha256(JSON.stringify([
+  return sha256Hex(JSON.stringify([
     'ashlr:external-skill-custody-trust-policy:v1',
     policy.schemaVersion,
     policy.protocol,
@@ -448,7 +444,7 @@ export function externalSkillCustodyKeyId(publicKeySpki: unknown): string | null
       format: 'der',
       type: 'spki',
     })).equals(bytes)) return null;
-    return sha256(Buffer.concat([
+    return sha256Hex(Buffer.concat([
       Buffer.from('ashlr:external-skill-custody-key-id:v1\0', 'utf8'),
       bytes,
     ]));
@@ -534,7 +530,7 @@ export function verifyExternalSkillCustodyAttestation(
     receipt.fileCount !== capture.fileCount ||
     receipt.symlinkCount !== capture.symlinkCount ||
     receipt.totalBytes !== capture.totalBytes ||
-    sha256(`ashlr-external-skill-git-capture-v1\0${receipt.bundleDigest}`) !== capture.captureDigest) {
+    sha256Hex(`ashlr-external-skill-git-capture-v1\0${receipt.bundleDigest}`) !== capture.captureDigest) {
     return withheld('capture-mismatch');
   }
 
@@ -569,7 +565,7 @@ export function verifyExternalSkillCustodyAttestation(
   try { verified = verifySignature(null, payload, publicKey, signatureBytes); } catch { /* withheld */ }
   if (!verified) return withheld('signature-invalid');
 
-  const receiptDigest = sha256(Buffer.concat([
+  const receiptDigest = sha256Hex(Buffer.concat([
     Buffer.from('ashlr:external-skill-custody-receipt:v1\0', 'utf8'),
     payload,
     Buffer.from('\0', 'utf8'),

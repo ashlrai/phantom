@@ -337,6 +337,7 @@
 /test/cleanup-lock-identity.test.ts @masonwyatt23
 /test/cli-devin-signals.test.ts @masonwyatt23
 /test/cli-json-first-run.test.ts @masonwyatt23
+/test/cli-manager.test.ts @masonwyatt23
 /test/cli-mirror-args.test.ts @masonwyatt23
 /test/cloud-api-scheduler.test.ts @masonwyatt23
 /test/cloud-budget.test.ts @masonwyatt23
@@ -1896,6 +1897,7 @@
 /test/universe-value-allocation-store.test.ts @masonwyatt23
 /test/universe-value-allocation.test.ts @masonwyatt23
 /test/update-doctor.test.ts @masonwyatt23
+/test/update-feed-diagnosis-preservation-226s.test.ts @masonwyatt23
 /test/update-why.test.ts @masonwyatt23
 /test/usage-sensors.test.ts @masonwyatt23
 /test/verify-changed-custody-check.test.ts @masonwyatt23

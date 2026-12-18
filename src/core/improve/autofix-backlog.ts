@@ -96,7 +96,7 @@ import {
   parseIncidentFilename,
 } from '../autofix/incidents.js';
 import { FIXER_IDS } from '../autofix/types.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -129,8 +129,6 @@ const FIELD_MAX = 160;
 const MAX_EXAMPLES = 3;
 /** Distinct result/reason tallies quoted inside one prompt. */
 const MAX_PROMPT_TALLIES = 4;
-/** The fleet's own repository label: autofix evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 /** The writer's closed result vocabulary (FixResult in src/core/autofix/types.ts). */
 const RESULT_VOCABULARY = new Set([
@@ -641,11 +639,6 @@ function incidentItem(cell: AutofixIncidentCell, repo: string, coverage: Coverag
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 interface FoldedAutofix {

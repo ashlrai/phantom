@@ -44,6 +44,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { localRuntimeDir } from './llama/paths.js';
+import { abortableSleep } from '../util/await-support.js';
 
 /**
  * Minimum time between attempts once the model is known missing: 30 minutes.
@@ -254,8 +255,7 @@ export async function waitMissingModelBackoff(
 ): Promise<'run' | 'expired'> {
   const fileExists = options.fileExists ?? isFile;
   const now = options.now ?? (() => Date.now());
-  const sleep =
-    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? abortableSleep;
   const poll = options.pollMs ?? MISSING_MODEL_POLL_MS;
   const deadline = now() + options.waitMs;
   for (;;) {

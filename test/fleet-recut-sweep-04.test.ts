@@ -8,9 +8,9 @@ import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 vi.mock('../src/core/fleet/dirty-landed-inspect.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/core/fleet/dirty-landed-inspect.js')>(),
   withScratchRepo: async <T>(fn: (dir: string) => Promise<T>) => fn('/unused'),
-  inspectDirtyLanded: async (_dir: string, row: DirtyRow) => ({ number: row.number, title: row.title,
+  inspectDirtyLandedBatch: async (_dir: string, rows: DirtyRow[]) => rows.map(row => ({ number: row.number, title: row.title,
     head: row.headSha, base: 'master', class: row.number === 11 ? 'landed' : 'needs-recut',
-    changedPaths: ['src/fake.ts'], landedPaths: [], remainingPaths: row.number === 11 ? [] : ['src/fake.ts'] }),
+    changedPaths: ['src/fake.ts'], landedPaths: [], remainingPaths: row.number === 11 ? [] : ['src/fake.ts'] })),
 }));
 const dirs: string[] = [];
 afterEach(() => { dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })); vi.unstubAllEnvs(); });

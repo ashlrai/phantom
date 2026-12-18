@@ -58,7 +58,7 @@ describe('proactive agent profiles', () => {
     expect(screen.getByRole('link', { name: 'Grok Bot routine setup ↗' })).toHaveAttribute('href', 'https://cursor.com/help/grok-bot/routines');
     expect(screen.getByRole('link', { name: 'Meta Muse product guide ↗' })).toHaveAttribute('href', 'https://ai.meta.com/muse/');
     expect(screen.getByText(/Meta Model API funding does not connect your personal Muse/)).toBeInTheDocument();
-    expect(screen.getByText('Bot allowance and reset unknown · separate from Grok Build.')).toBeVisible();
+    expect(screen.getByText("Bot allowance and reset unknown · may share Grok Build's weekly pool.")).toBeVisible();
     expect(calls.every(call => call.method === 'GET' && call.path.startsWith('/api/verse/proactive-agents'))).toBe(true);
   });
   it('refuses unsupported response versions instead of advertising an invented connection', async () => {

@@ -66,7 +66,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { UNWRAPPED_REASONS, type UnwrappedReason } from '../run/phantom-custody.js';
@@ -91,8 +91,6 @@ export const CUSTODY_MIN_DAYS = 2;
 const MAX_TITLE_CHARS = 200;
 /** Engine strings already match the writer's ENGINE_SHAPE (64 chars, safe charset); flatten, scrub and cap at that bound. */
 const MAX_ENGINE_CHARS = 64;
-/** The fleet's own repository label: custody evidence is this install's spawn machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's engine-name contract, mirrored from custody-ledger.ts's private ENGINE_SHAPE. */
 const ENGINE_SHAPE = /^[A-Za-z0-9._-]{1,64}$/;
 /** The writer's closed unwrapped-reason vocabulary. */
@@ -155,11 +153,6 @@ export interface CustodyCell {
   lastSeen: string;
   /** True when a generation's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

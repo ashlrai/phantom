@@ -67,7 +67,14 @@ async function importStreaming(): Promise<StreamingMod> {
 // ---------------------------------------------------------------------------
 
 import { pad, makeColors, isTty, isStderrTty } from './ui.js';
-import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
+import {
+  cliErrorMessage,
+  configLoadErrorMessage,
+  moduleUnavailableMessage,
+  reportCliError,
+  unknownOptionError,
+  writeCliError,
+} from './errors.js';
 import { parsePositiveInt } from './args.js';
 import { resolveEngineSpec } from '../core/run/engine-registry.js';
 import { claudeSandboxHostRefusal } from './run-preflight.js';
@@ -82,20 +89,12 @@ const seCyan   = seColors.cyan;
 const seGray   = seColors.gray;
 
 function reportRunConfigError(error: unknown): number {
-  reportCliError(
-    `Could not load Phantom configuration (${cliErrorMessage(error)}). ` +
-    'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then verify with `phm config list` or `phm doctor`.',
-    error,
-  );
+  writeCliError(configLoadErrorMessage(error), error);
   return 1;
 }
 
 function reportOrchestratorUnavailable(command: 'run' | 'runs', error: unknown): number {
-  reportCliError(
-    `\`phm ${command}\` could not load the run orchestrator, so this Phantom install looks incomplete or out of date. ` +
-    `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`,
-    error,
-  );
+  writeCliError(moduleUnavailableMessage(command, 'the run orchestrator'), error);
   return 1;
 }
 

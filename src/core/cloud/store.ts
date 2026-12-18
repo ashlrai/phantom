@@ -57,6 +57,22 @@ import {
 } from './types.js';
 export { CLOUD_REPO_PATTERN };
 
+/**
+ * The fleet's own repository label. The improve backlog feeds read
+ * install-wide journals and ledgers (dispatch, gates, outcomes, comms), which
+ * describe this install's machinery and never another target's, so each feed
+ * emits cells only for this repository.
+ */
+export const FLEET_REPO_NAME = 'phantom';
+
+/**
+ * The repository name the fleet records and the fleet-repo gate matches: the
+ * last path segment, trimmed and lowercased (`AshlrAI/Phantom` -> `phantom`).
+ */
+export function fleetRepoName(repo: string): string {
+  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
+}
+
 const CLOUD_DIR = 'cloud';
 const CLOUD_TASKS_DIR = 'tasks';
 const CLOUD_BUDGET_FILE = 'budget.json';

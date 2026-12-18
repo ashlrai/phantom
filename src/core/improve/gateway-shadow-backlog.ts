@@ -95,11 +95,12 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { gatewayShadowDir } from '../fabric/gateway-shadow.js';
 import { readTail } from '../metrics/loop-collect.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; two evidence kinds exist, so the cap is belt-and-braces. */
 export const GATEWAY_SHADOW_MAX_ITEMS = 8;
@@ -155,8 +156,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_NAME_CHARS = 64;
 /** Diverging backend pairs named inside one prompt before the rest is summarized. */
 const PROMPT_PAIRS_MAX = 3;
-/** The fleet's own repository label: shadow evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface GatewayShadowItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -171,11 +170,6 @@ export interface GatewayShadowItemsOptions {
   now?: number;
 }
 
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 /** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
@@ -187,10 +181,6 @@ interface ShadowRow {
   safetyRelevant: boolean;
   legacyBackend: string;
   gatewayBackend: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function backendOf(side: unknown): string | null {

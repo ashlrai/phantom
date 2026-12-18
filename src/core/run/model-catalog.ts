@@ -122,12 +122,12 @@ export const DEFAULT_LOCAL_MODEL_TAG = 'qwen3.8:27b-ctx64k';
 /**
  * V3.10: the grok-cli seat engine's default model. `grok-4.7` is the first
  * entry in the grok-a seat's own catalog (`<GROK_HOME>/models_cache.json`,
- * grok 0.2.118, read 2026-09-24): grok-4.7, grok-4.7-build-fast, grok-4.6,
+ * grok 0.2.118, read 2026-09-24): grok-4.7, grok-4.6,
  * grok-4.5. Read by `run/engine-registry.ts` (`grok-cli.defaultModel`).
  */
 export const GROK_CLI_DEFAULT_MODEL = 'grok-4.7';
-/** The seat's faster sibling, for low-difficulty grok-cli work. */
-export const GROK_CLI_FAST_MODEL = 'grok-4.7-build-fast';
+/** Low-difficulty grok-cli work. grok 1.0.108 no longer lists grok-4.7-build-fast, so this is grok-4.7 too. */
+export const GROK_CLI_FAST_MODEL = 'grok-4.7';
 
 // ---------------------------------------------------------------------------
 // Catalog entry
@@ -616,16 +616,6 @@ const MODEL_ENTRIES: readonly Omit<ModelEntry, 'modeTier'>[] = [
     costPerMTokIn: 0,
     costPerMTokOut: 0,
     capabilities: ['general', 'coder', 'reasoning', 'long-context'],
-    minEffort: 2,
-    seatRouted: true,
-  },
-  {
-    id: `grok-cli:${GROK_CLI_FAST_MODEL}`,
-    engine: 'grok-cli' as EngineId,
-    tier: 'mid',
-    costPerMTokIn: 0,
-    costPerMTokOut: 0,
-    capabilities: ['fast', 'coder', 'long-context'],
     minEffort: 1,
     seatRouted: true,
   },

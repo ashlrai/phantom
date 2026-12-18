@@ -33,7 +33,7 @@
  * NODE-ONLY (gh / git through git-ops' runner). No sync I/O.
  */
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 import { coalescedGitFetch } from '../../git-fetch.js';
 import { scrubSecrets } from '../../util/scrub.js';
@@ -218,14 +218,26 @@ export async function isSelfRepo(root: string, run: GitRunner = defaultGitRunner
 const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'diff.external='];
 
 export interface PrDiffEvidence { paths: string[]; patch: string }
+type PrDiffTarget = { headSha: string; baseRef: string; baseSha?: string };
+type PrDiffReader = (root: string, pr: PrDiffTarget) => Promise<PrDiffEvidence>;
+const COMMIT_OID = /^[0-9a-f]{40}$/;
+
+/** A serial supervisor pass may reuse a fetch when GitHub still reports the
+ * fetched base OID. Linked worktrees share remote-tracking refs and objects.
+ * Standalone Checks reads continue to fetch, as does the first read of each pass.
+ */
+export function reconciliationPrDiffReader(run: GitRunner = defaultGitRunner): PrDiffReader {
+  const fetched = new Map<string, string>();
+  return (root, pr) => readPrDiff(root, pr, run, fetched);
+}
 
 /**
  * The PR's exact change: git's diff from the merge base with the PR's base
  * branch to the head GitHub reported, renames split into delete + add. Throws
  * when any step fails; the caller treats that as "not automatic".
  */
-export async function readPrDiff(root: string, pr: { headSha: string; baseRef: string }, run: GitRunner = defaultGitRunner): Promise<PrDiffEvidence> {
-  if (!/^[0-9a-f]{40}$/.test(pr.headSha) || !/^[A-Za-z0-9._/-]{1,255}$/.test(pr.baseRef) || pr.baseRef.startsWith('-')) throw new Error('no exact head or base');
+export async function readPrDiff(root: string, pr: PrDiffTarget, run: GitRunner = defaultGitRunner, fetched?: Map<string, string>): Promise<PrDiffEvidence> {
+  if (!COMMIT_OID.test(pr.headSha) || !/^[A-Za-z0-9._/-]{1,255}$/.test(pr.baseRef) || pr.baseRef.startsWith('-')) throw new Error('no exact head or base');
   const git = async (args: string[], maxStdoutBytes = 1024 * 1024) => {
     const opts = { cwd: root, maxStdoutBytes, timeoutMs: 120_000 };
     // The Checks API and supervisor can refresh this same base concurrently.
@@ -235,10 +247,36 @@ export async function readPrDiff(root: string, pr: { headSha: string; baseRef: s
     if (res.code !== 0) throw new Error(`git ${args[0]} failed`);
     return res.stdout;
   };
-  await git(['fetch', '--no-tags', 'origin', `+refs/heads/${pr.baseRef}:refs/remotes/origin/${pr.baseRef}`]);
+  const remoteRef = `refs/remotes/origin/${pr.baseRef}`;
+  let baseRef = remoteRef;
+  let key: string | undefined;
+  if (fetched) {
+    try {
+      const commonDir = (await git(['rev-parse', '--path-format=absolute', '--git-common-dir'])).replace(/\r?\n$/, '');
+      const origin = (await git(['remote', 'get-url', 'origin'])).replace(/\r?\n$/, '');
+      if (isAbsolute(commonDir) && origin) {
+        // Relative local remotes may resolve differently in linked worktrees.
+        const remote = isAbsolute(origin) || /^(?:[\w+.-]+:\/\/|git@[^:]+:)/.test(origin) ? origin : join(root, origin);
+        key = JSON.stringify([commonDir, remote, remoteRef]);
+      }
+    } catch { /* Uncertain identity: refresh normally. */ }
+  }
+  const resolveBase = async () => (await git(['rev-parse', '--verify', `${remoteRef}^{commit}`])).trim();
+  if (key && pr.baseSha && COMMIT_OID.test(pr.baseSha) && fetched?.get(key) === pr.baseSha && await resolveBase().catch(() => null) === pr.baseSha) {
+    baseRef = pr.baseSha;
+  } else {
+    if (key) fetched?.delete(key);
+    else fetched?.clear();
+    await git(['fetch', '--no-tags', 'origin', `+refs/heads/${pr.baseRef}:${remoteRef}`]);
+    if (key) {
+      baseRef = await resolveBase();
+      if (!COMMIT_OID.test(baseRef)) throw new Error('no exact base');
+      fetched?.set(key, baseRef);
+    }
+  }
   await git(['cat-file', '-e', `${pr.headSha}^{commit}`]);
-  const base = (await git(['merge-base', `refs/remotes/origin/${pr.baseRef}`, pr.headSha])).trim();
-  if (!/^[0-9a-f]{40}$/.test(base)) throw new Error('no merge base');
+  const base = (await git(['merge-base', baseRef, pr.headSha])).trim();
+  if (!COMMIT_OID.test(base)) throw new Error('no merge base');
   const flags = ['--no-ext-diff', '--no-textconv', '--no-renames', '--no-color'];
   const names = await git(['diff', ...flags, '--name-only', '-z', base, pr.headSha]);
   const patch = await git(['diff', ...flags, base, pr.headSha], 16 * 1024 * 1024);
@@ -258,7 +296,7 @@ export async function diffRefusalOf(diff: PrDiffEvidence): Promise<string | null
 export interface ChecksDeps extends GitOpsOptions {
   killOn?: () => Promise<boolean>;
   pausedOn?: () => Promise<boolean>;
-  prDiff?: (root: string, pr: { headSha: string; baseRef: string }) => Promise<PrDiffEvidence>;
+  prDiff?: PrDiffReader;
   selfRepoMode?: () => Promise<'propose-only' | 'merge-non-authority' | null>;
   protectedHit?: (files: readonly string[], selfRepo: boolean) => Promise<{ path: string; why: string } | null>;
   isSelfRepo?: (root: string) => Promise<boolean>;
@@ -319,19 +357,21 @@ export async function readAgentChecks(
   const run: GitRunner = deps.runner ?? defaultGitRunner;
   const status = await readGitStatus(root, { ...deps, fresh: true });
   let pr: VerseGitPr | null = null;
+  let baseSha: string | undefined;
   let rows: CheckRow[] = [];
   let comments: AgentChecksDetail['comments'] = [];
   let files: string[] = [];
   let unavailable: string | null = null;
   let ci: AgentChecksSummary['ci'] = 'unknown';
   if (status.branch) {
-    const res = await run('gh', ['pr', 'view', status.branch, '--json', `${GH_PR_FIELDS},comments,reviews,files`], { cwd: status.gitRoot, maxStdoutBytes: 2 * 1024 * 1024 });
+    const res = await run('gh', ['pr', 'view', status.branch, '--json', `${GH_PR_FIELDS},baseRefOid,comments,reviews,files`], { cwd: status.gitRoot, maxStdoutBytes: 2 * 1024 * 1024 });
     if (res.code === 0) {
       try {
         const raw = JSON.parse(res.stdout) as Record<string, unknown>;
         const parsed = parseGhPr(raw);
         if (parsed) {
           pr = parsed.pr;
+          if (typeof raw['baseRefOid'] === 'string' && COMMIT_OID.test(raw['baseRefOid'])) baseSha = raw['baseRefOid'];
           // gh returns this rollup for headRefOid in the same PR snapshot.
           // The merge path reads it again and pins --match-head-commit.
           rows = checkRows(raw['statusCheckRollup']);
@@ -355,7 +395,7 @@ export async function readAgentChecks(
   let mergeFiles = files;
   if (input.autoMerge && pr?.headSha) {
     try {
-      const diff = await (deps.prDiff ?? ((r: string, p: { headSha: string; baseRef: string }) => readPrDiff(r, p, run)))(status.gitRoot, { headSha: pr.headSha, baseRef: pr.baseRef });
+      const diff = await (deps.prDiff ?? ((r: string, p: PrDiffTarget) => readPrDiff(r, p, run)))(status.gitRoot, { headSha: pr.headSha, baseRef: pr.baseRef, ...(baseSha ? { baseSha } : {}) });
       mergeFiles = diff.paths;
       diffRefusal = await diffRefusalOf(diff);
     } catch {

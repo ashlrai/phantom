@@ -80,7 +80,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readEffectJournal,
@@ -108,8 +108,6 @@ export const EFFECT_JOURNAL_MIN_UNATTESTED = 3;
  * iteration, and no sanctioned tool runs for an hour.
  */
 export const EFFECT_JOURNAL_STALE_MS = 60 * 60 * 1000;
-/** The fleet's own repository label: the journal describes this install's run machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Tool names quoted per cell — the engine's vocabulary, bounded for prompt size. */
@@ -325,11 +323,6 @@ function overBoundPrompt(fold: EffectJournalFold): string {
 // ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
-
-/** The repository name the fleet-repo gate matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
 
 /**
  * Backlog items for the tool-effect journal's stranded, dispositioned,

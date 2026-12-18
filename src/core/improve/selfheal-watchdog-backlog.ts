@@ -107,7 +107,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -137,8 +137,6 @@ export const SELFHEAL_TAIL_BYTES = 2 * 1024 * 1024;
 /** Journal paths under the runs dir: the watchdog's verdict log and its launchd stderr capture. */
 export const SELFHEAL_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.log';
 export const SELFHEAL_LAUNCHD_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.launchd.log';
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -165,11 +163,6 @@ export interface SelfhealItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

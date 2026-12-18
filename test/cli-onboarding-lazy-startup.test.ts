@@ -1,6 +1,6 @@
 /** Observe actual source-CLI module loading in fresh processes, without provider or service work. */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,21 @@ import { stripAnsi } from '../src/cli/ui.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const fixtures: string[] = [];
+describe('installed version startup', () => {
+  it.each([['--version'], ['-v'], ['version'], ['--_worker', 'version']])('prints %j without a build', (...args) => {
+    const home = mkdtempSync(join(tmpdir(), 'phantom-version-')); fixtures.push(home);
+    mkdirSync(join(home, 'bin'));
+    writeFileSync(join(home, 'package.json'), JSON.stringify({ type: 'module', version: '7.8.9' }));
+    copyFileSync(join(root, 'bin', 'ashlr'), join(home, 'bin', 'ashlr'));
+    const result = spawnSync(process.execPath, [join(home, 'bin', 'ashlr'), ...args], {
+      encoding: 'utf8', timeout: 20_000,
+      env: { ...process.env, HOME: home, USERPROFILE: home, ASHLR_VERSION: '' },
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('7.8.9\n');
+    expect(result.stderr).toBe('');
+  });
+});
 afterEach(() => { for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true }); });
 function run(args: string[], mode: 'block' | 'dispatch' | 'throw' | 'import-failure' | 'lazy-import-failure' = 'dispatch') {
   const home = mkdtempSync(join(tmpdir(), 'phantom-cli-lazy-')); fixtures.push(home);

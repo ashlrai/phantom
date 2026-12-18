@@ -100,7 +100,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, readLedgerTailSync } from '../router/outcomes.js';
 
@@ -129,8 +129,6 @@ export const MERGE_BISECT_GATE_REGRESSION_MIN_SAMPLES = 5;
 export const MERGE_BISECT_GATE_REGRESSION_FACTOR = 2;
 /** ...and at least this many seconds, so a tiny baseline cannot manufacture a regression. */
 export const MERGE_BISECT_GATE_REGRESSION_FLOOR_SECONDS = 900;
-/** The fleet's own repository label: merge-pipeline evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Journal paths under the runs dir — the writers' own locations (merge-bisect.ts row docs). */
 export const GATE_TIMES_JOURNAL_RELATIVE = join('metrics', 'gate-times.jsonl');
 export const RED_MASTER_JOURNAL_RELATIVE = join('metrics', 'red-master.jsonl');
@@ -685,7 +683,7 @@ export interface MergeBisectBacklogOptions {
 export async function mergeBisectBacklogItems(opts: MergeBisectBacklogOptions = {}): Promise<CloudBacklogItem[]> {
   try {
     const repo = (opts.repo ?? '').trim();
-    if (repo === '' || repo.split('/').pop()?.trim().toLowerCase() !== FLEET_REPO_NAME) return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const home = opts.homeDir ?? homedir();
     const envRuns = process.env['ASHLR_RUNS_DIR']?.trim();
     const runsDir = opts.runsDir ?? (envRuns !== undefined && envRuns !== '' ? envRuns : join(home, '.ashlr-runs'));

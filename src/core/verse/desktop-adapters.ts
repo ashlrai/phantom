@@ -22,6 +22,7 @@
 import { scrubSecrets } from '../util/scrub.js';
 import { bundleMatches, computerAppPolicy, COMPUTER_BROWSER_BUNDLES, type ComputerTier } from './computer-types.js';
 import type { VerseMcpToolResult } from './verse-mcp-computer.js';
+import { abortableSleep } from '../util/await-support.js';
 
 export type DesktopAppId = 'devin' | 'claude' | 'codex';
 export type DesktopTaskState = 'idle' | 'working' | 'needs-input' | 'unknown';
@@ -550,7 +551,7 @@ export function createBrowserDesktopAdapter(call: ToolCall, opts: { maxDepth?: n
  * fails fast: an approval is the operator's to give, never the smoke test's.
  */
 export async function runDesktopSmoke(adapter: DesktopAdapter, task: string, opts: DesktopSmokeOptions = {}): Promise<DesktopSmokeReport> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = opts.sleep ?? abortableSleep;
   const now = opts.now ?? Date.now;
   const deadline = now() + (opts.timeoutMs ?? 120_000);
   const started = await adapter.start(task);

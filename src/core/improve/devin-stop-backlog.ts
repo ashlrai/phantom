@@ -85,7 +85,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -115,8 +115,6 @@ export const DEVIN_STOP_MIN_ROWS = 2;
 export const DEVIN_STOP_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file the stop script appends to (never queue/dispatch-events.log, a different stream). */
 export const DEVIN_STOP_EVENTS_RELATIVE = 'dispatch-events.log';
-/** The fleet's own repository label: stop evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's JID contract for the triggering job token. */
 const JOB_ID = /^[A-Za-z0-9._-]{1,80}$/;
 /** The literal the writer substitutes when the argv job fails JID. */
@@ -182,11 +180,6 @@ export interface DevinStopFold {
   cells: DevinStopCell[];
   /** Timestamped DEVIN_STOP rows whose body failed the event/job contract. */
   malformedLines: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

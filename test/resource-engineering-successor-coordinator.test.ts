@@ -1,7 +1,7 @@
 /** Actual private coordinator records/locks; proposal adapter and ledger are
  * controlled unit boundaries. Real loopback/Git acceptance is separate. */
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import type { ResourceConsoleEngineeringEnrollment } from '../src/core/resources
 import * as runtime from '../src/core/resources/pool-runtime.js';
 import * as capacity from '../src/core/resources/capacity-wait.js';
 import * as records from '../src/core/util/immutable-private-record-store.js';
+import * as storage from '../src/core/util/private-storage.js';
 import * as locks from '../src/core/fleet/local-store-lock.js';
 
 const roots: string[] = [];
@@ -91,6 +92,64 @@ const until = async (owner: ReturnType<typeof createResourceEngineeringSuccessor
 };
 
 describe('bounded engineering successor coordinator', () => {
+  it('secures fresh Windows directories, reopens, and refuses an inherited parent or leaf', async () => {
+    const f = fixture();
+    const parent = join(f.root, 'engineering-successors'), leaf = join(parent, config.supervisionId);
+    const native = storage.assurePrivateStoragePath;
+    const exact = new Set<bigint>();
+    vi.spyOn(os, 'platform').mockReturnValue('win32');
+    const assurance = vi.spyOn(storage, 'assurePrivateStoragePath').mockImplementation((path, kind, mode, options) => {
+      // Use the native DACL on Windows. Elsewhere model these two directories by inode
+      // so replacing a directory at the same name loses its exact-private status.
+      if (process.platform === 'win32' || kind !== 'directory' || (path !== parent && path !== leaf)) {
+        return native(path, kind, mode, options);
+      }
+      const { ino } = lstatSync(path, { bigint: true });
+      if (mode === 'secure-created') exact.add(ino);
+      return exact.has(ino) ? { ok: true, reason: 'exact-private-dacl' } : { ok: false, reason: 'dacl-not-protected' };
+    });
+    const bootstrapCalls = () => assurance.mock.calls
+      .filter(([path, , , options]) => (path === parent || path === leaf) && options?.anchorPath === f.root)
+      .map(([path, , mode]) => [path, mode]);
+
+    expect(existsSync(parent)).toBe(false);
+    const first = f.create();
+    const saved = f.files();
+    await first.close();
+    expect(bootstrapCalls()).toEqual([[parent, 'secure-created'], [leaf, 'secure-created']]);
+    assurance.mockClear();
+    const reopened = f.create();
+    expect(f.files()).toEqual(saved);
+    await reopened.close();
+    expect(bootstrapCalls()).toEqual([[parent, 'inspect-existing'], [leaf, 'inspect-existing']]);
+
+    const lock = vi.spyOn(locks, 'acquireLocalStoreLockWithOutcome');
+    for (const unsafe of [leaf, parent]) {
+      renameSync(unsafe, unsafe + '.original');
+      mkdirSync(unsafe, { mode: 0o700 });
+      assurance.mockClear();
+      expect(() => f.create()).toThrow('Successor directory unavailable');
+      expect(bootstrapCalls()).toEqual(unsafe === parent ? [[parent, 'inspect-existing']]
+        : [[parent, 'inspect-existing'], [leaf, 'inspect-existing']]);
+      expect(lock).not.toHaveBeenCalled();
+      expect(readdirSync(unsafe)).toEqual([]);
+    }
+  });
+  it('refuses a directory whose identity changes during Windows first-create assurance', () => {
+    const f = fixture(), parent = join(f.root, 'engineering-successors');
+    vi.spyOn(os, 'platform').mockReturnValue('win32');
+    const native = storage.assurePrivateStoragePath;
+    vi.spyOn(storage, 'assurePrivateStoragePath').mockImplementation((...args) => {
+      const verdict = native(...args);
+      if (args[0] === parent && args[2] === 'secure-created') {
+        renameSync(parent, parent + '.original');
+        mkdirSync(parent, { mode: 0o700 });
+      }
+      return verdict;
+    });
+    expect(() => f.create()).toThrow('Successor directory unavailable');
+    expect(readdirSync(parent)).toEqual([]);
+  });
   it.each(['proposal-workers-ineligible', 'proposal-admission-unavailable'] as const)(
     'reports deduplicated %s before intent and real progress on recovery', async reason => {
       const f = fixture(); let held = true; const reports: EngineeringCoordinatorLifecycleReport[] = [];

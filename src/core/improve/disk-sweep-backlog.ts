@@ -83,7 +83,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readFreezeLine } from '../fleet/host-disk.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -119,8 +119,6 @@ export const DISK_SWEEP_MIN_DAYS = 2;
 export const DISK_SWEEP_ZERO_YIELD_GB = 0;
 /** The writer's closed step vocabulary (fleet-disk-sweep.ts's plan list). */
 const STEP_VOCABULARY = new Set(['wt-cache', 'worktree-stale']);
-/** The fleet's own repository label: sweep evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -390,11 +388,6 @@ export function foldDiskSweepEvidence(
     oldestAt: inWindowRows === 0 ? null : new Date(oldestMs).toISOString(),
     newestAt: inWindowRows === 0 ? null : new Date(newestMs).toISOString(),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the failures or empty sweeps were a one-off burst the next runs recovered from, the host timer was retuned or removed, or the cause is owner-side or pinned ops machinery (credentials, billing, the Security-reviewed launcher/dispatcher files under contrib/mac and ~/.ashlr-runs/bin, host state outside this repository, or consumption the sweep was never built to reclaim) — report no-change and name the evidence.';

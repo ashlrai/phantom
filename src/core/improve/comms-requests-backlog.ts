@@ -81,7 +81,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -107,8 +107,6 @@ const COMMS_REQUESTS_TAIL_BYTES = 512 * 1024;
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are pattern-light; flatten, scrub and cap anyway. */
 const MAX_FIELD_CHARS = 80;
-/** The fleet's own repository label: comms evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's closed vocabularies (src/core/comms/requests.ts CommsRequest). */
 const REQUEST_TYPES = new Set(['question', 'approval', 'report']);
 const REQUEST_STATUSES = new Set(['pending', 'sent', 'answered', 'expired']);
@@ -437,11 +435,6 @@ function commsRequestCellItem(cell: CommsRequestCell, delivered: Map<string, num
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

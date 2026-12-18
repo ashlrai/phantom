@@ -86,7 +86,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   CUTOFF_CAPTURE_SUCCESS_CADENCE_MS,
@@ -99,8 +99,6 @@ import {
 } from '../fleet/cutoff-observation-checkpoints.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** The fleet's own repository label: capture health is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: one state-damage cell plus the recurring-evidence cells. */
 export const CUTOFF_CAPTURE_MAX_ITEMS = 6;
 /**
@@ -136,11 +134,6 @@ export interface CutoffCaptureItemsOptions {
   nowMs?: number;
   /** Most items one call emits (default CUTOFF_CAPTURE_MAX_ITEMS). */
   limit?: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

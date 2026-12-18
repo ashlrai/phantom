@@ -84,7 +84,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -118,8 +118,6 @@ const MAX_TITLE_CHARS = 200;
 const MAX_ID_CHARS = 64;
 /** Distinct counterparty ids quoted inside one prompt before the rest is summarized. */
 const MAX_PARTNERS = 4;
-/** The fleet's own repository label: routine evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The scheduler's own id pattern (decodeConfig's `id` in scheduler.ts). */
 const ROUTINE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** The writer's Attempt outcome vocabulary (scheduler.ts Attempt). */
@@ -406,11 +404,6 @@ function routineAttemptItem(cell: RoutineAttemptCell, repo: string, truncated: b
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

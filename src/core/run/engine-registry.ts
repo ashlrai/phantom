@@ -389,7 +389,7 @@ export const BUILTIN_ENGINE_REGISTRY: Readonly<Record<string, EngineSpec>> = Obj
     api: {
       envKey: 'XAI_API_KEY',
       baseUrlEnv: 'XAI_BASE_URL',
-      defaultBaseUrl: 'https://api.x.ai/v1',
+      defaultBaseUrl: 'https://api.grok.com/v1',
       defaultModel: GROK_CLI_DEFAULT_MODEL,
       protocol: 'openai' as const,
     },

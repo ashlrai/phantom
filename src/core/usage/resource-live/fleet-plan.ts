@@ -236,7 +236,7 @@ export async function readFleetResourcePlan(runsDir: string, now = Date.now()) {
   const [live, status, ledger, custom, resets] = await Promise.all([readResourceLiveFile(runsDir),
     readPrivateJson(join(runsDir, 'queue', 'status.json'), 1024 * 1024), readJobsTail(join(runsDir, 'metrics', 'jobs.jsonl')),
     readCustomResources(), readBankedResets(runsDir, now)]);
-  const queue = await readResourceQueue(runsDir, now, status);
+  const queue = await readResourceQueue(runsDir, now, status, ledger);
   const demand = queue && new Map([...queue.lanes.keys()].map(lane => [
     lane, queue.rows.filter(({ row, spec }) => (row.hint === lane || spec !== null) && queue.eligible(row, lane, false))
       .sort((a, b) => Number(b.row.hint === lane) - Number(a.row.hint === lane)).map(({ row }) => row.id),

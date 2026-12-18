@@ -45,6 +45,7 @@ export const REAL_IO_LANE_TIMEOUT_MS = 60_000;
 export const REAL_IO_TEST_FILES = [
   'test/cli-errmsg-verbs-daemon-refusal.test.ts', // Spawns the real CLI as a child process to check daemon refusal error messages.
   'test/check-mac-test-fixtures.test.ts', // Runs scripts/check-mac-test-fixtures.mjs as a real child process against sample files.
+  'test/onb-connect-e2e.test.ts', // Runs the console server and persists onboarding and automation state.
   'test/bridge-worktree.test.ts', // Real temporary checkouts, symlinks, APFS clones, and CLI subprocesses.
   'test/claim-notice-return-burst-490s.test.ts', // 55 real claim acquisitions/returns, durable ledger writes and restart replay.
   'test/fleet-bundle-m2.test.ts', // Sets and clears a real macOS immutable flag on a temporary fixture.

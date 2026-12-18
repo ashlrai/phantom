@@ -47,7 +47,7 @@ describe('Grok Build display identity', () => {
     const projected = barRows([row({ seatId: saved.id, label: saved.label })], { healthRead: true, now: NOW });
     expect(projected[0]).toMatchObject({ key: 'grok-custom', engine: 'grok', name: 'Team research', leftPercent: 72 });
     expect(projected[0]!.summary).toContain('Team research · Grok Build');
-    expect(projected[0]!.detail).toContain('Grok Build · native CLI; Grok Bot has a separate allowance.');
+    expect(projected[0]!.detail).toContain('Grok Build · native CLI; on The X Subscription, Grok Bot, Grok Build and the Grok apps draw from the same weekly usage pool.');
     expect(projected).toHaveLength(1);
     expect(barRows([row({ label: 'Grok Build' })], { healthRead: true, now: NOW })[0]!.summary).not.toContain('Grok Build · Grok Build');
   });
@@ -114,7 +114,7 @@ describe('saved Grok Bot resource metadata', () => {
       fireEvent.focus(button);
       const tip = screen.getByRole('tooltip');
       expect(tip).toHaveTextContent(`Saved account: ${saved.identity.accountId} · agent: ${saved.identity.agentId}`);
-      expect(tip).toHaveTextContent('Weekly Bot allowance and reset unknown. Separate from Grok Build and xAI API credits.');
+      expect(tip).toHaveTextContent('Weekly Bot allowance and reset unknown. On The X Subscription, Bot usage shares the weekly pool with Grok Build and the Grok apps; xAI API credits are metered separately.');
       expect(tip).toHaveTextContent('Provider binding unverified.');
       expect(tip).toHaveTextContent('Dispatch not verified.');
       fireEvent.blur(button);
@@ -157,7 +157,7 @@ describe('saved Grok Bot resource metadata', () => {
     expect(screen.getByText('72% left')).toBeVisible();
     const bot = screen.getByRole('button', { name: /bot-one · Grok Bot: configured, usage and reset unknown/ });
     fireEvent.focus(bot);
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Separate from Grok Build and xAI API credits.');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('shares the weekly pool with Grok Build and the Grok apps; xAI API credits are metered separately.');
     fireEvent.blur(bot);
     fireEvent.click(screen.getByRole('button', { name: 'Move bot-three · Grok Bot up' }));
     const moved = ids(view.container);

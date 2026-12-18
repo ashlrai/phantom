@@ -86,7 +86,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerPhase, ledgerPrUrl, ledgerStateTokens } from '../fleet/empty-cause.js';
 import {
@@ -121,8 +121,6 @@ export const RECUT_LOOP_MIN_LEASE_DAYS = 2;
 const RECUT_LOOP_TAIL_BYTES = 1024 * 1024;
 /** The jobs ledger shares the router outcome fold's bounded tail. */
 const RECUT_LOOP_JOBS_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
-/** The fleet's own repository label: the loop only ever writes this install's recuts. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded ids are bounded safe text; the writer mints RECUT<pr>L<k>. */
 const SAFE_LEDGER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Queue job ids the loop's publishes mint: RQ-PHX-RECUT<pr>L<level>. */
@@ -163,11 +161,6 @@ export interface RecutLoopItemsOptions {
   limit?: number;
   /** Clock anchoring the window and lease freshness (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

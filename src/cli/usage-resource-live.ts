@@ -21,6 +21,7 @@ import { parseProviderBalanceScope, readProviderBalances, type ProviderBalanceSc
 import type { ResourceLiveSidecar } from '../core/usage/resource-live/types.js';
 import { loadConfigReadOnly } from '../core/config.js';
 import { liveSourceOptions } from '../core/usage/resource-live/config.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const USAGE = 'Usage: phm usage resource-live [--json] [--watch] [--force] [--show] [--browser [--headed]] [--runs-dir <abs>]\n'
   + '       phm usage resource-live --show --provider-balance <provider=scope-sha256> [--json] [--runs-dir <abs>]';
@@ -125,7 +126,7 @@ export async function cmdUsageResourceLive(args: string[], deps: UsageResourceLi
     browser: session,
   });
   const now = deps.now ?? Date.now;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? abortableSleep;
   try {
     do {
       let result: ResourceLiveTickResult;

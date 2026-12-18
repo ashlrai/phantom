@@ -41,6 +41,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { ensurePrivateDirectory, replacePrivateFileSealed } from '../web/remote-access.js';
+import { defaultVerseRoot } from './preferences.js';
 import { writePrivateFileAtomically } from './session-store.js';
 import { mintVerseMcpTurn, type VerseMcpTurnCredential } from './verse-mcp-grants.js';
 import { verseMcpStdioArgv } from './verse-mcp-stdio-invocation.js';
@@ -57,13 +58,8 @@ import {
 export const CODEX_MCP_TOOL_TIMEOUT_SEC = 780;
 const SESSION_RE = /^[A-Za-z0-9-]{1,80}$/;
 
-/** ~/.ashlr/verse — resolved per call so a relocated HOME (tests) is honoured. */
-function verseRoot(): string {
-  return join(homedir(), '.ashlr', 'verse');
-}
-
 export function verseMcpRunDir(): string {
-  return join(verseRoot(), 'mcp');
+  return join(defaultVerseRoot(), 'mcp');
 }
 
 export function verseMcpTokenFile(sessionId: string): string {
@@ -195,7 +191,7 @@ export function grokVerseMcpSection(): string {
     `[mcp_servers.${VERSE_MCP_SERVER_NAME}.env]`,
     `${VERSE_MCP_RESOLVE_ENV} = "parent"`,
     `${VERSE_MCP_DIR_ENV} = ${tomlString(verseMcpRunDir())}`,
-    `${VERSE_MCP_RUNNING_FILE_ENV} = ${tomlString(join(verseRoot(), 'running.json'))}`,
+    `${VERSE_MCP_RUNNING_FILE_ENV} = ${tomlString(join(defaultVerseRoot(), 'running.json'))}`,
     '',
   ].join('\n');
 }
