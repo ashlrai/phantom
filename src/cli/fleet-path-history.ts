@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { jobPathHistory, JOB_LIMIT_MAX, validCommitSha, validJobId, validJobRef } from '../core/fleet/job-path-history.js';
+import { jobPathHistory, JOB_LIMIT_MAX, pathJobHistory, validCommitSha, validJobId, validJobRef } from '../core/fleet/job-path-history.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { BULK_COMMIT_MIN_FILES } from '../core/fleet/bulk-commit.js';
-import { pathJobHistory } from '../core/fleet/path-job-history.js';
 
 const exec = promisify(execFile);
 const usage = 'Usage: ashlr fleet path-history (<path> | --job RQ-ID) [--ref origin/master] [--before FULL-SHA] [--limit N] [--json]\nJob mode scans at most 1000 first-parent commits; --limit is 1–100 matching commits (default 20). Continue with --ref <resolvedRef> --before <nextBefore>.';
