@@ -1302,8 +1302,12 @@ no queue-demand evidence — `queued_jobs` stays unknown rather than trusting
 dispatcher counts that can include parked work — and the Leader leaves the
 ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
-and ready-file locks; it leaves held, parked, retired, exclusive and legacy
-rows without an explicit requirements cell alone. A re-hinted row cannot
+and ready-file locks. Eligible rows may move off a lane with exhausted
+credits, automatic provider backoff or a quota-pacing block even when that
+lane has an earlier deadline. Operator-held lanes, parked, retired,
+exclusive and legacy rows without an explicit requirements cell stay put.
+Active attempts observed in the jobs ledger are excluded, and each READY
+job is considered once. A re-hinted row cannot
 fall back to metered execution. Dispatch still decides whether and where to
 launch. During the locked read, rerouting caps the planned lane target by
 both the dispatcher tick's launch target and the configured target in
