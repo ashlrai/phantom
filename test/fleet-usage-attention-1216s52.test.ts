@@ -3,9 +3,14 @@ import { cmdFleetUsageAttention } from '../src/cli/fleet-usage-attention.js';
 import { poolUsageSeries, projectUsageHistory, USAGE_HISTORY_SCHEMA, type UsageHistoryV1 } from '../src/core/fleet/usage-history.js';
 
 const now = Date.parse('2026-12-16T12:00:00Z');
+const resetAt = new Date(now + 10 * 3600000).toISOString();
+const measuredOnPace = (pool: string) => poolUsageSeries(pool, [
+  { pool, used_pct: 94.5, observed_at: new Date(now - 3600000).toISOString(), reset_at: resetAt, source: null },
+  { pool, used_pct: 95, observed_at: new Date(now).toISOString(), reset_at: resetAt, source: null },
+], now);
 const row = (pool: string, verdict: UsageHistoryV1['pools'][number]['runway']['verdict']) => {
-  const value = poolUsageSeries(pool, [], now);
-  value.runway.verdict = verdict;
+  const value = verdict === 'on pace' ? measuredOnPace(pool) : poolUsageSeries(pool, [], now);
+  if (verdict !== 'on pace') value.runway.verdict = verdict;
   return value;
 };
 const history = (pools: UsageHistoryV1['pools'], source_state: UsageHistoryV1['source_state'] = 'healthy'): UsageHistoryV1 =>
