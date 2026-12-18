@@ -8,10 +8,14 @@
  * fresh samples the pool worker reports) unless the caller passed them
  * explicitly; usage and auth are never invented.
  */
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
 import type { HostStats } from '../src/core/drive/nodes/state.js';
 import { isNodeCapacity } from '../src/core/drive/nodes/state.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 import { cmdNodeBeatWatch, type NodeBeatWatchDeps } from '../src/cli/node-beat-watch.js';
 import { cmdNode } from '../src/cli/node.js';
 
@@ -543,12 +547,34 @@ describe('phm node beat --watch', () => {
     expect(seen[0]!.some(a => a === '--usage')).toBe(false);
   });
 
+  // Windows starts PowerShell for the ACL checks on each real store transaction.
   it('is reachable through the node dispatcher: a dead session fails the first beat', async () => {
-    const lines = capture();
-    // Hermetic store under the relocated test HOME: session 9 never joined.
-    expect(await cmdNode(['beat', '--node', 'ghost', '--session', '9', '--watch', '--json'])).toBe(1);
-    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'beat', error: { code: 'session-expired' } });
-  });
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'node-beat-watch-')));
+    const ashlr = join(home, '.ashlr');
+    const nodes = join(ashlr, 'nodes');
+    try {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      vi.stubEnv('ASHLR_HOME', ashlr);
+      // The store lock checks the path back to HOME. A Windows mkdir alone
+      // leaves an inherited ACL, so the lock would fail before reading the session.
+      for (const dir of [home, ashlr, nodes]) {
+        if (dir !== home) mkdirSync(dir, { mode: 0o700 });
+        const secured = assurePrivateStoragePath(dir, 'directory', 'secure-created', { anchorPath: home });
+        expect(secured.ok, secured.reason).toBe(true);
+      }
+
+      const lines = capture();
+      expect(await cmdNode(['beat', '--node', 'ghost', '--session', '9', '--watch', '--json'])).toBe(1);
+      expect(lines).toHaveLength(1);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'beat', error: {
+        code: 'session-expired', fix: expect.stringContaining('phm node join --node ghost'),
+      } });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, process.platform === 'win32' ? 60_000 : undefined);
 
   it('is reachable through the node dispatcher: a bad --every is a watch usage error, not an unknown flag', async () => {
     const lines = capture();
