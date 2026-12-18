@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { cmdFleetPathHistory } from '../src/cli/fleet-path-history.js';
-import { jobPathHistory } from '../src/core/fleet/job-path-history.js';
+import { jobPathHistory, parseBridgeSubject, pathJobHistory } from '../src/core/fleet/job-path-history.js';
 
 it('finds exact bridge jobs and renamed paths through real git, preserving path mode', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'job-path-'));
@@ -43,4 +43,23 @@ it('discloses a full scan and result truncation, and validates before invoking g
   expect(run).toHaveBeenCalledTimes(4); // resolve + bounded log + kept diff-tree + continuation boundary
   await expect(jobPathHistory('RQ-X', 'HEAD^', 1, run)).rejects.toThrow();
   expect(run).toHaveBeenCalledTimes(4);
+});
+
+it('keeps bridge subject parsing and path history adapter behavior on the canonical module', async () => {
+  expect(parseBridgeSubject('bridge(RQ-PHX-FOO01): some title (#3301)')).toEqual({ jobId: 'RQ-PHX-FOO01', pr: 3301, title: 'some title' });
+  expect(parseBridgeSubject('bridge(FIXUP-CI-phantom-ci-1): repair')).toEqual({ jobId: 'FIXUP-CI-phantom-ci-1', pr: null, title: 'repair' });
+  expect(parseBridgeSubject('plain commit (#12)')).toBeNull();
+  expect(parseBridgeSubject('bridge(): invalid')).toBeNull();
+
+  const commits = ['bridge(A): newest (#3)', 'plain', 'bridge(A): older (#2)', 'bridge(B): second', 'bridge(C): third']
+    .map((subject, i) => ({ subject, sha: String(i), date: '2026-01-01' }));
+  const git = { log: async (path: string, limit: number) => {
+    expect(path).toBe('a.ts'); expect(limit).toBe(2); return commits;
+  } };
+  await expect(pathJobHistory('a', git, { limit: 0 })).rejects.toThrow('limit');
+  expect(await pathJobHistory('a.ts', git, { limit: 2 })).toEqual([
+    { jobId: 'A', pr: 3, title: 'newest', sha: '0', date: '2026-01-01' },
+    { jobId: 'B', pr: null, title: 'second', sha: '3', date: '2026-01-01' },
+  ]);
+  expect(await pathJobHistory('a', { log: async (_path, limit) => { expect(limit).toBe(20); return []; } })).toEqual([]);
 });
