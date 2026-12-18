@@ -1,8 +1,10 @@
 /** Stubbed version output only. No real vendor process, credential or network access. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runVerifySubprocessAsync, type VerifySubprocessResult } from '../src/core/run/verify-commands.js';
-import { assessPoolCliVersion, claudeRetryWatchdogEnv, CLAUDE_RETRY_WATCHDOG_MIN_VERSION, CLAUDE_WATCHDOG_RECHECK_MAX_MS,
-  POOL_CLI_MIN_VERSIONS, probePoolCliVersion } from '../src/core/resources/pool-cli-versions.js';
+import { assessPoolCliVersion, claudeAutoCompactWindowEnv, claudeRetryWatchdogEnv,
+  CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS, CLAUDE_AUTO_COMPACT_WINDOW_SHORT_JOB_TOKENS,
+  CLAUDE_RETRY_WATCHDOG_MIN_VERSION, CLAUDE_WATCHDOG_RECHECK_MAX_MS,
+  nearestResetWindowMs, POOL_CLI_MIN_VERSIONS, probePoolCliVersion } from '../src/core/resources/pool-cli-versions.js';
 
 vi.mock('../src/core/run/verify-commands.js', () => ({ runVerifySubprocessAsync: vi.fn() }));
 const runner = vi.mocked(runVerifySubprocessAsync);
@@ -51,7 +53,7 @@ describe('shared pool CLI security manifest', () => {
       { ...options, timeoutMs: 5_000, maxOutputChars: 4_096 });
   });
   it.each([{ exitCode: 1 }, { error: 'PRIVATE_DIAGNOSTIC' },
-    { signal: 'SIGTERM' as const }, { outputTruncated: true }])('withholds evidence on process failure %#', async patch => {
+    { signal: 'SIGTERM' as const }, { outputTruncated: true as const }])('withholds evidence on process failure %#', async patch => {
     runner.mockResolvedValue(result('2.1.311 (Claude Code)', patch));
     expect(await probePoolCliVersion('claude', ['/wrapper'], options)).toEqual({ status: 'unknown', version: null });
   });
@@ -99,5 +101,34 @@ describe('gated claude retry-watchdog env', () => {
     expect(claudeRetryWatchdogEnv('2.1.311', 5).CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS).toBe('1');
     expect(claudeRetryWatchdogEnv('2.1.311', 86_400_000).CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS)
       .toBe(String(CLAUDE_WATCHDOG_RECHECK_MAX_MS));
+  });
+  it('finds the soonest future reset only', () => {
+    const now = Date.parse('2026-10-27T12:00:00.000Z');
+    const at = (delta: number) => new Date(now + delta).toISOString();
+    expect(nearestResetWindowMs([], now)).toBeNull();
+    expect(nearestResetWindowMs([{ resetsAt: null }], now)).toBeNull();
+    expect(nearestResetWindowMs([{ resetsAt: at(-1_000) }, { resetsAt: 'garbage' }, { resetsAt: at(20_000) }, { resetsAt: at(50_000) }], now))
+      .toBe(20_000);
+  });
+});
+
+describe('gated claude auto-compact env', () => {
+  it.each([
+    [2 * 1024, 0, CLAUDE_AUTO_COMPACT_WINDOW_SHORT_JOB_TOKENS],
+    [20 * 1024, 0, CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS],
+    [2 * 1024, 5 * 1024, CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS],
+  ] as const)('sizes the window from prompt=%s memory=%s', (promptBytes, memoryBytes, expected) => {
+    expect(claudeAutoCompactWindowEnv({ cliVersion: '2.1.311', promptBytes, memoryBytes }))
+      .toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(expected) });
+  });
+  it.each([
+    { cliVersion: null, promptBytes: 20 * 1024, memoryBytes: 0 },
+    { cliVersion: '2.1.310', promptBytes: 20 * 1024, memoryBytes: 0 },
+    { cliVersion: '2.1.311-rc.1', promptBytes: 20 * 1024, memoryBytes: 0 },
+    { cliVersion: '2.1.311', promptBytes: 0, memoryBytes: 0 },
+    { cliVersion: '2.1.311', promptBytes: Number.NaN, memoryBytes: 0 },
+    { cliVersion: '2.1.311', promptBytes: 10, memoryBytes: -1 },
+  ])('sets nothing for unsupported versions or unusable sizes %#', (input) => {
+    expect(claudeAutoCompactWindowEnv(input)).toEqual({});
   });
 });

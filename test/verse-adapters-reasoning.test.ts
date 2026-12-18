@@ -36,11 +36,15 @@ import {
   classifyVerseCliError,
   createAnthropicStreamParser,
   grokConversationState,
-  nearestResetWindowMs,
   readNativeProfileFacts,
   thinkingDisplayEnabled,
 } from '../src/core/verse/adapters/claude.js';
-import { CLAUDE_RETRY_WATCHDOG_MIN_VERSION } from '../src/core/resources/pool-cli-versions.js';
+import {
+  CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS,
+  CLAUDE_AUTO_COMPACT_WINDOW_SHORT_JOB_TOKENS,
+  CLAUDE_RETRY_WATCHDOG_MIN_VERSION,
+  nearestResetWindowMs,
+} from '../src/core/resources/pool-cli-versions.js';
 import { codexResumes, createCodexParser } from '../src/core/verse/adapters/codex.js';
 import type { VerseSeatLaunch } from '../src/core/verse/session-engine.js';
 import {
@@ -716,6 +720,29 @@ describe('claude launch — unattended retry-watchdog env', () => {
     const l = launch({ launcher: claudeProfile(null),
       seat: seatWith([new Date(Date.now() + 120_000).toISOString()], '2.1.312') });
     expect(watchdogKeys(adapterFor('claude').buildLaunch(session(), 'hi', l).env)).toHaveLength(2);
+  });
+
+  it('tunes CLAUDE_CODE_AUTO_COMPACT_WINDOW from prompt size and MEMORY for headless -p turns', () => {
+    const launcher = claudeProfile('/Users/u/.local/share/claude/versions/2.1.311');
+    const small = launch({ launcher, seat: seatWith([]) });
+    const smallEnv = adapterFor('claude').buildLaunch(session(), 'short prompt', small).env;
+    expect(smallEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(String(CLAUDE_AUTO_COMPACT_WINDOW_SHORT_JOB_TOKENS));
+
+    const largePrompt = 'x'.repeat(20 * 1024);
+    const largePromptEnv = adapterFor('claude').buildLaunch(session(), largePrompt, small).env;
+    expect(largePromptEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(String(CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS));
+
+    const memory = launch({ launcher, seat: seatWith([]), memory: { dir: '/m', block: 'm'.repeat(5 * 1024), writable: false } });
+    const memoryEnv = adapterFor('claude').buildLaunch(session(), 'short prompt', memory).env;
+    expect(memoryEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(String(CLAUDE_AUTO_COMPACT_WINDOW_LARGE_JOB_TOKENS));
+  });
+
+  it('sets no auto-compact env below the watchdog feature floor or for local seats', () => {
+    const old = launch({ launcher: claudeProfile('/Users/u/.local/share/claude/versions/2.1.310'), seat: seatWith([]) });
+    expect(adapterFor('claude').buildLaunch(session(), 'x'.repeat(20 * 1024), old).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+
+    const local = adapterFor('local').buildLaunch(session({ engine: 'local', model: 'qwen3.8:27b-ctx64k' }), 'x'.repeat(20 * 1024), launch());
+    expect(local.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
   });
 
   it('nearestResetWindowMs returns the soonest future reset only', () => {
