@@ -44,7 +44,7 @@ describe('runtime identity require-fresh', () => {
     expect(hostname).toHaveBeenCalledTimes(1);
   });
 
-  it.each([['--bad', '--json'], ['--json', '--bad'], ['--json', '--json'], ['--require-fresh', '--require-fresh'], ['--help', '--bad', '--json']])('refuses invalid arguments without reads: %s', async (...args) => {
+  it.each([['--bad', '--json'], ['--json', '--bad'], ['--json', '--json'], ['--require-fresh', '--require-fresh'], ['--help', '--bad', '--json']])('refuses invalid arguments without reads (%#): %s', async (...args) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const hostname = vi.fn(() => 'fake-host');
