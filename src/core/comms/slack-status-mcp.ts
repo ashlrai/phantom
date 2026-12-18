@@ -95,16 +95,17 @@ export async function readCommsSlackStatus(
 ): Promise<unknown> {
   const read = deps.status ?? readSlackStatusEvidence;
   const timeoutMs = deps.timeoutMs ?? COMMS_SLACK_STATUS_TIMEOUT_MS;
+  const timeoutSignal = Symbol('slack-status-timeout');
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       read(),
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+        timer = setTimeout(() => reject(timeoutSignal), timeoutMs);
       }),
     ]);
   } catch (error) {
-    return { status: 'unknown', reason: error instanceof Error && error.message === 'timeout' ? 'slack-status-timeout' : 'slack-status-unavailable' };
+    return { status: 'unknown', reason: error === timeoutSignal ? 'slack-status-timeout' : 'slack-status-unavailable' };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
