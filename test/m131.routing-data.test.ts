@@ -139,12 +139,12 @@ function makeProposal(opts: {
 // ---------------------------------------------------------------------------
 
 describe('deriveRoutingData — row derivation from proposals', () => {
-  it('derives correct {ts,repo,task,engine,model} for codex:gpt-5.5', () => {
+  it('derives correct {ts,repo,task,engine,model} for codex:gpt-5.5', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', repo: '/repo/a', title: 'Fix auth bug', engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T01:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent).toHaveLength(1);
     const row = recent[0];
     expect(row.engine).toBe('codex');
@@ -154,46 +154,46 @@ describe('deriveRoutingData — row derivation from proposals', () => {
     expect(row.ts).toBe('2026-06-26T01:00:00.000Z');
   });
 
-  it('derives correct engine/model for local-coder:qwen2.5:72b-instruct-q4_K_M (colon in model name)', () => {
+  it('derives correct engine/model for local-coder:qwen2.5:72b-instruct-q4_K_M (colon in model name)', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '2', engineModel: 'local-coder:qwen2.5:72b-instruct-q4_K_M', createdAt: '2026-06-26T02:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent[0].engine).toBe('local-coder');
     expect(recent[0].model).toBe('qwen2.5:72b-instruct-q4_K_M');
   });
 
-  it('derives correct engine/model for claude:opus', () => {
+  it('derives correct engine/model for claude:opus', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '3', engineModel: 'claude:opus', createdAt: '2026-06-26T03:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent[0].engine).toBe('claude');
     expect(recent[0].model).toBe('opus');
   });
 
-  it('sorts newest-first', () => {
+  it('sorts newest-first', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T01:00:00.000Z' }),
       makeProposal({ id: '3', engineModel: 'claude:opus', createdAt: '2026-06-26T03:00:00.000Z' }),
       makeProposal({ id: '2', engineModel: 'local-coder:qwen2.5', createdAt: '2026-06-26T02:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent[0].ts).toBe('2026-06-26T03:00:00.000Z');
     expect(recent[1].ts).toBe('2026-06-26T02:00:00.000Z');
     expect(recent[2].ts).toBe('2026-06-26T01:00:00.000Z');
   });
 
-  it('truncates task to 120 chars', () => {
+  it('truncates task to 120 chars', async () => {
     const longTitle = 'A'.repeat(200);
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', title: longTitle, engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T01:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent[0].task.length).toBe(120);
   });
 });
@@ -203,7 +203,7 @@ describe('deriveRoutingData — row derivation from proposals', () => {
 // ---------------------------------------------------------------------------
 
 describe('deriveRoutingData — modelSplit aggregate', () => {
-  it('counts proposals per engine:model correctly', () => {
+  it('counts proposals per engine:model correctly', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T01:00:00.000Z' }),
       makeProposal({ id: '2', engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T02:00:00.000Z' }),
@@ -214,15 +214,15 @@ describe('deriveRoutingData — modelSplit aggregate', () => {
       makeProposal({ id: '7', engineModel: 'claude:opus', createdAt: '2026-06-26T07:00:00.000Z' }),
     ]);
 
-    const { modelSplit } = deriveRoutingData(50);
+    const { modelSplit } = await deriveRoutingData(50);
     expect(modelSplit['codex:gpt-5.5']).toBe(4);
     expect(modelSplit['local-coder:qwen2.5:72b-instruct-q4_K_M']).toBe(2);
     expect(modelSplit['claude:opus']).toBe(1);
   });
 
-  it('modelSplit is empty object when no proposals', () => {
+  it('modelSplit is empty object when no proposals', async () => {
     mockListProposals.mockReturnValue([]);
-    const { modelSplit } = deriveRoutingData(50);
+    const { modelSplit } = await deriveRoutingData(50);
     expect(Object.keys(modelSplit)).toHaveLength(0);
   });
 });
@@ -232,7 +232,7 @@ describe('deriveRoutingData — modelSplit aggregate', () => {
 // ---------------------------------------------------------------------------
 
 describe('deriveRoutingData — merges logged reasons from decisions-ledger', () => {
-  it('adds decisions-ledger entries not covered by proposals', () => {
+  it('adds decisions-ledger entries not covered by proposals', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T01:00:00.000Z' }),
     ]);
@@ -248,14 +248,14 @@ describe('deriveRoutingData — merges logged reasons from decisions-ledger', ()
       },
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent).toHaveLength(2);
     const ledgerRow = recent.find((r) => r.engine === 'nim');
     expect(ledgerRow).toBeDefined();
     expect(ledgerRow!.reason).toBe('cost-optimized route');
   });
 
-  it('de-dupes: decisions-ledger entry with same ts as a proposal is skipped', () => {
+  it('de-dupes: decisions-ledger entry with same ts as a proposal is skipped', async () => {
     const sharedTs = '2026-06-26T01:00:00.000Z';
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: 'codex:gpt-5.5', createdAt: sharedTs }),
@@ -264,17 +264,17 @@ describe('deriveRoutingData — merges logged reasons from decisions-ledger', ()
       { ts: sharedTs, engine: 'codex', model: 'gpt-5.5', reason: 'duplicate', proposalId: 'p-1', action: 'route', verdict: 'ok' },
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent).toHaveLength(1); // de-duped
   });
 
-  it('decisions-ledger entries without engine/model are ignored', () => {
+  it('decisions-ledger entries without engine/model are ignored', async () => {
     mockListProposals.mockReturnValue([]);
     mockReadDecisions.mockReturnValue([
       { ts: '2026-06-26T01:00:00.000Z', action: 'approve', verdict: 'ok' }, // no engine/model
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent).toHaveLength(0);
   });
 });
@@ -284,52 +284,52 @@ describe('deriveRoutingData — merges logged reasons from decisions-ledger', ()
 // ---------------------------------------------------------------------------
 
 describe('deriveRoutingData — edge cases', () => {
-  it('returns empty recent + empty modelSplit on no proposals', () => {
+  it('returns empty recent + empty modelSplit on no proposals', async () => {
     mockListProposals.mockReturnValue([]);
-    const result = deriveRoutingData(50);
+    const result = await deriveRoutingData(50);
     expect(result.recent).toHaveLength(0);
     expect(Object.keys(result.modelSplit)).toHaveLength(0);
   });
 
-  it('never throws when listProposals throws', () => {
+  it('never throws when listProposals throws', async () => {
     mockListProposals.mockImplementation(() => { throw new Error('store unavailable'); });
     expect(() => deriveRoutingData(50)).not.toThrow();
-    const result = deriveRoutingData(50);
+    const result = await deriveRoutingData(50);
     expect(Array.isArray(result.recent)).toBe(true);
   });
 
-  it('skips proposals with missing engineModel', () => {
+  it('skips proposals with missing engineModel', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: undefined, createdAt: '2026-06-26T01:00:00.000Z' }),
       makeProposal({ id: '2', engineModel: 'codex:gpt-5.5', createdAt: '2026-06-26T02:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent).toHaveLength(1);
     expect(recent[0].engine).toBe('codex');
   });
 
-  it('skips proposals with empty string engineModel', () => {
+  it('skips proposals with empty string engineModel', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: '', createdAt: '2026-06-26T01:00:00.000Z' }),
     ]);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent).toHaveLength(0);
   });
 
-  it('handles engineModel with no colon (engine only)', () => {
+  it('handles engineModel with no colon (engine only)', async () => {
     mockListProposals.mockReturnValue([
       makeProposal({ id: '1', engineModel: 'builtin', createdAt: '2026-06-26T01:00:00.000Z' }),
     ]);
 
-    const { recent, modelSplit } = deriveRoutingData(50);
+    const { recent, modelSplit } = await deriveRoutingData(50);
     expect(recent[0].engine).toBe('builtin');
     expect(recent[0].model).toBe('');
     expect(modelSplit['builtin']).toBe(1);
   });
 
-  it('bounds recent to limit', () => {
+  it('bounds recent to limit', async () => {
     const proposals = Array.from({ length: 80 }, (_, i) =>
       makeProposal({
         id: String(i).padStart(3, '0'),
@@ -339,11 +339,11 @@ describe('deriveRoutingData — edge cases', () => {
     );
     mockListProposals.mockReturnValue(proposals);
 
-    const { recent } = deriveRoutingData(50);
+    const { recent } = await deriveRoutingData(50);
     expect(recent.length).toBeLessThanOrEqual(50);
   });
 
-  it('modelSplit counts UNBOUNDED (all proposals, not just limit)', () => {
+  it('modelSplit counts UNBOUNDED (all proposals, not just limit)', async () => {
     const proposals = Array.from({ length: 80 }, (_, i) =>
       makeProposal({
         id: String(i).padStart(3, '0'),
@@ -353,7 +353,7 @@ describe('deriveRoutingData — edge cases', () => {
     );
     mockListProposals.mockReturnValue(proposals);
 
-    const { modelSplit } = deriveRoutingData(50); // limit 50, but 80 proposals
+    const { modelSplit } = await deriveRoutingData(50); // limit 50, but 80 proposals
     expect(modelSplit['local-coder:qwen2.5']).toBe(60);
     expect(modelSplit['codex:gpt-5.5']).toBe(20);
   });
