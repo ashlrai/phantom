@@ -34,7 +34,7 @@ it.each([
   [{ paused: true }, 'admission_stopped', 'pause file on'],
   [{ admission: { gate_reason: 'disk guard' } }, 'admission_stopped', 'admission gate: disk guard'],
   [{ admission: { cap: 3, running: 3 } }, 'global_admission', 'fleet cap reached: running 3 >= cap 3'],
-])('returns 2 for suppressed JSON and text evidence', async (extra, stop, why) => {
+])('returns 2 for suppressed JSON and text evidence (%#)', async (extra, stop, why) => {
   const json = await run(status(extra));
   expect(json.code).toBe(2);
   expect(JSON.parse(json.lines[0]!)).toMatchObject({
@@ -60,7 +60,7 @@ it.each([0, 4])('retains evaluated exit codes with and without a spent launch bu
 });
 
 it.each([null, {}, status({ last_tick: 'invalid' }), status({ last_tick: new Date(now - 60_001).toISOString() })])(
-  'keeps missing, invalid and stale status unsuccessful', async input => {
+  'keeps missing, invalid and stale status unsuccessful (%#)', async input => {
     const result = await run(input);
     expect(result.code).toBe(2);
     expect(JSON.parse(result.lines[0]!).error).toBeTruthy();
