@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-17T15:47:47.075Z",
+  "asOf": "2026-12-18T15:44:47.804Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
-    "stars": 59,
-    "commits": 26425,
+    "stars": 57,
+    "commits": 26857,
     "forks": 30
   },
   "repos": [
@@ -16,9 +16,9 @@
       "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
       "stars": 10,
       "forks": 6,
-      "commits": 15556,
+      "commits": 15658,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-17T09:40:28Z"
+      "pushedAt": "2026-12-18T15:39:50Z"
     },
     {
       "repo": "phantom-secrets",
@@ -26,9 +26,9 @@
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
       "stars": 20,
       "forks": 5,
-      "commits": 1695,
+      "commits": 1718,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T10:52:03Z"
+      "pushedAt": "2026-12-18T09:49:44Z"
     },
     {
       "repo": "locus",
@@ -36,9 +36,9 @@
       "description": "Identity plane for coding agents: wrong account, impossible. Multi-account MCP/CLI bindings so agents never act in the wrong tenant. Works with Phantom: phm.dev",
       "stars": 4,
       "forks": 2,
-      "commits": 1218,
+      "commits": 1269,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T10:28:17Z"
+      "pushedAt": "2026-12-18T14:37:22Z"
     },
     {
       "repo": "lexicon",
@@ -46,19 +46,19 @@
       "description": "A personal lexicon for voice-to-agents. One YAML file of the words speech-to-text gets wrong, applied everywhere your voice lands: MCP, Claude Code, the browser, macOS.",
       "stars": 3,
       "forks": 6,
-      "commits": 1468,
+      "commits": 1491,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T11:42:24Z"
+      "pushedAt": "2026-12-18T10:44:36Z"
     },
     {
       "repo": "ashlr-md",
       "url": "https://github.com/ashlrai/ashlr-md",
       "description": "An open-source, AI-native Markdown app for macOS, Windows, and Linux. Open any .md and it's instantly beautiful, with free on-device AI and agent (MCP) integration.",
-      "stars": 7,
+      "stars": 6,
       "forks": 3,
-      "commits": 2409,
+      "commits": 2487,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T09:34:05Z"
+      "pushedAt": "2026-12-18T15:34:02Z"
     },
     {
       "repo": "ashlr-stack",
@@ -66,9 +66,9 @@
       "description": "Provision and connect development services through CLI and MCP tools, with Phantom for credential handling.",
       "stars": 3,
       "forks": 2,
-      "commits": 1841,
+      "commits": 1909,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T10:15:51Z"
+      "pushedAt": "2026-12-18T15:39:55Z"
     },
     {
       "repo": "ashlr-plugin",
@@ -76,9 +76,9 @@
       "description": "Token-efficiency plugin for Claude Code and Codex: MCP tools and hooks that replace high-volume Read/Grep/Edit/Bash calls with compact equivalents, powered by @ashlr/core-efficiency.",
       "stars": 5,
       "forks": 4,
-      "commits": 1961,
+      "commits": 2047,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T10:57:21Z"
+      "pushedAt": "2026-12-18T15:41:48Z"
     },
     {
       "repo": "ashlr-core-efficiency",
@@ -94,11 +94,11 @@
       "repo": "binshield",
       "url": "https://github.com/ashlrai/binshield",
       "description": "Supply-chain security for npm and PyPI: scans install scripts and native binaries (Ghidra decompilation, YARA, AI classification), checks OSV malware advisories, and gates PRs with a GitHub Action.",
-      "stars": 3,
+      "stars": 2,
       "forks": 1,
-      "commits": 156,
+      "commits": 157,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-17T01:15:44Z"
+      "pushedAt": "2026-12-18T14:17:31Z"
     },
     {
       "repo": "homebrew-phantom",
