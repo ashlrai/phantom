@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.17 |
-| Latest dated changelog release (2026-12-18) | 4.0.17 |
+| Source package | 4.0.18 |
+| Latest dated changelog release (2026-12-18) | 4.0.18 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -228,6 +228,15 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.18] - 2026-12-18
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1218115164:** RQ-LF-CONSOLIDATE-PHANTOM-1218115164 — consolidate sha256 he ([#14621](https://github.com/ashlrai/phantom/issues/14621)) ([49f88ec](https://github.com/ashlrai/phantom/commit/49f88ec5fcaf0fd0e7e2669ddedd1b095c060bf3))
+* **RQ-PHX-SLACKCLIFAILSCOPE1218S34:** BRIDGE_NOTES ([#14619](https://github.com/ashlrai/phantom/issues/14619)) ([eaa4254](https://github.com/ashlrai/phantom/commit/eaa4254db46ba3782d8388109fa3eab5996c8944))
+* **RQ-PHX-SLACKMAPISOLATION1218S39:** Slack map concurrent deadlines qualification ([#14624](https://github.com/ashlrai/phantom/issues/14624)) ([89b5dce](https://github.com/ashlrai/phantom/commit/89b5dce07cfc8aba6e528310c6c378f37317850d))
 
 ## [4.0.17] - 2026-12-18
 
