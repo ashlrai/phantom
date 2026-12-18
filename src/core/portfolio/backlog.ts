@@ -19,7 +19,8 @@ import { isMirrorPath } from '../fleet/mirrors.js';
 import { audit } from '../sandbox/audit.js';
 import { isTrivialItem } from './value-filter.js';
 import { backlogScanContext, type BacklogScanSnapshot } from './scan-snapshot.js';
-import { isPlainRecord, isSha256Hex, isWorkSource, scoreItem, sourceTierMultiplier } from './scoring.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { isPlainRecord, isWorkSource, scoreItem, sourceTierMultiplier } from './scoring.js';
 import { computeOutcomePriors, scoreAdjustment } from '../fleet/feedback.js';
 import { strategicRepoMultiplier } from '../ecosystem/focus.js';
 import {

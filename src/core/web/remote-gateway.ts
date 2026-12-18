@@ -12,9 +12,10 @@ import { TextDecoder } from 'node:util';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sha256Hex } from '../util/sha256.js';
 import {
   REMOTE_TOKEN_RE, createRemoteAccessVerifier, isRemoteRecord, parseRemoteAccessConfig,
-  readBoundedResponse, sha256Hex, verifyRemoteAccessHeader,
+  readBoundedResponse, verifyRemoteAccessHeader,
   type RemoteAccessConfig, type RemoteAccessIdentity,
 } from './remote-access.js';
 import { checkRemoteEnvelope, classifyRemoteRoute, validateRemoteMutation, type RemoteRouteDecision } from './remote-gateway-policy.js';

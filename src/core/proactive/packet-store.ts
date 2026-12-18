@@ -4,7 +4,8 @@ import { readImmutablePrivateRecordPoint, writeImmutablePrivateRecord,
   type ImmutablePrivateRecordCodec, type ImmutablePrivateRecordStoreConfig } from '../util/immutable-private-record-store.js';
 import { companionPacketDigest, parseScopedCompanionPacket } from './packets.js';
 import type { CompanionPacketV1 } from './packet-types.js';
-import { canonicalJson, isSha256Hex } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonicalJson } from './validation.js';
 
 const codec: ImmutablePrivateRecordCodec<CompanionPacketV1> = {
   parse: parseScopedCompanionPacket,

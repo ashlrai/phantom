@@ -33,7 +33,8 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 
-import { isPlainRecord, sha256Hex } from './store.js';
+import { sha256Hex } from '../../util/sha256.js';
+import { isPlainRecord } from './store.js';
 
 const MAX_STEERING_BYTES = 64 * 1024;
 const MAX_CUSTOM_PAGES = 40;
