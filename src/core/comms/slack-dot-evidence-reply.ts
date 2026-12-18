@@ -1,6 +1,7 @@
 import { buildDotEvidencePacket, type DotEvidenceDeps } from './dot-evidence-packet.js';
 import { resolveDotBridgeOwner } from './dot-bridge-owner.js';
 import { formatDotEvidenceReply } from './dot-evidence-reply.js';
+import { scrubSecrets } from '../util/scrub.js';
 
 export const DEFAULT_SLACK_DOT_OWNER_LOOKUP_TIMEOUT_MS = 1_500;
 
@@ -13,9 +14,17 @@ export interface SlackDotEvidenceReplyDeps {
   completionNow?: () => Date;
 }
 
+const FACTORY_FAILURE_REASON = 'evidence-source-initialization-failed';
+const SAFE_OWNER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
 const readDateMs = (value: Date): number | null => {
   const ms = value.getTime();
   return Number.isFinite(ms) ? ms : null;
+};
+
+const normalizeOwner = (owner: string | null): string => {
+  const trimmed = owner?.trim() ?? '';
+  return SAFE_OWNER.test(trimmed) && scrubSecrets(trimmed) === trimmed ? trimmed : 'unknown';
 };
 
 function resolveCompletionInstant(requestNow: Date, deps: SlackDotEvidenceReplyDeps): Date {
@@ -61,9 +70,25 @@ export async function composeSlackDotEvidenceReply(
   deps: SlackDotEvidenceReplyDeps,
 ): Promise<string> {
   const owner = await resolveOwnerWithDeadline(deps);
+  const completion = resolveCompletionInstant(now, deps);
+  let packetDeps: DotEvidenceDeps;
+  try {
+    packetDeps = deps.packetDeps(owner);
+  } catch {
+    const normalizedOwner = normalizeOwner(owner);
+    return [
+      `Phantom evidence as of ${completion.toISOString()} (read-only, grants nothing)`,
+      'Status: BLOCKED',
+      'Runtime: UNAVAILABLE',
+      'Claims: UNAVAILABLE',
+      `Bridge owner: ${normalizedOwner}`,
+      'Transport: unknown',
+      `Missing: ${normalizedOwner === 'unknown' ? 'bridge-owner-unknown, ' : ''}${FACTORY_FAILURE_REASON}`,
+    ].join('\n');
+  }
   const packet = buildDotEvidencePacket({
-    ...deps.packetDeps(owner),
-    now: () => resolveCompletionInstant(now, deps),
+    ...packetDeps,
+    now: () => completion,
   });
   return formatDotEvidenceReply(packet);
 }
