@@ -16,6 +16,14 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.16](https://github.com/ashlrai/phantom/compare/v4.0.15...v4.0.16) (2026-12-18)
+
+
+### Changes
+
+* **RQ-PHX-SLACKLAYOUTQUAL1218S24:** RQ-PHX-SLACKLAYOUTQUAL1218S24 handoff ([#14606](https://github.com/ashlrai/phantom/issues/14606)) ([3e522e6](https://github.com/ashlrai/phantom/commit/3e522e678b733dfb6ded52debcca8d0fdf68b738))
+* **RQ-PHX-SLACKSOURCEFAIL1218S23:** BRIDGE_NOTES ([#14604](https://github.com/ashlrai/phantom/issues/14604)) ([2c7772b](https://github.com/ashlrai/phantom/commit/2c7772b62d6aeb99c3f78e8b5d757b141da90734))
+
 ## [Unreleased]
 
 ### Documentation
