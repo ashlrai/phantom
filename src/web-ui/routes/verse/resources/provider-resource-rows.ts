@@ -15,13 +15,23 @@
  *   - a budget row with no metered spend says the budget in words
  *     ("$500/week budget · draws on Claude Max") beside the shared meter.
  *   - Claude Duet is a meter row with its own metered dollar budget: "$438 of $500 left".
+ *   - pace is one more quiet phrase, only from a MEASURED burn in the same
+ *     reset window: "runs out in 14h" (the bar turns amber), "on pace",
+ *     "about 30% unused at reset"; with no measured burn the tooltip says the
+ *     pace is unknown and the row says nothing, never a guessed rate;
+ *   - a short cap inside the weekly allowance (Duet's 24-hour cap) that is
+ *     used up leads the meta line with when it comes back: "24-hour cap
+ *     reached, back in 3h".
  */
 import type {
   ProviderResourceRow, ProviderResourcesView, ResourceFreshness,
 } from '../../../../core/resources/provider-resources-types.js';
 import { ageInSeconds } from '../../../lib/relative-time.js';
+import { usagePace } from './usage-pace.js';
 
 export type MeterLevel = 'ok' | 'low' | 'out';
+/** measured burn against the reset: runs-out (before it), on-pace, leftover (some unused), used-up; unknown without a current measured burn. */
+export type RowPace = 'runs-out' | 'on-pace' | 'leftover' | 'used-up' | 'unknown';
 
 export interface ProviderRowView {
   id: string;
@@ -39,8 +49,14 @@ export interface ProviderRowView {
   meterText: string | null;
   /** Status rows: verified is true. */
   verified: boolean;
-  /** Quiet secondary line: reset and freshness. */
+  /** Quiet secondary line: reset, pace and freshness. */
   meta: string;
+  /** null for status rows and rows with no bar. */
+  pace: RowPace | null;
+  /** The pace phrase the meta line carries; null when the pace is unknown. */
+  paceText: string | null;
+  /** A short cap (Duet's 24-hour cap) is used up right now. */
+  capReached: boolean;
   /** Dot tooltip / accessible freshness words. */
   freshnessText: string;
   /** Hover detail lines. */
@@ -97,6 +113,54 @@ function levelOf(left: number): MeterLevel {
   return left <= 0 ? 'out' : left < 20 ? 'low' : 'ok';
 }
 
+/** "in 14h" without the "in": "14h", "45m", "2d 4h". */
+function spanText(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`;
+  const days = Math.floor(hours / 24);
+  return `${days}d${hours % 24 ? ` ${hours % 24}h` : ''}`;
+}
+
+export interface RowPaceView { pace: RowPace; text: string | null; detail: string }
+
+/**
+ * The row's pace from its measured burn, against the render clock. The rate
+ * is projected from the moment the row's own reading was taken, so the
+ * minutes since then are not counted twice. Nothing here is estimated: no
+ * burn (or one past its `staleAfter`), no reset, or no bar is unknown.
+ */
+export function rowPace(row: Pick<ProviderResourceRow, 'pace' | 'resetsAt' | 'expiresAt' | 'observedAt'>, leftPercent: number | null, nowMs: number): RowPaceView {
+  const deadline = row.resetsAt ?? row.expiresAt;
+  const ends = row.resetsAt ? 'reset' : 'expiry';
+  if (leftPercent === null) return { pace: 'unknown', text: null, detail: 'Pace unknown: no reading yet.' };
+  if (leftPercent <= 0) {
+    const back = untilText(row.resetsAt, nowMs);
+    return { pace: 'used-up', text: back ? `back ${back}` : null, detail: back ? `Used up until the reset ${back}.` : 'Used up; the reset time is unknown.' };
+  }
+  const burn = row.pace ?? null;
+  const staleAt = burn ? Date.parse(burn.staleAfter) : NaN;
+  if (!burn || !Number.isFinite(staleAt) || nowMs > staleAt) {
+    return { pace: 'unknown', text: null, detail: burn ? 'Pace unknown: the measured burn is over an hour old.' : 'Pace unknown: not enough recent readings in this window to measure a burn.' };
+  }
+  const observed = row.observedAt ? Date.parse(row.observedAt) : NaN;
+  const from = Number.isFinite(observed) && observed <= nowMs ? observed : nowMs;
+  const rate = `${burn.pctPerHour >= 10 ? Math.round(burn.pctPerHour) : Math.round(burn.pctPerHour * 10) / 10}%/h`;
+  const verdict = usagePace({ usedFrac: 1 - leftPercent / 100, ratePerHour: burn.pctPerHour / 100, resetAt: deadline, now: from });
+  if (verdict.kind === 'runs-out') {
+    const left = verdict.runsOutAt - nowMs;
+    const text = left > 60_000 ? `runs out in ${spanText(left)}` : 'runs out about now';
+    return { pace: 'runs-out', text, detail: `At the measured ${rate} it ${text}, before its ${ends}.` };
+  }
+  if (verdict.kind === 'waste') {
+    const unused = Math.round(verdict.wastePct);
+    return { pace: 'leftover', text: `about ${unused}% unused at ${ends}`, detail: `At the measured ${rate}, about ${unused}% is left unused at its ${ends}.` };
+  }
+  if (verdict.kind === 'on-pace') return { pace: 'on-pace', text: 'on pace', detail: `At the measured ${rate} it lasts until its ${ends}.` };
+  return { pace: 'unknown', text: null, detail: `Measured ${rate}; pace unknown without a ${ends} time.` };
+}
+
 function statusWords(row: ProviderResourceRow): string {
   const status = row.status;
   if (!status) return 'Status unknown';
@@ -136,11 +200,22 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
   else value = meterText!;
   if (row.kind === 'shared' && meter && !budget) value = `${value} · shared`;
 
+  const cap = row.cap ?? null;
+  const capReached = cap !== null && meter !== null && cap.usedUsd >= cap.limitUsd - 0.005;
+  const capBack = cap ? untilText(cap.resetsAt, nowMs) : null;
+  // A stale reading's "left" describes an earlier moment, so it paces nothing.
+  const paced = row.kind === 'status' || !meter ? null
+    : freshness === 'live' || (leftPercent !== null && leftPercent <= 0) ? rowPace(row, leftPercent, nowMs)
+      : { pace: 'unknown' as const, text: null, detail: 'Pace unknown: the reading is not current.' };
+
   const parts: string[] = [];
   const reset = untilText(row.resetsAt, nowMs);
   const expires = untilText(row.expiresAt, nowMs);
-  if (meter && reset) parts.push(`resets ${reset}`);
+  if (capReached) parts.push(`${cap!.label} reached${capBack ? `, back ${capBack}` : ''}`);
+  if (paced?.pace === 'used-up' && paced.text) parts.push(paced.text);
+  else if (meter && reset) parts.push(`resets ${reset}`);
   else if (meter && expires) parts.push(`expires ${expires}`);
+  if (paced?.text && paced.pace !== 'used-up' && !capReached) parts.push(paced.text);
   if (row.kind === 'status' && freshness === 'stale' && ago) { /* the headline already says when */ }
   else if (freshness === 'live' || freshness === 'stale') parts.push(`updated ${ago ?? 'at an unknown time'}`);
   else if (row.kind !== 'status' && meter === null) parts.push(row.subtitle);
@@ -150,16 +225,24 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
     row.subtitle,
     freshnessText,
     ...(budget && spent === null && row.kind === 'shared' && meterText ? [`Shared limit: ${meterText}`] : []),
+    ...(paced ? [paced.detail] : []),
+    ...(cap ? [`${cap.label}: ${dollars(cap.usedUsd)} of ${dollars(cap.limitUsd)} used${capBack ? `, resets ${capBack}` : ''}.`] : []),
     ...(reset ? [`Resets ${reset}${row.resetsAt ? ` (${new Date(row.resetsAt).toLocaleString()})` : ''}`] : []),
     ...(expires ? [`Expires ${expires}${row.expiresAt ? ` (${new Date(row.expiresAt).toLocaleString()})` : ''}`] : []),
     ...(row.note ? [row.note] : []),
     ...(row.source ? [`Source: ${row.source}`] : []),
   ];
+  const base = leftPercent === null ? 'ok' : levelOf(leftPercent);
+  // A forecast to run dry before the reset, or a used-up short cap, is a warning even with plenty left.
+  const level: MeterLevel = base === 'ok' && (paced?.pace === 'runs-out' || capReached) ? 'low' : base;
+  const warnings = [capReached ? `${cap!.label} reached${capBack ? `, back ${capBack}` : ''}` : null,
+    paced?.pace === 'runs-out' ? paced.text : null].filter((part): part is string => part !== null);
   return {
     id: row.id, brand: row.brand, title: row.title, subtitle: row.subtitle, kind: row.kind, freshness,
-    leftPercent, level: leftPercent === null ? 'ok' : levelOf(leftPercent),
+    leftPercent, level,
     value, meterText, verified: row.status?.verified === true && row.status.connected && freshness === 'live', meta, freshnessText, detail,
-    summary: `${row.title}, ${row.subtitle}: ${value}. ${freshnessText}${reset ? `, resets ${reset}` : ''}.`,
+    pace: paced?.pace ?? null, paceText: paced?.text ?? null, capReached,
+    summary: `${row.title}, ${row.subtitle}: ${value}. ${freshnessText}${reset ? `, resets ${reset}` : ''}${warnings.length ? `, ${warnings.join(', ')}` : ''}.`,
   };
 }
 
