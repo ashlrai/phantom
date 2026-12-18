@@ -119,6 +119,18 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
   } catch {
     return unavailable();
   }
+  // A named pool binds the receipt to that exact identifier: only rows
+  // carrying it may stand as selected evidence, so a reader that answers
+  // with a different pool's fresh row can never satisfy this probe, and an
+  // unrelated row's garbage metadata can never fail it either. Two or more
+  // matching rows are ambiguous evidence — the unavailable receipt rather
+  // than a silently chosen authoritative row — while zero matching rows is
+  // the empty-evidence exit the envelope reports below.
+  if (pool !== undefined) {
+    const selected = result.readings.filter(view => view.pool === pool);
+    if (selected.length > 1) return unavailable();
+    result = { ...result, readings: selected };
+  }
   // The evidence boundary refuses stale-age metadata that cannot survive the
   // receipt: JSON.stringify renders a nonfinite age or threshold as null —
   // the same shape as the legitimate missing-reading age — while the fresh
