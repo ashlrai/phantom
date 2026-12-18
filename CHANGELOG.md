@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.13 |
-| Latest dated changelog release (2026-12-18) | 4.0.13 |
+| Source package | 4.0.14 |
+| Latest dated changelog release (2026-12-18) | 4.0.14 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -228,6 +228,14 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.14] - 2026-12-18
+
+
+### Changes
+
+* **RQ-LF-DEADCODE-PHANTOM-121801038:** BRIDGE_NOTES — RQ-LF-DEADCODE-PHANTOM-121801038 (phantom dea ([#14578](https://github.com/ashlrai/phantom/issues/14578)) ([d6330b4](https://github.com/ashlrai/phantom/commit/d6330b49ccf02f5eb2e3fad39978dab3e2bfaab2))
+* **RQ-PHX-IDENTITYHTTPAGE1218S6:** RQ-PHX-IDENTITYHTTPAGE1218S6 ([#14580](https://github.com/ashlrai/phantom/issues/14580)) ([6ab327a](https://github.com/ashlrai/phantom/commit/6ab327a5f77e3e3ec3de38881e6ec770eccc57ed))
 
 ## [4.0.13] - 2026-12-18
 
