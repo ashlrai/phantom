@@ -26,7 +26,7 @@ import { describeGhFailure, type GhFailure } from '../core/fleet/landed-gh-failu
 import type { CloudGh } from '../core/cloud/pr-actions.js';
 import { defaultGitRunner } from '../core/verse/git-ops.js';
 import {
-  classifyDirtyLanded, inspectDirtyLanded, unknownDirtyLanded, withScratchRepo, type DirtyLandedClass, type DirtyLandedPr, type DirtyRow,
+  classifyDirtyLanded, inspectDirtyLandedBatch, withScratchRepo, type DirtyLandedClass, type DirtyLandedPr, type DirtyRow,
 } from '../core/fleet/dirty-landed-inspect.js';
 
 export { classifyDirtyLanded, type DirtyLandedClass, type DirtyLandedPr };
@@ -149,15 +149,10 @@ export async function cmdFleetDirtyLanded(args: string[], deps: FleetDirtyLanded
   if (parsed.some(row => row === null)) return fail('malformed', 'unreadable PR row');
   const dirty = (parsed as DirtyRow[]).filter(row => isConflicting(row) && (!deps.only || deps.only.has(`${row.number}:${row.headSha}`)));
 
-  const prs: DirtyLandedPr[] = [];
+  let prs: DirtyLandedPr[] = [];
   if (dirty.length > 0) {
     try {
-      await withScratchRepo(async dir => {
-        for (const row of dirty) {
-          try { prs.push(await inspectDirtyLanded(dir, row, deps.remote ?? REMOTE)); }
-          catch { prs.push(unknownDirtyLanded(row, 'inspection-failed')); }
-        }
-      });
+      prs = await withScratchRepo(dir => inspectDirtyLandedBatch(dir, dirty, deps.remote ?? REMOTE));
     } catch (error) {
       const init = error instanceof Error && error.message === 'scratch-init-failed';
       console.error(`fleet dirty-landed: could not ${init ? 'initialize' : 'create'} temporary object store`);
