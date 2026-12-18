@@ -64,7 +64,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import { loadConfigReadOnly } from '../config.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal set is a handful of fixed umbrellas. */
 export const RACING_OUTCOME_BACKLOG_MAX_ITEMS = 4;
@@ -94,8 +95,7 @@ const RACING_MAX_FILES = 62;
 const RACING_MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct task titles quoted inside one prompt before the rest is summarized. */
 const PROMPT_TASKS_MAX = 5;
 
@@ -108,12 +108,6 @@ export interface RacingOutcomeItemsOptions {
   limit?: number;
   /** Clock for the window, skew and rate reads (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null | undefined, max = FIELD_MAX): string {
-  if (value === null || value === undefined) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 type RaceWinner = 'local' | 'frontier' | 'tie';

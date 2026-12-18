@@ -84,6 +84,7 @@ import {
   CI_BASELINE_PASS_MAX_SIGNALS,
   CI_BASELINE_PR_EVIDENCE_BLIND,
 } from './ci-baseline-pass-journal.js';
+import { ageText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's caps. */
 export const CI_BASELINE_BACKLOG_MAX_ITEMS = 10;
@@ -369,12 +370,6 @@ export function ciBaselineCells(fold: CiBaselineFold): SignalAccum[] {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-ci-baseline.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendCiBaselinePass / appendCiBaselinePassError in src/core/improve/ci-baseline-pass-journal.ts on every completed `phm ci baseline` analysis (src/cli/ci-baseline.ts over analyzeCiBaseline in src/core/fleet/ci-baseline.ts). Until the journal existed each run\'s report — groups, freshness, master verdict, repairShadow candidates, queued/applied tallies — lived only in the process\'s stdout and was forgotten when it exited.';
 
 const NO_CHANGE = 'If the flagged condition was a bounded incident the later analyses recovered from (the newest completed pass for this repo no longer carries the signal — this feed only emits while it does), the analyses stopped being run entirely (an on-demand tool: a quiet journal is a designed absence, not a stall — the last recorded pass\'s timestamp is quoted so staleness is visible), the repository was renamed or the analyses ran against a different owner/name (rows fold only on an exact repo match), or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function signalKindText(signal: string): string {
   if (signal === 'pass-error') return 'the analysis pass — `phm ci baseline` keeps throwing before reporting a result, so every tally stayed null';

@@ -1,6 +1,8 @@
 /** Fable is a subscription planning resource, never a coding lottery arm.
  * Percentages below are points of the SAME overall Claude weekly allowance.
  * A model-specific usage-window percentage is not interchangeable with them. */
+import { isRecord } from '../util/is-record.js';
+
 export const FABLE_ORCHESTRATOR_MODEL = 'claude-fable-5-2';
 export type FableRole = 'leader' | 'intent-triage' | 'architecture' | 'bottlenecks' | 'review' | 'decomposition' | 'coding';
 export interface FableWork {
@@ -59,15 +61,15 @@ export function planFable(work: FableWork, reading: FableWeeklyReading | null, s
   return { ...result, allowed: true, reason: 'ready' };
 }
 export type FableBillingReason = 'fallback-credit' | 'billing-error' | 'http-402' | 'credit-balance-low';
-function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+
 /** Inspect upstream protocol fields only; never log the payload or monetary value. */
 export function fableBillingReason(response: unknown): FableBillingReason | null {
-  if (!record(response)) return null;
-  if (response.type === 'stream_event' && record(response.event)) return fableBillingReason(response.event);
-  if (response.type === 'assistant' && record(response.message)) return fableBillingReason(response.message);
-  if (record(response.usage) && response.usage.fallback_credit !== undefined && response.usage.fallback_credit !== null) return 'fallback-credit';
+  if (!isRecord(response)) return null;
+  if (response.type === 'stream_event' && isRecord(response.event)) return fableBillingReason(response.event);
+  if (response.type === 'assistant' && isRecord(response.message)) return fableBillingReason(response.message);
+  if (isRecord(response.usage) && response.usage.fallback_credit !== undefined && response.usage.fallback_credit !== null) return 'fallback-credit';
   if (response.status === 402 || response.status_code === 402) return 'http-402';
-  const error = record(response.error) ? response.error : response;
+  const error = isRecord(response.error) ? response.error : response;
   if (error.status === 402 || error.status_code === 402) return 'http-402';
   if (error.type === 'billing_error') return 'billing-error';
   const message = typeof response.error === 'string' ? response.error :

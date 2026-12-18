@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { canonical } from '../universe/artifacts.js';
 import type { GrokProbeProcessInput, GrokProbeProcessOutput, GrokAccountProbeWindow } from './grok-account-probe.js';
+import { isRecord } from '../util/is-record.js';
 
 // ACP v1 extensions use a leading underscore on the wire, unlike Rust ExtRequest names.
 // https://agentclientprotocol.com/protocol/v1/extensibility
@@ -17,7 +18,6 @@ const HASH = /^[a-f0-9]{64}$/;
 const PLANS = new Set(['Free', 'SuperGrok', 'SuperGrok Heavy', 'SuperGrok Pro', 'SuperGrok Plus', 'SuperGrok Lite',
   'SuperGrokPro', 'SuperGrokPlus', 'SuperGrokLite', 'GrokPro', 'XPremiumPlus', 'XPremium', 'XBasic']);
 
-function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= max &&
     [...value].every((c) => c.charCodeAt(0) >= 32 && !(c.charCodeAt(0) >= 127 && c.charCodeAt(0) <= 159));
@@ -27,7 +27,7 @@ function empty(reason = 'probe-native-unavailable'): GrokProbeProcessOutput {
     onDemandEnabled: null, observedAt: null, expiresAt: null };
 }
 function validInput(value: unknown): value is GrokProbeProcessInput {
-  return record(value) && Object.keys(value).length === 4 && value.schemaVersion === 1 && Array.isArray(value.command) &&
+  return isRecord(value) && Object.keys(value).length === 4 && value.schemaVersion === 1 && Array.isArray(value.command) &&
     value.command.length >= 1 && value.command.length <= 32 && value.command.every((v) => text(v, 4096)) &&
     isAbsolute(value.command[0]) && value.command.reduce((n, v: string) => n + Buffer.byteLength(v), 0) <= 16_384 &&
     (value.expectedAccountHint === null || typeof value.expectedAccountHint === 'string' && HASH.test(value.expectedAccountHint)) &&
@@ -74,15 +74,15 @@ function usedPercentOf(used: unknown, start: string | null, end: string | null, 
 }
 
 function billing(value: unknown, observedAt: string): { windows: GrokAccountProbeWindow[]; planType: string | null; onDemandEnabled: boolean | null } | null {
-  if (!record(value) || !Object.hasOwn(value, 'config') || value.config !== null && !record(value.config) ||
+  if (!isRecord(value) || !Object.hasOwn(value, 'config') || value.config !== null && !isRecord(value.config) ||
     value.on_demand_enabled !== undefined && value.on_demand_enabled !== null && typeof value.on_demand_enabled !== 'boolean' ||
     value.subscription_tier !== undefined && value.subscription_tier !== null && typeof value.subscription_tier !== 'string') return null;
-  const cfg = record(value.config) ? value.config : {};
+  const cfg = isRecord(value.config) ? value.config : {};
   const used = cfg.creditUsagePercent;
   if (used !== undefined && used !== null && (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) ||
     cfg.isUnifiedBillingUser !== undefined && cfg.isUnifiedBillingUser !== null && typeof cfg.isUnifiedBillingUser !== 'boolean' ||
-    cfg.currentPeriod !== undefined && cfg.currentPeriod !== null && !record(cfg.currentPeriod)) return null;
-  const period = record(cfg.currentPeriod) ? cfg.currentPeriod : {};
+    cfg.currentPeriod !== undefined && cfg.currentPeriod !== null && !isRecord(cfg.currentPeriod)) return null;
+  const period = isRecord(cfg.currentPeriod) ? cfg.currentPeriod : {};
   const start = timestamp(period.start); const end = timestamp(period.end);
   if (start === undefined || end === undefined || start !== null && end !== null && start >= end ||
     period.type !== undefined && period.type !== null && !['USAGE_PERIOD_TYPE_WEEKLY', 'USAGE_PERIOD_TYPE_MONTHLY'].includes(String(period.type))) return null;
@@ -141,7 +141,7 @@ function start(input: GrokProbeProcessInput): void {
   }
   function account(value: unknown): string | null {
     // auth/info is cached metadata and may be expired. Never infer loggedIn here.
-    if (!record(value) || !Object.hasOwn(value, 'methodId') || value.methodId !== null && !text(value.methodId, 128) ||
+    if (!isRecord(value) || !Object.hasOwn(value, 'methodId') || value.methodId !== null && !text(value.methodId, 128) ||
       !text(value.email, 320) || !value.email.trim()) { fail('probe-account-unavailable'); return null; }
     if (value.methodId !== null && !['cached_token', 'grok.com'].includes(value.methodId as string)) {
       fail('probe-account-unsupported'); return null;
@@ -156,7 +156,7 @@ function start(input: GrokProbeProcessInput): void {
   function message(v: unknown): void {
     if (terminating || ending && output.status === 'failed') return;
     if (++messages > MAX_MESSAGES) { fail('probe-output-limit'); return; }
-    if (!record(v) || v.jsonrpc !== '2.0') { fail('probe-protocol-invalid'); return; }
+    if (!isRecord(v) || v.jsonrpc !== '2.0') { fail('probe-protocol-invalid'); return; }
     if (Object.hasOwn(v, 'method')) {
       if (Object.hasOwn(v, 'id')) { fail('probe-server-request-refused'); return; }
       if (!text(v.method, 160) || Object.keys(v).some((k) => !['jsonrpc', 'method', 'params'].includes(k))) { fail('probe-protocol-invalid'); return; }
@@ -167,11 +167,11 @@ function start(input: GrokProbeProcessInput): void {
     if (v.id !== pending || Object.keys(v).some((k) => !['jsonrpc', 'id', 'result', 'error'].includes(k)) ||
       Object.hasOwn(v, 'result') === Object.hasOwn(v, 'error')) { fail('probe-protocol-invalid'); return; }
     if (Object.hasOwn(v, 'error')) {
-      fail(record(v.error) && v.error.code === -32601 ? 'probe-protocol-unsupported' : 'probe-provider-error'); return;
+      fail(isRecord(v.error) && v.error.code === -32601 ? 'probe-protocol-unsupported' : 'probe-provider-error'); return;
     }
     if (pending === 1) {
       const init = v.result;
-      if (!record(init) || init.protocolVersion !== 1 || !record(init.agentCapabilities) || !record(init._meta) ||
+      if (!isRecord(init) || init.protocolVersion !== 1 || !isRecord(init.agentCapabilities) || !isRecord(init._meta) ||
         init._meta.grokShell !== true || typeof init._meta.agentVersion !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(init._meta.agentVersion)) {
         fail('probe-protocol-unsupported'); return;
       }

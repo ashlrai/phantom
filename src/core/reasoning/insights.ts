@@ -32,6 +32,7 @@ import type {
   ReasoningStepV1,
   ReasoningTrendDay,
 } from './types.js';
+import { localDay } from '../util/iso-time.js';
 
 const MAX_INSIGHTS = 50;
 const MAX_EVIDENCE = 5;
@@ -62,13 +63,6 @@ interface ScopeTotals {
 
 function scopeKey(repo: string | null, engine: string | null): string {
   return `${repo ?? ''}\u0000${engine ?? ''}`;
-}
-
-/** YYYY-MM-DD in the server's local time zone (the contract's "local day"). */
-export function localDay(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function minIso(a: string, b: string): string {
@@ -345,3 +339,5 @@ export function buildDigest(
   for (const feature of features) builder.addFeature(feature);
   return builder.build(nowMs);
 }
+
+export { localDay } from '../util/iso-time.js';

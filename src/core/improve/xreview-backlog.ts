@@ -55,7 +55,8 @@ import { join } from 'node:path';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; finding cells are bounded upstream but unbounded in practice. */
 export const XREVIEW_MAX_ITEMS = 8;
@@ -70,8 +71,6 @@ export const XREVIEW_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const PROMPT_EXAMPLE_PRS = 5;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded labels are bounded upstream; flatten, scrub and cap before they reach a prompt. */
-const MAX_FIELD_CHARS = 96;
 
 // Local copies of the cross-review ledger's closed vocabularies — the same
 // precedent outcomes.ts sets for this file (its schema version and verdict
@@ -101,11 +100,6 @@ export interface XreviewItemsOptions {
   limit?: number;
   /** Clock for the recency window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 function boundedLabel(value: unknown, pattern: RegExp): string | null {
@@ -235,8 +229,8 @@ const cellIdentity = (cell: FindingCell): string =>
 
 function xreviewRejectItem(cell: FindingCell, repo: string): CloudBacklogItem {
   const id = `xreview-reject-${createHash('sha256').update(cellIdentity(cell)).digest('hex').slice(0, 16)}`;
-  const producer = fieldText(cell.producerPool ?? '');
-  const reason = fieldText(cell.code);
+  const producer = fieldText(cell.producerPool ?? '', 96);
+  const reason = fieldText(cell.code, 96);
   const repoName = fieldText(cell.repo, 120);
   const families = tallyLine(cell.producerFamilies);
   const reviewers = tallyLine(cell.reviewerPools);
@@ -263,7 +257,7 @@ function xreviewRejectItem(cell: FindingCell, repo: string): CloudBacklogItem {
 
 function xreviewFailureItem(cell: FindingCell, repo: string): CloudBacklogItem {
   const id = `xreview-failure-${createHash('sha256').update(cellIdentity(cell)).digest('hex').slice(0, 16)}`;
-  const code = fieldText(cell.code);
+  const code = fieldText(cell.code, 96);
   const repoName = fieldText(cell.repo, 120);
   const reviewers = tallyLine(cell.reviewerPools);
   const title = `Cross-review: ${repoName} reviews keep failing ('${code}')`.slice(0, MAX_TITLE_CHARS);

@@ -77,7 +77,8 @@ import { devinHome } from '../devin/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the failure classes are few but unbounded in principle. */
 export const AUTOLAND_BACKLOG_MAX_ITEMS = 8;
@@ -151,11 +152,6 @@ export interface AutolandItemsOptions {
   limit?: number;
   /** Clock anchoring the window, ms epoch (default: now). */
   now?: number;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** First-seen-order, deduped-on-display-text, capped quote list. */
@@ -319,11 +315,11 @@ export function foldAutolandCells(rows: readonly ParsedAutolandRow[]): AutolandK
       if (repo !== '') cell.repos.set(repo, (cell.repos.get(repo) ?? 0) + 1);
     }
     pushQuoted(cell.errors, row.error === null ? null : fieldText(row.error, MAX_ERROR_CHARS));
-    pushQuoted(cell.sessions, row.sessionId === null ? null : fieldText(row.sessionId));
+    pushQuoted(cell.sessions, row.sessionId === null ? null : fieldText(row.sessionId, 96));
     // On supersede rows both exist: supersededPr is the PR the close
     // targets, pr the replacement — quote the target first.
-    pushQuoted(cell.prs, row.supersededPr === null ? null : fieldText(row.supersededPr));
-    pushQuoted(cell.prs, row.pr === null ? null : fieldText(row.pr));
+    pushQuoted(cell.prs, row.supersededPr === null ? null : fieldText(row.supersededPr, 96));
+    pushQuoted(cell.prs, row.pr === null ? null : fieldText(row.pr, 96));
     cell.firstMs = cell.firstMs === null ? row.atMs : Math.min(cell.firstMs, row.atMs);
     cell.lastMs = cell.lastMs === null ? row.atMs : Math.max(cell.lastMs, row.atMs);
   }

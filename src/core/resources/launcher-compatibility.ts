@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { runVerifySubprocessAsync } from '../run/verify-commands.js';
 import { inspectPrivateDirectory } from '../universe/artifacts.js';
 import { workerEnvironment } from './worker.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export type ResourceLauncherProvider = 'codex' | 'claude' | 'grok';
 export interface ResourceLauncherCompatibilityOptions {
@@ -45,17 +46,13 @@ const REQUIRED: Record<ResourceLauncherProvider, readonly string[]> = {
 };
 const MAX_OUTPUT = 64 * 1024;
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function text(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 4_096 &&
     [...value].every((character) => { const code = character.charCodeAt(0); return code >= 32 && (code < 127 || code > 159); });
 }
 function configuration(options: ResourceLauncherCompatibilityOptions) {
   const invalid = (): never => { throw new Error('Invalid resource launcher compatibility configuration'); };
-  if (!record(options)) return invalid();
+  if (!isPlainObjectRecord(options)) return invalid();
   const keys = Reflect.ownKeys(options);
   if (!['provider', 'command', 'cwd'].every((key) => keys.includes(key)) ||
     !keys.every((key) => typeof key === 'string' && ['provider', 'command', 'cwd', 'timeoutMs', 'signal'].includes(key) &&

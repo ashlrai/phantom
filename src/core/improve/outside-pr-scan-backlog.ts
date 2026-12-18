@@ -93,6 +93,7 @@ import {
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { selfImproveEnabledGate, unattendedHoldGate } from './discovery-cadence-backlog.js';
+import { ageText } from './backlog-shared.js';
 
 /** Signals one call may emit; the space is two global kinds plus bounded per-repo hit-limit cells. */
 export const OUTSIDE_PR_SCAN_MAX_ITEMS = 8;
@@ -226,12 +227,6 @@ export function foldOutsidePrScanSignals(
 const EVIDENCE = 'The evidence is the append-only journal metrics/outside-pr-outcomes.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR; contract src/core/fleet/outside-pr-outcome-ledger.ts), whose fleet.outside-pr-scan.v1 receipts syncOutsidePrOutcomes (src/core/fleet/outside-outcome-sync.ts) appends once per cloud-scheduler improve tick — hourly, CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts — from listOutsidePrOutcomes (src/core/fleet/outside-pr-outcomes.ts). `phm fleet outside-outcomes --json` prints the same live read.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later receipts recovered from, the scheduler\'s improve job or gh access is intentionally held or uninstalled, the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the scheduler process than for this read), gh is deliberately absent on this host, or the cause is owner-side or pinned ops machinery — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function partialReposText(signal: OutsidePrScanSignal): string {
   if (signal.newestPartialRepos.length === 0) return '';

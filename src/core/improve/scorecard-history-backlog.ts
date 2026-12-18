@@ -93,6 +93,7 @@ import {
 import type { ScorecardWindow } from '../fleet/scorecard.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { isRecord } from '../util/is-record.js';
+import { ageText } from './backlog-shared.js';
 
 /** Staleness bound: four missed daily write opportunities, past a normal demand-driven weekend. */
 export const SCORECARD_HISTORY_STALE_MS = 96 * 60 * 60 * 1000;
@@ -263,12 +264,6 @@ const NO_CHANGE_EMPTY = 'If the read hit its own bounds before reaching valid re
 
 /** The evidence pointers every prompt shares; the files, the writer, the reader and the ops command are named so the session can verify it. */
 const EVIDENCE = 'The evidence is ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — appendScorecardSnapshot writes one ScorecardSnapshotRecord per line per window and readScorecardHistory reads it newest-first through the scorecard-history worker (src/core/fleet/scorecard-history.ts); computeFleetScorecard builds each snapshot (src/core/fleet/scorecard.ts). Its readers are the Growth charts, the fleet-history API, readScorecardTrend and this fold — trend surfaces plus this backlog feed.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function windowText(windowNewestMs: Record<ScorecardWindow, number | null>, nowMs: number): string {
   return WINDOWS.map((window) => {

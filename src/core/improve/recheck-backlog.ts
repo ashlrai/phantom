@@ -79,8 +79,9 @@ import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '.
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { RECHECK_RECORD_SCHEMA } from '../fleet/recheck-record.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by 2 verdicts + 8 section states + distinct reasons. */
 export const RECHECK_MAX_ITEMS = 8;
@@ -130,11 +131,6 @@ export interface RecheckItemsOptions {
    * log is missing — withheld evidence, never zero-filled tallies.
    */
   logText?: string | null;
-}
-
-/** Ledger-recorded text is unbounded-shaped; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** One parsed, in-window verdict row — only the fields the fold consumes. */

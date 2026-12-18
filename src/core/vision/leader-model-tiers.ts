@@ -2,6 +2,7 @@
  * never provider-family guesses; admission and funding remain the router's job. */
 import type { AshlrConfig } from '../types.js';
 import type { LeaderRunMode } from './leader-types.js';
+import { isRecord } from '../util/is-record.js';
 
 export const LEADER_MODEL_TIERS = ['elite', 'workhorse', 'fast', 'local'] as const;
 export type LeaderModelTier = typeof LEADER_MODEL_TIERS[number];
@@ -15,9 +16,6 @@ export type LeaderModelPreferencesResult =
   | { status: 'invalid'; reason: string }
   | { status: 'configured'; preferences: LeaderModelPreferences };
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 function tier(value: unknown): value is LeaderModelTier {
   return LEADER_MODEL_TIERS.some(candidate => candidate === value);
 }
@@ -25,9 +23,9 @@ function tier(value: unknown): value is LeaderModelTier {
 export function resolveLeaderModelPreferences(cfg: AshlrConfig): LeaderModelPreferencesResult {
   const foundry = cfg.foundry as Record<string, unknown> | undefined;
   const leader = foundry?.leader;
-  if (!record(leader) || (!Object.hasOwn(leader, 'modelTiers') && !Object.hasOwn(leader, 'taskTier'))) return { status: 'absent' };
+  if (!isRecord(leader) || (!Object.hasOwn(leader, 'modelTiers') && !Object.hasOwn(leader, 'taskTier'))) return { status: 'absent' };
   const invalid = { status: 'invalid' as const, reason: 'Invalid foundry.leader modelTiers or taskTier configuration.' };
-  if (!record(leader.modelTiers) || Object.keys(leader.modelTiers).some(key => !tier(key))) return invalid;
+  if (!isRecord(leader.modelTiers) || Object.keys(leader.modelTiers).some(key => !tier(key))) return invalid;
   const models = new Set<string>();
   const modelTiers: Record<LeaderModelTier, string[]> = { elite: [], workhorse: [], fast: [], local: [] };
   for (const name of LEADER_MODEL_TIERS) {
@@ -41,7 +39,7 @@ export function resolveLeaderModelPreferences(cfg: AshlrConfig): LeaderModelPref
   }
   const taskTier: Record<LeaderTaskKind, LeaderModelTier> = { full: 'elite', checkin: 'workhorse', reply: 'workhorse' };
   if (leader.taskTier !== undefined) {
-    if (!record(leader.taskTier) || Object.keys(leader.taskTier).some(key => !Object.hasOwn(taskTier, key))) return invalid;
+    if (!isRecord(leader.taskTier) || Object.keys(leader.taskTier).some(key => !Object.hasOwn(taskTier, key))) return invalid;
     for (const key of ['full', 'checkin', 'reply'] as const) {
       const value = leader.taskTier[key];
       if (value === undefined) continue;

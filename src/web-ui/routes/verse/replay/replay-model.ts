@@ -1,5 +1,6 @@
 import { readToolFacts } from '../chat/tool-semantics.js';
 import { createReplaySanitizer, MAX_RECORDING_BYTES } from './replay-redaction.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 export { MAX_RECORDING_BYTES } from './replay-redaction.js';
 
 export const REPLAY_SCHEMA = 'phantom.run-replay.v1';
@@ -19,9 +20,6 @@ export interface ReplayRecording {
 }
 export type ReplayResult = { ok: true; recording: ReplayRecording } | { ok: false; error: string };
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 function invalid(): never { throw new Error(INVALID); }
 
 /** One finished turn. Sequence numbers, never host time or arrival order, define playback. */
@@ -31,11 +29,11 @@ export function decodeReplay(value: unknown): ReplayResult {
 
 function decodeTurn(value: unknown, redactionContext: unknown): ReplayResult {
   try {
-    if (!record(value) || value.schema !== REPLAY_SCHEMA || !Array.isArray(value.events) || value.events.length === 0 || value.events.length > MAX_EVENTS) invalid();
-    const supplied = value.sensitiveValues ?? (record(redactionContext) ? redactionContext.sensitiveValues : undefined);
+    if (!isRecord(value) || value.schema !== REPLAY_SCHEMA || !Array.isArray(value.events) || value.events.length === 0 || value.events.length > MAX_EVENTS) invalid();
+    const supplied = value.sensitiveValues ?? (isRecord(redactionContext) ? redactionContext.sensitiveValues : undefined);
     const scrub = createReplaySanitizer(redactionContext, supplied);
     const events = value.events.map((e) => {
-      if (!record(e) || !Number.isSafeInteger(e.seq) || (e.seq as number) < 0 || typeof e.at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(e.at) || !Number.isFinite(Date.parse(e.at)) || typeof e.type !== 'string' || typeof e.turnId !== 'string' || !e.turnId) invalid();
+      if (!isRecord(e) || !Number.isSafeInteger(e.seq) || (e.seq as number) < 0 || typeof e.at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(e.at) || !Number.isFinite(Date.parse(e.at)) || typeof e.type !== 'string' || typeof e.turnId !== 'string' || !e.turnId) invalid();
       return e;
     }).sort((a, b) => (a.seq as number) - (b.seq as number));
     const turnId = events[0]!.turnId;
@@ -113,8 +111,8 @@ export function parseReplayJson(json: string): ReplayResult {
   if (new TextEncoder().encode(json).length > MAX_RECORDING_BYTES) return { ok: false, error: INVALID };
   try {
     const value: unknown = JSON.parse(json);
-    if (record(value) && value.schema === undefined && record(value.session) && Array.isArray(value.events)) {
-      if (value.events.length > MAX_EVENTS || !value.events.every((e) => record(e) && typeof e.type === 'string' && Number.isSafeInteger(e.seq) && (typeof e.turnId === 'string' || e.turnId === null))) invalid();
+    if (isRecord(value) && value.schema === undefined && isRecord(value.session) && Array.isArray(value.events)) {
+      if (value.events.length > MAX_EVENTS || !value.events.every((e) => isRecord(e) && typeof e.type === 'string' && Number.isSafeInteger(e.seq) && (typeof e.turnId === 'string' || e.turnId === null))) invalid();
       // Native VerseSessionDetail exports need no conversion or additional endpoint.
       return latestReplay(value.events, typeof value.session.title === 'string' ? value.session.title : undefined, value);
     }
@@ -125,7 +123,7 @@ export function parseReplayJson(json: string): ReplayResult {
 function latestReplay(events: readonly { type: string; turnId: string | null; seq: number }[], title: string | undefined, redactionContext: unknown): ReplayResult {
   const seqs = new Set<number>();
   if (events.length > MAX_EVENTS || events.some((e) => {
-    if (!record(e) || !Number.isSafeInteger(e.seq) || e.seq < 0 || seqs.has(e.seq)) return true;
+    if (!isRecord(e) || !Number.isSafeInteger(e.seq) || e.seq < 0 || seqs.has(e.seq)) return true;
     seqs.add(e.seq);
     return false;
   })) return { ok: false, error: INVALID };

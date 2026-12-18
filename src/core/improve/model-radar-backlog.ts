@@ -82,7 +82,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { listProposalsDetailed } from '../inbox/store.js';
 import type { Proposal } from '../types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; pending radar notes are rare, so the cap bounds a pathological inbox. */
 export const MODEL_RADAR_BACKLOG_MAX_ITEMS = 8;
@@ -110,8 +111,7 @@ const PATCH_MARKER = 'models.registry-patch.v1';
 const SOURCE_PATTERN = /Source: (https?:\/\/[^\s)]+) \(retrieved ([^,]+), line (\d+)\)/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct note ids quoted inside one prompt before the rest is summarized. */
 const PROMPT_NOTES_MAX = 4;
 
@@ -124,12 +124,6 @@ export interface ModelRadarItemsOptions {
   graceMs?: number;
   /** Clock anchoring note ages (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null | undefined, max = FIELD_MAX): string {
-  if (value === null || value === undefined) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 interface RadarNoteEvidence {

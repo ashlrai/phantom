@@ -95,7 +95,8 @@ import {
 } from '../automations/types.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; failing automations are bounded by AUTOMATION_LIMITS.maxAutomations (50). */
 export const AUTOMATION_POLL_BACKLOG_MAX_ITEMS = 8;
@@ -104,8 +105,7 @@ const AUTOMATION_POLL_ITEM_HARD_MAX = 25;
 export const AUTOMATION_POLL_MIN_STREAK = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 200;
+
 /** Trigger kinds that run trigger checks — webhook/telegram never poll, so they can never hold a live streak. */
 const POLLING_KINDS = new Set<AutomationTriggerKind>(['github-issues', 'ci-red', 'watch', 'schedule']);
 /** The two fleet-wide empty-grant sentences the cursor can record — deliberate holds, never per-automation evidence. */
@@ -146,11 +146,6 @@ export interface AutomationPollItemsOptions {
   now?: Date;
   /** Most items one call emits (default AUTOMATION_POLL_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** Recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 function ageText(ageMs: number | null): string {
@@ -200,7 +195,7 @@ export function foldAutomationPollCells(
     const sinceMs = typeof cursor.pollErrorSince === 'string' ? Date.parse(cursor.pollErrorSince) : NaN;
     cells.push({
       automationId,
-      name: fieldText(automation.name) || automationId,
+      name: fieldText(automation.name, 200) || automationId,
       triggerKind: automation.trigger.kind,
       triggerSummary: fieldText(triggerSummary(automation), 240),
       lane: automation.lane,
@@ -209,7 +204,7 @@ export function foldAutomationPollCells(
       streak,
       since: typeof cursor.pollErrorSince === 'string' ? cursor.pollErrorSince : null,
       sinceMs: Number.isFinite(sinceMs) ? sinceMs : null,
-      lastError: fieldText(lastError),
+      lastError: fieldText(lastError, 200),
       lastPolledAt: typeof cursor.lastPolledAt === 'string' ? cursor.lastPolledAt : null,
     });
   }

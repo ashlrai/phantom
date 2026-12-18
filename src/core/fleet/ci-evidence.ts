@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { tmpdir } from 'node:os';
 import { defaultGitRunner, type GitRunResult, type GitRunner } from '../verse/git-ops.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { asRecord } from '../util/is-record.js';
 
 const JOBS_MAX_BYTES = 4 * 1024 * 1024;
 const LOG_MAX_BYTES = 2 * 1024 * 1024;
@@ -34,10 +35,6 @@ function clean(value: string): string {
   return scrubSecrets(stripVTControlCharacters(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''));
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 /** The only side effects are bounded GETs through the injected argv-only runner. */
 export async function readCiEvidence(repo: string, run: number, job: number, runner: GitRunner = defaultGitRunner, attempt?: number): Promise<CiEvidence> {
   const result: CiEvidence = {
@@ -60,8 +57,8 @@ export async function readCiEvidence(repo: string, run: number, job: number, run
     if (!response || response.code !== 0 || response.timedOut || response.missing) return result;
     result.source.status = 'attempt_invalid';
     let metadata: Record<string, unknown> | null;
-    try { metadata = record(JSON.parse(response.stdout)); } catch { return result; }
-    const repository = record(metadata?.['repository']);
+    try { metadata = asRecord(JSON.parse(response.stdout)); } catch { return result; }
+    const repository = asRecord(metadata?.['repository']);
     if (!metadata || !Number.isSafeInteger(metadata['id']) || (metadata['id'] as number) < 1 ||
         !Number.isSafeInteger(metadata['run_attempt']) || (metadata['run_attempt'] as number) < 1 ||
         typeof metadata['head_sha'] !== 'string' || !/^[a-f\d]{40,64}$/i.test(metadata['head_sha']) ||
@@ -89,7 +86,7 @@ export async function readCiEvidence(repo: string, run: number, job: number, run
   const rows: unknown[] = [];
   let total: number | undefined;
   for (const page of pages) {
-    const p = record(page);
+    const p = asRecord(page);
     if (!p || !Number.isSafeInteger(p['total_count']) || (p['total_count'] as number) < 0 ||
         !Array.isArray(p['jobs']) || (total !== undefined && total !== p['total_count'])) {
       result.source.status = 'jobs_invalid'; return result;
@@ -97,10 +94,10 @@ export async function readCiEvidence(repo: string, run: number, job: number, run
     total = p['total_count'] as number;
     rows.push(...p['jobs']);
   }
-  if (rows.length !== total || rows.some((row) => !record(row) || !Number.isSafeInteger(record(row)!['id']))) {
+  if (rows.length !== total || rows.some((row) => !asRecord(row) || !Number.isSafeInteger(asRecord(row)!['id']))) {
     result.source.status = 'jobs_invalid'; return result;
   }
-  const matches = rows.map(record).filter((row) => row?.['id'] === job);
+  const matches = rows.map(asRecord).filter((row) => row?.['id'] === job);
   if (matches.length === 0) { result.source.status = 'job_not_found'; return result; }
   const selected = matches[0]!;
   if (matches.length !== 1 || selected['run_id'] !== run || typeof selected['name'] !== 'string' ||
@@ -108,8 +105,8 @@ export async function readCiEvidence(repo: string, run: number, job: number, run
       (attemptSha !== undefined && (selected['head_sha'].toLowerCase() !== attemptSha.toLowerCase() ||
         (selected['run_attempt'] !== undefined && selected['run_attempt'] !== attempt))) ||
       typeof selected['conclusion'] !== 'string' || !Array.isArray(selected['steps']) ||
-      selected['steps'].some((step: unknown) => !record(step) || typeof record(step)!['name'] !== 'string' ||
-        typeof record(step)!['conclusion'] !== 'string' && record(step)!['conclusion'] !== null)) {
+      selected['steps'].some((step: unknown) => !asRecord(step) || typeof asRecord(step)!['name'] !== 'string' ||
+        typeof asRecord(step)!['conclusion'] !== 'string' && asRecord(step)!['conclusion'] !== null)) {
     result.source.status = 'job_invalid'; return result;
   }
   const limit = (value: string, max: number): string => {
@@ -120,7 +117,7 @@ export async function readCiEvidence(repo: string, run: number, job: number, run
   result.headSha = clean(selected['head_sha']);
   result.jobName = limit(selected['name'], MAX_FIELD);
   result.conclusion = limit(selected['conclusion'], MAX_FIELD);
-  const failed = (selected['steps'] as unknown[]).map((step) => record(step)!).filter((step) => step['conclusion'] === 'failure');
+  const failed = (selected['steps'] as unknown[]).map((step) => asRecord(step)!).filter((step) => step['conclusion'] === 'failure');
   result.failedSteps = failed.slice(0, MAX_STEPS).map((step) => limit(step['name'] as string, MAX_FIELD));
   if (failed.length > MAX_STEPS) result.source.outputTruncated = true;
   result.source.status = 'log_unavailable';

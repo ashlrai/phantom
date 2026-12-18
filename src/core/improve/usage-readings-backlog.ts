@@ -62,13 +62,15 @@
  */
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { USAGE_EVENTS, USAGE_POOLS, type UsageEvent } from '../fabric/usage-signal-writer.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { defaultRunsDir } from '../util/runs-dir.js';
 
 /** Items one call may emit; the cell space is pools × axes plus the corruption item. */
 export const USAGE_READINGS_BACKLOG_MAX_ITEMS = 12;
@@ -109,22 +111,10 @@ export interface UsageReadingsItemsOptions {
   now?: Date;
 }
 
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
-
-/** The runs dir the CLI's own resolution picks: absolute ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
-function defaultRunsDir(homeDir: string): string {
-  const env = process.env['ASHLR_RUNS_DIR'];
-  if (env !== undefined && env !== '' && isAbsolute(env)) return env;
-  return join(homeDir, '.ashlr-runs');
-}
 
 // ---------------------------------------------------------------------------
 // Row contract — one UsageReading exactly as writeUsageSignal appends it

@@ -53,6 +53,7 @@ import {
 } from '../generated-repair-identity.js';
 import { MIN_REPAIR_TREATMENT_ATTEMPTS, SHA256_RE, ENGINE_IDS, DAY_MS } from './constants.js';
 import { readDispatchProductionEventsDetailed } from './read.js';
+import { asNonNegativeInteger } from '../../util/is-finite-number.js';
 
 function emptyOutcomeCounts(): DispatchProductionOutcomeCounts {
   return {
@@ -85,16 +86,11 @@ export const RUN_ACTION_COUNT_KEYS = [
   'proposalDisabled',
 ] as const satisfies readonly (keyof RunActionCounts)[];
 
-function nonNegativeInteger(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value));
-}
-
 function addRunActionCounts(target: RunActionCounts, source: RunActionCounts | undefined): void {
   if (!source || typeof source !== 'object' || Array.isArray(source)) return;
   const record = source as Record<string, unknown>;
   for (const key of RUN_ACTION_COUNT_KEYS) {
-    const value = nonNegativeInteger(record[key]);
+    const value = asNonNegativeInteger(record[key]);
     if (value === undefined || value <= 0) continue;
     target[key] = Math.min((target[key] ?? 0) + value, Number.MAX_SAFE_INTEGER);
   }

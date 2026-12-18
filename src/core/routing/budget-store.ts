@@ -35,7 +35,7 @@ import { validSubscriptionOnlyBoundary } from './subscription-only.js';
 import { closeSync, constants as fsConstants, fstatSync, fsyncSync, lstatSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { open as openAsync, rename as renameAsync, rm as rmAsync } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
+
 import { basename, dirname, join } from 'node:path';
 
 import { validResetProvenance } from './reset-pressure.js';
@@ -58,6 +58,9 @@ import { boundSeatReasons } from './seat-reasons.js';
 import { narrowClaudeApiGrantReadView } from '../resources/claude-api-grant-types.js';
 import { COST_BASIS_RANK, RESOURCE_TIERS, type CostBasis, type ResourceTier } from './tiers.js';
 import type { BudgetPolicy, BudgetUpdateRequest, RoutingRequest, SeatDecision } from './types.js';
+import { isRecord } from '../util/is-record.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
+import { stateRoot } from '../util/state-root.js';
 
 export const BUDGET_FILE = 'budget.json';
 export const ROUTING_DIR = 'routing';
@@ -72,16 +75,12 @@ export const DECISIONS_LOG_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_DECISION_LINE_BYTES = 32 * 1024;
 const MAX_SNAPSHOT_WINDOWS = 12;
 
-export function ashlrRoot(): string {
-  return join(homedir(), '.ashlr');
-}
-
 export function budgetPolicyPath(): string {
-  return join(ashlrRoot(), BUDGET_FILE);
+  return join(stateRoot(), BUDGET_FILE);
 }
 
 export function routingDir(): string {
-  return join(ashlrRoot(), ROUTING_DIR);
+  return join(stateRoot(), ROUTING_DIR);
 }
 
 export function capacitySnapshotPath(): string {
@@ -145,15 +144,15 @@ export function readBudgetPolicyFileState(file: string = budgetPolicyPath()): Bu
   } catch {
     return { state: 'unreadable', reason: 'is not valid JSON', fingerprint };
   }
-  if (!isObject(raw)) return { state: 'unreadable', reason: 'is not a JSON object', fingerprint };
+  if (!isRecord(raw)) return { state: 'unreadable', reason: 'is not a JSON object', fingerprint };
   // sanitizeBudgetPolicy would quietly turn these into 'balanced' / no seats;
   // a write on top would make that loss permanent.
   if ('mode' in raw && !isBudgetMode(raw['mode'])) return { state: 'unreadable', reason: 'has a mode this build does not know', fingerprint };
-  if ('seats' in raw && !isObject(raw['seats'])) return { state: 'unreadable', reason: 'has a malformed seats map', fingerprint };
-  if ('resetSpending' in raw && (!isObject(raw['resetSpending']) || Object.keys(raw['resetSpending']).length !== 1 || typeof raw['resetSpending']['enabled'] !== 'boolean')) {
+  if ('seats' in raw && !isRecord(raw['seats'])) return { state: 'unreadable', reason: 'has a malformed seats map', fingerprint };
+  if ('resetSpending' in raw && (!isRecord(raw['resetSpending']) || Object.keys(raw['resetSpending']).length !== 1 || typeof raw['resetSpending']['enabled'] !== 'boolean')) {
     return { state: 'unreadable', reason: 'has an unsupported reset-spending preference', fingerprint };
   }
-  if ('taskArms' in raw && !isObject(raw['taskArms'])) {
+  if ('taskArms' in raw && !isRecord(raw['taskArms'])) {
     return { state: 'unreadable', reason: 'has a malformed task-arms policy', fingerprint };
   }
   return { state: 'ok', policy: sanitizeBudgetPolicy(raw) };
@@ -297,25 +296,17 @@ export interface CapacitySnapshot {
   seats: SeatCapacity[];
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
 function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== 'string' || value.length === 0) return null;
   return scrubSecrets(value.slice(0, max));
 }
 
 function sanitizeWindow(raw: unknown): CapacityWindow | null {
-  if (!isObject(raw) || typeof raw['id'] !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(raw['id'])) return null;
+  if (!isRecord(raw) || typeof raw['id'] !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(raw['id'])) return null;
   const used = raw['usedPercent'];
   if (used !== null && (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100)) return null;
   const resetsAt = raw['resetsAt'];
-  if (resetsAt !== null && !isIso(resetsAt)) return null;
+  if (resetsAt !== null && !isIsoTimestamp(resetsAt)) return null;
   const description = raw['resetDescription'];
   if (description !== null && typeof description !== 'string') return null;
   if (typeof raw['limitReached'] !== 'boolean') return null;
@@ -332,7 +323,7 @@ function sanitizeWindow(raw: unknown): CapacityWindow | null {
 
 /** Strict, field-by-field validation of one persisted seat; null drops it (the reader then fails closed). */
 export function sanitizeSeatCapacity(raw: unknown): SeatCapacity | null {
-  if (!isObject(raw)) return null;
+  if (!isRecord(raw)) return null;
   const seatId = raw['seatId'];
   const engine = raw['engine'];
   if (typeof seatId !== 'string' || !BUDGET_SEAT_ID_RE.test(seatId)) return null;
@@ -362,7 +353,7 @@ export function sanitizeSeatCapacity(raw: unknown): SeatCapacity | null {
   const contextWindow = raw['contextWindow'];
   if (contextWindow !== null && (typeof contextWindow !== 'number' || !Number.isSafeInteger(contextWindow) || contextWindow <= 0)) return null;
   const observedAt = raw['observedAt'];
-  if (observedAt !== null && !isIso(observedAt)) return null;
+  if (observedAt !== null && !isIsoTimestamp(observedAt)) return null;
   const spent = raw['spentTodayUsd'];
   if (spent !== null && (typeof spent !== 'number' || !Number.isFinite(spent) || spent < 0)) return null;
   if (!Array.isArray(raw['windows']) || raw['windows'].length > MAX_SNAPSHOT_WINDOWS) return null;
@@ -488,7 +479,7 @@ export function readCapacitySnapshot(file: string = capacitySnapshotPath()): Cap
   } catch {
     return null;
   }
-  if (!isObject(raw) || raw['v'] !== 1 || !isIso(raw['publishedAt']) || !Array.isArray(raw['seats'])) return null;
+  if (!isRecord(raw) || raw['v'] !== 1 || !isIsoTimestamp(raw['publishedAt']) || !Array.isArray(raw['seats'])) return null;
   const seats: SeatCapacity[] = [];
   for (const entry of raw['seats']) {
     const clean = sanitizeSeatCapacity(entry);
@@ -595,11 +586,11 @@ export function recordShadowDecision(
 }
 
 function isDecisionRecord(value: unknown): value is ShadowDecisionRecord {
-  if (!isObject(value) || value['v'] !== 1 || !isIso(value['at'])) return false;
+  if (!isRecord(value) || value['v'] !== 1 || !isIsoTimestamp(value['at'])) return false;
   if (typeof value['source'] !== 'string' || !(SHADOW_SOURCES as readonly string[]).includes(value['source'])) return false;
   const decision = value['decision'];
-  return isObject(decision) && typeof decision['why'] === 'string' && Array.isArray(decision['candidates'])
-    && Array.isArray(decision['exclusions']) && isObject(value['request']);
+  return isRecord(decision) && typeof decision['why'] === 'string' && Array.isArray(decision['candidates'])
+    && Array.isArray(decision['exclusions']) && isRecord(value['request']);
 }
 
 /**
@@ -667,3 +658,5 @@ export function readShadowDecisions(limit = 50, file: string = decisionsLogPath(
   const read = readShadowDecisionsChecked(limit, file);
   return read.state === 'ok' ? read.decisions : [];
 }
+
+export { stateRoot as ashlrRoot } from '../util/state-root.js';

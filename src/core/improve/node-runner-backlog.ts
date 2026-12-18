@@ -92,7 +92,9 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { NODE_RUNNER_SCHEMA } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isoMs } from '../util/iso-time.js';
 
 /** Items one call may emit: one fleet cell plus the entity cells below. */
 export const NODE_RUNNER_BACKLOG_MAX_ITEMS = 8;
@@ -124,8 +126,7 @@ export const NODE_RUNNER_ENTITY_MAX_ITEMS = 6;
 const FLEET_REPO = 'ashlrai/phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded ids are unbounded text; flatten, scrub and cap before prompt use. */
-const FIELD_MAX = 120;
+
 /** `ready:<job>:<attempt>` — the node-pool logical queue id shape ready-bridge assigns. */
 const READY_JOB_ID = /^ready:(.+):(\d+)$/;
 /**
@@ -195,17 +196,6 @@ export interface NodeRunnerFold {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-function isoMs(value: unknown): number | null {
-  if (typeof value !== 'string' || value.trim() === '') return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** Journal-recorded ids are unbounded text; flatten, scrub and cap before prompt use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /**
  * The logical job an adverse finish belongs to: `ready:<job>:<attempt>`
@@ -397,9 +387,9 @@ const adverseText = (cell: NodeRunnerCell): string =>
 function cellTitle(cell: NodeRunnerCell): string {
   switch (cell.kind) {
     case 'fleet': return 'Node-runner pack executions keep fencing or failing';
-    case 'node': return `Node '${fieldText(cell.key ?? '')}' keeps fencing or failing pack runs`;
-    case 'pack': return `Node-runner pack '${fieldText(cell.key ?? '')}' keeps fencing or failing`;
-    case 'job': return `Node-pool job '${fieldText(cell.key ?? '')}' keeps fencing or failing on runners`;
+    case 'node': return `Node '${fieldText(cell.key ?? '', 120)}' keeps fencing or failing pack runs`;
+    case 'pack': return `Node-runner pack '${fieldText(cell.key ?? '', 120)}' keeps fencing or failing`;
+    case 'job': return `Node-pool job '${fieldText(cell.key ?? '', 120)}' keeps fencing or failing on runners`;
   }
 }
 
@@ -416,7 +406,7 @@ function fleetPrompt(cell: NodeRunnerCell): string {
 }
 
 function entityPrompt(cell: NodeRunnerCell): string {
-  const name = fieldText(cell.key ?? '');
+  const name = fieldText(cell.key ?? '', 120);
   const share = cell.finishes > 0 ? `${Math.round((cell.adverse / cell.finishes) * 100)}%` : 'unknown';
   const bound = cell.lowerBound ? ' The jobs.jsonl tail was truncated, so every count here is a lower bound.' : '';
   const fleetContext = cell.kind === 'job'

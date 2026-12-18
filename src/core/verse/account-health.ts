@@ -69,6 +69,7 @@ import {
 import { seatReopening } from './seat-readiness.js';
 import type { VerseSeat } from './types.js';
 import { isRecord } from '../util/is-record.js';
+import { isStringArray } from '../util/is-string-array.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -116,10 +117,6 @@ export const SEAT_REPIN_ARGV: readonly string[] = ['ashlr', 'resources', 'profil
 
 function isNativeEngine(value: unknown): value is NativeEngine {
   return value === 'claude' || value === 'codex' || value === 'grok';
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((v) => typeof v === 'string');
 }
 
 function readJsonCapped(path: string, maxBytes: number): unknown {

@@ -96,6 +96,7 @@ import {
   runVerifyCommandAsync,
   type VerifyCommand,
 } from '../run/verify-commands.js';
+import { errorMessage } from '../util/errors.js';
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -403,7 +404,7 @@ export async function runPostMergeGate(
   try {
     ({ landings, unreadable } = detectLandings(before, after));
   } catch (error) {
-    const detail = `post-merge gate could not compare repository heads: ${errText(error)}`;
+    const detail = `post-merge gate could not compare repository heads: ${errorMessage(error)}`;
     return finish('unverifiable', [], [{
       repo: '(unknown)', kind: 'git', command: 'git rev-parse HEAD', detail,
     }], 0, detail);
@@ -469,7 +470,7 @@ export async function runPostMergeGate(
     } catch (error) {
       failures.push({
         repo: landing.repo, kind: 'detection', command: 'detectVerifyCommands',
-        detail: `verify-command detection threw: ${errText(error)}`,
+        detail: `verify-command detection threw: ${errorMessage(error)}`,
       });
       unverifiable = true;
       continue;
@@ -507,7 +508,7 @@ export async function runPostMergeGate(
         // regression the merge did not necessarily cause.
         failures.push({
           repo: landing.repo, kind: 'harness', command: command.cmd.join(' '),
-          detail: `verify command could not be run: ${errText(error)}`,
+          detail: `verify command could not be run: ${errorMessage(error)}`,
         });
         unverifiable = true;
         continue;
@@ -549,10 +550,6 @@ export async function runPostMergeGate(
   return finish('clean', landings, failures, ranCommands,
     `post-merge suite green: ${ranCommands} required check(s) across ` +
     `${landings.length} repo(s) after ${merged} landed commit(s)`);
-}
-
-function errText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // ---------------------------------------------------------------------------

@@ -28,6 +28,9 @@ import { loadOrCreateKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode, isPrivateDirectoryStat } from '../util/fs-identity.js';
+import { hasNoControlCharacters } from '../util/is-bounded-string.js';
 
 const HARD_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const HARD_MAX_ROWS = 25_000;
@@ -146,7 +149,7 @@ function postMergeObservationHome(): string {
   const configured = process.env.ASHLR_HOME;
   if (typeof configured === 'string') {
     const trimmed = configured.trim();
-    if (trimmed !== '' && noControlCharacters(trimmed) && isAbsolute(trimmed)) {
+    if (trimmed !== '' && hasNoControlCharacters(trimmed) && isAbsolute(trimmed)) {
       try { return resolve(trimmed); } catch { /* fall through to the private user store */ }
     }
   }
@@ -161,16 +164,8 @@ function lockPath(): string {
   return `${postMergeObservationLedgerPath()}.lock`;
 }
 
-function noControlCharacters(value: string): boolean {
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 function canonicalRepo(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 1_024 || !noControlCharacters(value)) return null;
+  if (typeof value !== 'string' || value.length < 1 || value.length > 1_024 || !hasNoControlCharacters(value)) return null;
   try {
     const canonical = resolve(value);
     return isAbsolute(canonical) && canonical.length <= 1_024 ? canonical : null;
@@ -186,12 +181,6 @@ function safeId(value: unknown): value is string {
 function optionalId(row: Record<string, unknown>, key: string): string | null | undefined {
   if (!Object.hasOwn(row, key) || row[key] === undefined) return undefined;
   return safeId(row[key]) ? row[key] : null;
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function canonicalCommandKinds(value: unknown): string[] | null | undefined {
@@ -351,16 +340,6 @@ function semanticFingerprint(observation: PostMergeObservation): string {
   return JSON.stringify(semantic);
 }
 
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
-    && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function privateLedger(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && ownedByCurrentUser(stat.uid) && stat.nlink === 1
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
@@ -374,10 +353,10 @@ interface PrivateDirectories {
 function createPrivateDirectory(path: string): Stats {
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
   const before = lstatSync(path);
-  if (!privateDirectory(before)) throw new Error('unsafe post-merge observation directory');
+  if (!isPrivateDirectoryStat(before)) throw new Error('unsafe post-merge observation directory');
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (!privateDirectory(after) || !sameNode(before, after)) throw new Error('post-merge observation directory changed');
+  if (!isPrivateDirectoryStat(after) || !sameNode(before, after)) throw new Error('post-merge observation directory changed');
   return after;
 }
 
@@ -386,14 +365,14 @@ function ensurePrivateDirectories(): PrivateDirectories {
   const ashlr = createPrivateDirectory(ashlrPath);
   const fleet = createPrivateDirectory(join(ashlrPath, 'fleet'));
   const current = lstatSync(ashlrPath);
-  if (!privateDirectory(current) || !sameNode(ashlr, current)) throw new Error('post-merge observation ancestor changed');
+  if (!isPrivateDirectoryStat(current) || !sameNode(ashlr, current)) throw new Error('post-merge observation ancestor changed');
   return { ashlr: current, fleet };
 }
 
 function verifyDirectories(expected: PrivateDirectories): void {
   const ashlr = lstatSync(postMergeObservationHome());
   const fleet = lstatSync(dirname(postMergeObservationLedgerPath()));
-  if (!privateDirectory(ashlr) || !privateDirectory(fleet) ||
+  if (!isPrivateDirectoryStat(ashlr) || !isPrivateDirectoryStat(fleet) ||
       !sameNode(ashlr, expected.ashlr) || !sameNode(fleet, expected.fleet)) {
     throw new Error('post-merge observation directory replaced');
   }
@@ -617,7 +596,7 @@ export function readPostMergeObservations(
   const ashlrPath = postMergeObservationHome();
   if (!existsSync(ashlrPath)) return emptyRead('missing', { sourcePresent: false });
   try {
-    if (!privateDirectory(lstatSync(ashlrPath))) return emptyRead('degraded', { stopReasons: ['io-error'] });
+    if (!isPrivateDirectoryStat(lstatSync(ashlrPath))) return emptyRead('degraded', { stopReasons: ['io-error'] });
   } catch {
     return emptyRead('degraded', { stopReasons: ['io-error'] });
   }

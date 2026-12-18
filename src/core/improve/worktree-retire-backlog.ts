@@ -132,6 +132,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { eventMs } from './backlog-shared.js';
 
 /** Items one call may emit; signature cells are bounded and the fleet queue is capped. */
 export const WORKTREE_RETIRE_BACKLOG_MAX_ITEMS = 8;
@@ -175,17 +176,6 @@ export interface WorktreeRetireItemsOptions {
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-
-/**
- * The log's local wall-time stamps carry no zone; reading them as UTC
- * keeps every row on one clock — the same convention the sibling
- * dispatch-events.log folds apply.
- */
-function eventMs(date: string, clock: string): number {
-  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(clock)) return NaN;
-  const ms = Date.parse(date + 'T' + clock + 'Z');
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
-}
 
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
 

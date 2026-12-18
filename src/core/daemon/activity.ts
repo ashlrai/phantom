@@ -30,6 +30,8 @@ import { fsyncDirectory } from '../util/durability.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock, verifiedProcessStartRef } from '../fleet/local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode, isPrivateFileStat, isPrivateDirectoryStat } from '../util/fs-identity.js';
 
 const MAX_PARTITION_BYTES = 2 * 1024 * 1024;
 const MAX_ROWS = 5_000;
@@ -95,27 +97,6 @@ export function daemonActivityDirectory(): string {
 
 export function daemonActivityPath(day = new Date().toISOString().slice(0, 10)): string {
   return join(daemonActivityDirectory(), `${day}.jsonl`);
-}
-
-
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function parseRow(value: unknown): DaemonActivityRowV1 | null {
@@ -194,7 +175,7 @@ function verifyOrCreatePrivateDirectory(path: string): Stats {
   }
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (!privateDirectory(after) || !sameNode(before, after)) throw new Error('daemon activity directory changed');
+  if (!isPrivateDirectoryStat(after) || !sameNode(before, after)) throw new Error('daemon activity directory changed');
   return after;
 }
 
@@ -202,7 +183,7 @@ function ensurePrivateDirectories(): { root: Stats; directory: Stats } {
   const root = verifyOrCreatePrivateDirectory(storageRoot());
   const directory = verifyOrCreatePrivateDirectory(daemonActivityDirectory());
   const rootAfter = lstatSync(storageRoot());
-  if (!privateDirectory(rootAfter) || !sameNode(root, rootAfter)) throw new Error('daemon activity root changed');
+  if (!isPrivateDirectoryStat(rootAfter) || !sameNode(root, rootAfter)) throw new Error('daemon activity root changed');
   return { root: rootAfter, directory };
 }
 
@@ -210,12 +191,12 @@ function readPartition(path: string, expectedDirectory: Stats): DaemonActivityRo
   let fd: number | undefined;
   try {
     const directory = lstatSync(daemonActivityDirectory());
-    if (!privateDirectory(directory) || !sameNode(directory, expectedDirectory)) return null;
+    if (!isPrivateDirectoryStat(directory) || !sameNode(directory, expectedDirectory)) return null;
     const named = lstatSync(path);
-    if (!privateFile(named) || named.size < 2 || named.size > MAX_PARTITION_BYTES) return null;
+    if (!isPrivateFileStat(named) || named.size < 2 || named.size > MAX_PARTITION_BYTES) return null;
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || !sameNode(named, opened) || opened.size !== named.size) return null;
+    if (!isPrivateFileStat(opened) || !sameNode(named, opened) || opened.size !== named.size) return null;
     const bytes = Buffer.alloc(opened.size);
     let offset = 0;
     while (offset < bytes.length) {
@@ -225,7 +206,7 @@ function readPartition(path: string, expectedDirectory: Stats): DaemonActivityRo
     }
     const after = fstatSync(fd);
     const rebound = lstatSync(path);
-    if (!privateFile(after) || !privateFile(rebound) || !sameNode(opened, after) ||
+    if (!isPrivateFileStat(after) || !isPrivateFileStat(rebound) || !sameNode(opened, after) ||
       !sameNode(after, rebound) || after.size !== opened.size) return null;
     const raw = bytes.toString('utf8');
     if (!raw.endsWith('\n')) return null;
@@ -256,11 +237,11 @@ function prunePartitions(directory: string): boolean {
       let fd: number | undefined;
       try {
         const named = lstatSync(path);
-        if (!privateFile(named)) return false;
+        if (!isPrivateFileStat(named)) return false;
         fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
         const opened = fstatSync(fd);
         const rebound = lstatSync(path);
-        if (!privateFile(opened) || !privateFile(rebound) || !sameNode(named, opened) ||
+        if (!isPrivateFileStat(opened) || !isPrivateFileStat(rebound) || !sameNode(named, opened) ||
           !sameNode(opened, rebound)) return false;
         unlinkSync(path);
       } finally {
@@ -322,7 +303,7 @@ function removeStaleCompactionTemporaries(directory: string): void {
       if (!name.startsWith(COMPACT_TEMP_PREFIX) || !name.endsWith('.tmp')) continue;
       const path = join(directory, name);
       try {
-        if (privateFile(lstatSync(path))) unlinkSync(path);
+        if (isPrivateFileStat(lstatSync(path))) unlinkSync(path);
       } catch { /* best effort; never block the journal on cleanup */ }
     }
   } catch { /* best effort */ }
@@ -342,7 +323,7 @@ export function readDaemonActivity(options: { nowMs?: number; staleMs?: number }
   try {
     const root = lstatSync(rootPath);
     const directory = lstatSync(directoryPath);
-    if (!privateDirectory(root) || !privateDirectory(directory)) return degraded;
+    if (!isPrivateDirectoryStat(root) || !isPrivateDirectoryStat(directory)) return degraded;
     const partitions = readdirSync(directoryPath)
       .filter((name) => PARTITION_RE.test(name))
       .sort();
@@ -408,11 +389,11 @@ export function writeDaemonActivity(input: {
     lock = acquireLocalStoreLock(join(daemonActivityDirectory(), '.activity.lock'), 2_000);
     if (!lock) return false;
     const directoryAfterLock = lstatSync(daemonActivityDirectory());
-    if (!privateDirectory(directoryAfterLock) || !sameNode(directories.directory, directoryAfterLock)) return false;
+    if (!isPrivateDirectoryStat(directoryAfterLock) || !sameNode(directories.directory, directoryAfterLock)) return false;
     let prior: Stats | null = null;
     if (existsSync(path)) {
       prior = lstatSync(path);
-      if (!privateFile(prior)) return false;
+      if (!isPrivateFileStat(prior)) return false;
       const priorRows = readPartition(path, directories.directory);
       if (!priorRows) return false;
       if (priorRows.length >= MAX_ROWS || prior.size + bytes.length > MAX_PARTITION_BYTES) {
@@ -424,12 +405,12 @@ export function writeDaemonActivity(input: {
         const content = Buffer.from(`${retained.map(rowLine).join('')}${bytes.toString('utf8')}`, 'utf8');
         if (retained.length + 1 > MAX_ROWS || content.length > MAX_PARTITION_BYTES) return false;
         const rebound = lstatSync(path);
-        if (!privateFile(rebound) || !sameNode(prior, rebound) || rebound.size !== prior.size) return false;
+        if (!isPrivateFileStat(rebound) || !sameNode(prior, rebound) || rebound.size !== prior.size) return false;
         writePrivateFileAtomically(join(directory, `${COMPACT_TEMP_PREFIX}${randomUUID()}.tmp`), path, content, {
           anchorPath: directory, label: 'daemon activity compaction',
         });
         const installed = lstatSync(path);
-        if (!privateFile(installed) || installed.size !== content.length) return false;
+        if (!isPrivateFileStat(installed) || installed.size !== content.length) return false;
         return prunePartitions(directory);
       }
       fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW);
@@ -437,15 +418,15 @@ export function writeDaemonActivity(input: {
       fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
     }
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || (prior && !sameNode(prior, opened))) return false;
+    if (!isPrivateFileStat(opened) || (prior && !sameNode(prior, opened))) return false;
     if (writeSync(fd, bytes) !== bytes.length) return false;
     fchmodSync(fd, 0o600);
     fsyncSync(fd);
     const persisted = fstatSync(fd);
     const expectedSize = (prior?.size ?? 0) + bytes.length;
-    if (!privateFile(persisted) || !sameNode(opened, persisted) || persisted.size !== expectedSize) return false;
+    if (!isPrivateFileStat(persisted) || !sameNode(opened, persisted) || persisted.size !== expectedSize) return false;
     const rebound = lstatSync(path);
-    if (!privateFile(rebound) || !sameNode(persisted, rebound) || rebound.size !== expectedSize) return false;
+    if (!isPrivateFileStat(rebound) || !sameNode(persisted, rebound) || rebound.size !== expectedSize) return false;
     fsyncDirectory(daemonActivityDirectory());
     return prunePartitions(daemonActivityDirectory());
   } catch {

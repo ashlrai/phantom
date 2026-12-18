@@ -113,6 +113,7 @@ import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { flatText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is bounded by actions × signals × details. */
 export const AGENT_CONTEXT_BACKLOG_MAX_ITEMS = 12;
@@ -255,11 +256,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
-function flatText(value: string): string {
-  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-}
 
 /** Bounded untrusted journal text: flatten, scrub, cap; empty becomes undefined. */
 function boundedField(value: unknown, max: number): string | undefined {
@@ -618,13 +614,6 @@ export function foldAgentContextEvidence(
 const EVIDENCE = 'The evidence is <ashlr>/agent-actions/<UTC-date>.jsonl under the Phantom state directory ($ASHLR_HOME when absolute, else ~/.ashlr — agentActionsDir() in src/core/fleet/agent-action-ledger.ts) — one append-only partition per UTC day named for the row\'s own timestamp, never rotated or deleted. recordAgentAction appends one sanitized AgentActionEvent per fleet action; the rows this fold reads carry runEventSummary.contextSummary — the metadata-only prompt/retrieval/compression summary runEventSummary (src/core/learning/causal.ts) bounds before write — produced today by the M264 elite-context injection: summarizeLocalContextBundle and buildLocalContextBundle in src/core/run/local-context.ts render the genome/repo-tree/memory bundle capped at MAX_BUNDLE_CHARS for local engines, sandboxed-engine (src/core/run/sandboxed-engine.ts) carries the summary onto its \'sandboxed-engine:run\' rows, and the orchestrator (src/core/run/orchestrator.ts) propagates it through dispatch telemetry. Until this feed the fields\' only reader was the manual `ashlr eval attention` report (src/core/eval/attention.ts) — a point-in-time descriptive roll-up, never a recurrence fold.';
 
 const NO_CHANGE = 'If the window has rolled forward, the records were a one-off burst the later rows recovered from, or the cause is owner-side or pinned ops machinery (credentials, billing, host resources, the installed schedules, the Security-reviewed files under contrib/mac and ~/.ashlr-runs/bin) — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncatedFiles: number, invalidRows: number, unreadableFiles: number, outsideWindow: number, contextRows: number, records: number): string {
   const notes: string[] = [];

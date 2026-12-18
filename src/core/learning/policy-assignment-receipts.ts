@@ -40,6 +40,7 @@ import {
   policyAssignmentUnitId,
   sha256Tuple as shaTuple,
 } from './policy-assignment-identity.js';
+import { sameNode } from '../util/fs-identity.js';
 
 const PROTOCOL = 'policy-assignment-receipt-v1' as const;
 const TOKEN_RE = /^[a-z0-9][a-z0-9._:-]{0,79}$/;
@@ -673,10 +674,6 @@ function readReceiptFile(
   }
 }
 
-function sameIdentity(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 function publicationStageToken(key: Buffer, receipt: PolicyAssignmentReceiptV1): string {
   return hmacTuple(key, 'ashlr:policy-assignment-publication-stage:v1', [
     receipt.assignmentUnitId,
@@ -720,12 +717,12 @@ function recoverInterruptedPublication(
         renameSync(temporary, stage);
         const installedStage = lstatSync(stage);
         if (!privateFile(installedStage) ||
-          !sameIdentity(installedStage, temporaryIdentity)) return 'failed';
+          !sameNode(installedStage, temporaryIdentity)) return 'failed';
         fsyncDirectory(directories.receipts);
       } else {
         const installedTemporary = lstatSync(temporary);
         if (!privateFile(installedTemporary) ||
-          !sameIdentity(installedTemporary, temporaryIdentity)) return 'failed';
+          !sameNode(installedTemporary, temporaryIdentity)) return 'failed';
         unlinkSync(temporary);
         fsyncDirectory(directories.receipts);
       }
@@ -738,7 +735,7 @@ function recoverInterruptedPublication(
     if (targetPresent) {
       const targetIdentity = lstatSync(target);
       if (!privateFileWithLinks(targetIdentity, 2) ||
-        !sameIdentity(stagedIdentity, targetIdentity)) return 'failed';
+        !sameNode(stagedIdentity, targetIdentity)) return 'failed';
     }
     const staged = readReceiptFile(stage, key, directories.home, expectedLinks);
     if (!staged || staged.assignmentUnitId !== expected.assignmentUnitId) return 'failed';
@@ -750,16 +747,16 @@ function recoverInterruptedPublication(
       const linkedStage = lstatSync(stage);
       if (!privateFileWithLinks(targetIdentity, 2) ||
         !privateFileWithLinks(linkedStage, 2) ||
-        !sameIdentity(linkedStage, stagedIdentity) ||
-        !sameIdentity(targetIdentity, linkedStage)) return 'failed';
+        !sameNode(linkedStage, stagedIdentity) ||
+        !sameNode(targetIdentity, linkedStage)) return 'failed';
       fsyncDirectory(directories.receipts);
     }
     const exactStage = lstatSync(stage);
     const exactTarget = lstatSync(target);
     if (!privateFileWithLinks(exactStage, 2) ||
       !privateFileWithLinks(exactTarget, 2) ||
-      !sameIdentity(exactStage, stagedIdentity) ||
-      !sameIdentity(exactStage, exactTarget)) return 'failed';
+      !sameNode(exactStage, stagedIdentity) ||
+      !sameNode(exactStage, exactTarget)) return 'failed';
     unlinkSync(stage);
     fsyncDirectory(directories.receipts);
     verifyDirectories(directories);
@@ -797,7 +794,7 @@ function publishReceiptWithoutClobber(
     }
     const targetIdentity = lstatSync(target);
     if (!targetIdentity.isFile() || targetIdentity.isSymbolicLink() ||
-      !sameIdentity(stagedIdentity, targetIdentity) || targetIdentity.nlink !== 2) {
+      !sameNode(stagedIdentity, targetIdentity) || targetIdentity.nlink !== 2) {
       throw new Error('policy assignment receipt target changed during no-clobber publication');
     }
     fsyncDirectory(directories.receipts);
@@ -805,7 +802,7 @@ function publishReceiptWithoutClobber(
     stagedIdentity = undefined;
     fsyncDirectory(directories.receipts);
     const published = lstatSync(target);
-    if (!privateFile(published) || !sameIdentity(targetIdentity, published)) {
+    if (!privateFile(published) || !sameNode(targetIdentity, published)) {
       throw new Error('policy assignment receipt target changed after publication');
     }
     return 'published';
@@ -813,7 +810,7 @@ function publishReceiptWithoutClobber(
     if (stagedIdentity) {
       try {
         const installed = lstatSync(stage);
-        if (sameIdentity(stagedIdentity, installed)) {
+        if (sameNode(stagedIdentity, installed)) {
           unlinkSync(stage);
           fsyncDirectory(directories.receipts);
         }

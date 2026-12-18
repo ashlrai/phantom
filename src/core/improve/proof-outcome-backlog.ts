@@ -79,7 +79,8 @@ import { evalPrsExportPath } from '../fleet/eval-prs-export.js';
 import type { ProofReview } from '../fleet/proof-envelope.js';
 import { buildProofOutcomeReport, type ProofOutcomeReport, type ProofOutcomeRow } from '../fleet/proof-outcome-join.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cells are bounded by construction but the cap stays honest. */
 export const PROOF_OUTCOME_MAX_ITEMS = 4;
@@ -102,8 +103,7 @@ const MAX_TITLE_CHARS = 200;
 const FLEET_REPO = 'ashlrai/phantom';
 /** Example pull requests quoted per cell inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** Ledger-recorded labels are unbounded text; flatten, scrub and cap before they reach a prompt. */
-const MAX_FIELD_CHARS = 96;
+
 /** The gh-shaped export writer bounds itself at 12 MiB; the read allows headroom, never more. */
 const MAX_PRS_EXPORT_BYTES = 16 * 1024 * 1024;
 
@@ -137,11 +137,6 @@ export interface ProofOutcomeItemsOptions {
   limit?: number;
   /** Clock anchoring the report window (default: now). */
   now?: Date;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const NO_CHANGE = 'If the pattern no longer reproduces — the window rolled forward, the offending publishes changed, or the cause is owner-only (credentials, billing, a protected gate) — report no-change and name the evidence.';
@@ -201,7 +196,7 @@ function proofOutcomePrompt(candidate: CellCandidate, report: ProofOutcomeReport
   const count = rows.length;
   const window = report.window.days;
   const totals = report.totals;
-  const coverage = `Across the ${window}-day window the join saw ${totals.merged} merged pull request(s) into '${fieldText(repo)}': ` +
+  const coverage = `Across the ${window}-day window the join saw ${totals.merged} merged pull request(s) into '${fieldText(repo, 96)}': ` +
     `${totals.withProof} carried a proof envelope (${totals.verified} verified, the rest needs-review), ` +
     `${totals.unreadable} unreadable, ${totals.absent} absent, ${totals.unattributed} unattributed.`;
   const evidence = 'The evidence is metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR), the optional gh-shaped export at <runs>/metrics/eval-prs.json when dispatchd\'s eval-report probe has written one, the signed $ASHLR_HOME/fleet/post-merge-observations.jsonl ledger, and each merged job\'s <job>.publish PROOF marker plus fleet.proof.v1 envelope under the runs dir; `phm fleet proof outcomes --json` folds the same inputs into fleet.proof-outcomes.v1.';
@@ -209,7 +204,7 @@ function proofOutcomePrompt(candidate: CellCandidate, report: ProofOutcomeReport
     miss: [
       evidence,
       '',
-      `The join scores each proof verdict against the merge's realized durability: a 'wrong' prediction means the proof state and the outcome disagreed — a needs-review proof preceding a stable merge (the flag did not matter) or a verified proof preceding an adverse merge (the proof missed what came back). ${count} merged pull request(s) into '${fieldText(repo)}' inside the window recorded a wrong prediction: ${stateDurabilityTally(rows)}.${exampleLine(rows)}`,
+      `The join scores each proof verdict against the merge's realized durability: a 'wrong' prediction means the proof state and the outcome disagreed — a needs-review proof preceding a stable merge (the flag did not matter) or a verified proof preceding an adverse merge (the proof missed what came back). ${count} merged pull request(s) into '${fieldText(repo, 96)}' inside the window recorded a wrong prediction: ${stateDurabilityTally(rows)}.${exampleLine(rows)}`,
       '',
       coverage,
       '',
@@ -218,7 +213,7 @@ function proofOutcomePrompt(candidate: CellCandidate, report: ProofOutcomeReport
     unreadable: [
       evidence,
       '',
-      `${count} merged pull request(s) into '${fieldText(repo)}' inside the window had a .publish record whose PROOF marker or fleet.proof.v1 envelope failed validation — a missing or malformed marker line, a digest mismatch, an off-schema envelope, or a proof file that is gone or oversized. ${stateDurabilityTally(rows)}.${exampleLine(rows)}`,
+      `${count} merged pull request(s) into '${fieldText(repo, 96)}' inside the window had a .publish record whose PROOF marker or fleet.proof.v1 envelope failed validation — a missing or malformed marker line, a digest mismatch, an off-schema envelope, or a proof file that is gone or oversized. ${stateDurabilityTally(rows)}.${exampleLine(rows)}`,
       '',
       coverage,
       '',
@@ -227,7 +222,7 @@ function proofOutcomePrompt(candidate: CellCandidate, report: ProofOutcomeReport
     absent: [
       evidence,
       '',
-      `${count} merged pull request(s) into '${fieldText(repo)}' inside the window were attributed to jobs with no <job>.publish record under the runs dir at all — the publish outcome, proof marker and RESULT line are all missing for merges the jobs ledger says this fleet produced. ${stateDurabilityTally(rows)}.${exampleLine(rows)}`,
+      `${count} merged pull request(s) into '${fieldText(repo, 96)}' inside the window were attributed to jobs with no <job>.publish record under the runs dir at all — the publish outcome, proof marker and RESULT line are all missing for merges the jobs ledger says this fleet produced. ${stateDurabilityTally(rows)}.${exampleLine(rows)}`,
       '',
       coverage,
       '',

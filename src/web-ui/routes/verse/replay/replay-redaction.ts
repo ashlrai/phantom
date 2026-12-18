@@ -1,6 +1,7 @@
 import { stripAnsi } from '../chat/ansi.js';
 import { scrubReplayTokens } from './replay-token-patterns.js';
 import { escapeRegExp } from '../../../../core/util/escape-regexp.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const MAX_RECORDING_BYTES = 2_000_000;
 const MAX_FIELD = 32_000;
@@ -11,9 +12,6 @@ const ASSIGNMENT = /(\b[\w-]{0,256}(?:token|secret|password|passwd|pwd|credentia
 const HEADER = /(\b(?:cookie|set-cookie|authorization)\s*[:=])([^\r\n]*)/gi;
 const NESTED_ASSIGNMENT = /\b[\w-]{0,256}(?:token|secret|password|credential|auth|capabilit\w{0,32}|api[_-]?key)[\w-]{0,256}["']?\s*[=:]\s*[[{]/i;
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 function invalid(): never { throw new Error('Invalid recording'); }
 
 /** Collect across the bounded source before selecting a turn or deriving UI facts. */
@@ -59,7 +57,7 @@ export function createReplaySanitizer(raw: unknown, supplied: unknown) {
           // Ambiguous credential objects must not supply unredacted echoes.
           if (nestedSensitive || NESTED_ASSIGNMENT.test(candidate)) invalid();
         }
-        if (record(embedded) || Array.isArray(embedded)) collect(embedded, nestedSensitive, depth + 1);
+        if (isRecord(embedded) || Array.isArray(embedded)) collect(embedded, nestedSensitive, depth + 1);
         cursor = end + 1;
       }
       for (const match of plain.matchAll(ASSIGNMENT)) {
@@ -84,13 +82,13 @@ export function createReplaySanitizer(raw: unknown, supplied: unknown) {
     } else if (sensitive && (typeof value === 'number' || typeof value === 'boolean')) {
       remember(String(value));
     } else if (Array.isArray(value)) value.forEach((v) => collect(v, sensitive, depth + 1));
-    else if (record(value)) Object.entries(value).forEach(([key, child]) => {
+    else if (isRecord(value)) Object.entries(value).forEach(([key, child]) => {
       if (key.length > 256) invalid();
       if (key === 'events' && Array.isArray(child)) {
         // A credential may straddle stream frames. Collect from each turn's
         // ordered stream as well, while rendering only the original frames.
         const streams = new Map<string, string>();
-        const deltas = child.filter((event) => record(event) && event.type === 'text-delta' && typeof event.turnId === 'string' && typeof event.text === 'string' && Number.isSafeInteger(event.seq))
+        const deltas = child.filter((event) => isRecord(event) && event.type === 'text-delta' && typeof event.turnId === 'string' && typeof event.text === 'string' && Number.isSafeInteger(event.seq))
           .sort((a, b) => a.seq - b.seq);
         for (const delta of deltas) {
           const combined = (streams.get(delta.turnId) ?? '') + delta.text;
@@ -124,7 +122,7 @@ export function createReplaySanitizer(raw: unknown, supplied: unknown) {
     if (ENVIRONMENT.test(key) || SENSITIVE.test(key)) return REDACTED;
     if (typeof value === 'string') return text(value);
     if (Array.isArray(value)) return value.map((v) => clean(v));
-    if (record(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [text(k), clean(v, k)]));
+    if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [text(k), clean(v, k)]));
     return value;
   };
   return { text, clean };

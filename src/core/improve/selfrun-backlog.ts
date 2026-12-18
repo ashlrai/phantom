@@ -70,7 +70,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the seven steps times three fail kinds bounds the cells. */
 export const SELFRUN_BACKLOG_MAX_ITEMS = 12;
@@ -95,8 +96,7 @@ const SELFRUN_TAIL_BYTES = 4 * 1024 * 1024;
 export const SELFRUN_LOG_RELATIVE = 'selfrun/selfrun.log';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct sample details quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 /** Distinct rc codes quoted inside one prompt before the rest is summarized. */
@@ -277,11 +277,6 @@ const cellKey = (step: string, kind: SelfrunFailKind): string => `${step}:${kind
 const newCell = (step: SelfrunStep, kind: SelfrunFailKind): SelfrunCell =>
   ({ step, kind, fails: 0, days: new Set(), rcCodes: new Set(), rcOverflow: false, samples: [], sampleOverflow: false, firstMs: null, lastMs: null });
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** The writer's fail-detail classes: pin refusal, the step's own exit code, or a foreign detail still recorded as a fail. */
 function failKindOf(detail: string): { kind: SelfrunFailKind; rc: string | null } {
   if (SHA_MISMATCH.test(detail)) return { kind: 'pin', rc: null };
@@ -291,7 +286,7 @@ function failKindOf(detail: string): { kind: SelfrunFailKind; rc: string | null 
 }
 
 function addSample(cell: SelfrunCell, detail: string): void {
-  const cleaned = fieldText(detail === '' ? '-' : detail);
+  const cleaned = fieldText(detail === '' ? '-' : detail, 160);
   if (cleaned === '') return;
   if (cell.samples.includes(cleaned)) return;
   if (cell.samples.length >= PROMPT_SAMPLES_MAX) { cell.sampleOverflow = true; return; }

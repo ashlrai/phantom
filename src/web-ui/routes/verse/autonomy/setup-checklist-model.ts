@@ -13,6 +13,7 @@
  * Framework-free; tested directly.
  */
 import type { AuthoritySetupNeed, AuthoritySetupReportV1, AuthoritySetupStepV1 } from '../../../../core/authority/types.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const AUTHORITY_SETUP_PATH = '/api/verse/authority/setup';
 
@@ -22,10 +23,6 @@ export const SETUP_COMMAND = 'ashlr authority setup';
 /** Reruns of setup happen in a terminal; a minute-old checklist is fine, and the server caches 30 s. */
 export const SETUP_FRESH_MS = 30_000;
 export const SETUP_POLL_MS = 60_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** Structural guard: the schema tag, and steps shaped enough to render. */
 export function narrowSetupReport(raw: unknown): AuthoritySetupReportV1 | null {

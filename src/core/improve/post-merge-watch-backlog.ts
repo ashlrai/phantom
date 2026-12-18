@@ -110,7 +110,9 @@ import {
   type PostMergeWatch,
 } from '../fleet/post-merge-watch.js';
 import { readLedgerFile } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
 
 /** Items one call may emit: invalid, capacity, and per-repo stall cells. */
 export const POST_MERGE_WATCH_MAX_ITEMS = 8;
@@ -159,19 +161,8 @@ export interface PostMergeWatchItemsOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Mirrors the writer's private isIso: a short string Date.parse accepts. */
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: unknown, max: number): string {
-  return scrubSecrets(typeof value === 'string' ? value : String(value ?? ''))
-    .replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const isoMs = (value: unknown): number | null =>
-  isIso(value) ? Date.parse(value) : null;
+  isIsoTimestamp(value) ? Date.parse(value) : null;
 
 // ---------------------------------------------------------------------------
 // Store — the writer's parseStore contract, mirrored field for field
@@ -202,7 +193,7 @@ export function parsePostMergeWatchStore(text: string): PostMergeWatchStore | nu
   for (const w of watches) {
     if (!isRecord(w) || w['v'] !== 1 || landingRefusal(w['landing']) !== null ||
         (w['phase'] !== 'watching' && w['phase'] !== 'reverting' && w['phase'] !== 'done') ||
-        !isIso(w['registeredAt']) || !isIso(w['watchUntil']) ||
+        !isIsoTimestamp(w['registeredAt']) || !isIsoTimestamp(w['watchUntil']) ||
         // The writer's isWatch accepts any non-null object here, arrays included.
         w['suite'] === null || typeof w['suite'] !== 'object' ||
         !Array.isArray(w['pendingLedger'])) return null;
@@ -213,7 +204,7 @@ export function parsePostMergeWatchStore(text: string): PostMergeWatchStore | nu
     const rows = history[key];
     if (!Array.isArray(rows)) return null;
     for (const row of rows) {
-      if (!isRecord(row) || typeof row['repo'] !== 'string' || !isIso(row['at']) ||
+      if (!isRecord(row) || typeof row['repo'] !== 'string' || !isIsoTimestamp(row['at']) ||
           (row['landingId'] !== null && typeof row['landingId'] !== 'string')) return null;
     }
   }
@@ -312,7 +303,7 @@ function boundIso(f: WatchFacts, kind: PostMergeWatchKind): string | null {
   const candidate = kind === 'revert-stuck' ? w.revert?.startedAt
     : kind === 'repair-error' ? w.result?.checkedAt
     : w.watchUntil;
-  return isIso(candidate) ? candidate : null;
+  return isIsoTimestamp(candidate) ? candidate : null;
 }
 
 function groupByRepo(facts: readonly WatchFacts[], pick: (w: PostMergeWatch) => boolean,

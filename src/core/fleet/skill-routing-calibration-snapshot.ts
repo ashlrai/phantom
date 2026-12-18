@@ -7,6 +7,9 @@ import type {
   SkillRoutingSkillV1,
   SkillRoutingSparseTermV1,
 } from './skill-routing-calibration.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { isNonNegativeInt } from '../util/is-finite-number.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 const PROTOCOL = 'skill-routing-calibration-snapshot-projection-v1' as const;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -185,16 +188,6 @@ function exactArray(value: unknown, maximum: number): value is unknown[] {
     ownKeys.every((key) => expectedKeys.has(key as string));
 }
 
-function nonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function copyPrivateBuffer(value: unknown, minimum: number, maximum: number): Buffer | null {
   if (!Buffer.isBuffer(value) ||
     TYPED_ARRAY_BYTE_LENGTH_GETTER === undefined ||
@@ -231,10 +224,6 @@ function hmac(key: Buffer, domain: string, value: string): string {
     .update('\0', 'utf8')
     .update(value, 'utf8')
     .digest('hex');
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function validateTextParts(value: unknown): ProjectionResult<string[]> {
@@ -275,7 +264,7 @@ function vectorFromText(
       termId: hmac(key, 'ashlr.skill-routing-calibration.term-id.v1', token),
       count,
     }))
-    .sort((left, right) => compareText(left.termId, right.termId));
+    .sort((left, right) => codeUnitCompare(left.termId, right.termId));
   return { ok: true, value: { vector, sourceBytes } };
 }
 
@@ -291,8 +280,8 @@ function validateInputQuality(
     typeof value['routerPolicyVersion'] !== 'string' || !VERSION_RE.test(value['routerPolicyVersion']) ||
     (value['sourceState'] !== 'healthy' && value['sourceState'] !== 'degraded') ||
     typeof value['complete'] !== 'boolean' || typeof value['limitExceeded'] !== 'boolean' ||
-    !nonNegativeInteger(value['invalidRows']) || !nonNegativeInteger(value['duplicateRows']) ||
-    !nonNegativeInteger(value['conflictingRows'])) {
+    !isNonNegativeInt(value['invalidRows']) || !isNonNegativeInt(value['duplicateRows']) ||
+    !isNonNegativeInt(value['conflictingRows'])) {
     return 'invalid-input';
   }
   if (value['limitExceeded']) return 'input-limit-exceeded';
@@ -419,8 +408,8 @@ export function projectSkillRoutingCalibrationSnapshot(
       });
     }
 
-    skills.sort((left, right) => compareText(left.skillId, right.skillId));
-    cases.sort((left, right) => compareText(left.caseId, right.caseId));
+    skills.sort((left, right) => codeUnitCompare(left.skillId, right.skillId));
+    cases.sort((left, right) => codeUnitCompare(left.caseId, right.caseId));
     const snapshot: SkillRoutingCalibrationSnapshotV1 = {
       schemaVersion: 1,
       sourceRevision: source.sourceRevision,

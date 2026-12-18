@@ -104,7 +104,8 @@ import {
   type OutsidePrScanJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** The sibling feeds' one-minute future-skew ceiling, under this feed's name for call-site readability. */
 const OUTSIDE_PR_CI_FUTURE_SKEW_MS = OUTSIDE_PR_FUTURE_SKEW_MS;
@@ -175,11 +176,6 @@ export interface OutsidePrCiBacklogCell {
   /** ISO bounds of the adverse merges' mergedAt; null when none carried a parseable one. */
   firstAdverse: string | null;
   lastAdverse: string | null;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mergedAt);

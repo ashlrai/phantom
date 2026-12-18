@@ -116,7 +116,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell set is small and bounded. */
 export const ARM_GATE_MAX_ITEMS = 7;
@@ -141,8 +142,7 @@ export const ARM_GATE_PERSIST_VERDICTS = 8;
 export const ARM_GATE_CRASH_MIN = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded detail strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 4;
 /** Distinct subjects quoted inside one prompt before the remainder is summarized. */
@@ -194,11 +194,6 @@ export interface ArmGateLogParse {
 
 const VERDICT_RE = /^(DROP|KEEP|WOULD_ARM|ARMED) (\S+?)(?: (.*))?$/;
 const RED_RE = /^red: (.*) \(leader review\)$/;
-
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /**
  * Pure: classify one verdict line's action+rest into the writer's closed
@@ -260,12 +255,12 @@ export function parseArmGateLog(text: string): ArmGateLogParse {
       invalidRows += 1;
       continue;
     }
-    const subject = fieldText(m[2]!);
+    const subject = fieldText(m[2]!, 160);
     if (subject === '') { invalidRows += 1; continue; }
     records.push({
       kind: verdict.kind,
       subject,
-      detail: verdict.detail !== null ? fieldText(verdict.detail) : null,
+      detail: verdict.detail !== null ? fieldText(verdict.detail, 160) : null,
       seq,
     });
   }

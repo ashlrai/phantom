@@ -83,7 +83,8 @@ import { join, resolve } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the repo's cell set is small and closed. */
 export const SUPERSEDED_CLOSE_MAX_ITEMS = 8;
@@ -108,8 +109,7 @@ const SUPERSEDED_CLOSE_FUTURE_SKEW_MS = 60_000;
 export const SUPERSEDED_CLOSE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded error strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_ERRORS_MAX = 3;
 /** Distinct error strings tracked per cell for prompt evidence. */
@@ -147,11 +147,6 @@ export interface SupersededCloseRow {
   ok: boolean;
   /** Recorded error text on failed rows, or null. */
   error: string | null;
-}
-
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
@@ -232,7 +227,7 @@ function trackRow(track: AdverseTrack, row: SupersededCloseRow, errorMax = TRACK
   track.lastMs = Math.max(track.lastMs, row.atMs);
   track.recuts.add(row.supersededBy);
   if (row.error !== null) {
-    const text = fieldText(row.error);
+    const text = fieldText(row.error, 160);
     if (text !== '' && !track.errors.includes(text) && track.errors.length < errorMax) {
       track.errors.push(text);
     }

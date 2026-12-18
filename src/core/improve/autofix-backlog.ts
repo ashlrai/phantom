@@ -99,7 +99,9 @@ import { FIXER_IDS } from '../autofix/types.js';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump, seenText } from './backlog-shared.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
 
 /** Items one call may emit; cells are bounded by fixer×action and incident-class diversity. */
 export const AUTOFIX_BACKLOG_MAX_ITEMS = 8;
@@ -123,8 +125,7 @@ export const AUTOFIX_MIN_INCIDENTS = 3;
 export const AUTOFIX_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Example targets/keys quoted inside one prompt. */
 const MAX_EXAMPLES = 3;
 /** Distinct result/reason tallies quoted inside one prompt. */
@@ -240,16 +241,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Bounded no-control text: the writer's identity fields never carry control characters. */
-function boundedText(value: unknown, max: number): value is string {
-  if (typeof value !== 'string' || value.length < 1 || value.length > max) return false;
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 /**
  * Pure: validate one parsed autofix.jsonl line against the writer's
  * LedgerLine contract — the fields the fold reads plus the closed
@@ -266,9 +257,9 @@ export function parseAutofixActionEntry(value: unknown): AutofixActionRow | null
   const fixer = value['fixer'];
   if (typeof fixer !== 'string' || !FIXER_VOCABULARY.has(fixer)) return null;
   const target = value['target'];
-  if (!boundedText(target, 200)) return null;
+  if (!isBoundedString(target, 200)) return null;
   const action = value['action'];
-  if (!boundedText(action, 120)) return null;
+  if (!isBoundedString(action, 120)) return null;
   const result = value['result'];
   if (typeof result !== 'string' || !RESULT_VOCABULARY.has(result)) return null;
   return { atMs, utcDay: utcDayOf(atMs), fixer, target, action, result };
@@ -347,15 +338,6 @@ export function parseAutofixIncidentJournal(text: string): { rows: AutofixIncide
   return { rows, invalidRows };
 }
 
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
-}
-
 function tallyOf(map: Map<string, number>, max: number): AutofixTally[] {
   return [...map.entries()]
     .map(([text, count]) => ({ text, count }))
@@ -414,7 +396,7 @@ export function foldAutofixActionCells(
       rows: cell.rows,
       units: cell.targets.size,
       days: cell.days,
-      examples: [...cell.targets].slice(0, MAX_EXAMPLES).map((target) => fieldText(target)),
+      examples: [...cell.targets].slice(0, MAX_EXAMPLES).map((target) => fieldText(target, 160)),
       firstSeen: cell.firstMs === null ? null : new Date(cell.firstMs).toISOString(),
       lastSeen: cell.lastMs === null ? null : new Date(cell.lastMs).toISOString(),
       lowerBound,
@@ -458,7 +440,7 @@ export function foldAutofixIncidentCells(
     cell.rows += 1;
     cell.keys.add(row.key);
     cell.days.add(row.utcDay);
-    bump(cell.reasons, fieldText(row.reason) || '(no reason recorded)');
+    bump(cell.reasons, fieldText(row.reason, 160) || '(no reason recorded)');
     cell.firstMs = cell.firstMs === null ? row.atMs : Math.min(cell.firstMs, row.atMs);
     cell.lastMs = cell.lastMs === null ? row.atMs : Math.max(cell.lastMs, row.atMs);
   }
@@ -470,7 +452,7 @@ export function foldAutofixIncidentCells(
       rows: cell.rows,
       days: cell.days,
       reasons: tallyOf(cell.reasons, MAX_PROMPT_TALLIES),
-      examples: [...cell.keys].slice(0, MAX_EXAMPLES).map((incidentKey) => fieldText(incidentKey)),
+      examples: [...cell.keys].slice(0, MAX_EXAMPLES).map((incidentKey) => fieldText(incidentKey, 160)),
       firstSeen: cell.firstMs === null ? null : new Date(cell.firstMs).toISOString(),
       lastSeen: cell.lastMs === null ? null : new Date(cell.lastMs).toISOString(),
       lowerBound,
@@ -485,13 +467,6 @@ const NO_CHANGE = 'If the window has rolled forward, the rows were a one-off bur
 
 function tallyText(tallies: readonly AutofixTally[]): string {
   return tallies.map((t) => `'${t.text}' ×${t.count}`).join(', ');
-}
-
-function seenText(firstSeen: string | null, lastSeen: string | null): string {
-  if (firstSeen === null || lastSeen === null) return '';
-  return firstSeen === lastSeen
-    ? ` Recorded ${firstSeen}.`
-    : ` Recorded ${firstSeen} through ${lastSeen}.`;
 }
 
 function examplesText(examples: readonly string[]): string {

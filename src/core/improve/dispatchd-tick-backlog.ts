@@ -100,7 +100,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
 export const DISPATCHD_TICK_MAX_ITEMS = 8;
@@ -127,8 +128,7 @@ export const DISPATCHD_TICK_MIN_DAYS = 2;
 export const DISPATCHD_TICK_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The journal's path inside the fleet runs dir. */
 const DISPATCHD_LOG_RELATIVE = 'dispatchd.log';
 
@@ -188,13 +188,8 @@ export interface DispatchdTickItemsOptions {
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const validName = (raw: string): string | null => {
-  const name = fieldText(raw);
+  const name = fieldText(raw, 160);
   return SLOW_NAME_RE.test(name) ? name : null;
 };
 

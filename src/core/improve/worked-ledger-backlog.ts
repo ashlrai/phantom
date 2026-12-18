@@ -69,6 +69,7 @@ import {
   type WorkedLedgerSourceQuality,
   type WorkedOutcome,
 } from '../fleet/worked-ledger.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
 
 /** Items one call may emit; the cell space is five outcome classes plus the degraded marker. */
 export const WORKED_LEDGER_BACKLOG_MAX_ITEMS = 6;
@@ -117,11 +118,6 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
 
-function boundedString(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= max &&
-    !Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
-}
-
 // ---------------------------------------------------------------------------
 // Row contract — one WorkedEvent exactly as the writer appends it
 // ---------------------------------------------------------------------------
@@ -148,12 +144,12 @@ interface WorkedRow {
 function projectEvent(event: WorkedEvent): WorkedRow | null {
   if (typeof event !== 'object' || event === null || Array.isArray(event)) return null;
   const itemId = event.itemId;
-  if (!boundedString(itemId, MAX_ITEM_ID_CHARS)) return null;
+  if (!isBoundedString(itemId, MAX_ITEM_ID_CHARS)) return null;
   if (!isWorkedOutcome(event.outcome)) return null;
   if (typeof event.ts !== 'string') return null;
   const tsMs = Date.parse(event.ts);
   if (!Number.isFinite(tsMs)) return null;
-  const proposalId = typeof event.proposalId === 'string' && boundedString(event.proposalId, MAX_ITEM_ID_CHARS)
+  const proposalId = typeof event.proposalId === 'string' && isBoundedString(event.proposalId, MAX_ITEM_ID_CHARS)
     ? event.proposalId
     : null;
   return { itemId, outcome: event.outcome, tsMs, proposalId, marker: itemId.startsWith(SWEPT_MARKER_PREFIX) };

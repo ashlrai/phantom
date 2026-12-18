@@ -40,6 +40,7 @@ import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-sto
 import { actionIdFor, buildLeaderActionDraft, leaderRoot, newMemoId, type AnyLeaderActionDraft } from './leader-memo.js';
 import type { LeaderAction } from './leader-types.js';
 import type { LeaderRunDeps } from './leader.js';
+import { clipText } from '../util/clip-text.js';
 
 // ---------------------------------------------------------------------------
 // Limits
@@ -95,11 +96,6 @@ function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'item';
 }
 
-function clip(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
 function brief(what: string, evidence: string): string {
   return `In ${VERSE_REPO} (Phantom): ${what}\n\nEvidence: ${evidence}\n\nFirst verify the premise against the code; if it is already fixed, say so and stop. Otherwise deliver one focused change with tests that prove it, and say in the PR how you verified it.`;
 }
@@ -143,21 +139,21 @@ export function collectImprovementCandidates(inputs: DriveInputs, nowMs: number)
   }
   for (const [code, c] of causes) {
     if (c.count < 2) continue;
-    const title = clip(`Stop "${c.label}" failures (${c.count} in ${DRIVE_LIMITS.retroWindowDays}d)`, 120);
-    const evidence = `${c.count} fleet/cloud tasks ended with root cause ${code} in the last ${DRIVE_LIMITS.retroWindowDays} days; latest: ${clip(c.detail, 200)}`;
+    const title = clipText(`Stop "${c.label}" failures (${c.count} in ${DRIVE_LIMITS.retroWindowDays}d)`, 120);
+    const evidence = `${c.count} fleet/cloud tasks ended with root cause ${code} in the last ${DRIVE_LIMITS.retroWindowDays} days; latest: ${clipText(c.detail, 200)}`;
     out.push({ id: `retro:${code}`, title, brief: brief(`remove the cause of the recurring "${c.label}" task failures (${code}).`, evidence), source: 'retro', leverage: 2 + c.count * 2, size: 'pr', evidence });
   }
 
   // The Leader's own reliability.
   if (inputs.leader.consecutiveFailures >= 2) {
-    const evidence = `${inputs.leader.consecutiveFailures} Leader runs in a row produced no memo; last reason: ${clip(inputs.leader.lastFailureReason ?? 'unknown', 200)}`;
+    const evidence = `${inputs.leader.consecutiveFailures} Leader runs in a row produced no memo; last reason: ${clipText(inputs.leader.lastFailureReason ?? 'unknown', 200)}`;
     out.push({ id: 'failure:leader-runs', title: 'Make the Leader run reliably', brief: brief('make the Leader memo run succeed reliably (seat chain, timeouts, parse).', evidence), source: 'failure', leverage: 6 + inputs.leader.consecutiveFailures, size: 'pr', evidence });
   }
 
   // Needs-you friction: escalations that waited more than a day.
   const stale = inputs.escalations.filter((a) => a.status === 'escalated' && nowMs - Date.parse(a.createdAt) > 86_400_000);
   if (stale.length >= 2) {
-    const evidence = `${stale.length} escalated Leader asks waited over 24 h (e.g. "${clip(stale[0]!.summary, 120)}")`;
+    const evidence = `${stale.length} escalated Leader asks waited over 24 h (e.g. "${clipText(stale[0]!.summary, 120)}")`;
     out.push({ id: 'needs-you:stale-escalations', title: 'Cut Needs-you friction for escalations', brief: brief('make escalated Leader asks answerable in one tap (clear summary, Approve / Veto, the grant step they need).', evidence), source: 'needs-you', leverage: 3 + stale.length, size: 'small', evidence });
   }
 
@@ -172,8 +168,8 @@ export function collectImprovementCandidates(inputs: DriveInputs, nowMs: number)
   // Competitive gates still open.
   if (inputs.competitive) {
     for (const { gate, boundary } of competitiveGaps(inputs.competitive).slice(0, 5)) {
-      const evidence = `Competitive acceptance gate "${gate}": ${clip(boundary, 240)}`;
-      out.push({ id: `competitive:${slug(gate)}`, title: clip(`Close the "${gate}" gap`, 120), brief: brief(`move the "${gate}" acceptance gate forward by one verifiable step.`, evidence), source: 'competitive', leverage: 3, size: 'pr', evidence });
+      const evidence = `Competitive acceptance gate "${gate}": ${clipText(boundary, 240)}`;
+      out.push({ id: `competitive:${slug(gate)}`, title: clipText(`Close the "${gate}" gap`, 120), brief: brief(`move the "${gate}" acceptance gate forward by one verifiable step.`, evidence), source: 'competitive', leverage: 3, size: 'pr', evidence });
     }
   }
   return out.sort((a, b) => b.leverage - a.leverage || a.id.localeCompare(b.id));
@@ -466,8 +462,8 @@ export function driveReportText(selections: readonly DriveSelection[], actions: 
       : a.status === 'applied' ? (a.kind === 'backlog.add' ? 'queued' : 'launched')
         : a.status === 'scheduled' ? `launches ${a.applyAfter ? a.applyAfter.slice(11, 16) : 'soon'} unless you veto`
           : a.status === 'escalated' ? 'needs you (outside the grant)'
-            : `${a.status}${a.statusReason ? ` — ${clip(a.statusReason, 80)}` : ''}`;
-    lines.push(`• [${s.lane}] ${clip(s.candidate.title, 90)} — ${state}`);
+            : `${a.status}${a.statusReason ? ` — ${clipText(a.statusReason, 80)}` : ''}`;
+    lines.push(`• [${s.lane}] ${clipText(s.candidate.title, 90)} — ${state}`);
   });
   return lines.join('\n');
 }

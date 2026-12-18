@@ -33,14 +33,11 @@ import {
   type DirectiveChip,
 } from './thread-types.js';
 import { formatDateTime } from '../../../components/format/locale-format.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Narrowing
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 const optString = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
@@ -369,7 +366,6 @@ export function clockTime(iso: string): string {
 
 /** Longest message the composer sends (the server may cap lower and say so). */
 export const LEADER_MESSAGE_MAX = 4_000;
-
 
 /** Optional newer/invalid presentation metadata never changes the readable question. */
 export function narrowQuestionForm(raw: unknown): LeaderQuestionForm | null {

@@ -69,6 +69,7 @@ import { releaseAnnounceJournalPath, releaseLiveObservationsPath } from '../flee
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { isRecord } from '../util/is-record.js';
+import { utcDay } from '../util/iso-time.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -129,10 +130,6 @@ interface ObservationRow {
   live: boolean;
   published: JournalMilestone | null;
   feedReady: JournalMilestone | null;
-}
-
-function utcDay(tsMs: number): string {
-  return new Date(tsMs).toISOString().slice(0, 10);
 }
 
 function cleanReason(reason: string | null): string {

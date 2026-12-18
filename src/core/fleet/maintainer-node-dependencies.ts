@@ -7,6 +7,7 @@ import { parse as parseToml } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
 import { runVerifySubprocessAsync } from '../run/verify-commands.js';
 import type { VerifyCommand } from '../run/verify-commands.js';
+import { asRecord } from '../util/is-record.js';
 
 const LIMIT = 20_000;
 const REGISTRY = 'https://registry.npmjs.org/';
@@ -19,9 +20,7 @@ const inside = (root: string, path: string): boolean => {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 };
 function fail(reason: string): never { throw new Error(`maintainer Node dependencies: ${reason}`); }
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
+
 function pathPresent(path: string): boolean {
   try { lstatSync(path); return true; }
   catch (error) {
@@ -134,7 +133,7 @@ function workspaceNames(worktree: string, root: string, importers: readonly stri
     const path = join(dir, 'package.json');
     if (!existsSync(path)) continue;
     let manifest: Record<string, unknown> | null;
-    try { manifest = object(JSON.parse(regularBytes(path).toString('utf8'))); } catch { return fail('invalid-workspace-manifest'); }
+    try { manifest = asRecord(JSON.parse(regularBytes(path).toString('utf8'))); } catch { return fail('invalid-workspace-manifest'); }
     if (typeof manifest?.['name'] === 'string') names.add(manifest['name']);
   }
   return names;
@@ -166,31 +165,31 @@ function localReference(
 }
 
 function dependencyEntries(value: unknown): Record<string, unknown> | null {
-  return value === undefined ? null : object(value);
+  return value === undefined ? null : asRecord(value);
 }
 
 function validatePnpm(text: string, worktree: string, root: string): number {
   let doc: Record<string, unknown> | null;
-  try { doc = object(parseYaml(text, { uniqueKeys: true })); } catch { return fail('malformed-pnpm-lock'); }
+  try { doc = asRecord(parseYaml(text, { uniqueKeys: true })); } catch { return fail('malformed-pnpm-lock'); }
   if (!doc) fail('invalid-pnpm-lock');
   const version = doc['lockfileVersion'];
   if (!(version === '9.0' || version === 9 || version === 9.0)) fail('unsupported-lockfile-version');
   if ('patchedDependencies' in doc) fail('patched-dependencies');
   if ('registries' in doc) fail('custom-registry');
-  const importers = object(doc['importers']);
-  const packages = object(doc['packages']);
+  const importers = asRecord(doc['importers']);
+  const packages = asRecord(doc['packages']);
   if (!importers || !packages) fail('unsupported-pnpm-lock-schema');
   if (Object.keys(importers).length > LIMIT) fail('package-count-limit');
   if (Object.keys(packages).length > LIMIT) fail('package-count-limit');
   const names = workspaceNames(worktree, root, Object.keys(importers));
   for (const [importer, value] of Object.entries(importers)) {
-    const entry = object(value);
+    const entry = asRecord(value);
     if (!entry) fail('invalid-workspace-importer');
     for (const section of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
       const deps = dependencyEntries(entry[section]);
       if (entry[section] !== undefined && !deps) fail('invalid-workspace-dependencies');
       for (const [name, raw] of Object.entries(deps ?? {})) {
-        const dep = object(raw);
+        const dep = asRecord(raw);
         if (!dep || typeof dep['version'] !== 'string') fail('invalid-workspace-dependency');
         const specifier = typeof dep['specifier'] === 'string' ? dep['specifier'] : undefined;
         localReference(specifier, worktree, root, importer, name, names);
@@ -200,8 +199,8 @@ function validatePnpm(text: string, worktree: string, root: string): number {
     }
   }
   for (const [key, raw] of Object.entries(packages)) {
-    const pkg = object(raw);
-    const resolution = object(pkg?.['resolution']);
+    const pkg = asRecord(raw);
+    const resolution = asRecord(pkg?.['resolution']);
     if (!pkg || !resolution) fail('unsupported-package-resolution');
     if ('repo' in resolution || 'commit' in resolution) fail('git-source');
     if ('registry' in resolution) fail('custom-registry');
@@ -287,18 +286,18 @@ function bunPackageName(key: string): string {
 
 function validateBun(text: string, worktree: string, root: string): number {
   let doc: Record<string, unknown> | null;
-  try { doc = object(JSON.parse(stripJsonc(text))); } catch { return fail('malformed-bun-lock'); }
+  try { doc = asRecord(JSON.parse(stripJsonc(text))); } catch { return fail('malformed-bun-lock'); }
   if (!doc) fail('invalid-bun-lock');
   if (!(doc['lockfileVersion'] === 1 || doc['lockfileVersion'] === '1')) fail('unsupported-lockfile-version');
   if ('patchedDependencies' in doc) fail('patched-dependencies');
-  const packages = object(doc['packages']);
-  const workspaces = object(doc['workspaces']);
+  const packages = asRecord(doc['packages']);
+  const workspaces = asRecord(doc['workspaces']);
   if (!packages || !workspaces) fail('unsupported-bun-lock-schema');
   if (Object.keys(workspaces).length > LIMIT) fail('package-count-limit');
   if (Object.keys(packages).length > LIMIT) fail('package-count-limit');
   const names = workspaceNames(worktree, root, Object.keys(workspaces));
   for (const [importer, raw] of Object.entries(workspaces)) {
-    const entry = object(raw);
+    const entry = asRecord(raw);
     if (!entry) fail('invalid-workspace-importer');
     for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
       const deps = dependencyEntries(entry[section]);
@@ -310,9 +309,9 @@ function validateBun(text: string, worktree: string, root: string): number {
     }
   }
   for (const [key, raw] of Object.entries(packages)) {
-    if (!Array.isArray(raw) || typeof raw[0] !== 'string' || !object(raw[2])) fail('unsupported-bun-package-entry');
+    if (!Array.isArray(raw) || typeof raw[0] !== 'string' || !asRecord(raw[2])) fail('unsupported-bun-package-entry');
     const resolved = raw[0] as string;
-    const metadata = object(raw[2])!;
+    const metadata = asRecord(raw[2])!;
     let local = false;
     if (/^(?:file:|link:|workspace:)/.test(resolved)) {
       local = localReference(resolved, worktree, root, '.', bunPackageName(key), names);
@@ -328,16 +327,16 @@ function validateBun(text: string, worktree: string, root: string): number {
 
 function validateNpm(text: string, worktree: string, root: string): number {
   let doc: Record<string, unknown> | null;
-  try { doc = object(JSON.parse(text)); } catch { return fail('malformed-package-lock'); }
+  try { doc = asRecord(JSON.parse(text)); } catch { return fail('malformed-package-lock'); }
   if (!doc) fail('invalid-package-lock');
   if (doc['lockfileVersion'] !== 3) fail('unsupported-lockfile-version');
   if ('patchedDependencies' in doc) fail('patched-dependencies');
-  const packages = object(doc['packages']);
+  const packages = asRecord(doc['packages']);
   if (!packages) fail('unsupported-package-lock-schema');
   const entries = Object.entries(packages).filter(([path]) => path !== '');
   if (entries.length > LIMIT) fail('package-count-limit');
   for (const [path, raw] of entries) {
-    const pkg = object(raw);
+    const pkg = asRecord(raw);
     if (!pkg) fail('invalid-package-lock-entry');
     const resolved = pkg['resolved'];
     if (pkg['link'] === true) {
@@ -384,12 +383,12 @@ function allowedBunfig(text: string): void {
   let doc: Record<string, unknown>;
   try { doc = parseToml(text, { unsafeKeyBehaviour: 'throw' }); } catch { return fail('invalid-package-config'); }
   const visit = (value: unknown, parent: string | null = null): void => {
-    const row = object(value);
+    const row = asRecord(value);
     if (!row) return;
     for (const [key, field] of Object.entries(row)) {
       if (parent === null && key === 'install') { visit(field, 'install'); continue; }
       if (!ALLOWED_CONFIG.has(key.toLowerCase())) fail('disallowed-package-config');
-      if (object(field)) visit(field, key);
+      if (asRecord(field)) visit(field, key);
     }
   };
   visit(doc);
@@ -400,11 +399,11 @@ function allowedYarnrc(text: string, yaml: boolean): void {
     let doc: unknown;
     try { doc = parseYaml(text, { uniqueKeys: true }); } catch { return fail('invalid-package-config'); }
     const visit = (value: unknown): void => {
-      const row = object(value);
+      const row = asRecord(value);
       if (!row) return;
       for (const [key, field] of Object.entries(row)) {
         if (!ALLOWED_CONFIG.has(key.toLowerCase())) fail('disallowed-package-config');
-        if (object(field)) visit(field);
+        if (asRecord(field)) visit(field);
       }
     };
     visit(doc);
@@ -446,7 +445,7 @@ function declaredManager(directory: string): MaintainerNodeManager | null {
   const path = join(directory, 'package.json');
   if (!existsSync(path)) return null;
   let manifest: Record<string, unknown> | null;
-  try { manifest = object(JSON.parse(regularBytes(path).toString('utf8'))); } catch { return fail('invalid-package-manifest'); }
+  try { manifest = asRecord(JSON.parse(regularBytes(path).toString('utf8'))); } catch { return fail('invalid-package-manifest'); }
   const value = manifest?.['packageManager'];
   if (typeof value !== 'string') return null;
   const name = value.split('@', 1)[0];

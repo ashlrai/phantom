@@ -13,6 +13,7 @@ import { buildExecutionFeedback, lookupExecutionFeedback } from './execution-fee
 import type { ExecutionFeedbackSnapshot, ExecutionProposalRead } from './execution-feedback.js';
 import { isSafeExecutionIdentity } from './attempt-identity.js';
 import type { ExecutionFeedbackCaseDetail, ExecutionCaseTimelineEntry } from './execution-feedback-case-types.js';
+import { asRecord } from '../util/is-record.js';
 
 interface AuthenticatedMerge {
   source: 'github-host' | 'local-default-branch';
@@ -31,9 +32,7 @@ export interface ExecutionCaseSources {
   readableRuns: ReadonlySet<string>;
   nowMs: number;
 }
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
+
 function instant(value: unknown, nowMs: number): string | null {
   if (typeof value !== 'string') return null;
   const ms = Date.parse(value);
@@ -68,7 +67,7 @@ export function buildExecutionFeedbackCase(caseId: string, sources: ExecutionCas
   const proposals = new Map<string, Record<string, unknown>>();
   const conflicted = new Set<string>();
   for (const raw of sources.proposalRecords) {
-    const p = record(raw);
+    const p = asRecord(raw);
     if (!p || !isSafeExecutionIdentity(p.id) || !correlation.proposalIds.includes(p.id)) continue;
     // An ID alone must not borrow a different attempt's proposal.
     if (p.runId !== correlation.runId || p.trajectoryId !== correlation.trajectoryId) { invalidRecords++; conflicted.add(p.id); continue; }
@@ -78,7 +77,7 @@ export function buildExecutionFeedbackCase(caseId: string, sources: ExecutionCas
   }
   for (const id of conflicted) proposals.delete(id);
   for (const [id, p] of proposals) {
-    const verify = record(p.verifyResult);
+    const verify = asRecord(p.verifyResult);
     if (verify && typeof verify.passed === 'boolean') {
       const at = instant(verify.verifiedAt, sources.nowMs);
       const bound = p.isPartial !== true && typeof p.diffHash === 'string' && /^[a-f0-9]{64}$/u.test(p.diffHash)
@@ -107,10 +106,10 @@ export function buildExecutionFeedbackCase(caseId: string, sources: ExecutionCas
     const badPrs = new Set<string>();
     for (const entry of rows) {
       if (entry.kind !== 'pr:opened' && entry.kind !== 'merge:landed') continue;
-      const d = record(entry.data);
+      const d = asRecord(entry.data);
       if (!d || typeof d.proposalId !== 'string' || !proposals.has(d.proposalId)) continue;
       const expectedRepo = sources.repoIdentities.get(d.proposalId);
-      const expectedHead = record(proposals.get(d.proposalId)?.remoteHandoff)?.expectedHeadOid;
+      const expectedHead = asRecord(proposals.get(d.proposalId)?.remoteHandoff)?.expectedHeadOid;
       const at = instant(entry.kind === 'pr:opened' ? d.at : d.landedAt, sources.nowMs);
       const number = entry.kind === 'pr:opened' ? d.number : d.prNumber;
       const href = executionCasePrHref(d.repo, number);
@@ -145,7 +144,7 @@ export function buildExecutionFeedbackCase(caseId: string, sources: ExecutionCas
         href: executionCasePrHref(landing.repo, landing.prNumber)! });
     }
     for (const entry of rows) {
-      const d = record(entry.data);
+      const d = asRecord(entry.data);
       if (!d || entry.kind !== 'post-merge:result' && entry.kind !== 'revert:landed') continue;
       const landingId = entry.kind === 'post-merge:result' ? d.landingId : d.revertsLandingId;
       const landing = typeof landingId === 'string' ? landings.get(landingId) : undefined;

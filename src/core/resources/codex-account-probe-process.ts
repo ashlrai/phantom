@@ -6,6 +6,7 @@ import { canonical } from '../universe/artifacts.js';
 import { readCodexNativeCredits } from './codex-credits.js';
 import { normalizeCodexResourceObservation, qualifyCodexWeeklyDeadlines } from './provider-observations.js';
 import type { CodexProbeProcessInput, CodexProbeProcessOutput } from './codex-account-probe.js';
+import { isRecord } from '../util/is-record.js';
 
 // Installed codex-cli 0.136.0 generated schema and official App Server protocol:
 // https://learn.chatgpt.com/docs/app-server (checked 2026-09-07).
@@ -20,16 +21,13 @@ const PLAN_TYPES = new Set(['free', 'go', 'plus', 'pro', 'prolite', 'team', 'sel
   'business', 'enterprise_cbp_usage_based', 'enterprise', 'edu', 'unknown']);
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= max &&
     [...value].every((character) => character.charCodeAt(0) >= 32 &&
       !(character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159));
 }
 function validInput(value: unknown): value is CodexProbeProcessInput {
-  return record(value) && Object.keys(value).length === 6 && value.schemaVersion === 1 &&
+  return isRecord(value) && Object.keys(value).length === 6 && value.schemaVersion === 1 &&
     Array.isArray(value.command) && value.command.length >= 1 && value.command.length <= 32 &&
     value.command.every((part) => text(part, 4_096)) && isAbsolute(value.command[0]) &&
     typeof value.workerId === 'string' && ID.test(value.workerId) && Array.isArray(value.bucketIds) &&
@@ -103,8 +101,8 @@ function start(input: CodexProbeProcessInput): void {
     try { child.stdin.write(JSON.stringify(value) + '\n'); } catch { fail('probe-protocol-invalid'); }
   }
   function account(value: unknown): { accountHint: string; planType: string } | null {
-    if (!record(value) || typeof value.requiresOpenaiAuth !== 'boolean') { fail('probe-protocol-invalid'); return null; }
-    if (!record(value.account)) { fail('probe-account-unavailable'); return null; }
+    if (!isRecord(value) || typeof value.requiresOpenaiAuth !== 'boolean') { fail('probe-protocol-invalid'); return null; }
+    if (!isRecord(value.account)) { fail('probe-account-unavailable'); return null; }
     if (value.account.type !== 'chatgpt' || !value.requiresOpenaiAuth) { fail('probe-account-unsupported'); return null; }
     const email = value.account.email; const planType = value.account.planType;
     if (!text(email, 320) || !email.trim() || typeof planType !== 'string' || !PLAN_TYPES.has(planType)) {
@@ -116,7 +114,7 @@ function start(input: CodexProbeProcessInput): void {
   function message(value: unknown): void {
     if (terminating || ending && output.status === 'failed') return;
     if (++messages > MAX_MESSAGES) { fail('probe-output-limit'); return; }
-    if (!record(value)) { fail('probe-protocol-invalid'); return; }
+    if (!isRecord(value)) { fail('probe-protocol-invalid'); return; }
     if (Object.hasOwn(value, 'method')) {
       if (Object.hasOwn(value, 'id')) { fail('probe-server-request-refused'); return; }
       // Native 0.153.4 adds emission time to unsolicited notifications. It is
@@ -133,7 +131,7 @@ function start(input: CodexProbeProcessInput): void {
     if (Object.hasOwn(value, 'error')) { fail('probe-provider-error'); return; }
     if (pending === 1) {
       const info = value.result;
-      if (!record(info) || !text(info.codexHome, 4_096) || !isAbsolute(info.codexHome) ||
+      if (!isRecord(info) || !text(info.codexHome, 4_096) || !isAbsolute(info.codexHome) ||
         !text(info.userAgent, 512) || !text(info.platformFamily, 128) || !text(info.platformOs, 128)) {
         fail('probe-protocol-invalid'); return;
       }

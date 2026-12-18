@@ -86,6 +86,7 @@ import {
   type LedgerReadResult,
 } from './types.js';
 import { isRecord } from '../util/is-record.js';
+import { asString } from '../util/as-string.js';
 
 // ---------------------------------------------------------------------------
 // Paths and limits
@@ -275,10 +276,6 @@ function emptyIndex(): MutableIndex {
   };
 }
 
-function str(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
 function int(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
 }
@@ -293,7 +290,7 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
   const data = entry.data as unknown as Record<string, unknown>;
   switch (entry.kind) {
     case 'ledger:genesis':
-      index.genesisHostBinding = str(data['hostBinding']);
+      index.genesisHostBinding = asString(data['hostBinding']);
       return;
     case 'ledger:recovered': {
       const floor = int(data['grantSeqFloor']) ?? 0;
@@ -302,7 +299,7 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
       return;
     }
     case 'grant:accepted': {
-      const grantId = str(data['grantId']);
+      const grantId = asString(data['grantId']);
       const grantSeq = int(data['grantSeq']);
       if (!grantId || grantSeq === null) return;
       const accepted: LedgerAcceptedGrant = {
@@ -311,9 +308,9 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
         seq: entry.seq,
         at: entry.at,
         stageIds: Array.isArray(data['stageIds']) ? (data['stageIds'] as unknown[]).filter((s): s is string => typeof s === 'string') : [],
-        expiresAt: str(data['expiresAt']),
-        authoritySurfaceDigest: str(data['authoritySurfaceDigest']) ?? '',
-        envelopeDigest: str(data['envelopeDigest']) ?? '',
+        expiresAt: asString(data['expiresAt']),
+        authoritySurfaceDigest: asString(data['authoritySurfaceDigest']) ?? '',
+        envelopeDigest: asString(data['envelopeDigest']) ?? '',
       };
       index.accepted.set(grantId, accepted);
       index.lastAccepted = accepted;
@@ -324,20 +321,20 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
       index.expiredGrantIds.delete(grantId);
       index.carried.delete(grantId);
       // Installed on a signed release: that version is the carry floor from the start.
-      const releaseVersion = str(data['releaseVersion']);
+      const releaseVersion = asString(data['releaseVersion']);
       if (releaseVersion) index.carried.set(grantId, { digests: new Set(), versions: [releaseVersion] });
       return;
     }
     case 'grant:revoked': {
-      const grantId = str(data['grantId']);
+      const grantId = asString(data['grantId']);
       const floor = int(data['minGrantSeq']);
       if (grantId) index.revokedGrantIds.add(grantId);
       if (floor !== null) index.minGrantSeq = Math.max(index.minGrantSeq, floor);
       return;
     }
     case 'grant:paused': {
-      const grantId = str(data['grantId']);
-      const code = str(data['code']) as GrantPauseCode | null;
+      const grantId = asString(data['grantId']);
+      const code = asString(data['code']) as GrantPauseCode | null;
       if (!grantId || !code) return;
       const codes = index.pausedCodes.get(grantId) ?? new Set<GrantPauseCode>();
       codes.add(code);
@@ -345,14 +342,14 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
       return;
     }
     case 'grant:expired': {
-      const grantId = str(data['grantId']);
+      const grantId = asString(data['grantId']);
       if (grantId) index.expiredGrantIds.add(grantId);
       return;
     }
     case 'grant:surface-carried': {
-      const grantId = str(data['grantId']);
-      const digest = str(data['surfaceDigest']);
-      const version = str(data['version']);
+      const grantId = asString(data['grantId']);
+      const digest = asString(data['surfaceDigest']);
+      const version = asString(data['version']);
       if (!grantId || !digest || !version) return;
       const carried = index.carried.get(grantId) ?? { digests: new Set<string>(), versions: [] };
       carried.digests.add(digest);
@@ -361,15 +358,15 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
       return;
     }
     case 'switch:changed': {
-      const to = str(data['to']);
+      const to = asString(data['to']);
       if (to === 'off' || to === 'propose' || to === 'autonomous') index.lastSwitch = { to, at: entry.at };
       return;
     }
     case 'rollout:advanced':
     case 'rollout:regressed': {
-      const grantId = str(data['grantId']);
+      const grantId = asString(data['grantId']);
       const stageIndex = int(data['toStageIndex']);
-      const stageId = str(data['toStageId']);
+      const stageId = asString(data['toStageId']);
       if (!grantId || stageIndex === null || !stageId) return;
       index.rollout.set(grantId, {
         grantId,
@@ -378,8 +375,8 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
         enteredAt: entry.at,
         entrySeq: entry.seq,
         move: entry.kind === 'rollout:advanced' ? 'advanced' : 'regressed',
-        fromStageId: str(data['fromStageId']),
-        breach: entry.kind === 'rollout:regressed' ? str(data['breach']) : null,
+        fromStageId: asString(data['fromStageId']),
+        breach: entry.kind === 'rollout:regressed' ? asString(data['breach']) : null,
       });
       return;
     }
@@ -391,15 +388,15 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
     // carried it: a revert must never be counted as a merge toward advancing.
     const kind = (entry.kind === 'merge:landed' && data['kind'] === 'revert' ? 'revert:landed' : entry.kind) as LedgerEvidenceKind;
     let landingId: string | null = null;
-    if (kind === 'post-merge:result' || kind === 'revert:failed') landingId = str(data['landingId']);
-    else if (kind === 'merge:landed' || kind === 'revert:landed') landingId = str(data['id']);
+    if (kind === 'post-merge:result' || kind === 'revert:failed') landingId = asString(data['landingId']);
+    else if (kind === 'merge:landed' || kind === 'revert:landed') landingId = asString(data['id']);
     const verdict = kind === 'post-merge:result' && (data['verdict'] === 'green' || data['verdict'] === 'red')
       ? data['verdict']
       : null;
     const row: LedgerEvidenceRow = { seq: entry.seq, at: entry.at, kind, repo: entry.repo, landingId, verdict };
-    if (kind === 'revert:landed') row.revertsLandingId = str(data['revertsLandingId']);
+    if (kind === 'revert:landed') row.revertsLandingId = asString(data['revertsLandingId']);
     if (kind === 'reserve:breach') {
-      row.seatId = str(data['seatId']);
+      row.seatId = asString(data['seatId']);
       row.window = data['window'] === 'session' || data['window'] === 'weekly' ? data['window'] : null;
     }
     index.evidence.push(row);

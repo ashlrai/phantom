@@ -76,12 +76,15 @@
  */
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
+import { defaultRunsDir } from '../util/runs-dir.js';
 
 /** Items one call may emit; the cell space is parents plus one fleet cell. */
 export const SPAWN_PROPOSALS_BACKLOG_MAX_ITEMS = 12;
@@ -128,22 +131,10 @@ export interface SpawnProposalsItemsOptions {
   now?: Date;
 }
 
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
-
-/** The runs dir the CLI's own resolution picks: absolute ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
-function defaultRunsDir(homeDir: string): string {
-  const env = process.env['ASHLR_RUNS_DIR'];
-  if (env !== undefined && env !== '' && isAbsolute(env)) return env;
-  return join(homeDir, '.ashlr-runs');
-}
 
 // ---------------------------------------------------------------------------
 // Row contract — one SpawnJournalEntry exactly as QueueStore.propose appends it
@@ -156,11 +147,6 @@ interface SpawnProposalRow {
   proposed: number;
   applied: number;
   duplicates: number;
-}
-
-function boundedString(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= max &&
-    !Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
 }
 
 function countField(value: unknown): value is number {
@@ -181,13 +167,13 @@ function countField(value: unknown): value is number {
 function projectSpawnRow(row: Record<string, unknown>): SpawnProposalRow | null {
   if (row['v'] !== 1) return null;
   const at = row['at'];
-  if (!boundedString(at, 64)) return null;
+  if (!isBoundedString(at, 64)) return null;
   const atMs = Date.parse(at);
   if (!Number.isFinite(atMs)) return null;
   const parent = row['parent'];
   if (typeof parent !== 'string' || !JOB_ID.test(parent)) return null;
   const owner = row['owner'];
-  if (!boundedString(owner, MAX_OWNER_CHARS)) return null;
+  if (!isBoundedString(owner, MAX_OWNER_CHARS)) return null;
   const proposed = row['proposed'];
   const applied = row['applied'];
   const duplicates = row['duplicates'];

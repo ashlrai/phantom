@@ -80,7 +80,8 @@ import {
 import { DigestBuilder } from '../reasoning/insights.js';
 import { DAY_MS, scanFeatures, utcDay } from '../reasoning/store.js';
 import type { ReasoningInsight, ReasoningInsightKind } from '../reasoning/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; insights are already capped at 50 and severity-sorted. */
 export const REASONING_INSIGHT_BACKLOG_MAX_ITEMS = 8;
@@ -182,11 +183,6 @@ interface InsightDays {
   turns: Set<string>;
   /** The cluster's sub-kind (failure/error/gave-up/loop/…) — fixed per insight id. */
   variant: string;
-}
-
-/** Journal-derived text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the cluster was a bounded incident the fleet recovered from, the recorded labels reflect provider-side outages or owner-side repo/tooling state no repository change can fix — report no-change and name the evidence.';

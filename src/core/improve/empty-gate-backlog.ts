@@ -114,8 +114,9 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventName, ledgerJobId, ledgerLane, ledgerPhase } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; empty-gate reasons are a small closed vocabulary. */
 export const EMPTY_GATE_MAX_ITEMS = 8;
@@ -173,11 +174,6 @@ export interface EmptyGateItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const dayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

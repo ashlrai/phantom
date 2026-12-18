@@ -105,12 +105,14 @@ import { createHash } from 'node:crypto';
 
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import {
   readAgentOsObserverAttemptReceiptsV1,
   type AgentOsObserverAttemptReadResultV1,
   type AgentOsObserverTerminalOutcomeV1,
 } from '../vision/agent-os-observer-attempt-store.js';
+import { fieldText } from './backlog-shared.js';
+import { parseIsoMs } from '../util/iso-time.js';
 
 /** Items one call may emit: store + capacity + unresolved + up to six adverse outcomes. */
 export const AGENT_OS_OBSERVER_MAX_ITEMS = 12;
@@ -195,19 +197,6 @@ export interface AgentOsObserverItemsOptions {
   windowHours?: number;
   /** Most items one call emits (default AGENT_OS_OBSERVER_MAX_ITEMS). */
   limit?: number;
-}
-
-/** Mirrors the writer's canonicalTimestamp: a short string Date.parse accepts. */
-function parseIsoMs(value: unknown): number | null {
-  if (typeof value !== 'string' || value.length > 40) return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: unknown, max: number): string {
-  return scrubSecrets(typeof value === 'string' ? value : String(value ?? ''))
-    .replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const inWindow = (atMs: number, cutoffMs: number, nowMs: number): boolean =>

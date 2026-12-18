@@ -86,6 +86,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
+import { seenText } from './backlog-shared.js';
 
 /** One item: the severed outcome loop is a single architectural cell, not a per-context family. */
 export const BANDIT_OUTCOME_MAX_ITEMS = 1;
@@ -282,13 +283,6 @@ const EVIDENCE = 'The pass evidence is runs.jsonl under the comms-agent director
 
 /** What this repository owns on the bandit path, stated once. */
 const OWNERSHIP = 'The whole path is this repository\'s own: routeTaskBandit and the bandit gate in src/core/run/router.ts, the sampler and registry contract in src/core/routing/bandit.ts and arms.ts, the lane pick in src/core/comms-agent/route.ts, the run journal in src/core/comms-agent/store.ts and run.ts, and the fleet config\'s router.bandit flag. What this repository does not own is the pinned ops-side dispatcher (contrib/mac/) and whatever host state an operator set — the flag\'s config value is evidence to read, never something a session flips as the fix.';
-
-function seenText(firstSeen: string | null, lastSeen: string | null): string {
-  if (firstSeen === null || lastSeen === null) return '';
-  return firstSeen === lastSeen
-    ? ` Recorded ${firstSeen}.`
-    : ` Recorded ${firstSeen} through ${lastSeen}.`;
-}
 
 function boundText(lowerBound: boolean): string {
   return lowerBound ? ' The journal tail was truncated, so these counts are a lower bound.' : '';

@@ -88,7 +88,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { jobTimelines, parseLedgerTs, type JobTimeline } from '../metrics/loop.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Items one call may emit; lane cells are bounded by lane diversity. */
 export const STRAY_STOP_MAX_ITEMS = 8;
@@ -167,15 +168,6 @@ export interface StrayStopCell {
   lastSeen: string | null;
   /** True when the source ledger's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): StrayStopTally[] {

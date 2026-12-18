@@ -101,6 +101,7 @@ import {
   type ScheduledSyncKind,
 } from './scheduled-sync-pass-journal.js';
 import { unattendedHoldGate } from './discovery-cadence-backlog.js';
+import { ageText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
 export const SCHEDULED_SYNC_BACKLOG_MAX_ITEMS = 10;
@@ -394,12 +395,6 @@ export function scheduledSyncCells(fold: ScheduledSyncFold): SignalAccum[] {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-scheduled-syncs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendBetScoreSyncPass / appendLoopReportSyncPass / appendCiMetricsSyncPass / appendProposalPrSyncPass / appendScheduledSyncPassError in src/core/improve/scheduled-sync-pass-journal.ts — one {v:1, at, sync, state, signals[], detail, intact} row per completed pass of the cloud scheduler\'s hourly sync jobs (syncBetScoring scoring launched bets, syncLoopReport refreshing the self-awareness loop report, syncCiMetrics refreshing ci-metrics.json, syncProposalPrStates resolving recorded draft proposal PRs\' GitHub states — CLOUD_BETS_EVERY_MS / CLOUD_LOOP_EVERY_MS / CLOUD_CI_METRICS_EVERY_MS / CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts). Until the journal existed each pass\'s {intact, reason?} result was computed and only logged once per distinct error, so a sync whose gate read broke, whose refresh kept throwing or whose writes kept failing looked identical to a healthy pass with nothing new to record.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), Phantom is paused or the kill switch is armed (the deliberate-silence gate — the syncs run inside the held jobs, so a held plane writes no rows by design), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the scheduler process than for this read — a moved dir reads as a missing journal, a clean empty source), or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function signalKindText(sync: ScheduledSyncKind, signal: string): string {
   const subject = SYNC_LABELS[sync];

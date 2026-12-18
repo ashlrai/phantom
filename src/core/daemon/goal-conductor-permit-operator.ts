@@ -20,7 +20,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 import type { AshlrConfig } from '../types.js';
 import { fsyncDirectory } from '../util/durability.js';
@@ -55,6 +55,8 @@ import {
 import { sha256Hex } from '../util/sha256.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
 import { isRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { nestedWithin } from '../util/fs-identity.js';
 
 const REQUEST_POLICY = 'goal-conductor-permit-request-v1';
 const SHA40_RE = /^[a-f0-9]{40}$/u;
@@ -160,12 +162,6 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
   return actual.length === expected.length && actual.every((entry, index) => entry === expected[index]);
 }
 
-function iso(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev
     && left.ino === right.ino
@@ -176,12 +172,6 @@ function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
     && left.size === right.size
     && left.mtimeNs === right.mtimeNs
     && left.ctimeNs === right.ctimeNs;
-}
-
-
-function nestedWithin(anchor: string, candidate: string): boolean {
-  const nested = relative(anchor, candidate);
-  return nested === '' || (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
 }
 
 function exactPrivateDirectory(path: string): boolean {
@@ -491,7 +481,7 @@ function parseRequest(value: unknown): GoalConductorPermitRequestV1 | null {
   ])) return null;
   if (value['schemaVersion'] !== 1 || value['policyVersion'] !== REQUEST_POLICY
     || typeof value['requestId'] !== 'string' || !SHA64_RE.test(value['requestId'])
-    || !iso(value['requestedAt'])
+    || !canonicalTimestamp(value['requestedAt'])
     || typeof value['expectedReleaseRevision'] !== 'string'
     || !SHA40_RE.test(value['expectedReleaseRevision'])
     || !Array.isArray(value['trustRoots']) || value['trustRoots'].length < 1

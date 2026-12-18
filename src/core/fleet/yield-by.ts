@@ -15,6 +15,7 @@ import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
 import { queueProducers } from './job-producers.js';
 import { runsRoot } from '../metrics/loop-collect.js';
 import { FILLER_ID, JOB_STOP_RATE, YIELD_MIN_LAUNCHES, yieldTally, type YieldRun } from './slot-yield.js';
+import { median } from '../util/median.js';
 
 export type YieldBy = 'source' | 'lane';
 export const YIELD_SOURCES = ['leader', 'core', 'cl-stream', 'guardian', 'filler', 'other'] as const;
@@ -69,12 +70,6 @@ interface YieldByReport {
 }
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-
-function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
-}
 
 function row(name: string, runs: readonly YieldRun[]): YieldByRow {
   const merged = runs.filter(r => r.merged).length;

@@ -27,6 +27,8 @@ import {
   type PortfolioShadowV1,
   type ValueHypothesisV1,
 } from './value-portfolio.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const AGENT_OS_READ_MODEL_SCHEMA_VERSION = 1 as const;
 export const AGENT_OS_READ_MODEL_MAX_AGE_MS = 5 * 60_000;
@@ -156,17 +158,6 @@ function record(value: unknown): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
-function timestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
 }
 
 function fail(issue: AgentOsReadModelIssueV1): AgentOsReadModelBuildResultV1 {
@@ -374,8 +365,8 @@ export function buildAgentOsReadModelV1(
 ): AgentOsReadModelBuildResultV1 {
   try {
     const input = record(value);
-    if (!input || !exactKeys(input, INPUT_KEYS) || input['schemaVersion'] !== 1 ||
-      !timestamp(input['renderedAt']) || !Array.isArray(input['hypotheses']) ||
+    if (!input || !hasExactKeys(input, INPUT_KEYS) || input['schemaVersion'] !== 1 ||
+      !canonicalTimestamp(input['renderedAt']) || !Array.isArray(input['hypotheses']) ||
       input['hypotheses'].length > MAX_VALUE_HYPOTHESES) return fail('invalid-input');
     if (!verifier || typeof verifier.verifySourceBundle !== 'function' ||
       !verifier.outcomeEvidenceVerifier ||

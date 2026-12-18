@@ -76,7 +76,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { foldBets, type Bet } from '../metrics/bets.js';
 import { readTail } from '../metrics/loop-collect.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; metric cells are bounded by metric diversity. */
 export const BET_OUTCOME_MAX_ITEMS = 8;
@@ -161,11 +162,6 @@ export interface BetOutcomeCell {
   /** ISO bounds of the cell's scorer-killed decisions; null when none carried a timestamp. */
   firstDecided: string | null;
   lastDecided: string | null;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const decidedMs = (bet: Bet): number => (bet.decidedAt === null ? NaN : Date.parse(bet.decidedAt));

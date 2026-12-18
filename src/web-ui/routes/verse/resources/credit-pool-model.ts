@@ -2,21 +2,17 @@ import { formatDecimalMetric } from '../../../components/charts/format-metric.js
 import { usedPercentText } from '../percent-text.js';
 import type { CreditPoolReadView, CreditPoolRowView } from '../../../../core/resources/credit-pool-types.js';
 import type { ClaudeApiGrantView } from '../../../../core/resources/claude-api-grant-types.js';
+import { isPlainObjectRecord } from '../../../../core/util/is-record.js';
+import { canonicalTimestamp } from '../../../../core/util/iso-time.js';
 
 const MAX_BYTES = 1024 * 1024;
 const ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
-function object(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
+
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const own = Reflect.ownKeys(value);
   return own.length === keys.length && own.every(key => typeof key === 'string' && keys.includes(key) && 'value' in Object.getOwnPropertyDescriptor(value, key)!);
 }
-function iso(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const at = Date.parse(value);
-  return Number.isFinite(at) && new Date(at).toISOString() === value;
-}
+
 function decimal(value: unknown): boolean {
   return value === null || typeof value === 'string' && value.length <= 64 && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value));
 }
@@ -37,19 +33,19 @@ function greater(a: string, b: string): boolean {
 /** Incompatible or identity-leaking shapes are unavailable, never a zero wallet. */
 export function narrowCreditPoolsRead(raw: unknown): CreditPoolReadView | null {
   try {
-    if (!object(raw) || !exact(raw, ['v', 'sourceState', 'rows']) || raw.v !== 1 ||
+    if (!isPlainObjectRecord(raw) || !exact(raw, ['v', 'sourceState', 'rows']) || raw.v !== 1 ||
       typeof raw.sourceState !== 'string' || !['healthy', 'missing', 'unavailable'].includes(raw.sourceState) || !dense(raw.rows) ||
       raw.sourceState !== 'healthy' && raw.rows.length !== 0) return null;
     const seen = new Set<string>();
     for (const value of raw.rows) {
-      if (!object(value) || !exact(value, ['poolId', 'accountId', 'provider', 'kind', 'amount', 'total', 'unit', 'surface', 'capturedAt',
+      if (!isPlainObjectRecord(value) || !exact(value, ['poolId', 'accountId', 'provider', 'kind', 'amount', 'total', 'unit', 'surface', 'capturedAt',
         'expiresAt', 'expiryKind', 'source', 'identityState', 'evidenceState', 'expiryState']) ||
         typeof value.poolId !== 'string' || !ID.test(value.poolId) || typeof value.accountId !== 'string' || !ID.test(value.accountId) ||
         typeof value.provider !== 'string' || !['claude', 'codex', 'grok'].includes(value.provider) ||
-        !decimal(value.amount) || !decimal(value.total) || !iso(value.capturedAt) || !(value.expiresAt === null || iso(value.expiresAt)) ||
+        !decimal(value.amount) || !decimal(value.total) || !canonicalTimestamp(value.capturedAt) || !(value.expiresAt === null || canonicalTimestamp(value.expiresAt)) ||
         typeof value.expiryKind !== 'string' || !['fixed', 'rolling-release', 'unknown'].includes(value.expiryKind) ||
         (value.expiryKind === 'unknown') !== (value.expiresAt === null) ||
-        !object(value.source) || !exact(value.source, ['kind', 'adapter']) ||
+        !isPlainObjectRecord(value.source) || !exact(value.source, ['kind', 'adapter']) ||
         typeof value.identityState !== 'string' || !['matched', 'unknown', 'mismatch'].includes(value.identityState) ||
         typeof value.evidenceState !== 'string' || !['recorded', 'current-native', 'stale-native', 'identity-unknown', 'identity-mismatch'].includes(value.evidenceState) ||
         typeof value.expiryState !== 'string' || !['upcoming', 'expired', 'unknown'].includes(value.expiryState) ||

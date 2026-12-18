@@ -1,4 +1,6 @@
 /** Offline RADAR model inventory comparison. No provider access or routing changes. */
+import { isRecord } from '../util/is-record.js';
+
 export interface RadarModel {
   id: string;
   /** Only explicitly advertised capabilities; absent means unknown. */
@@ -9,10 +11,6 @@ export interface ModelcapsDiff {
   added: RadarModel[];
   removed: RadarModel[];
   changed: { id: string; before: string[] | null; after: string[] | null }[];
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function nonempty(value: unknown): value is string {
@@ -26,7 +24,7 @@ function nonempty(value: unknown): value is string {
  * Standard list metadata is ignored; capability claims are never inferred.
  */
 export function parseModelcaps(body: unknown): RadarModel[] {
-  if (!record(body) || !Array.isArray(body['data'])) {
+  if (!isRecord(body) || !Array.isArray(body['data'])) {
     throw new Error('Expected a /v1/models object with a data array');
   }
   if (body['has_more'] !== undefined && body['has_more'] !== false) {
@@ -34,7 +32,7 @@ export function parseModelcaps(body: unknown): RadarModel[] {
   }
   const seen = new Set<string>();
   return body['data'].map((entry: unknown, index: number): RadarModel => {
-    if (!record(entry) || !nonempty(entry['id'])) {
+    if (!isRecord(entry) || !nonempty(entry['id'])) {
       throw new Error(`Invalid model id at data[${index}]`);
     }
     const id = entry['id'];

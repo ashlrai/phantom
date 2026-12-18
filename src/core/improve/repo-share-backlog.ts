@@ -62,8 +62,9 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_MARKET_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; freshness cells stay well under this. */
 export const REPO_SHARE_BACKLOG_MAX_ITEMS = 10;
@@ -141,11 +142,6 @@ export interface RepoShareBacklogOptions {
 }
 
 const dayOf = (tsSeconds: number): string => new Date(tsSeconds * 1000).toISOString().slice(0, 10);
-
-/** Ledger-recorded names are regex-bounded already; scrub and cap defensively before display. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 

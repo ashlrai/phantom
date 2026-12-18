@@ -104,6 +104,7 @@ import type {
   RepoEnforcement,
 } from './fleet-types.js';
 import { releaseTmpScratchOwner, writeTmpScratchOwner } from '../inbox/temp-worktree-reaper.js';
+import { asString } from '../util/as-string.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -275,10 +276,6 @@ function obj(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
-function str(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
 function sha(value: unknown): string | null {
   return typeof value === 'string' && SHA_RE.test(value) ? value : null;
 }
@@ -288,7 +285,7 @@ function errText(error: unknown): string {
 }
 
 function githubMessage(reply: GithubReply): string {
-  const message = str(obj(reply.body)?.['message']);
+  const message = asString(obj(reply.body)?.['message']);
   return reply.status === 0
     ? 'GitHub did not answer (network error or timeout)'
     : `GitHub answered HTTP ${reply.status}${message ? `: ${scrubSecrets(message).slice(0, 200)}` : ''}`;
@@ -568,8 +565,8 @@ export async function readRepoInfo(repo: string, deps: HostMergeDeps): Promise<R
     catch { return 'Repository metadata does not match the reviewed exact Hub identity.'; }
   }
   const body = obj(reply.body);
-  const nodeId = str(body?.['node_id']);
-  const defaultBranch = str(body?.['default_branch']);
+  const nodeId = asString(body?.['node_id']);
+  const defaultBranch = asString(body?.['default_branch']);
   if (!nodeId || !NODE_ID_RE.test(nodeId) || !defaultBranch) return 'GitHub returned no repository identity';
   return { nodeId, defaultBranch };
 }
@@ -612,8 +609,8 @@ function parseRemoteCommit(body: unknown): RemoteCommit | null {
     sha: commitSha,
     tree,
     parents,
-    authorEmail: str(obj(b?.['author'])?.['email']),
-    message: str(b?.['message']) ?? '',
+    authorEmail: asString(obj(b?.['author'])?.['email']),
+    message: asString(b?.['message']) ?? '',
   };
 }
 
@@ -643,7 +640,7 @@ export interface PrSnapshot {
 function parsePr(body: unknown, repo: string): PrSnapshot | null {
   const b = obj(body);
   const number = b?.['number'];
-  const nodeId = str(b?.['node_id']);
+  const nodeId = asString(b?.['node_id']);
   const state = b?.['state'];
   const head = obj(b?.['head']);
   const base = obj(b?.['base']);
@@ -652,13 +649,13 @@ function parsePr(body: unknown, repo: string): PrSnapshot | null {
     catch { return null; }
   }
   const headSha = sha(head?.['sha']);
-  const headRef = str(head?.['ref']);
-  const baseRef = str(base?.['ref']);
+  const headRef = asString(head?.['ref']);
+  const baseRef = asString(base?.['ref']);
   if (!Number.isSafeInteger(number) || !nodeId || (state !== 'open' && state !== 'closed') || !headSha || !headRef || !baseRef) {
     return null;
   }
   const labels = Array.isArray(b?.['labels'])
-    ? (b!['labels'] as unknown[]).map((l) => str(obj(l)?.['name'])).filter((l): l is string => l !== null)
+    ? (b!['labels'] as unknown[]).map((l) => asString(obj(l)?.['name'])).filter((l): l is string => l !== null)
     : [];
   return {
     number: number as number,
@@ -666,15 +663,15 @@ function parsePr(body: unknown, repo: string): PrSnapshot | null {
     state,
     merged: b?.['merged'] === true || typeof b?.['merged_at'] === 'string',
     mergeCommitSha: sha(b?.['merge_commit_sha']),
-    mergedAt: str(b?.['merged_at']),
+    mergedAt: asString(b?.['merged_at']),
     headSha,
     headRef,
-    headRepo: str(obj(head?.['repo'])?.['full_name']),
+    headRepo: asString(obj(head?.['repo'])?.['full_name']),
     baseRef,
-    authorLogin: str(obj(b?.['user'])?.['login']),
+    authorLogin: asString(obj(b?.['user'])?.['login']),
     labels,
     mergeable: typeof b?.['mergeable'] === 'boolean' ? (b['mergeable'] as boolean) : null,
-    mergeableState: str(b?.['mergeable_state']) ?? 'unknown',
+    mergeableState: asString(b?.['mergeable_state']) ?? 'unknown',
   };
 }
 
@@ -709,7 +706,7 @@ export async function readRequiredChecks(
     gh(deps, repo, 'GET', `/rules/branches/${encodePathSegments(baseBranch)}?per_page=100`),
     gh(deps, repo, 'GET', `/branches/${encodePathSegments(baseBranch)}`),
   ]);
-  const rulesetsUnavailable = rules.status === 403 && isPlanUnavailable({ status: 403, message: str(obj(rules.body)?.['message']) ?? '' });
+  const rulesetsUnavailable = rules.status === 403 && isPlanUnavailable({ status: 403, message: asString(obj(rules.body)?.['message']) ?? '' });
   if (rules.status !== 200 && rules.status !== 404 && !rulesetsUnavailable) return `rulesets: ${githubMessage(rules)}`;
   if (branch.status !== 200) return `branch protection: ${githubMessage(branch)}`;
   const byContext = new Map<string, Set<string | null>>();
@@ -734,7 +731,7 @@ export async function readRequiredChecks(
   if (rules.status === 200 && Array.isArray(rules.body)) {
     for (const rule of rules.body as unknown[]) {
       const r = obj(rule);
-      const type = str(r?.['type']);
+      const type = asString(r?.['type']);
       if (type) ruleTypes.push(type);
       if (type !== 'required_status_checks') continue;
       noteStrict(obj(r?.['parameters'])?.['strict_required_status_checks_policy']);
@@ -792,15 +789,15 @@ export async function readHeadChecks(
     for (const item of list) {
       const run = obj(item);
       const id = run?.['id'];
-      const name = str(run?.['name']);
+      const name = asString(run?.['name']);
       if (!Number.isSafeInteger(id) || !name) continue;
       const appId = obj(run?.['app'])?.['id'];
       runs.push({
         id: id as number,
         name,
         appId: typeof appId === 'number' && Number.isSafeInteger(appId) ? String(appId) : null,
-        status: str(run?.['status']) ?? 'unknown',
-        conclusion: str(run?.['conclusion']),
+        status: asString(run?.['status']) ?? 'unknown',
+        conclusion: asString(run?.['conclusion']),
       });
     }
     const total = typeof body?.['total_count'] === 'number' ? body['total_count'] as number : list.length;
@@ -810,7 +807,7 @@ export async function readHeadChecks(
   if (status.status !== 200) return `commit statuses: ${githubMessage(status)}`;
   const statusList = obj(status.body)?.['statuses'];
   const statuses: StatusObservation[] = (Array.isArray(statusList) ? statusList as unknown[] : [])
-    .map((s) => ({ context: str(obj(s)?.['context']) ?? '', state: str(obj(s)?.['state']) ?? 'pending' }))
+    .map((s) => ({ context: asString(obj(s)?.['context']) ?? '', state: asString(obj(s)?.['state']) ?? 'pending' }))
     .filter((s) => s.context.length > 0);
   return { runs, statuses };
 }

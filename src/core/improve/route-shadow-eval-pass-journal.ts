@@ -114,6 +114,7 @@ import { dirname, join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
 import type { ShadowEvalSyncResult } from '../router/shadow-request-sync.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-route-shadow-eval-sync.jsonl. */
 export const ROUTE_SHADOW_EVAL_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-route-shadow-eval-sync.jsonl');
@@ -213,10 +214,6 @@ export interface RouteShadowEvalPassJournalRow {
   signals: string[];
   /** Scrubbed compact summary; '' when the pass carried no detail. */
   detail: string;
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendRouteShadowEvalRow(

@@ -100,6 +100,7 @@ import {
   parseTelemetryQualityText,
   TELEMETRY_JOURNAL_MAX_BYTES,
 } from './telemetry-quality-backlog.js';
+import { flatText } from './backlog-shared.js';
 
 /** Items one call may emit; use cells are bounded by the limit and hard cap. */
 export const DECISION_BACKLOG_MAX_ITEMS = 8;
@@ -150,11 +151,6 @@ export interface DecisionItemsOptions {
 // ---------------------------------------------------------------------------
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-/** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
-function flatText(value: string): string {
-  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-}
 
 function fieldText(value: string, max = FIELD_MAX): string {
   return scrubSecrets(flatText(value)).slice(0, max);

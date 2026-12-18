@@ -4,6 +4,8 @@ import { validResourceTaskOrigin, type ResourceTaskOrigin } from './task-origin.
 import { expandResourceQuotaDenials, sharesResourceQuota } from './quota-scope.js';
 import { excludedResourceQuotaScopeWorkerIds, validateResourceQuotaScopeExclusions,
   type ResourceQuotaScopeAccess, type ResourceQuotaScopeExclusion } from './quota-scope-access.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 export type { ResourceQuotaScopeAccess, ResourceQuotaScopeExclusion } from './quota-scope-access.js';
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
   readSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
@@ -82,8 +84,8 @@ export interface ResourceWorkerAccess {
   updatedAt: string | null;
 }
 function checkedWorkerAccess(value: unknown, pool: ResourcePool): value is ResourceWorkerAccess {
-  if (!object(value) || !exact(value, ['pausedWorkerIds', 'revision', 'updatedAt']) ||
-    !count(value.revision) || value.revision < 1 || !iso(value.updatedAt)) return false;
+  if (!isPlainObjectRecord(value) || !exact(value, ['pausedWorkerIds', 'revision', 'updatedAt']) ||
+    !count(value.revision) || value.revision < 1 || !canonicalTimestamp(value.updatedAt)) return false;
   try { validateUnavailableResourceWorkerIds(value.pausedWorkerIds, pool); return true; }
   catch { return false; }
 }
@@ -92,7 +94,7 @@ function workerAccess(state: Pick<PoolState, 'workerAccess'>): ResourceWorkerAcc
     : { pausedWorkerIds: [], revision: 0, updatedAt: null };
 }
 function checkedQuotaScopeAccess(value: unknown, pool: ResourcePool, bindings: ResourceBinding[]): value is ResourceQuotaScopeAccess {
-  if (!object(value) || !exact(value, ['exclusions', 'revision', 'updatedAt']) || !count(value.revision) || value.revision < 1 || !iso(value.updatedAt)) return false;
+  if (!isPlainObjectRecord(value) || !exact(value, ['exclusions', 'revision', 'updatedAt']) || !count(value.revision) || value.revision < 1 || !canonicalTimestamp(value.updatedAt)) return false;
   try { validateResourceQuotaScopeExclusions(value.exclusions, pool, bindings); return true; } catch { return false; }
 }
 function quotaScopeAccess(state: Pick<PoolState, 'quotaScopeAccess'>): ResourceQuotaScopeAccess {
@@ -107,26 +109,20 @@ export interface ResourcePoolAllocation {
   updatedAt: string | null;
 }
 function checkedAllocation(value: unknown): value is ResourcePoolAllocation {
-  return object(value) && exact(value, ['ceilingPercent', 'revision', 'updatedAt']) &&
+  return isPlainObjectRecord(value) && exact(value, ['ceilingPercent', 'revision', 'updatedAt']) &&
     count(value.ceilingPercent) && value.ceilingPercent <= 100 &&
-    count(value.revision) && value.revision > 0 && iso(value.updatedAt);
+    count(value.revision) && value.revision > 0 && canonicalTimestamp(value.updatedAt);
 }
 function allocation(state: Pick<PoolState, 'allocation'>): ResourcePoolAllocation {
   return state.allocation ? { ...state.allocation } : { ceilingPercent: null, revision: 0, updatedAt: null };
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Reflect.ownKeys(value);
   return actual.length === keys.length && actual.every((key) => typeof key === 'string' && keys.includes(key) &&
     'value' in Object.getOwnPropertyDescriptor(value, key)!);
 }
-function iso(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 function count(value: unknown): value is number { return Number.isSafeInteger(value) && Number(value) >= 0; }
 function path(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 4_096 && [...value].every((character) =>
@@ -159,7 +155,7 @@ function denseTaskWorkerIds(value: unknown): value is unknown[] {
 
 /** Owner-controlled task text; never accepted from a provider response or stored in the ledger. */
 export function validateResourceTask(value: unknown): ResourceTask {
-  if (!object(value) || !exact(value, ['schemaVersion', 'id', 'allowedWorkerIds', 'prompt', 'cwd',
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'id', 'allowedWorkerIds', 'prompt', 'cwd',
     'timeoutMs', 'maxOutputTokens', 'mode']) || value.schemaVersion !== 1 || typeof value.id !== 'string' || !ID.test(value.id) ||
     !denseTaskWorkerIds(value.allowedWorkerIds) ||
     !value.allowedWorkerIds.every((id) => typeof id === 'string' && ID.test(id)) ||
@@ -281,7 +277,7 @@ function inspectRoot(root: string, create: boolean): boolean {
 }
 
 function checkedReceipt(value: unknown, stateDigest: string, bindings: ResourceBinding[], pool: ResourcePool): value is ResourceTaskReceipt {
-  if (!object(value) || !exact(value, ['schemaVersion', 'id', 'taskDigest', 'poolDigest', 'workerId', 'capacityKey',
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'id', 'taskDigest', 'poolDigest', 'workerId', 'capacityKey',
     'status', 'startedAt', 'finishedAt', 'outputDigest', 'inputTokens', 'outputTokens', 'reason', 'verifiedAccepted',
     ...(Object.hasOwn(value, 'origin') ? ['origin'] : []),
     ...(Object.hasOwn(value, 'execution') ? ['execution'] : []),
@@ -290,8 +286,8 @@ function checkedReceipt(value: unknown, stateDigest: string, bindings: ResourceB
     Object.hasOwn(value, 'origin') && !validResourceTaskOrigin(value.origin, value.id) ||
     typeof value.taskDigest !== 'string' || !HASH.test(value.taskDigest) || value.poolDigest !== stateDigest ||
     !bindings.some((binding) => binding.workerId === value.workerId && binding.capacityKey === value.capacityKey) ||
-    typeof value.status !== 'string' || !['reserved', ...TERMINAL, 'uncertain'].includes(value.status) || !iso(value.startedAt) ||
-    !(value.finishedAt === null || iso(value.finishedAt) && value.finishedAt >= value.startedAt) ||
+    typeof value.status !== 'string' || !['reserved', ...TERMINAL, 'uncertain'].includes(value.status) || !canonicalTimestamp(value.startedAt) ||
+    !(value.finishedAt === null || canonicalTimestamp(value.finishedAt) && value.finishedAt >= value.startedAt) ||
     !(value.outputDigest === null || typeof value.outputDigest === 'string' && HASH.test(value.outputDigest)) ||
     !((value.inputTokens === null && value.outputTokens === null) || count(value.inputTokens) && count(value.outputTokens) &&
       count(value.inputTokens + value.outputTokens)) || typeof value.reason !== 'string' || !/^[a-z0-9-]{1,120}$/.test(value.reason) ||
@@ -319,11 +315,11 @@ export function decodeResourcePoolState(value: unknown, pool: ResourcePool, bind
   value = JSON.parse(serialized) as unknown;
   const active = resourcePoolConfigSnapshot(pool, bindings); const poolDigest = active.poolDigest;
   let history: ResourcePoolConfigSnapshot[] = [active];
-  if (object(value) && value.schemaVersion === 2) {
+  if (isPlainObjectRecord(value) && value.schemaVersion === 2) {
     history = validateResourcePoolConfigHistory(value.configurationHistory);
     if (history.at(-1)!.poolDigest !== poolDigest) throw new Error('Resource ledger active configuration changed');
   }
-  if (!object(value) || !exact(value, ['schemaVersion', 'poolDigest', 'observations', 'attempts',
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'poolDigest', 'observations', 'attempts',
     ...(Object.hasOwn(value, 'allocation') ? ['allocation'] : []),
     ...(Object.hasOwn(value, 'workerAccess') ? ['workerAccess'] : []),
     ...(Object.hasOwn(value, 'quotaScopeAccess') ? ['quotaScopeAccess'] : []),
@@ -334,11 +330,11 @@ export function decodeResourcePoolState(value: unknown, pool: ResourcePool, bind
     Object.hasOwn(value, 'workerAccess') && !checkedWorkerAccess(value.workerAccess, pool) ||
     Object.hasOwn(value, 'quotaScopeAccess') && !checkedQuotaScopeAccess(value.quotaScopeAccess, pool, bindings) ||
     value.attempts.length > MAX_ATTEMPTS || !value.attempts.every((row) => {
-      const origin = object(row) ? history.find(snapshot => snapshot.poolDigest === row.poolDigest) : undefined;
+      const origin = isPlainObjectRecord(row) ? history.find(snapshot => snapshot.poolDigest === row.poolDigest) : undefined;
       return origin !== undefined && checkedReceipt(row, origin.poolDigest, origin.bindings, origin.pool);
     }) ||
     new Set(value.attempts.map((row) => row.id)).size !== value.attempts.length) throw new Error('Resource ledger invalid or configuration changed');
-  if (Object.hasOwn(value, 'pendingEvolution') && (!object(value.pendingEvolution) || !exact(value.pendingEvolution, ['planDigest']) ||
+  if (Object.hasOwn(value, 'pendingEvolution') && (!isPlainObjectRecord(value.pendingEvolution) || !exact(value.pendingEvolution, ['planDigest']) ||
     typeof value.pendingEvolution.planDigest !== 'string' || !HASH.test(value.pendingEvolution.planDigest))) throw new Error('Resource migration barrier invalid');
   if (value.pendingEvolution !== undefined && !allowPendingEvolution) throw new Error('Resource pool evolution is pending; explicit resume required');
   return { schemaVersion: value.schemaVersion as 1 | 2, poolDigest, observations: validateResourceObservations(value.observations, pool),
@@ -570,7 +566,7 @@ function scope(poolValue: ResourcePool, bindingsValue: ResourceBinding[]): { poo
 /** Apply fresh invocation evidence to an owned or read-only in-memory state. */
 function freshAdmission(root: string, state: PoolState, pool: ResourcePool, bindings: ResourceBinding[], allowedWorkerIds: string[],
   current: unknown, unavailableWorkerIds: string[], quotaUnavailableWorkerIds: string[]) {
-  if (!object(current) || !exact(current, ['observations', 'unavailableWorkerIds',
+  if (!isPlainObjectRecord(current) || !exact(current, ['observations', 'unavailableWorkerIds',
     ...(Object.hasOwn(current, 'quotaUnavailableWorkerIds') ? ['quotaUnavailableWorkerIds'] : [])])) {
     throw new Error('Invalid synchronous resource admission evidence');
   }

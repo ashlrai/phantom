@@ -3,6 +3,7 @@ import { canonical, digest } from '../universe/artifacts.js';
 import { validateResourcePool, type ResourcePool } from './pool-policy.js';
 import { validateResourceBindings, type ResourceBinding } from './worker-bindings.js';
 import { resourceQuotaBuckets } from './quota-scope.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export const RESOURCE_QUOTA_REFRESH_INTERVAL_MS = 30_000;
 export const RESOURCE_QUOTA_REFRESH_TTL_MS = 60_000;
@@ -12,10 +13,6 @@ const HASH = /^[a-f0-9]{64}$/;
 export interface ResourceQuotaRefreshWorker { workerId: string; accountHint: string; bucketIds: string[] }
 export interface ResourceQuotaRefreshConfig { schemaVersion: 1; poolDigest: string; workers: ResourceQuotaRefreshWorker[] }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Reflect.ownKeys(value);
   return actual.length === keys.length && actual.every((key) => typeof key === 'string' && keys.includes(key) &&
@@ -36,12 +33,12 @@ export function validateResourceQuotaRefreshConfig(value: unknown, poolValue: Re
   bindingsValue: ResourceBinding[]): ResourceQuotaRefreshConfig {
   const pool = validateResourcePool(poolValue); const bindings = validateResourceBindings(bindingsValue, pool);
   const invalid = (): never => { throw new Error('Invalid resource quota refresh configuration'); };
-  if (!object(value) || !exact(value, ['schemaVersion', 'poolDigest', 'workers']) || value.schemaVersion !== 1 ||
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'poolDigest', 'workers']) || value.schemaVersion !== 1 ||
     typeof value.poolDigest !== 'string' || !HASH.test(value.poolDigest) || value.poolDigest !== digest(canonical({ pool, bindings })) ||
     !array(value.workers, 1, pool.workers.length)) return invalid();
   const seen = new Set<string>(); const workers: ResourceQuotaRefreshWorker[] = [];
   for (const row of value.workers) {
-    if (!object(row) || !exact(row, ['workerId', 'accountHint', 'bucketIds']) || typeof row.workerId !== 'string' ||
+    if (!isPlainObjectRecord(row) || !exact(row, ['workerId', 'accountHint', 'bucketIds']) || typeof row.workerId !== 'string' ||
       !ID.test(row.workerId) || seen.has(row.workerId) || typeof row.accountHint !== 'string' || !HASH.test(row.accountHint) ||
       !array(row.bucketIds, 1, 4) || row.bucketIds.some((bucket) => typeof bucket !== 'string' || !ID.test(bucket)) ||
       new Set(row.bucketIds).size !== row.bucketIds.length ||

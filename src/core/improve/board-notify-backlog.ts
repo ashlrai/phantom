@@ -82,7 +82,8 @@ import {
   boardNotifyDir,
 } from '../fleet/work-board-notify.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended channel cells. */
 export const BOARD_NOTIFY_BACKLOG_MAX_ITEMS = 12;
@@ -103,8 +104,7 @@ export const BOARD_NOTIFY_MIN_DAYS = 2;
 const BOARD_NOTIFY_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct sample texts quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 
@@ -250,12 +250,6 @@ interface BoardNotifyCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null, max = FIELD_MAX): string {
-  if (value === null) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function cellFor(cells: Map<string, BoardNotifyCell>, kind: CellKind, key: string, label: string, outcome = ''): BoardNotifyCell {
   let cell = cells.get(key);
   if (cell === undefined) {
@@ -266,7 +260,7 @@ function cellFor(cells: Map<string, BoardNotifyCell>, kind: CellKind, key: strin
 }
 
 function addSample(cell: BoardNotifyCell, text: string): void {
-  const cleaned = fieldText(text);
+  const cleaned = fieldText(text, 160);
   if (cleaned === '') return;
   if (cell.samples.includes(cleaned)) return;
   if (cell.samples.length >= PROMPT_SAMPLES_MAX) { cell.sampleOverflow = true; return; }
@@ -330,13 +324,6 @@ export function foldBoardNotifyEvidence(
 const EVIDENCE = 'The evidence is attempts.jsonl under the board-notify state dir (~/.ashlr-runs/work-board-notify/ or $ASHLR_RUNS_DIR/work-board-notify/, or the --state-dir override) — one row per plan drop and per non-delivered send result appended by cmdFleetBoardNotify via appendBoardNotifyAttempts in src/core/fleet/work-board-notify.ts after each completed pass. sent.jsonl beside it records only durable receipts and snapshot.json holds the last board; `phm fleet board-notify --json` prints the same per-pass deliveries and drops for the latest run only. Nothing else folds this journal.';
 
 const NO_CHANGE = 'If the window has rolled forward, the failures were a one-off burst the later passes recovered from, the channel is deliberately unconfigured on this install, or the cause is owner-side configuration (agent-network.toml, Slack credentials, billing, pinned ops machinery under contrib/mac and ~/.ashlr-runs/bin) — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: number): string {
   const notes: string[] = [];

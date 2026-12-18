@@ -19,10 +19,7 @@ import {
 import type { ResourceReadinessRow } from '../../../../core/routing/readiness-types.js';
 import { formatMetric } from '../../../components/charts/format-metric.js';
 import type { DevinConsumptionSnapshot } from '../../../../core/devin/consumption.js';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+import { isRecord } from '../../../../core/util/is-record.js';
 
 const isVerdict = (value: unknown): boolean =>
   isRecord(value) && typeof value['ready'] === 'boolean' && typeof value['tone'] === 'string' && typeof value['word'] === 'string' && typeof value['detail'] === 'string';

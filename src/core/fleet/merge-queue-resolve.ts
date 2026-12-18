@@ -31,6 +31,7 @@ import { promisify } from 'node:util';
 import {
   resolveMechanically, type ConflictResolveIo, type ResolveOutcome,
 } from './conflict-resolve.js';
+import { asRecord } from '../util/is-record.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -74,11 +75,6 @@ const DEFAULT_GENERATOR_TIMEOUT_MS = 300_000;
 
 const real = (reason: string): MergeQueueResolveResult => ({ verdict: 'real', reason });
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown> : null;
-}
-
 interface PrHead {
   headSha: string;
   headRef: string;
@@ -89,9 +85,9 @@ interface PrHead {
 /** Parse the gh/graphql PR record; null when any field needed for a safe
  *  push is missing or malformed. */
 function parsePrHead(value: unknown): PrHead | null {
-  const row = record(value);
-  const head = record(row?.['headRepository']);
-  const owner = record(head?.['owner']);
+  const row = asRecord(value);
+  const head = asRecord(row?.['headRepository']);
+  const owner = asRecord(head?.['owner']);
   const headRepo = typeof head?.['nameWithOwner'] === 'string' && head['nameWithOwner'].trim() !== ''
     ? head['nameWithOwner']
     : typeof owner?.['login'] === 'string' && typeof head?.['name'] === 'string'

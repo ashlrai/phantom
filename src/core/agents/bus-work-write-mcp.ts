@@ -31,7 +31,8 @@ import {
   parseClaimKey, PROVIDERS, repoSlugSchema, WORK_STATUSES, WORK_TIERS,
   type WorkDispatch,
 } from './bus-v2-schema.js';
-import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
+
+import { invalid, optString, reqString, optEnum, reqEnum, sendCommon } from './bus-mcp-args.js';
 
 /** The `op` values `ashlr_agent_bus_work_write` accepts — the work-feed write verbs, bare names. */
 export const AGENT_BUS_WORK_WRITE_OPS = ['post', 'status'] as const;
@@ -58,65 +59,6 @@ const OP_KEYS: Record<AgentBusWorkWriteOp, readonly string[]> = {
 const DISPATCH_KEYS = ['tier', 'scope', 'acceptance'] as const;
 /** The work feed's own bound on one announcement's claim-key list (workPostBodySchema). */
 const CLAIM_KEYS_MAX = 16;
-
-function invalid(message: string): never {
-  throw new Error(message);
-}
-
-function optString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') invalid(`${key} must be a string.`);
-  return value;
-}
-
-function reqString(args: Record<string, unknown>, key: string): string {
-  const value = optString(args, key);
-  if (value === undefined || value.length === 0) invalid(`${key} is required.`);
-  return value;
-}
-
-function optInteger(args: Record<string, unknown>, key: string): number | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) invalid(`${key} must be an integer.`);
-  return value;
-}
-
-function optBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') invalid(`${key} must be a boolean.`);
-  return value;
-}
-
-function optEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
-  return value as T;
-}
-
-function reqEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T {
-  const value = optEnum(args, key, allowed);
-  if (value === undefined) invalid(`${key} is required.`);
-  return value;
-}
-
-/** The sender ref: the `from` argument wins, PHM_AGENT_ID is the fallback — the CLI's `actor('--from')`. */
-function fromLabel(args: Record<string, unknown>): string {
-  const value = optString(args, 'from');
-  if (value !== undefined && value.length > 0) return value;
-  const self = process.env['PHM_AGENT_ID'];
-  if (self !== undefined && self.length > 0) return self;
-  return invalid('from is required when PHM_AGENT_ID is not set.');
-}
-
-/** The addressed routing label: a non-empty `to` wins, absent falls to the work feed's leaders default inside workRoute. */
-function optTo(args: Record<string, unknown>): string | undefined {
-  const value = optString(args, 'to');
-  return value !== undefined && value.length > 0 ? value : undefined;
-}
 
 /** The `owner/name` repo slug the announcement carries verbatim — the same grammar workPostBodySchema enforces, checked early like the claim op's claimKey. */
 function reqRepo(args: Record<string, unknown>): string {
@@ -175,20 +117,6 @@ function optDispatch(args: Record<string, unknown>): WorkDispatch | undefined {
     invalid('dispatch.scope and dispatch.acceptance must be strings.');
   }
   return { tier: tier as WorkDispatch['tier'], scope, acceptance };
-}
-
-/** The send-envelope fields both verbs share, mapped onto SendCommon (`ttlMs` is the wire name for the core's `ttl` milliseconds). */
-function sendCommon(args: Record<string, unknown>): {
-  from: string; to?: string; id?: string; priority?: BusPriority; ttl?: number; wake?: boolean;
-} {
-  return {
-    from: fromLabel(args),
-    to: optTo(args),
-    id: optString(args, 'id'),
-    priority: optEnum(args, 'priority', BUS_PRIORITIES),
-    ttl: optInteger(args, 'ttlMs'),
-    wake: optBoolean(args, 'wake'),
-  };
 }
 
 /** Send outcomes that are honest successes rather than call failures — a posted send, or a stable-id retry deduplicated. */

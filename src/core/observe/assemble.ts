@@ -17,6 +17,7 @@ import {
   type ReleaseStage,
   type SessionDetail,
 } from './types.js';
+import { asRecord } from '../util/is-record.js';
 
 export interface ObserveInput {
   nowMs: number;
@@ -45,20 +46,16 @@ const PIPELINE: ReleaseStage[] = [
   { id: 'update_check', label: 'Update check', state: 'unknown', detail: null },
 ];
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : null;
 }
 
 export function parseRoster(raw: unknown): { sources: RosterSourceInput[]; sessions: RosterSessionInput[] } | null {
-  const body = record(raw);
+  const body = asRecord(raw);
   if (!body || !Array.isArray(body['sources'])) return null;
   const sources: RosterSourceInput[] = [];
   for (const row of body['sources']) {
-    const source = record(row);
+    const source = asRecord(row);
     if (!source || typeof source['source'] !== 'string') continue;
     const availability = source['availability'] === 'known' ? 'known' : 'unknown';
     const sessions = (Array.isArray(source['sessions']) ? source['sessions'] : []).flatMap((item) => {
@@ -71,10 +68,10 @@ export function parseRoster(raw: unknown): { sources: RosterSourceInput[]; sessi
 }
 
 function sessionOf(raw: unknown): RosterSessionInput | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (!row || typeof row['provider'] !== 'string' || typeof row['sessionId'] !== 'string' || typeof row['state'] !== 'string') return null;
   const claims = Array.isArray(row['claims']) ? row['claims'].flatMap((claim) => {
-    const item = record(claim);
+    const item = asRecord(claim);
     return item && typeof item['id'] === 'string' ? [{ id: item['id'] }] : [];
   }) : [];
   return {

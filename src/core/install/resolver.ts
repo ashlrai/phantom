@@ -4,6 +4,7 @@ import { get } from 'node:https';
 import { createHash } from 'node:crypto';
 import { assertMetadata } from '../connectors/profile.js';
 import { EXACT_VERSION, NPM_NAME, REPO_NAME, parseInstallManifest, safeRelativeFile, type InstallManifest } from './manifest.js';
+import { asRecord } from '../util/is-record.js';
 
 export type MetadataReader = (url: string) => Promise<string | null>;
 export interface ResolvedInstall { manifest: InstallManifest; entrypoint: string; source: string; evidence: string[] }
@@ -35,22 +36,19 @@ export const readInstallMetadata: MetadataReader = async value => {
   });
 };
 
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
 function json(text: string): unknown {
   if (Buffer.byteLength(text) > MAX_BYTES) throw new InstallError('Install metadata exceeds its size limit.');
   try { return JSON.parse(text); } catch { throw new InstallError('Install metadata is not valid JSON.'); }
 }
 function repository(value: unknown): string | null {
-  const raw = typeof value === 'string' ? value : object(value)?.url;
+  const raw = typeof value === 'string' ? value : asRecord(value)?.url;
   if (typeof raw !== 'string') return null;
   const match = raw.match(/^(?:(?:git\+)?https:\/\/github\.com\/|git@github\.com:|github:)([A-Za-z0-9_-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/);
   return match?.[1].toLowerCase() ?? null;
 }
 function bins(pkg: Record<string, unknown>): Record<string, string> {
   const raw = typeof pkg.bin === 'string' && typeof pkg.name === 'string'
-    ? { [pkg.name.split('/').at(-1)!]: pkg.bin } : object(pkg.bin);
+    ? { [pkg.name.split('/').at(-1)!]: pkg.bin } : asRecord(pkg.bin);
   if (!raw) throw new InstallError('The package does not declare a CLI executable.');
   const entries = Object.entries(raw);
   if (!entries.length || entries.some(([name, path]) => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(name) || typeof path !== 'string' || !safeRelativeFile(path.replace(/^\.\//, '')))) throw new InstallError('The package declares unsupported executable metadata.');
@@ -84,7 +82,7 @@ export async function resolveInstall(input: string, read: MetadataReader = readI
     const source = `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
     const text = await getText(source);
     if (text === null) throw new InstallError('The requested npm package version is not published.');
-    const pkg = object(json(text));
+    const pkg = asRecord(json(text));
     if (!pkg || pkg.name !== name || typeof pkg.version !== 'string' || !EXACT_VERSION.test(pkg.version) || (version !== 'latest' && pkg.version !== version)) throw new InstallError('The npm registry returned inconsistent package metadata.');
     if (expectedRepo && repository(pkg.repository) !== expectedRepo.toLowerCase()) throw new InstallError('The npm package is not associated with the requested repository.');
     if (version === 'latest') return registry(name, pkg.version, expectedRepo);
@@ -126,7 +124,7 @@ export async function resolveInstall(input: string, read: MetadataReader = readI
   else throw new InstallError('Use an npm package name, owner/repo, or public GitHub repository URL.');
 
   const commitText = await getText(`https://api.github.com/repos/${repo}/commits/HEAD`);
-  const sha = commitText === null ? undefined : object(json(commitText))?.sha;
+  const sha = commitText === null ? undefined : asRecord(json(commitText))?.sha;
   if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) throw new InstallError('The repository HEAD could not be resolved.');
   const base = `https://raw.githubusercontent.com/${repo}/${sha}`;
   const manifestSource = `${base}/phantom.install.json`;
@@ -147,7 +145,7 @@ export async function resolveInstall(input: string, read: MetadataReader = readI
   }
   const packageSource = `${base}/package.json`;
   const packageText = await getText(packageSource);
-  const pkg = packageText === null ? null : object(json(packageText));
+  const pkg = packageText === null ? null : asRecord(json(packageText));
   if (!pkg || typeof pkg.name !== 'string' || typeof pkg.version !== 'string') throw new InstallError('No supported install metadata was found. Add phantom.install.json to the repository.');
   if (repository(pkg.repository) !== repo.toLowerCase()) throw new InstallError('Repository package metadata does not identify the requested repository.');
   const result = await fromPackage(pkg.name, pkg.version, repo);

@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { tmpdir } from 'node:os';
 import { defaultGitRunner, type GitRunResult, type GitRunner } from '../verse/git-ops.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { asRecord } from '../util/is-record.js';
 
 const META_MAX_BYTES = 1024 * 1024;
 const JOBS_MAX_BYTES = 4 * 1024 * 1024;
@@ -43,9 +44,6 @@ function clean(value: string): string {
   // eslint-disable-next-line no-control-regex
   return scrubSecrets(stripVTControlCharacters(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ''));
 }
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
 
 /**
  * Plans, and with `apply` submits, `gh run rerun <run> --failed` — failed jobs
@@ -72,8 +70,8 @@ export async function planCiRetryFailed(repo: string, run: number, opts: { apply
     if (res?.truncated) return 'truncated';
     if (!res || res.code !== 0 || res.timedOut || res.missing) return 'unavailable';
     let m: Record<string, unknown> | null;
-    try { m = record(JSON.parse(res.stdout)); } catch { return 'invalid'; }
-    const repository = record(m?.['repository']);
+    try { m = asRecord(JSON.parse(res.stdout)); } catch { return 'invalid'; }
+    const repository = asRecord(m?.['repository']);
     if (!m || !Number.isSafeInteger(m['id']) || !Number.isSafeInteger(m['run_attempt']) || (m['run_attempt'] as number) < 1 ||
         typeof m['head_sha'] !== 'string' || !SHA.test(m['head_sha']) ||
         typeof m['status'] !== 'string' || !m['status'] ||
@@ -110,7 +108,7 @@ export async function planCiRetryFailed(repo: string, run: number, opts: { apply
   const rows: unknown[] = [];
   let total: number | undefined;
   for (const page of pages) {
-    const p = record(page);
+    const p = asRecord(page);
     if (!p || !Number.isSafeInteger(p['total_count']) || (p['total_count'] as number) < 0 ||
         !Array.isArray(p['jobs']) || (total !== undefined && total !== p['total_count'])) {
       report.reason = 'jobs_invalid'; return report;
@@ -119,7 +117,7 @@ export async function planCiRetryFailed(repo: string, run: number, opts: { apply
     rows.push(...p['jobs']);
   }
   if (rows.length !== total) { report.reason = 'jobs_invalid'; return report; }
-  for (const row of rows.map(record)) {
+  for (const row of rows.map(asRecord)) {
     if (!row || !Number.isSafeInteger(row['id']) || typeof row['name'] !== 'string' || !row['name'] ||
         (row['conclusion'] !== null && typeof row['conclusion'] !== 'string')) {
       report.reason = 'jobs_invalid'; return report;

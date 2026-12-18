@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { runVerifySubprocessAsync } from '../run/verify-commands.js';
 import type { VerifyCommand } from '../run/verify-commands.js';
+import { asRecord } from '../util/is-record.js';
 
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
 const INDEX = 'index.crates.io-1949cf8c6b5b557f';
@@ -52,16 +53,14 @@ function tomlDocument(text: string): Record<string, unknown> {
   try { return parseToml(text, { unsafeKeyBehaviour: 'throw' }); }
   catch { return fail('invalid or unsafe TOML document'); }
 }
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
+
 /** Actual TOML semantics, including quoted/dotted keys and literal/multiline values. */
 export function maintainerCargoPackages(text: string): Package[] {
   const doc = tomlDocument(text);
   if (![3, 4].includes(Number(doc['version'])) || Object.keys(doc).some((key) => !['version', 'package'].includes(key)) || !Array.isArray(doc['package'])) fail('unsupported lockfile schema');
   const result: Package[] = []; const keys = new Set<string>();
   for (const entry of doc['package']) {
-    const pkg = object(entry);
+    const pkg = asRecord(entry);
     if (!pkg || typeof pkg['name'] !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(pkg['name']) ||
         typeof pkg['version'] !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(pkg['version'])) fail('invalid package identity');
     const key = `${pkg['name']}@${pkg['version']}`;
@@ -97,7 +96,7 @@ function admitManifest(text: string, manifest: string, worktree: string): void {
   };
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) { value.forEach(visit); return; }
-    const table = object(value); if (!table) return;
+    const table = asRecord(value); if (!table) return;
     for (const [key, field] of Object.entries(table)) {
       if (['git', 'registry', 'registry-index', 'patch', 'replace', 'source', 'replace-with'].includes(key)) fail('Git, patches or custom sources/registries are unsupported');
       if (key === 'path' || key === 'workspace' && typeof field === 'string') pathInside(field);
@@ -179,7 +178,7 @@ function indexKey(name: string): string {
 }
 function toolchain(worktree: string): { bin: string; digest: string; identity: string } {
   const text = regularBytes(join(worktree, 'rust-toolchain.toml')).toString('utf8');
-  const channel = object(tomlDocument(text)['toolchain'])?.['channel'];
+  const channel = asRecord(tomlDocument(text)['toolchain'])?.['channel'];
   if (typeof channel !== 'string' || !/^\d+\.\d+\.\d+$/.test(channel) || process.platform !== 'darwin' && process.platform !== 'linux') fail('unsupported pinned toolchain/platform');
   const host = `${process.arch === 'arm64' ? 'aarch64' : process.arch === 'x64' ? 'x86_64' : fail('unsupported architecture')}-${process.platform === 'darwin' ? 'apple-darwin' : 'unknown-linux-gnu'}`;
   const bin = join(homedir(), '.rustup', 'toolchains', `${channel}-${host}`, 'bin');

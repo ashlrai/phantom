@@ -83,7 +83,8 @@ import { ledgerEventName } from '../fleet/empty-cause.js';
 import { jobLatency } from '../fleet/job-latency.js';
 import { isNodePoolLedgerRow, ledgerJobId } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the vocabulary is eight phases plus the missing-boundary diagnostic, so the cap bounds nothing real. */
 export const JOB_LATENCY_MAX_ITEMS = 9;
@@ -155,11 +156,6 @@ export function selectJobLatencyPhases(phases: readonly PhaseRow[], lowerBound =
     });
   }
   return out.sort((a, b) => b.totalSeconds - a.totalSeconds || a.phase.localeCompare(b.phase));
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the phase is no longer the recorded bottleneck (the fleet rebalanced, the offending stage was fixed, or dispatch slowed everywhere so no single phase dominates), the boundary evidence went sparse, or the cause is owner-side or pinned ops machinery (credentials, billing, the Security-reviewed dispatcher/launcher files under contrib/mac and ~/.ashlr-runs/bin, the host itself) — report no-change and name the evidence.';

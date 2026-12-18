@@ -117,6 +117,7 @@ import { dirname, join } from 'node:path';
 
 import type { runCiRerunMaintenance } from '../fleet/ci-rerun.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { stateFor } from './backlog-shared.js';
 
 /** The status object runCiRerunMaintenance resolves — its per-repo records are the pass's own tallies. */
 export type CiRerunPassStatus = Awaited<ReturnType<typeof runCiRerunMaintenance>>;
@@ -307,10 +308,6 @@ export interface CiRerunPassJournalRow {
   signals: string[];
   /** Scrubbed compact summary; '' when the pass carried no detail. */
   detail: string;
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendCiRerunRow(

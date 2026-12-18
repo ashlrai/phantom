@@ -9,6 +9,7 @@
 
 import { createHash } from 'node:crypto';
 import { basename, isAbsolute, resolve } from 'node:path';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export const ECOSYSTEM_MISSION_GRAPH_SCHEMA_VERSION = 1 as const;
 export const MAX_MISSION_GRAPH_NODES = 24;
@@ -182,12 +183,6 @@ function issue(
   return { code, path, message };
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function hasExactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
   const keys = Object.keys(value);
   return keys.length === expected.size && keys.every((key) => expected.has(key));
@@ -356,7 +351,7 @@ function structuralIssues(
 ): MissionGraphValidationIssue[] {
   const issues: MissionGraphValidationIssue[] = [];
   const graphRecord = graph as unknown;
-  if (!isPlainRecord(graphRecord) || !hasExactKeys(graphRecord, GRAPH_KEYS)) {
+  if (!isPlainObjectRecord(graphRecord) || !hasExactKeys(graphRecord, GRAPH_KEYS)) {
     issues.push(issue('invalid-schema', '$', 'mission graph must contain only the versioned schema fields'));
   }
   if (graph.schemaVersion !== ECOSYSTEM_MISSION_GRAPH_SCHEMA_VERSION || graph.digestAlgorithm !== 'sha256') {
@@ -376,10 +371,10 @@ function structuralIssues(
     const node = graph.nodes[index]!;
     const path = `nodes[${index}]`;
     const nodeRecord = node as unknown;
-    const expectedNodeKeys = isPlainRecord(nodeRecord) && Object.prototype.hasOwnProperty.call(nodeRecord, 'outcomeContract')
+    const expectedNodeKeys = isPlainObjectRecord(nodeRecord) && Object.prototype.hasOwnProperty.call(nodeRecord, 'outcomeContract')
       ? NODE_WITH_OUTCOME_KEYS
       : NODE_KEYS;
-    if (!isPlainRecord(nodeRecord) || !hasExactKeys(nodeRecord, expectedNodeKeys)) {
+    if (!isPlainObjectRecord(nodeRecord) || !hasExactKeys(nodeRecord, expectedNodeKeys)) {
       issues.push(issue('invalid-schema', path, 'mission node must contain only the versioned schema fields'));
     }
     if (!validKey(node.key)) issues.push(issue('invalid-key', `${path}.key`, 'invalid node key'));
@@ -426,7 +421,7 @@ function structuralIssues(
     }
     if (node.outcomeContract !== undefined) {
       const outcomeRecord = node.outcomeContract as unknown;
-      if (!isPlainRecord(outcomeRecord) || !hasExactKeys(outcomeRecord, OUTCOME_CONTRACT_KEYS)) {
+      if (!isPlainObjectRecord(outcomeRecord) || !hasExactKeys(outcomeRecord, OUTCOME_CONTRACT_KEYS)) {
         issues.push(issue('invalid-outcome-contract', `${path}.outcomeContract`, 'outcome contract contains unknown fields'));
       }
     }

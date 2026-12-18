@@ -19,6 +19,7 @@
  */
 import type { TaskKind } from '../learn/retro/types.js';
 import type { CommandParam } from './command-template.js';
+import { isRecord } from '../util/is-record.js';
 
 export type { TaskKind, CommandParam };
 
@@ -233,10 +234,6 @@ export type PlaybookSaveResponse =
   | { ok: true; playbook: PlaybookV1 }
   | { ok: false; errors: PlaybookValidationIssue[] };
 
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 export function isPositivePlaybookVersion(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1;
 }
@@ -270,8 +267,10 @@ export function parsePlaybookRefText(text: string): { id: string; version: numbe
 
 /** Is this a well-formed PlaybookRef? (Records are read back from disk.) */
 export function isPlaybookRef(value: unknown): value is PlaybookRef {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecord(value)) return false;
   return typeof value['id'] === 'string' && PLAYBOOK_ID_PATTERN.test(value['id'])
     && isPositivePlaybookVersion(value['version'])
     && typeof value['sha'] === 'string' && /^[0-9a-f]{12}$/.test(value['sha']);
 }
+
+export { isRecord as isPlainRecord } from '../util/is-record.js';

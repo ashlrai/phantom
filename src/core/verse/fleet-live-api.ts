@@ -122,6 +122,7 @@ import { pendingFolders } from './folder-io.js';
 import { audit } from '../sandbox/audit.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { startOfDayInZone } from '../fleet/fleet-truth.js';
+import { isoTimestamp } from '../util/iso-time.js';
 
 // The needs-you fold moved to core/fleet/fleet-needs-you.ts (shared with the
 // unified comms inbox); re-exported so this module's public surface is unchanged.
@@ -673,10 +674,6 @@ let deps: FleetLiveDeps = defaultDeps();
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
-}
-
 function msOf(at: string | null | undefined): number {
   if (!at) return Number.NaN;
   return Date.parse(at);
@@ -922,7 +919,7 @@ export function gateFunnelFromLedger(rows: readonly LedgerEntry[], fromMs: numbe
       .map(([code, v]) => ({ code, reason: v.reason, count: v.count }))
       .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : 1));
   }
-  return { from: iso(fromMs), to: iso(toMs), stages };
+  return { from: isoTimestamp(fromMs), to: isoTimestamp(toMs), stages };
 }
 
 // ---------------------------------------------------------------------------
@@ -997,7 +994,7 @@ function asSentence(text: string): string {
 /** Build the snapshot and the Needs-you items from every source. Never throws. */
 export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<BuiltState> {
   const nowMs = d.now();
-  const generatedAt = iso(nowMs);
+  const generatedAt = isoTimestamp(nowMs);
   const since12h = nowMs - 12 * HOUR_MS;
   const since7d = nowMs - 7 * DAY_MS;
   const since14d = nowMs - 14 * DAY_MS;
@@ -1013,7 +1010,7 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
 
   let rows: LedgerEntry[] | null = null;
   try {
-    const read = await d.ledger({ sinceAt: iso(since30d), kinds: LEDGER_KINDS });
+    const read = await d.ledger({ sinceAt: isoTimestamp(since30d), kinds: LEDGER_KINDS });
     if (read.chain === 'broken') problems.push(`the authority ledger is broken (${read.reason ?? 'no reason given'})`);
     else rows = read.entries;
   } catch {
@@ -1261,7 +1258,7 @@ export async function buildFleetLiveSnapshot(d: FleetLiveDeps = deps): Promise<B
     // runId. Without it the run's startedAt/phaseStartedAt stay null and
     // lane health cannot count the call or measure its latency.
     const ledgerStartMs = row.runId === null ? undefined : dispatchRunStarts?.get(row.runId);
-    const ledgerStartIso = ledgerStartMs === undefined ? null : iso(ledgerStartMs);
+    const ledgerStartIso = ledgerStartMs === undefined ? null : isoTimestamp(ledgerStartMs);
     const base: FleetLiveRun = {
       id,
       taskId: row.taskId,

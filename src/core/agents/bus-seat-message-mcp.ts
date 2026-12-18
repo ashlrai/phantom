@@ -54,50 +54,17 @@
  */
 import { ConnectorError, assertMetadata } from '../connectors/profile.js';
 import { readSeatRoster, sendSeatMessage, type BotSeat, type SeatOptions } from '../bots/seats.js';
+import { invalid, optString, optEnum, optRefs } from './bus-mcp-args.js';
 
 /** The `phm bots message` flags as wire arguments — the CLI's exact set. */
 const SEAT_MESSAGE_KEYS = ['from', 'to', 'text', 'kind', 'thread', 'refs', 'replyTo'] as const;
 
 const BODY_KINDS = ['note', 'context'] as const;
-/** The v2 body's own refs bound (noteFields) — checked here so a bad list is a call error like the CLI's flag grammar, not a send verdict. */
-const REFS_MAX = 32;
-const REF_MAX = 256;
-
-function invalid(message: string): never {
-  throw new Error(message);
-}
 
 function reqString(args: Record<string, unknown>, key: string): string {
   const value = args[key];
   if (typeof value !== 'string' || value.length === 0) invalid(`${key} is required.`);
   return value;
-}
-
-function optString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') invalid(`${key} must be a string.`);
-  return value;
-}
-
-function optEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
-  return value as T;
-}
-
-/** The body's `refs` list: the CLI's repeated `--ref` flag as one array — up to 32 strings of at most 256 chars, the bound `noteFields` enforces. */
-function optRefs(args: Record<string, unknown>): string[] | undefined {
-  const value = args['refs'];
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some(entry => typeof entry !== 'string')) {
-    invalid('refs must be an array of strings.');
-  }
-  if (value.length > REFS_MAX || value.some(entry => entry.length < 1 || entry.length > REF_MAX)) {
-    invalid(`refs takes at most ${REFS_MAX} strings of 1-${REF_MAX} chars.`);
-  }
-  return value as string[];
 }
 
 /** Send outcomes that are honest successes rather than call failures — the same set `seatMessageDelivered` applies to exit 0. */

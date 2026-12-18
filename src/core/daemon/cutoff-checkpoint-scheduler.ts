@@ -24,6 +24,8 @@ import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { readCutoffObservationCheckpointsSnapshot } from '../fleet/cutoff-observation-checkpoints.js';
 import { killSwitchOn } from '../sandbox/policy.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode } from '../util/fs-identity.js';
 
 export const CUTOFF_CAPTURE_DEADLINE_MS = 30_000;
 export const CUTOFF_CAPTURE_SUCCESS_CADENCE_MS = 24 * 60 * 60 * 1_000;
@@ -142,12 +144,6 @@ function schedulerLockPath(): string {
   return join(storageRoot(), 'fleet', '.cutoff-observation-scheduler.lock');
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function privateNode(stat: Stats, kind: 'file' | 'directory'): boolean {
   if (kind === 'file' ? !stat.isFile() : !stat.isDirectory()) return false;
   if (stat.isSymbolicLink()) return false;
@@ -155,10 +151,6 @@ function privateNode(stat: Stats, kind: 'file' | 'directory'): boolean {
   const uid = process.getuid?.();
   return (uid === undefined || stat.uid === uid) &&
     (process.platform === 'win32' || (stat.mode & (kind === 'file' ? 0o077 : 0o077)) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function emptyState(): CutoffCaptureSchedulerState {

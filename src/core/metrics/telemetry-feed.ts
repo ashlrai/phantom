@@ -62,6 +62,7 @@ import { recordEvent, type TelemetryInput } from './telemetry.js';
 import {
   firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, parseLedgerTs,
 } from './loop.js';
+import { GITHUB_PULL_URL } from '../util/github-pull-url.js';
 
 export const TELEMETRY_FEED_MARKER_RELATIVE = join('metrics', 'telemetry-feed.jsonl');
 const MARKER_MAX_BYTES = 8 * 1024 * 1024;
@@ -71,7 +72,6 @@ const FUTURE_SKEW_MS = 60_000;
 /** Bound one daemon pass; the tail drains over subsequent passes. */
 const MAX_EVENTS_PER_PASS = 1024;
 
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 const TS_KEYS = ['ts', 'timestamp', 'at', 'time'] as const;
 const PHASE_KEYS = ['state', 'outcome', 'status', 'phase', 'result', 'conclusion'] as const;
 const STAMP_KEYS = ['mergedAt', 'merged_at', 'closedAt', 'closed_at', 'revertedAt', 'reverted_at'] as const;

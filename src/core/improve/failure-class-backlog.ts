@@ -106,7 +106,8 @@ import {
   type RouterOutcomeEvidenceRow,
   type RouterOutcomeRead,
 } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the producer's failure vocabulary is a few dozen bounded labels. */
 export const FAILURE_CLASS_BACKLOG_MAX_ITEMS = 8;
@@ -166,10 +167,6 @@ function repoMatches(recorded: string | null, target: string): boolean {
   if (r === '' || t === '') return false;
   if (r.includes('/')) return r === t;
   return r === fleetRepoName(t) && (t === r || t === `${FLEET_OWNER}/${r}`);
-}
-
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;

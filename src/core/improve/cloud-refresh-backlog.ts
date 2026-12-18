@@ -82,6 +82,7 @@ import {
   CLOUD_REFRESH_PASS_MAX_DETAIL_CHARS,
   CLOUD_REFRESH_PASS_MAX_SIGNALS,
 } from './cloud-refresh-pass-journal.js';
+import { ageText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
 export const CLOUD_REFRESH_BACKLOG_MAX_ITEMS = 10;
@@ -366,12 +367,6 @@ export function cloudRefreshCells(fold: CloudRefreshFold): SignalAccum[] {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-cloud-refresh.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendCloudRefreshPass / appendCloudRefreshPassError in src/core/improve/cloud-refresh-pass-journal.ts — one {v:1, at, state, signals[], detail, checked, updated, tasks, lookupsUnavailable, unverified, replaced, writeFailed} row per completed pass of the cloud scheduler\'s ten-minute refresh job (refreshCloudTasks in src/core/cloud/tracker.ts, CLOUD_REFRESH_EVERY_MS in src/core/cloud/cloud-api.ts). Until the journal existed the pass\'s {checked, updated} result was returned to the tick wrapper and dropped, and the tracker is a total function that never throws, so a degraded pass looked identical to a healthy one with nothing new to record.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), the cloud scheduler refused to start on this install (ASHLR_CLOUD_AUTO=0 or a test process — deliberate silence, not a stall), the cloud server process itself is not running (no scheduler, no refresh, no rows — check whether this deployment runs the cloud API at all), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the server process than for this read — a moved dir reads as a missing journal, a clean empty source), or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function signalKindText(signal: string): string {
   if (signal === 'pass-error') return 'the refresh pass — the pass threw before reporting a result, so every tally stayed null';

@@ -19,6 +19,8 @@
  */
 
 /** Canonical pipeline order from the router-queue station set (RQ-QUEUE-2). */
+import { isRecord } from '../../../core/util/is-record.js';
+
 export const QUEUE_STATION_ORDER = [
   'planned',
   'READY',
@@ -50,10 +52,6 @@ const SECRET_LIKE = /(sk-|ghp_|gho_|ghs_|glpat-|github_pat_|xox[abp]-|phc_|beare
 
 function isSafeName(value: unknown): value is string {
   return typeof value === 'string' && SAFE_NAME.test(value) && !SECRET_LIKE.test(value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function num(row: Record<string, unknown>, key: string): number | null {

@@ -8,6 +8,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath, type PrivateStorageMode } from '../util/private-storage.js';
 import { reapExpiredClaims } from './claim-lease-reap.js';
+import { isRecord } from '../util/is-record.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_ROWS = 20_000;
@@ -54,25 +55,25 @@ function text(value: unknown, max = 1000): value is string {
 }
 function ident(value: unknown): value is string { return typeof value === 'string' && ID.test(value); }
 function timestamp(value: unknown): value is number { return Number.isSafeInteger(value) && Number(value) >= 0; }
-function object(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+
 function exact(value: Record<string, unknown>, keys: string[]): boolean { return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)); }
 function claimShape(value: unknown): value is OwnedClaim {
-  return object(value) && exact(value, ['id', 'repo', 'task', 'agent', 'claimedAt', 'expiresAt', 'leaseHash']) && ident(value.id)
+  return isRecord(value) && exact(value, ['id', 'repo', 'task', 'agent', 'claimedAt', 'expiresAt', 'leaseHash']) && ident(value.id)
     && typeof value.repo === 'string' && REPO.test(value.repo) && text(value.task) && ident(value.agent)
     && timestamp(value.claimedAt) && timestamp(value.expiresAt) && value.expiresAt > value.claimedAt
     && typeof value.leaseHash === 'string' && /^[a-f0-9]{64}$/.test(value.leaseHash);
 }
 function messageShape(value: unknown): value is FleetMessage {
-  return object(value) && exact(value, ['id', 'from', 'to', 'body', 'at', 'expiresAt']) && ident(value.id) && ident(value.from)
+  return isRecord(value) && exact(value, ['id', 'from', 'to', 'body', 'at', 'expiresAt']) && ident(value.id) && ident(value.from)
     && ident(value.to) && text(value.body, 4000) && timestamp(value.at) && timestamp(value.expiresAt) && value.expiresAt > value.at;
 }
 function assignmentShape(value: unknown): value is FleetAssignment {
-  return object(value) && exact(value, ['id', 'repo', 'task', 'to', 'at', 'expiresAt', 'executionAuthorized']) && ident(value.id)
+  return isRecord(value) && exact(value, ['id', 'repo', 'task', 'to', 'at', 'expiresAt', 'executionAuthorized']) && ident(value.id)
     && typeof value.repo === 'string' && REPO.test(value.repo) && text(value.task) && ident(value.to)
     && timestamp(value.at) && timestamp(value.expiresAt) && value.expiresAt > value.at && value.executionAuthorized === false;
 }
 function parseEvent(value: unknown): Event {
-  if (!object(value) || value.version !== 1 || !timestamp(value.at)) throw new Error('Invalid ledger');
+  if (!isRecord(value) || value.version !== 1 || !timestamp(value.at)) throw new Error('Invalid ledger');
   if ((value.kind === 'claim' || value.kind === 'handoff') && exact(value, ['version', 'kind', 'at', 'claim']) && claimShape(value.claim)) return value as unknown as Event;
   if ((value.kind === 'release' || value.kind === 'reap') && exact(value, ['version', 'kind', 'at', 'id']) && ident(value.id)) return value as unknown as Event;
   if (value.kind === 'reap' && exact(value, ['version', 'kind', 'at', 'id', 'owner', 'state', 'reason'])

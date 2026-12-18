@@ -60,14 +60,15 @@ import {
   type PrivateStorageKind,
   type PrivateStorageMode,
 } from '../util/private-storage.js';
-import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { ownedOnPosix } from '../util/stable-file-read.js';
 
 import {
   isCanonicalIsoTimestamp as canonicalTimestamp,
   protectedPrOperationShape,
 } from './protected-pr-handoff.js';
-import { isFiniteNumber as finiteNumber } from '../util/is-finite-number.js';
+import { isFiniteNumber as finiteNumber, isNonNegativeInt } from '../util/is-finite-number.js';
 import { isRecord } from '../util/is-record.js';
+import { sameIdentity } from '../util/fs-identity.js';
 
 const READY_EVIDENCE_MAX_AGE_MS = 60 * 60 * 1000;
 const READY_EVIDENCE_MAX_FUTURE_SKEW_MS = 60 * 1000;
@@ -439,10 +440,6 @@ function hasOnlyKeys(record: JsonRecord, allowed: readonly string[]): boolean {
   return Object.keys(record).every((key) => allowedSet.has(key));
 }
 
-function nonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
 function optionalString(value: unknown): boolean {
   return value === undefined || typeof value === 'string';
 }
@@ -537,7 +534,7 @@ function strictVisualEvidence(value: unknown): boolean {
   if (!record || !hasOnlyKeys(record, [
     'status', 'provider', 'boxCount', 'boxes', 'image', 'detail',
   ]) || !enumString(record['status'], statuses) || !enumString(record['provider'], providers) ||
-    !nonNegativeInteger(record['boxCount']) || !Array.isArray(record['boxes']) ||
+    !isNonNegativeInt(record['boxCount']) || !Array.isArray(record['boxes']) ||
     record['boxes'].length > 64 || record['boxCount'] !== record['boxes'].length ||
     !boundedNonEmptyString(record['detail'], 16 * 1024)) return false;
   if (!record['boxes'].every((entry) => {
@@ -556,7 +553,7 @@ function strictVisualEvidence(value: unknown): boolean {
   if (record['image'] === undefined) return true;
   const image = jsonRecord(record['image']);
   return image !== null && hasOnlyKeys(image, ['bytes', 'sha256']) &&
-    nonNegativeInteger(image['bytes']) && typeof image['sha256'] === 'string' &&
+    isNonNegativeInt(image['bytes']) && typeof image['sha256'] === 'string' &&
     SHA256_RE.test(image['sha256']);
 }
 
@@ -565,7 +562,7 @@ function strictBrowserEvidence(value: unknown): boolean {
   return record !== null && hasOnlyKeys(record, [
     'ok', 'renderOk', 'consoleErrorCount', 'screenshotCaptured', 'detail', 'visualGrounding',
   ]) && typeof record['ok'] === 'boolean' && typeof record['renderOk'] === 'boolean' &&
-    nonNegativeInteger(record['consoleErrorCount']) &&
+    isNonNegativeInt(record['consoleErrorCount']) &&
     typeof record['screenshotCaptured'] === 'boolean' &&
     boundedNonEmptyString(record['detail'], 16 * 1024) &&
     (record['visualGrounding'] === undefined || strictVisualEvidence(record['visualGrounding']));
@@ -669,7 +666,7 @@ function strictEvidenceOutcome(value: unknown): boolean {
     optionalString(record['policyTier']) &&
     (record['verificationPassed'] === undefined || typeof record['verificationPassed'] === 'boolean') &&
     (record['policyAllowed'] === undefined || typeof record['policyAllowed'] === 'boolean') &&
-    (record['gateCount'] === undefined || nonNegativeInteger(record['gateCount']));
+    (record['gateCount'] === undefined || isNonNegativeInt(record['gateCount']));
 }
 
 const EVIDENCE_PAYLOAD_KEYS = [
@@ -710,7 +707,7 @@ function strictEvidencePackV3Payload(value: unknown): value is AutonomyEvidenceP
   if (!diff || !hasOnlyKeys(diff, ['hash', 'files', 'changedLines']) ||
     (diff['hash'] !== undefined && (typeof diff['hash'] !== 'string' || !SHA256_RE.test(diff['hash']))) ||
     !uniqueBoundedStrings(diffFiles, 4_096, 4_096) ||
-    !nonNegativeInteger(diff['changedLines'])) return false;
+    !isNonNegativeInt(diff['changedLines'])) return false;
 
   const gates = jsonRecord(record['gates']);
   const requiredGateKeys = ['authority', 'provenance', 'verification', 'risk', 'scope'] as const;
@@ -961,10 +958,6 @@ function directoryFlag(): number {
   return typeof fsConstants.O_DIRECTORY === 'number' ? fsConstants.O_DIRECTORY : 0;
 }
 
-function ownedOnPosix(stat: BigIntStats): boolean {
-  return process.platform === 'win32' || ownedByCurrentUser(stat.uid);
-}
-
 function safeEvidenceDirectory(stat: BigIntStats, privateDirectory: boolean): boolean {
   if (stat.isSymbolicLink() || !stat.isDirectory() || !ownedOnPosix(stat)) return false;
   if (process.platform === 'win32') return true;
@@ -976,10 +969,6 @@ function safeEvidenceFile(stat: BigIntStats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1n &&
     ownedOnPosix(stat) &&
     (process.platform === 'win32' || (stat.mode & 0o077n) === 0n);
-}
-
-function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function sameDirectorySnapshot(left: BigIntStats, right: BigIntStats): boolean {

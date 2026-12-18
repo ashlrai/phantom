@@ -99,8 +99,9 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { gatewayShadowDir } from '../fabric/gateway-shadow.js';
 import { readTail } from '../metrics/loop-collect.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; two evidence kinds exist, so the cap is belt-and-braces. */
 export const GATEWAY_SHADOW_MAX_ITEMS = 8;
@@ -152,8 +153,7 @@ const SHADOW_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 const SHADOW_FILE_PATTERN = /^gateway-shadow-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Backend names are ledger-derived tokens; flatten, scrub and cap before use. */
-const MAX_NAME_CHARS = 64;
+
 /** Diverging backend pairs named inside one prompt before the rest is summarized. */
 const PROMPT_PAIRS_MAX = 3;
 
@@ -168,11 +168,6 @@ export interface GatewayShadowItemsOptions {
   windowMs?: number;
   /** Clock anchoring the window (default: now, ms epoch). */
   now?: number;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 interface ShadowRow {
@@ -516,8 +511,8 @@ export async function gatewayShadowBacklogItems(opts: GatewayShadowItemsOptions)
       for (const row of inWindow) {
         if (row.safetyRelevant) safetyCount += 1;
         if (row.diverged) divergedCount += 1;
-        const legacyBackend = fieldText(row.legacyBackend);
-        const gatewayBackend = fieldText(row.gatewayBackend);
+        const legacyBackend = fieldText(row.legacyBackend, 64);
+        const gatewayBackend = fieldText(row.gatewayBackend, 64);
         if (legacyBackend === '' || gatewayBackend === '') continue;
         const key = `${legacyBackend}${gatewayBackend}`;
         const cell = pairs.get(key) ?? { key, legacyBackend, gatewayBackend, diverged: 0, total: 0 };

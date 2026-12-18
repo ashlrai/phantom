@@ -37,7 +37,9 @@ import {
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { verifySourceBaseDigest } from './source-base-digest.js';
 import { verifyScannerObservationDigest } from './scanner-observation-digest.js';
-import { ownedByCurrentUser } from '../util/stable-file-read.js';
+
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode, isPrivateFileStat, isPrivateDirectoryStat } from '../util/fs-identity.js';
 
 const SCANNER_ID = 'merge-verify-contract';
 const MAX_STATE_BYTES = 512 * 1024;
@@ -45,7 +47,6 @@ const DEFAULT_MAX_REPOS = 24;
 const HARD_MAX_REPOS = 100;
 const DEFAULT_DEADLINE_MS = 250;
 const HARD_MAX_DEADLINE_MS = 2_000;
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export type ResolutionObserverOutcome =
   | 'seeded'
@@ -148,29 +149,8 @@ function observerExecutionLockPath(): string {
   return `${resolutionObserverStatePath()}.run.lock`;
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || !ISO_RE.test(value)) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function safeInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
-}
-
-
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function ensurePrivateDirectories(): { path: string; stat: Stats } {
@@ -178,10 +158,10 @@ function ensurePrivateDirectories(): { path: string; stat: Stats } {
   const fleet = join(ashlr, 'fleet');
   if (!existsSync(ashlr)) mkdirSync(ashlr, { mode: 0o700 });
   const ashlrStat = lstatSync(ashlr);
-  if (!privateDirectory(ashlrStat)) throw new Error('unsafe observer storage ancestor');
+  if (!isPrivateDirectoryStat(ashlrStat)) throw new Error('unsafe observer storage ancestor');
   if (!existsSync(fleet)) mkdirSync(fleet, { mode: 0o700 });
   const fleetStat = lstatSync(fleet);
-  if (!privateDirectory(fleetStat)) throw new Error('unsafe observer storage directory');
+  if (!isPrivateDirectoryStat(fleetStat)) throw new Error('unsafe observer storage directory');
   chmodSync(ashlr, 0o700);
   chmodSync(fleet, 0o700);
   return { path: fleet, stat: lstatSync(fleet) };
@@ -281,25 +261,25 @@ function readPrivateRunSummary(): ResolutionObserverRunReadResult {
   let fd: number | undefined;
   let lock: ReturnType<typeof acquireLocalStoreLock> = null;
   try {
-    if (!privateDirectory(lstatSync(ashlr))) return { sourceState: 'degraded', run: null };
+    if (!isPrivateDirectoryStat(lstatSync(ashlr))) return { sourceState: 'degraded', run: null };
     if (!existsSync(fleet)) return { sourceState: 'missing', run: null };
-    if (!privateDirectory(lstatSync(fleet))) return { sourceState: 'degraded', run: null };
+    if (!isPrivateDirectoryStat(lstatSync(fleet))) return { sourceState: 'degraded', run: null };
     if (!existsSync(path)) return { sourceState: 'missing', run: null };
     lock = acquireLocalStoreLock(observerRunLockPath(), 20);
     if (!lock) return { sourceState: 'degraded', run: null };
     const before = lstatSync(path);
-    if (!privateFile(before) || before.size < 2 || before.size > MAX_STATE_BYTES) {
+    if (!isPrivateFileStat(before) || before.size < 2 || before.size > MAX_STATE_BYTES) {
       return { sourceState: 'degraded', run: null };
     }
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || !sameNode(before, opened) || opened.size !== before.size) {
+    if (!isPrivateFileStat(opened) || !sameNode(before, opened) || opened.size !== before.size) {
       return { sourceState: 'degraded', run: null };
     }
     const bytes = readOpened(fd, opened.size);
     const after = fstatSync(fd);
     const rebound = lstatSync(path);
-    if (!bytes || !privateFile(after) || !privateFile(rebound) || !sameNode(opened, after) ||
+    if (!bytes || !isPrivateFileStat(after) || !isPrivateFileStat(rebound) || !sameNode(opened, after) ||
       !sameNode(after, rebound) || after.size !== opened.size || rebound.size !== after.size) {
       return { sourceState: 'degraded', run: null };
     }
@@ -348,25 +328,25 @@ export function readResolutionObserverCheckpoint(): ResolutionObserverReadResult
   let fd: number | undefined;
   let lock: ReturnType<typeof acquireLocalStoreLock> = null;
   try {
-    if (!privateDirectory(lstatSync(ashlr))) return { sourceState: 'degraded', checkpoint: null };
+    if (!isPrivateDirectoryStat(lstatSync(ashlr))) return { sourceState: 'degraded', checkpoint: null };
     if (!existsSync(fleet)) return { sourceState: 'missing', checkpoint: null };
-    if (!privateDirectory(lstatSync(fleet))) return { sourceState: 'degraded', checkpoint: null };
+    if (!isPrivateDirectoryStat(lstatSync(fleet))) return { sourceState: 'degraded', checkpoint: null };
     if (!existsSync(path)) return { sourceState: 'missing', checkpoint: null };
     lock = acquireLocalStoreLock(observerLockPath(), 20);
     if (!lock) return { sourceState: 'degraded', checkpoint: null };
     const before = lstatSync(path);
-    if (!privateFile(before) || before.size < 2 || before.size > MAX_STATE_BYTES) {
+    if (!isPrivateFileStat(before) || before.size < 2 || before.size > MAX_STATE_BYTES) {
       return { sourceState: 'degraded', checkpoint: null };
     }
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || !sameNode(before, opened) || opened.size !== before.size) {
+    if (!isPrivateFileStat(opened) || !sameNode(before, opened) || opened.size !== before.size) {
       return { sourceState: 'degraded', checkpoint: null };
     }
     const bytes = readOpened(fd, opened.size);
     const after = fstatSync(fd);
     const rebound = lstatSync(path);
-    if (!bytes || !privateFile(after) || !privateFile(rebound) || !sameNode(opened, after) ||
+    if (!bytes || !isPrivateFileStat(after) || !isPrivateFileStat(rebound) || !sameNode(opened, after) ||
       !sameNode(after, rebound) || after.size !== opened.size || rebound.size !== after.size) {
       return { sourceState: 'degraded', checkpoint: null };
     }
@@ -386,7 +366,7 @@ function fsyncDirectory(path: string): void {
   let fd: number | undefined;
   try {
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-    if (!privateDirectory(fstatSync(fd))) throw new Error('unsafe observer directory');
+    if (!isPrivateDirectoryStat(fstatSync(fd))) throw new Error('unsafe observer directory');
     fsyncSync(fd);
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -398,14 +378,14 @@ function readCheckpointUnlocked(path: string): ResolutionObserverCheckpointV1 | 
   let fd: number | undefined;
   try {
     const before = lstatSync(path);
-    if (!privateFile(before) || before.size < 2 || before.size > MAX_STATE_BYTES) return 'degraded';
+    if (!isPrivateFileStat(before) || before.size < 2 || before.size > MAX_STATE_BYTES) return 'degraded';
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || !sameNode(before, opened) || opened.size !== before.size) return 'degraded';
+    if (!isPrivateFileStat(opened) || !sameNode(before, opened) || opened.size !== before.size) return 'degraded';
     const bytes = readOpened(fd, opened.size);
     const after = fstatSync(fd);
     const rebound = lstatSync(path);
-    if (!bytes || !privateFile(rebound) || !sameNode(opened, after) || !sameNode(after, rebound) ||
+    if (!bytes || !isPrivateFileStat(rebound) || !sameNode(opened, after) || !sameNode(after, rebound) ||
       after.size !== opened.size || rebound.size !== after.size) return 'degraded';
     return sanitizeCheckpoint(JSON.parse(bytes.toString('utf8')) as unknown) ?? 'degraded';
   } catch {
@@ -447,7 +427,7 @@ export function writeResolutionObserverCheckpoint(
   try {
     const dir = directory.path;
     const lockedDirectory = lstatSync(dir);
-    if (!privateDirectory(lockedDirectory) || !sameNode(directory.stat, lockedDirectory)) return false;
+    if (!isPrivateDirectoryStat(lockedDirectory) || !sameNode(directory.stat, lockedDirectory)) return false;
     const existing = readCheckpointUnlocked(path);
     if (existing === 'degraded') return false;
     if (existing) {
@@ -463,9 +443,9 @@ export function writeResolutionObserverCheckpoint(
     if (bytes.length > MAX_STATE_BYTES) return false;
     fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
     const opened = fstatSync(fd);
-    if (!privateFile(opened)) return false;
+    if (!isPrivateFileStat(opened)) return false;
     const beforeWriteDirectory = lstatSync(dir);
-    if (!privateDirectory(beforeWriteDirectory) || !sameNode(directory.stat, beforeWriteDirectory)) return false;
+    if (!isPrivateDirectoryStat(beforeWriteDirectory) || !sameNode(directory.stat, beforeWriteDirectory)) return false;
     if (writeSync(fd, bytes) !== bytes.length) return false;
     fchmodSync(fd, 0o600);
     fsyncSync(fd);
@@ -473,9 +453,9 @@ export function writeResolutionObserverCheckpoint(
     fd = undefined;
     renameSync(tmp, path);
     const installed = lstatSync(path);
-    if (!privateFile(installed) || !sameNode(opened, installed) || installed.size !== bytes.length) return false;
+    if (!isPrivateFileStat(installed) || !sameNode(opened, installed) || installed.size !== bytes.length) return false;
     const afterWriteDirectory = lstatSync(dir);
-    if (!privateDirectory(afterWriteDirectory) || !sameNode(directory.stat, afterWriteDirectory)) return false;
+    if (!isPrivateDirectoryStat(afterWriteDirectory) || !sameNode(directory.stat, afterWriteDirectory)) return false;
     fsyncDirectory(dir);
     return true;
   } catch {
@@ -510,10 +490,10 @@ export function writeResolutionObserverRunSummary(
   try {
     const dir = directory.path;
     const lockedDirectory = lstatSync(dir);
-    if (!privateDirectory(lockedDirectory) || !sameNode(directory.stat, lockedDirectory)) return false;
+    if (!isPrivateDirectoryStat(lockedDirectory) || !sameNode(directory.stat, lockedDirectory)) return false;
     if (existsSync(path)) {
       const before = lstatSync(path);
-      if (!privateFile(before) || before.size < 2 || before.size > MAX_STATE_BYTES) return false;
+      if (!isPrivateFileStat(before) || before.size < 2 || before.size > MAX_STATE_BYTES) return false;
       const current = readPrivateRunSummaryWithoutLock(path);
       if (current === 'degraded') return false;
       if (current && Date.parse(current.completedAt) > Date.parse(sanitized.completedAt)) return false;
@@ -521,14 +501,14 @@ export function writeResolutionObserverRunSummary(
     const bytes = Buffer.from(`${JSON.stringify(sanitized)}\n`, 'utf8');
     fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || writeSync(fd, bytes) !== bytes.length) return false;
+    if (!isPrivateFileStat(opened) || writeSync(fd, bytes) !== bytes.length) return false;
     fchmodSync(fd, 0o600);
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
     renameSync(tmp, path);
     const installed = lstatSync(path);
-    if (!privateFile(installed) || !sameNode(opened, installed) || installed.size !== bytes.length) return false;
+    if (!isPrivateFileStat(installed) || !sameNode(opened, installed) || installed.size !== bytes.length) return false;
     fsyncDirectory(dir);
     return true;
   } catch {
@@ -546,11 +526,11 @@ function readPrivateRunSummaryWithoutLock(path: string): ResolutionObserverRunSu
     const before = lstatSync(path);
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(before) || !privateFile(opened) || !sameNode(before, opened) || opened.size !== before.size) return 'degraded';
+    if (!isPrivateFileStat(before) || !isPrivateFileStat(opened) || !sameNode(before, opened) || opened.size !== before.size) return 'degraded';
     const bytes = readOpened(fd, opened.size);
     const after = fstatSync(fd);
     const rebound = lstatSync(path);
-    if (!bytes || !privateFile(rebound) || !sameNode(opened, after) || !sameNode(after, rebound) ||
+    if (!bytes || !isPrivateFileStat(rebound) || !sameNode(opened, after) || !sameNode(after, rebound) ||
       after.size !== opened.size || rebound.size !== after.size) return 'degraded';
     return sanitizeRunSummary(JSON.parse(bytes.toString('utf8')) as unknown) ?? 'degraded';
   } catch {

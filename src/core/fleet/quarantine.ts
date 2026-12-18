@@ -55,6 +55,8 @@ import {
   type RepoHoldKind,
   type SetRepoHoldRequest,
 } from './fleet-types.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
+import { errorMessage } from '../util/errors.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -133,7 +135,7 @@ export function ensureAuthorityStateDir(): { ok: true } | { ok: false; reason: s
     if (process.platform !== 'win32') chmodSync(dir, 0o700);
     return { ok: true };
   } catch (error) {
-    return { ok: false, reason: `cannot prepare the authority state directory: ${errText(error)}` };
+    return { ok: false, reason: `cannot prepare the authority state directory: ${errorMessage(error)}` };
   }
 }
 
@@ -148,10 +150,6 @@ interface HoldStoreV1 {
 
 type StoreRead = { ok: true; holds: RepoHold[]; existed: boolean } | { ok: false; reason: string };
 
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
 function isHold(value: unknown): value is RepoHold {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const h = value as Record<string, unknown>;
@@ -159,8 +157,8 @@ function isHold(value: unknown): value is RepoHold {
     typeof h['repo'] === 'string' && NAME_WITH_OWNER_RE.test(h['repo']) &&
     typeof h['kind'] === 'string' && (REPO_HOLD_KINDS as readonly string[]).includes(h['kind']) &&
     typeof h['reason'] === 'string' && h['reason'].length <= MAX_REASON_CHARS * 2 &&
-    isIso(h['since']) &&
-    (h['until'] === null || isIso(h['until'])) &&
+    isIsoTimestamp(h['since']) &&
+    (h['until'] === null || isIsoTimestamp(h['until'])) &&
     typeof h['setBy'] === 'string' && (FLEET_ACTORS as readonly string[]).includes(h['setBy']) &&
     (h['landingId'] === null ||
       (typeof h['landingId'] === 'string' && h['landingId'].length <= MAX_LANDING_ID_CHARS));
@@ -278,7 +276,7 @@ function ledgerHoldSet(hold: RepoHold, actor: FleetActor): LedgerWrite {
     const r = appendLedger({ kind: 'hold:set', data: hold, actor, grantId: ledgerGrantId(), repo: hold.repo });
     return r.ok ? { ok: true } : { ok: false, reason: r.reason };
   } catch (error) {
-    return { ok: false, reason: errText(error) };
+    return { ok: false, reason: errorMessage(error) };
   }
 }
 
@@ -287,7 +285,7 @@ function ledgerHoldCleared(repo: string, kind: RepoHoldKind, reason: string, act
     const r = appendLedger({ kind: 'hold:cleared', data: { repo, kind, reason }, actor, grantId: ledgerGrantId(), repo });
     return r.ok ? { ok: true } : { ok: false, reason: r.reason };
   } catch (error) {
-    return { ok: false, reason: errText(error) };
+    return { ok: false, reason: errorMessage(error) };
   }
 }
 
@@ -317,7 +315,7 @@ export function setRepoHold(req: SetRepoHoldRequest, opts: { nowMs?: number } = 
     if (!hold || typeof hold !== 'object') return refuse('The hold spec is not an object.', null);
     const reason = cleanReason(hold.reason);
     if (reason === null) return refuse('A hold needs a reason Mason can read.', null);
-    if (hold.until !== null && !isIso(hold.until)) return refuse('The hold expiry is not an ISO time.', null);
+    if (hold.until !== null && !isIsoTimestamp(hold.until)) return refuse('The hold expiry is not an ISO time.', null);
     if (hold.until !== null && Date.parse(hold.until) <= nowMs) {
       return refuse(`The hold expiry ${hold.until} is already in the past.`, null);
     }
@@ -360,7 +358,7 @@ export function setRepoHold(req: SetRepoHoldRequest, opts: { nowMs?: number } = 
       try {
         writeStoreUnlocked(live);
       } catch (error) {
-        return refuse(`The hold store could not be written (${errText(error)}); the ${req.kind} hold on ${before.repo} stands.`, before);
+        return refuse(`The hold store could not be written (${errorMessage(error)}); the ${req.kind} hold on ${before.repo} stands.`, before);
       }
       return { ok: true, reason: null, before, after: null };
     }
@@ -396,7 +394,7 @@ export function setRepoHold(req: SetRepoHoldRequest, opts: { nowMs?: number } = 
     try {
       writeStoreUnlocked(live);
     } catch (error) {
-      return refuse(`The hold store could not be written (${errText(error)}).`, before);
+      return refuse(`The hold store could not be written (${errorMessage(error)}).`, before);
     }
     // Lowering authority: the hold stands even if the ledger append fails.
     const ledger = ledgerHoldSet(after, req.actor);
@@ -462,7 +460,7 @@ export function sweepExpiredRepoHolds(opts: { nowMs?: number } = {}): { swept: R
       try {
         writeStoreUnlocked(read.holds.filter((h) => !sweptSet.has(h)));
       } catch (e) {
-        return { swept: [], error: errText(e) };
+        return { swept: [], error: errorMessage(e) };
       }
     }
     return { swept, error };
@@ -470,6 +468,3 @@ export function sweepExpiredRepoHolds(opts: { nowMs?: number } = {}): { swept: R
   return outcome.ok ? outcome.value : { swept: [], error: outcome.reason };
 }
 
-function errText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

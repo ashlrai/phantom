@@ -23,6 +23,7 @@ import {
   parseReadyMarketRows, readyAdmissionKey,
   type ReadyAdmission, type ReadyAdmissionReason,
 } from './unfed-market.js';
+import { isDirectoryAsync } from '../util/fs-probes.js';
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
 export interface ReadyAdmissionIo {
@@ -38,14 +39,6 @@ export interface ReadyAdmissionOptions {
   /** The home dispatchd's H expands to; defaults to os.homedir(). */
   home?: string;
   io?: ReadyAdmissionIo;
-}
-
-async function probeIsDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 async function probeIsFile(path: string): Promise<boolean> {
@@ -99,7 +92,7 @@ export async function readReadyAdmission(
   if (ready === null) return undefined;
   const home = options.home ?? homedir();
   const io = options.io ?? {};
-  const isDirectory = io.isDirectory ?? probeIsDirectory;
+  const isDirectory = io.isDirectory ??isDirectoryAsync;
   const isFile = io.isFile ?? probeIsFile;
   const resolveReal = io.realpath ?? realpath;
   const projectsRoot = join(home, 'Projects', 'ashlrai');

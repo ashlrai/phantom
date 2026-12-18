@@ -22,6 +22,9 @@ import {
   type ImmutablePrivateRecordStoreConfig,
   type ImmutablePrivateRecordWriteDisposition,
 } from '../util/immutable-private-record-store.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { asCanonicalTimestamp } from '../util/iso-time.js';
+import { hasNoControlCharacters } from '../util/is-bounded-string.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^[a-f0-9]{40}$/;
@@ -169,28 +172,9 @@ export interface DetachedPostMergeVerificationReadResult extends
   summary: DetachedPostMergeVerificationSummary;
 }
 
-function exactKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
-  const actual = Object.keys(value);
-  return actual.length === keys.size && actual.every((key) => keys.has(key));
-}
-
-function canonicalTimestamp(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? value : null;
-}
-
-function noControlCharacters(value: string): boolean {
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 function canonicalRepo(value: unknown): string | null {
   if (typeof value !== 'string' || !isAbsolute(value) || value.length > 4_096 ||
-    !noControlCharacters(value)) return null;
+    !hasNoControlCharacters(value)) return null;
   try { return resolve(value); } catch { return null; }
 }
 
@@ -358,7 +342,7 @@ function buildMember(
 
   const suppliedVerifiedAt = input.verifiedAt === undefined
     ? null
-    : canonicalTimestamp(input.verifiedAt);
+    : asCanonicalTimestamp(input.verifiedAt);
   if (input.verifiedAt !== undefined && suppliedVerifiedAt === null) return null;
 
   let sourceState: DetachedPostMergeSourceState = input.sourceState;
@@ -456,7 +440,7 @@ function buildMember(
 function validMember(value: unknown, observedAt: string): value is DetachedPostMergeVerificationMember {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const member = value as Record<string, unknown>;
-  if (!exactKeys(member, MEMBER_KEYS) ||
+  if (!hasExactKeys(member, MEMBER_KEYS) ||
     !SHA256_RE.test(String(member['memberId'] ?? '')) ||
     !SHA256_RE.test(String(member['repoDigest'] ?? '')) ||
     !SHA256_RE.test(String(member['proposalId'] ?? '')) ||
@@ -474,7 +458,7 @@ function validMember(value: unknown, observedAt: string): value is DetachedPostM
   const optionalIds = [typed.runId, typed.trajectoryId, typed.workItemId];
   if (optionalIds.some((id) => id !== null && !SHA256_RE.test(id))) return false;
   if (typed.verifiedHead !== null && !GIT_SHA_RE.test(typed.verifiedHead)) return false;
-  if (typed.verifiedAt !== null && canonicalTimestamp(typed.verifiedAt) === null) return false;
+  if (typed.verifiedAt !== null && asCanonicalTimestamp(typed.verifiedAt) === null) return false;
   if (typed.workspaceClean !== null && typed.workspaceClean !== true) return false;
   if (typed.isolation !== null && typed.isolation !== 'detached-worktree') return false;
 
@@ -535,12 +519,12 @@ function parseCohort(
 ): DetachedPostMergeVerificationCohort | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  if (!exactKeys(row, COHORT_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!hasExactKeys(row, COHORT_KEYS) || row['schemaVersion'] !== 1 ||
     row['recordType'] !== 'detached-post-merge-verification-cohort' ||
     row['authority'] !== 'observation-only' || row['policyEligible'] !== false ||
     row['mergePermitted'] !== false || row['rollbackPermitted'] !== false ||
     row['deployPermitted'] !== false || !SHA256_RE.test(String(row['cohortId'] ?? '')) ||
-    canonicalTimestamp(row['observedAt']) === null ||
+    asCanonicalTimestamp(row['observedAt']) === null ||
     !Number.isSafeInteger(row['expectedMemberCount']) ||
     Number(row['expectedMemberCount']) < 1 ||
     Number(row['expectedMemberCount']) > MAX_MEMBERS ||
@@ -604,7 +588,7 @@ function codec(key: Buffer): ImmutablePrivateRecordCodec<DetachedPostMergeVerifi
 function storageHome(): string {
   const configured = process.env.ASHLR_HOME;
   if (typeof configured === 'string' && configured.trim() !== '' &&
-    isAbsolute(configured) && noControlCharacters(configured)) {
+    isAbsolute(configured) && hasNoControlCharacters(configured)) {
     try { return resolve(configured); } catch { /* use private default */ }
   }
   return resolve(join(homedir(), '.ashlr'));
@@ -642,7 +626,7 @@ export function buildDetachedPostMergeVerificationCohort(
 ): DetachedPostMergeVerificationCohort | null {
   try {
     const key = loadExistingProvenanceKey();
-    const observedAt = canonicalTimestamp(input.observedAt);
+    const observedAt = asCanonicalTimestamp(input.observedAt);
     if (!key || !observedAt || !COHORT_ID_RE.test(input.cohortId) ||
       !Number.isSafeInteger(input.expectedMemberCount) ||
       input.expectedMemberCount < 1 || input.expectedMemberCount > MAX_MEMBERS ||

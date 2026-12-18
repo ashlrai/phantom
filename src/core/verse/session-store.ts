@@ -78,6 +78,7 @@ import {
   type VerseSession,
   type VerseWindowSource,
 } from './types.js';
+import { isStringArray } from '../util/is-string-array.js';
 
 /**
  * An event before `seq`/`at` are stamped. Distributive, so each member of the
@@ -147,11 +148,7 @@ function isOptionalString(value: unknown): boolean {
 }
 
 function isOptionalStringArray(value: unknown): boolean {
-  return value === undefined || isStringArrayValue(value);
-}
-
-function isStringArrayValue(value: unknown): boolean {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  return value === undefined || isStringArray(value);
 }
 
 function isOptionalBoolean(value: unknown): boolean {
@@ -341,7 +338,6 @@ function isEvent(value: unknown): value is VerseEvent {
       return true;
   }
 }
-
 
 function ensurePrivateDir(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });

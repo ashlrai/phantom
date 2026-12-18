@@ -79,6 +79,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by code/reason/job diversity. */
 export const PRECHECK_SKIP_MAX_ITEMS = 8;
@@ -161,11 +162,6 @@ export interface PrecheckSkipCell {
   lastSeen: string | null;
 }
 
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /**
  * The grouping shape for a recorded reason: scrubbed and flattened, then
  * every run of digits collapsed to '#'. The recorded vocabulary embeds
@@ -199,10 +195,6 @@ function parseSkipRows(text: string): SkipRow[] {
     rows.push({ job, code, reason, shape: reasonShape(reason), ms: localTimestamp(at).ms });
   }
   return rows;
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): PrecheckSkipTally[] {

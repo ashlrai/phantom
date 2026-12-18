@@ -210,6 +210,7 @@ import {
 } from '../fleet/scorecard-history.js';
 import type { ScorecardWindow } from '../fleet/scorecard.js';
 import { isRecord } from '../util/is-record.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** Most items one call may emit; the scalar signals and per-engine cells share the cap. */
 export const SCORECARD_TREND_MAX_ITEMS = 6;
@@ -430,10 +431,6 @@ export function scorecardSeries(records: readonly ScorecardSnapshotRecord[]): Ma
   }
   for (const list of byWindow.values()) list.sort((a, b) => a.tsMs - b.tsMs);
   return byWindow;
-}
-
-function utcDay(tsMs: number): string {
-  return new Date(tsMs).toISOString().slice(0, 10);
 }
 
 function usd(value: number): string {

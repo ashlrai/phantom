@@ -9,10 +9,7 @@
 import { formatMetric, formatMetricUsd } from '../../../components/charts/format-metric.js';
 import type { JevResponse } from '../../../../core/decide/jev-types.js';
 import type { JevKindStats, JevStatus } from '../../../../core/decide/types.js';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+import { isRecord } from '../../../../core/util/is-record.js';
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const numOrNull = (v: unknown): v is number | null => v === null || num(v);

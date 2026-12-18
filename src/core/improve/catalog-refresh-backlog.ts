@@ -87,7 +87,8 @@ import { join } from 'node:path';
 import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readTail } from '../metrics/loop-collect.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is open-ended, so the cap bounds it. */
 export const CATALOG_REFRESH_BACKLOG_MAX_ITEMS = 12;
@@ -118,8 +119,7 @@ const SOURCE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SOURCE_STATUSES = new Set(['ok', 'unknown']);
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct sample texts quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 /** Model/rule keys are hashed into ids; the raw text is capped for maps and prompts. */
@@ -260,12 +260,6 @@ interface CatalogCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null, max = FIELD_MAX): string {
-  if (value === null) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function cellFor(cells: Map<string, CatalogCell>, kind: CellKind, key: string): CatalogCell {
   const mapKey = `${kind}${key}`;
   let cell = cells.get(mapKey);
@@ -285,7 +279,7 @@ function touch(cell: CatalogCell, report: CatalogRefreshReport): void {
 }
 
 function addSample(cell: CatalogCell, text: string): void {
-  const cleaned = fieldText(text);
+  const cleaned = fieldText(text, 160);
   if (cleaned === '') return;
   if (cell.samples.includes(cleaned)) return;
   if (cell.samples.length >= PROMPT_SAMPLES_MAX) { cell.sampleOverflow = true; return; }

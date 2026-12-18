@@ -98,6 +98,8 @@ import {
   type OperatorDirectiveKind,
 } from './leader-operator.js';
 import { isRecord } from '../util/is-record.js';
+import { localDay } from '../util/iso-time.js';
+import { clipText } from '../util/clip-text.js';
 
 export type { OperatorDirective, OperatorDirectiveKind } from './leader-thread-types.js';
 
@@ -396,11 +398,6 @@ function newMessageId(nowMs: number): string {
   return `lt-${stamp(nowMs)}-${randomBytes(3).toString('hex')}`;
 }
 
-function localDay(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 /** Append messages (and their delivery state) atomically with respect to other writers. */
 function appendMessages(messages: readonly LeaderThreadMessage[], nowMs: number, mutateIndex?: (index: ThreadIndexV1) => void): void {
   if (messages.length === 0 && !mutateIndex) return;
@@ -684,11 +681,6 @@ export function readLeaderThreadUndelivered(options: { now?: () => number } = {}
 // Memo delivery
 // ---------------------------------------------------------------------------
 
-function clip(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
 function hhmm(iso: string): string {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -707,7 +699,7 @@ function actionLine(a: LeaderAction, advice?: readonly LeaderActionAdvice[]): st
   // 3.15: Jev's advisory label (leader-advice.ts) — shown, never acted on.
   const stricter = stricterAdviceFor(advice, a.id);
   const flag = stricter ? ` — Jev suggests class ${stricter.suggested} (advisory; the class above stands)` : '';
-  return `• [${a.class}] ${clip(a.summary, 140)} — ${status} (${a.id})${flag}`;
+  return `• [${a.class}] ${clipText(a.summary, 140)} — ${status} (${a.id})${flag}`;
 }
 
 /** The concise memo message: bottleneck, move, top actions with class and veto window. */
@@ -721,10 +713,10 @@ export function memoSummaryText(memo: LeaderMemo): string {
       ? ' (dry run for work and settings — goal hygiene applied)'
       : ' (dry run — no Leader actions apply under this grant)';
   const lines: string[] = [`Memo ${memo.id}${dryNote}`];
-  if (memo.bottleneck) lines.push(`Bottleneck: ${clip(memo.bottleneck.statement, 240)}`);
+  if (memo.bottleneck) lines.push(`Bottleneck: ${clipText(memo.bottleneck.statement, 240)}`);
   if (memo.move) {
     const d = memo.move.expectedDelta;
-    lines.push(`Move: ${clip(memo.move.statement, 240)}${d ? ` (${d.metric} ${d.delta >= 0 ? '+' : ''}${d.delta} by ${d.byDate.slice(0, 10)})` : ''}`);
+    lines.push(`Move: ${clipText(memo.move.statement, 240)}${d ? ` (${d.metric} ${d.delta >= 0 ? '+' : ''}${d.delta} by ${d.byDate.slice(0, 10)})` : ''}`);
   }
   const top = topActions(memo);
   if (top.length > 0) {
@@ -985,12 +977,12 @@ async function callMind(d: LeaderThreadDeps, mind: Extract<Mind, { ok: true }>, 
     const raw = await withTimeout(mind.complete(system, user, controller.signal), d.replyTimeoutMs, `the ${mind.engine} seat`, () => controller.abort());
     return { ok: true, raw };
   } catch (err) {
-    return { ok: false, reason: `the ${mind.engine} seat failed: ${clip(err instanceof Error ? err.message : 'error', 200)}` };
+    return { ok: false, reason: `the ${mind.engine} seat failed: ${clipText(err instanceof Error ? err.message : 'error', 200)}` };
   } finally { controller.abort(); }
 }
 
 function cantThink(reason: string): string {
-  return `I can't think right now: ${clip(reason, 300)}`;
+  return `I can't think right now: ${clipText(reason, 300)}`;
 }
 
 interface ReplyContext {
@@ -1006,7 +998,7 @@ async function composeReply(d: LeaderThreadDeps, rd: LeaderRunDeps | null, mind:
   if (!mind.ok || !rd) return `${cantThink(mind.ok ? 'the Leader could not load its state' : mind.reason)}${ack}`;
   const nowMs = d.now();
   const history = readLog().filter((m) => m.id !== ctx.message.id).slice(-THREAD_LIMITS.contextMessages)
-    .map((m) => ({ at: m.at, from: m.from, kind: m.kind, text: clip(m.text, 600), ...(m.questionId ? { questionId: m.questionId } : {}) }));
+    .map((m) => ({ at: m.at, from: m.from, kind: m.kind, text: clipText(m.text, 600), ...(m.questionId ? { questionId: m.questionId } : {}) }));
   const memo = readRecentMemos(5).find((m) => m.status === 'ok') ?? null;
   const evidence = await currentEvidence(d, rd);
   const parts = [
@@ -1036,7 +1028,7 @@ async function loadMind(d: LeaderThreadDeps, cfg: AshlrConfig | undefined, promp
   try {
     rd = await runDeps(d, cfg);
   } catch (err) {
-    return { rd: null, mind: { ok: false, reason: `the Leader's state could not be loaded (${clip(err instanceof Error ? err.message : 'error', 160)})` } };
+    return { rd: null, mind: { ok: false, reason: `the Leader's state could not be loaded (${clipText(err instanceof Error ? err.message : 'error', 160)})` } };
   }
   return { rd, mind: await resolveMind(rd, promptChars) };
 }
@@ -1289,7 +1281,7 @@ export async function approveLeaderAction(
       evidenceCache = null;
     } catch { /* the thread still records it */ }
   }
-  const message = masonMessage(nowMs, { channel, kind: 'action', text: `Approve: ${clip(action.summary, 200)}`, actionIds: [actionId], memoId: action.memoId });
+  const message = masonMessage(nowMs, { channel, kind: 'action', text: `Approve: ${clipText(action.summary, 200)}`, actionIds: [actionId], memoId: action.memoId });
   const reply = leaderMessage(nowMs, { channel, kind: 'action', text: result.message, replyTo: message.id, actionIds: [actionId], memoId: action.memoId, delivery: replyDelivery(channel) });
   appendMessages([message, reply], nowMs);
   return { ok: result.ok, code: result.code, outcome: result.outcome, message: result.message, action, thread: { message, reply } };

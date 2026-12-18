@@ -56,6 +56,7 @@ import {
   type SubscriptionAllowResult,
   type SubscriptionUsage,
 } from './subscription-usage.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -230,19 +231,15 @@ function dedupeSorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort(compareStrings);
 }
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 function observationAge(observedAtMs: unknown, nowMs: number): number | null {
-  const at = finiteNumber(observedAtMs);
+  const at = finiteNumberOrNull(observedAtMs);
   if (at === null || at > nowMs) return null;
-  return finiteNumber(nowMs - at);
+  return finiteNumberOrNull(nowMs - at);
 }
 
 /** Percent is a provider reading: clamp garbage into the measured band. */
 function clampPercent(value: unknown): number | null {
-  const n = finiteNumber(value);
+  const n = finiteNumberOrNull(value);
   return n === null ? null : Math.max(0, Math.min(100, n));
 }
 
@@ -256,7 +253,7 @@ function seatContribution(
   maxAgeMs: number,
 ): Contribution {
   const label = `seat ${seat.seatId}`;
-  const spent = finiteNumber(seat.spentTodayUsd);
+  const spent = finiteNumberOrNull(seat.spentTodayUsd);
   if (seat.free) {
     // A local seat has no provider window to age out: its roster presence is
     // the evidence, and it is always current.
@@ -313,7 +310,7 @@ function usageContribution(
   if (usage === null || usage === undefined || typeof usage !== 'object') return null;
   const usedPercent = clampPercent(usage.usedPercent);
   if (usedPercent === null) return null;
-  const resetsAtMs = finiteNumber(usage.resetsAt) !== null
+  const resetsAtMs = finiteNumberOrNull(usage.resetsAt) !== null
     ? (usage.resetsAt as number) * 1000
     : null;
   const windowLabel = typeof usage.windowLabel === 'string' && usage.windowLabel.length > 0
@@ -711,9 +708,9 @@ export function joinGraphLive(
   const budget = sources.budget === null || sources.budget === undefined
     ? null
     : {
-        spentTodayUsd: finiteNumber(sources.budget.spentTodayUsd),
-        dailyBudgetUsd: finiteNumber(sources.budget.dailyBudgetUsd) ?? 0,
-        remainingUsd: finiteNumber(sources.budget.remainingUsd),
+        spentTodayUsd: finiteNumberOrNull(sources.budget.spentTodayUsd),
+        dailyBudgetUsd: finiteNumberOrNull(sources.budget.dailyBudgetUsd) ?? 0,
+        remainingUsd: finiteNumberOrNull(sources.budget.remainingUsd),
         capReached: sources.budget.capReached === true
           ? true
           : sources.budget.capReached === false ? false : null,

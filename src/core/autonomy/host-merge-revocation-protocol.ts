@@ -35,6 +35,7 @@ import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const PROTOCOL = 'ashlr.host-merge-revocation.v1' as const;
 const SIGNATURE_ALGORITHM = 'hmac-sha256' as const;
@@ -179,12 +180,6 @@ const AUTHORITY_FALSE = {
   operationalAuthority: false,
   hostAutoMergeEnabled: false,
 } as const;
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
 
 function safeNow(value: Date | undefined): Date | null {
   const now = value ?? new Date();

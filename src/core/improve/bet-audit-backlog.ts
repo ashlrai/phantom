@@ -74,7 +74,8 @@ import {
   readBetAudit,
   type BetAuditRow,
 } from '../fleet/bet-audit.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Items one call may emit; repo cells are bounded by repo diversity. */
 export const BET_AUDIT_MAX_ITEMS = 8;
@@ -135,15 +136,6 @@ export interface BetAuditCell {
   /** ISO bounds of the cell's recorded orders; null when none carried a timestamp. */
   firstSeen: string | null;
   lastSeen: string | null;
-}
-
-/** Leader-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): BetAuditTally[] {

@@ -52,6 +52,7 @@ import {
   type FleetTaskStatus,
 } from './fleet-types.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
 
 // ---------------------------------------------------------------------------
 // Limits and vocabulary
@@ -151,10 +152,6 @@ export function sizeBudgetFor(repo: string): { files: number; lines: number } {
 // Store
 // ---------------------------------------------------------------------------
 
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
 function validSizeBudget(budget: { files: unknown; lines: unknown }): boolean {
   return Number.isSafeInteger(budget.files) && Number(budget.files) > 0 && Number.isSafeInteger(budget.lines) && Number(budget.lines) > 0;
 }
@@ -175,9 +172,9 @@ function sanitizeTask(raw: unknown): FleetTask | null {
   if (!budget || !validSizeBudget({ files: budget['files'], lines: budget['lines'] })) return null;
   const attempts = r['attempts'];
   if (typeof attempts !== 'number' || !Number.isInteger(attempts) || attempts < 0) return null;
-  if (!isIso(r['createdAt']) || !isIso(r['updatedAt'])) return null;
+  if (!isIsoTimestamp(r['createdAt']) || !isIsoTimestamp(r['updatedAt'])) return null;
   const parkedUntil = r['parkedUntil'];
-  if (parkedUntil !== null && !isIso(parkedUntil)) return null;
+  if (parkedUntil !== null && !isIsoTimestamp(parkedUntil)) return null;
   const goalId = cleanRef(r['goalId']);
   const milestoneId = cleanRef(r['milestoneId']);
   if (r['milestoneId'] != null && (milestoneId === null || goalId === null)) return null;
@@ -589,7 +586,7 @@ export function recordTaskDispatch(taskId: string, update: TaskDispatchUpdate, o
         next = {
           ...task,
           status: 'parked',
-          parkedUntil: update.parkedUntil && isIso(update.parkedUntil) ? update.parkedUntil : null,
+          parkedUntil: update.parkedUntil && isIsoTimestamp(update.parkedUntil) ? update.parkedUntil : null,
           updatedAt: nowIso,
         };
         break;

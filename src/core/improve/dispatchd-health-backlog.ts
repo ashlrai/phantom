@@ -82,7 +82,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
 export const DISPATCHD_HEALTH_MAX_ITEMS = 8;
@@ -109,8 +110,7 @@ export const DISPATCHD_HEALTH_MIN_DAYS = 2;
 export const DISPATCHD_HEALTH_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded detail strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 3;
 /** The journal's path inside the fleet runs dir. */
@@ -268,11 +268,6 @@ const SUBJECT_RE = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:\s+(.*))?$/s;
 /** Python exception class names — type(e).__name__ is always an identifier. */
 const EXC_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 function matchKind(body: string): { kind: DispatchdHealthKind; subject: string | null; detail: string | null } | null {
@@ -333,7 +328,7 @@ export function parseDispatchdHealthLog(text: string): DispatchdHealthRow[] {
       utcDay: utcDayOf(stamp.ms),
       kind: hit.kind,
       subject: hit.subject,
-      detail: hit.detail !== null && hit.detail.trim() !== '' ? fieldText(hit.detail) : null,
+      detail: hit.detail !== null && hit.detail.trim() !== '' ? fieldText(hit.detail, 160) : null,
     });
   }
   return rows;
@@ -401,7 +396,7 @@ export function foldDispatchdHealthRows(
     cell.lastMs = Math.max(cell.lastMs, row.atMs);
     if (spec.subject === 'job' && row.subject !== null) cell.jobs.add(row.subject);
     if (row.detail !== null) {
-      const text = fieldText(row.detail);
+      const text = fieldText(row.detail, 160);
       if (text !== '' && !cell.details.includes(text) && cell.details.length < PROMPT_DETAILS_MAX) {
         cell.details.push(text);
       }

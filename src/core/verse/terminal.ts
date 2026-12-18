@@ -85,6 +85,7 @@ import {
 } from './workbench-types.js';
 import { folderAccessPendingMessage, probeFolderAccess, withFolderIo } from './folder-io.js';
 import { isDirectoryPathAsync } from './path-guard.js';
+import { isoTimestamp } from '../util/iso-time.js';
 
 // ---------------------------------------------------------------------------
 // The PTY seam
@@ -674,9 +675,7 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
     return { argv: launch.argv, env: { ...env, ...launch.env }, nonce };
   }
 
-  function iso(ms: number): string {
-    return new Date(ms).toISOString();
-  }
+  
 
   function ensureSweep(): void {
     if (sweepTimer || tabs.size === 0) return;
@@ -705,7 +704,7 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
 
   function touch(rec: TabRecord): void {
     rec.lastActivity = now();
-    rec.tab.lastActivityAt = iso(rec.lastActivity);
+    rec.tab.lastActivityAt = isoTimestamp(rec.lastActivity);
   }
 
   function flush(rec: TabRecord): void {
@@ -800,7 +799,7 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
     const next: VerseTerminalAgentState = {
       agent: agent.kind,
       state,
-      since: prev && prev.state === state ? prev.since : iso(at),
+      since: prev && prev.state === state ? prev.since : isoTimestamp(at),
       source,
       channel: agent.channel,
       message: nextMessage,
@@ -922,7 +921,7 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
     }
     rec.blocks.close();
     if (!rec.tab.exited) {
-      const at = iso(now());
+      const at = isoTimestamp(now());
       rec.tab.exited = { code: null, signal: 'SIGHUP', at };
       emit(rec, { type: 'exit', code: null, signal: 'SIGHUP' });
     }
@@ -1051,8 +1050,8 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
           title: defaultTitle,
           cols,
           rows,
-          createdAt: iso(createdAt),
-          lastActivityAt: iso(createdAt),
+          createdAt: isoTimestamp(createdAt),
+          lastActivityAt: isoTimestamp(createdAt),
           exited: null,
           appId: req.appId ?? null,
           devServerId: req.devServerId ?? null,
@@ -1149,7 +1148,7 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
           // A command still open when the shell went away ends with it (no exit code).
           rec.blocks.close();
           agentExited(rec);
-          rec.tab.exited = { code: exit.code, signal: exit.signal, at: iso(now()) };
+          rec.tab.exited = { code: exit.code, signal: exit.signal, at: isoTimestamp(now()) };
           touch(rec);
           emit(rec, { type: 'exit', code: exit.code, signal: exit.signal });
           pty.close();

@@ -133,7 +133,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
 export const STAGED_DRAIN_MAX_ITEMS = 8;
@@ -157,8 +158,7 @@ export const STAGED_DRAIN_MIN_DAYS = 2;
 export const STAGED_DRAIN_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded detail strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 3;
 /** The journal's path inside the fleet runs dir. */
@@ -260,11 +260,6 @@ const PUBLISH_EXIT_RE = /^publish-exit-\d+$/;
 const SATURATED_RE = /^queued=(\d+) threshold=(\d+) drain=hold staged=(\d+)$/;
 const LOCK_RE = /^lock=(busy|unavailable) drain=hold$/;
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 function push(rows: StagedDrainRow[], stamp: { at: string; ms: number }, kind: StagedDrainKind,
@@ -273,9 +268,9 @@ function push(rows: StagedDrainRow[], stamp: { at: string; ms: number }, kind: S
     atMs: stamp.ms,
     utcDay: utcDayOf(stamp.ms),
     kind,
-    subject: subject !== null && subject.trim() !== '' ? fieldText(subject) : null,
+    subject: subject !== null && subject.trim() !== '' ? fieldText(subject, 160) : null,
     facet,
-    detail: detail !== null && detail.trim() !== '' ? fieldText(detail) : null,
+    detail: detail !== null && detail.trim() !== '' ? fieldText(detail, 160) : null,
   });
 }
 
@@ -396,7 +391,7 @@ export function foldStagedDrainRows(
     cell.lastMs = Math.max(cell.lastMs, row.atMs);
     if (row.subject !== null) cell.jobs.add(row.subject);
     if (row.detail !== null) {
-      const text = fieldText(row.detail);
+      const text = fieldText(row.detail, 160);
       if (text !== '' && !cell.details.includes(text) && cell.details.length < PROMPT_DETAILS_MAX) {
         cell.details.push(text);
       }

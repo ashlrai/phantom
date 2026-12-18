@@ -94,6 +94,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { devinHome, PR_REVIEW_JOURNAL_MAX_BYTES } from '../devin/store.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
 
 /** Items one call may emit; the cell space is three outcomes plus oversize. */
 export const DEVIN_REVIEW_BACKLOG_MAX_ITEMS = 6;
@@ -171,16 +172,6 @@ const REVIEW_STATUSES = new Set(['pending', 'running', 'completed', 'errored', '
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Bounded no-control text: the writer's identity fields never carry control characters. */
-function boundedText(value: unknown, max: number): value is string {
-  if (typeof value !== 'string' || value.length < 1 || value.length > max) return false;
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 /**
@@ -193,7 +184,7 @@ export function parseDevinReviewJournalEntry(value: unknown): DevinReviewRow | n
   if (!isRecord(value)) return null;
   if (value['v'] !== 1) return null;
   const key = value['key'];
-  if (!boundedText(key, 200)) return null;
+  if (!isBoundedString(key, 200)) return null;
   const repo = value['repo'];
   if (typeof repo !== 'string' || !REPO_LABEL.test(repo)) return null;
   const number = value['number'];
@@ -204,13 +195,13 @@ export function parseDevinReviewJournalEntry(value: unknown): DevinReviewRow | n
   const atMs = typeof at === 'string' ? Date.parse(at) : NaN;
   if (!Number.isFinite(atMs)) return null;
   const day = value['day'];
-  if (!boundedText(day, 40)) return null;
+  if (!isBoundedString(day, 40)) return null;
   const origin = value['origin'];
   if (typeof origin !== 'string' || !ORIGINS.has(origin)) return null;
   const outcome = value['outcome'];
   if (typeof outcome !== 'string' || !OUTCOMES.has(outcome)) return null;
   const reason = value['reason'];
-  if (!(reason === undefined || boundedText(reason, 120))) return null;
+  if (!(reason === undefined || isBoundedString(reason, 120))) return null;
   const status = value['status'];
   if (!(status === undefined || (typeof status === 'string' && REVIEW_STATUSES.has(status)))) return null;
   return {

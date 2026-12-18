@@ -27,6 +27,8 @@ import type {
 } from '../types.js';
 import { resolveEngineSpec } from '../run/engine-registry.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { asRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const EXECUTION_IDENTITY_V1_SCHEMA_VERSION = 1 as const;
 const EXECUTION_IDENTITY_V1_MAX_IDENTITIES = 32;
@@ -191,12 +193,6 @@ interface PrivateStoreOptionsV1 {
   privateStorePath?: string;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 export function exactKeys(
   value: Record<string, unknown>,
   keys: readonly string[] | ReadonlySet<string>,
@@ -248,16 +244,9 @@ function executionIdentityPrivateStorePathV1(): string {
   return join(homedir(), '.ashlr', 'private', 'execution-identities-v1.json');
 }
 
-export function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
-}
-
 function privateMode(stat: { mode: number }, expected: number): boolean {
   return process.platform !== 'win32' && (stat.mode & 0o777) === expected;
 }
-
 
 function sameFile(left: { dev: number; ino: number }, right: { dev: number; ino: number }): boolean {
   return left.dev === right.dev && left.ino === right.ino;
@@ -339,7 +328,7 @@ function readPrivateStore(
         realpathSync(parent) !== parent || realpathSync(path) !== path) {
       return { ok: false, reason: 'private-store-unsafe' };
     }
-    const parsed = record(JSON.parse(raw));
+    const parsed = asRecord(JSON.parse(raw));
     if (!parsed || !exactKeys(parsed, ['schemaVersion', 'bindings']) || parsed['schemaVersion'] !== 1 ||
         !Array.isArray(parsed['bindings']) || parsed['bindings'].length === 0 ||
         parsed['bindings'].length > EXECUTION_IDENTITY_V1_MAX_IDENTITIES) {
@@ -347,7 +336,7 @@ function readPrivateStore(
     }
     const bindings = new Map<string, PrivateRuntimeBindingV1>();
     for (const value of parsed['bindings']) {
-      const binding = record(value);
+      const binding = asRecord(value);
       if (!binding || !isRuntimeLocatorRefV1(binding['ref']) || bindings.has(binding['ref'])) {
         return { ok: false, reason: 'private-store-malformed' };
       }
@@ -403,7 +392,7 @@ function validPlan(
   bindingKind: PrivateRuntimeBindingV1['kind'],
   value: unknown,
 ): value is ExecutionIdentityPlanV1 {
-  const plan = record(value);
+  const plan = asRecord(value);
   if (!plan || !exactKeys(plan, ['kind', 'class', 'maxConcurrent'])) return false;
   if (engine === 'codex') {
     return bindingKind === 'vendor-home' && plan['kind'] === 'subscription' &&
@@ -464,7 +453,7 @@ function privateRegistry(cfg: AshlrConfig, options: PrivateStoreOptionsV1 = {}):
   const identities: PrivateExecutionIdentityV1[] = [];
   const reasons = new Set<ExecutionIdentityV1StopReason>();
   for (const raw of rows) {
-    const row = record(raw);
+    const row = asRecord(raw);
     if (!row || !exactKeys(row, ['ref', 'engine', 'privateRuntimeLocatorRef', 'plan'])) {
       reasons.add('invalid-identity-record');
       continue;
@@ -564,7 +553,7 @@ export class ExecutionIdentityResourceBookV1 {
   }
 
   recordObservation(value: unknown): boolean {
-    const observation = record(value);
+    const observation = asRecord(value);
     if (!observation || !exactKeys(observation, observation['usedPercent'] === undefined
       ? ['identityRef', 'state', 'availableSlots', 'observedAt']
       : ['identityRef', 'state', 'availableSlots', 'usedPercent', 'observedAt'])) return false;
@@ -754,3 +743,5 @@ export function buildExecutionIdentityShadowStatusV1(
     routingMutation: false,
   };
 }
+
+export { canonicalTimestamp } from '../util/iso-time.js';

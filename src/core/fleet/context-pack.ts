@@ -16,6 +16,7 @@ import { standingRevertedPrKeys } from '../improve/reverted.js';
 import { hasRevertEvidence } from './slot-yield.js';
 import { pinnedContextRows } from './library-pins.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { pullRequestKey } from '../util/github-pull-url.js';
 
 export interface ContextPackOptions extends BusInboxOptions {
   job: string; lane: string; runsDir: string; maxTokens?: number; merges?: number; home?: string;
@@ -62,14 +63,6 @@ async function jobsLedgerTail(runsDir: string): Promise<string | null> {
 
 /** Batch session ids are infrastructure and never claim a PR — the rule the sibling outcome folds apply. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
-
-/** `owner/repo#n` (lowercase repo) for a pull URL; null when the URL is not that shape. */
-function pullRequestKey(url: string): string | null {
-  const match = GITHUB_PULL_URL.exec(url);
-  return match ? `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}` : null;
-}
 
 /**
  * The standing revert-set join: a merge whose verdict row's pull URL is

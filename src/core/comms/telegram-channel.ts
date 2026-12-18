@@ -90,6 +90,7 @@ import type { LeaderThreadMessage } from '../vision/leader-thread.js';
 import type { LeaderQuestionProjection, LeaderQuestionSubmission, SubmitLeaderQuestionResult } from '../vision/leader-thread-types.js';
 import { LEADER_TELEGRAM_DETAIL_MAX_LINES, LEADER_TELEGRAM_MAX_LINES, fitTelegram, guardPersonaText, wantsDetail } from '../vision/leader-persona.js';
 import { QUESTION_ANSWERS, typedQuestionKeyboard, instantBrief, rememberFullReply, routeLeaderText, type ThreadLineHooks } from './leader-line.js';
+import { clipText } from '../util/clip-text.js';
 
 export const LEADER_CALLBACK_PREFIX = 'lt:';
 const LEADER_MEMO_ID_RE = /^lm-\d{14}-[a-f0-9]{6}$/;
@@ -895,11 +896,6 @@ function ago(iso: string | null | undefined, nowMs: number): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-function clip(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
 /** /status — honest, local-only status (no model calls). */
 export async function buildStatusText(nowMs: number = Date.now(), timeZone?: string): Promise<string> {
   const lines: string[] = ['Status'];
@@ -919,7 +915,7 @@ export async function buildStatusText(nowMs: number = Date.now(), timeZone?: str
     if (queue.status === 'unavailable') {
       lines.push('Queue: unreadable (request store could not be read)');
     } else {
-      const awaiting = queue.outstanding ? `, awaiting your answer: "${clip(queue.outstanding.text, 80)}"` : '';
+      const awaiting = queue.outstanding ? `, awaiting your answer: "${clipText(queue.outstanding.text, 80)}"` : '';
       // A windowed store read covers only the newest tail, and a read that
       // skipped damaged rows drops records inside the window — either way
       // the count is a proven floor, never the whole queue passed off as
@@ -953,9 +949,9 @@ async function sendLatestMemo(event: InboundEvent, cfg: AshlrConfig): Promise<vo
       return;
     }
     const parts = [`Leader memo — ${leaderDisplayText(memo.at, Date.now(), cfg.comms?.timeZone)}${memo.dryRun ? ' (dry run)' : ''}`];
-    if (memo.bottleneck) parts.push(`Bottleneck: ${clip(memo.bottleneck.statement, 300)}`);
-    if (memo.move) parts.push(`Move: ${clip(memo.move.statement, 300)}`);
-    if (memo.questionsForMason.length > 0) parts.push(`Question: ${clip(memo.questionsForMason[0]!, 300)}`);
+    if (memo.bottleneck) parts.push(`Bottleneck: ${clipText(memo.bottleneck.statement, 300)}`);
+    if (memo.move) parts.push(`Move: ${clipText(memo.move.statement, 300)}`);
+    if (memo.questionsForMason.length > 0) parts.push(`Question: ${clipText(memo.questionsForMason[0]!, 300)}`);
     const facts = await memoFacts(memo.id);
     const keyboard = leaderKeyboard(
       { memoId: memo.id, ...(facts?.approvable.length ? { actionIds: facts.approvable } : {}) },
@@ -1017,7 +1013,7 @@ async function settingsText(timeZone?: string): Promise<string> {
     }
     const standards = readStandards().filter((s) => !s.retiredAt);
     lines.push('', `Standards (${standards.length})`);
-    for (const s of standards.slice(0, 12)) lines.push(`  • [${s.source}] ${clip(s.rule, 160)} — ${s.appliesTo}`);
+    for (const s of standards.slice(0, 12)) lines.push(`  • [${s.source}] ${clipText(s.rule, 160)} — ${s.appliesTo}`);
     if (standards.length > 12) lines.push(`  …and ${standards.length - 12} more`);
     return scrubSecrets(lines.join('\n'));
   } catch {

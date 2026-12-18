@@ -9,6 +9,7 @@ import { probeGrokAccount } from './grok-account-probe.js';
 import type { ResourceAccountConnection, ResourceConnectionsSnapshot } from './connection-types.js';
 import { createNativeMetadataCoordinator, withNativeMetadataAdmission, type NativeMetadataCoordinator } from './metadata-coordinator.js';
 import { validateResourceConnectionConfig, type ResourceConnectionConfig } from './connection-config.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 export { validateResourceConnectionConfig } from './connection-config.js';
 export type { ResourceConnectionConfig } from './connection-config.js';
 import type { ResourceReadingCache } from './reading-cache.js';
@@ -24,9 +25,7 @@ export interface ResourceConnectionMonitor {
   close(): Promise<void>;
 }
 const MIN_OVERDUE_CYCLE_PAUSE_MS = 1_000;
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
+
 /**
  * Project one row as it reads at `nowMs`. A slow cycle, a coordinator queue or
  * a SUSPENDED collector holding its last snapshot can all cross a provider's
@@ -112,7 +111,7 @@ export function createResourceConnectionMonitor(options: { config: ResourceConne
           owns();
           if (abort.signal.aborted || !current(account)) throw new Error('Metadata account admission changed');
         }));
-        const status = record(result) ? Object.getOwnPropertyDescriptor(result, 'status') : undefined;
+        const status = isPlainObjectRecord(result) ? Object.getOwnPropertyDescriptor(result, 'status') : undefined;
         if (!status || !('value' in status) || typeof status.value !== 'string' ||
           !['observed', 'failed', 'timed-out', 'cancelled', 'uncertain'].includes(status.value)) {
           throw new Error('Native connection settlement unavailable');

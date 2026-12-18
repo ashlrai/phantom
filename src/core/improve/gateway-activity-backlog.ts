@@ -78,7 +78,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { activityLogPath, isGatewaySessionId } from '../gateway-sessions.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended caller/tool cells. */
 export const GATEWAY_ACTIVITY_BACKLOG_MAX_ITEMS = 12;
@@ -101,8 +102,7 @@ export const GATEWAY_ACTIVITY_MIN_DAYS = 2;
 export const GATEWAY_ACTIVITY_TAIL_BYTES = 9 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The writer's contract bounds: caller is scrubbed and sliced to 80, tool to 160. */
 const MAX_CALLER_CHARS = 80;
 const MAX_TOOL_CHARS = 160;
@@ -230,11 +230,6 @@ interface GatewayActivityCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function argSignature(argKeys: readonly string[]): string {
   return argKeys.length === 0 ? 'no arguments' : argKeys.map((key) => fieldText(key, MAX_ARG_KEY_CHARS)).join(', ');
 }
@@ -300,13 +295,6 @@ export function foldGatewayActivityEvidence(
 const EVIDENCE = 'The evidence is <account home>/gateway/activity.jsonl — the writer\'s own path (activityLogPath() in src/core/gateway-sessions.ts resolves the account home via ashlrHome(), honoring $ASHLR_HOME, never the runs dir) — one append-only file the gateway self-trims at 8 MiB by dropping the oldest rows and prunes past 14 days. recordGatewayActivity is called only from the audit() closure inside startGateway\'s CallToolRequest handler in src/core/mcp-gateway.ts: after the session check (verdict \'revoked\' when the session record is revoked or unreadable) and the native-tool fast path (always \'allow\'), checkGatewayPolicy in src/core/mcp-gateway-policy.ts may return a block string recorded as \'approval_required\' or \'deny\'. The verdict row never names which policy rule fired — attributing a cell means reading the policy file (ASHLR_MCP_POLICY, parsed by loadGatewayPolicy/parseGatewayPolicy) and the caller\'s ASHLR_MCP_AGENT/ASHLR_MCP_GROUPS identity, then tracing which rule\'s tools entry or the ask_before_every_change flag produced the verdict. Its only readers until this feed were the writer\'s own 14-day/size rotation (rotateGatewayActivity, called on write and once at gateway start) and tests — the log was write-only evidence.';
 
 const NO_CHANGE = 'If the window has rolled forward, the records were a one-off burst the later rows recovered from, the policy file is owner-pinned configuration this repo must not rewrite, or the refused calls come from agents or sessions outside this checkout — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: number): string {
   const notes: string[] = [];

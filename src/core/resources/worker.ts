@@ -11,6 +11,7 @@ import { validResourceNativeProcessSignal, type ResourceNativeProcessDiagnostic 
 import { readKillSwitch } from '../sandbox/policy.js';
 import { validateResourceBindings, workerEnvironment, type ResourceBinding } from './worker-bindings.js';
 import { claudeRetryWatchdogEnv, probePoolCliVersion } from './pool-cli-versions.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 export { validateResourceBindings, workerEnvironment } from './worker-bindings.js';
 export type { ResourceBinding } from './worker-bindings.js';
 
@@ -101,10 +102,6 @@ function resourceKillReason(): 'worker-kill-active' | 'worker-kill-unavailable' 
   } catch { return 'worker-kill-unavailable'; }
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Reflect.ownKeys(value);
   return actual.length === keys.length && actual.every((key) => typeof key === 'string' && keys.includes(key) &&
@@ -125,9 +122,8 @@ function empty(reason: string, status: ResourceWorkerResult['status'] = 'failed'
   return { status, output: '', inputTokens: null, outputTokens: null, reason };
 }
 
-
 function validateTask(task: ResourceWorkerTask): ResourceWorkerTask {
-  if (!object(task) || !exact(task, ['prompt', 'cwd', 'timeoutMs', 'maxOutputTokens', 'mode']) ||
+  if (!isPlainObjectRecord(task) || !exact(task, ['prompt', 'cwd', 'timeoutMs', 'maxOutputTokens', 'mode']) ||
       typeof task.prompt !== 'string' || !task.prompt.trim() || task.prompt.includes('\0') ||
       Buffer.byteLength(task.prompt, 'utf8') > MAX_BYTES || !text(task.cwd, 4_096) || !isAbsolute(task.cwd) ||
       !Number.isSafeInteger(task.timeoutMs) || task.timeoutMs < 1 || task.timeoutMs > 900_000 ||
@@ -143,18 +139,18 @@ function events(output: string): Record<string, unknown>[] | null {
   if (!lines.length || lines.length > 4_096) return null;
   try {
     const parsed: unknown[] = lines.map((line) => JSON.parse(line));
-    return parsed.every((row) => object(row) && typeof row.type === 'string') ? parsed as Record<string, unknown>[] : null;
+    return parsed.every((row) => isPlainObjectRecord(row) && typeof row.type === 'string') ? parsed as Record<string, unknown>[] : null;
   } catch { return null; }
 }
 
 /** Recognize only the observed structured compatibility rejection, never infer faults from task text. */
 function codexUpgradeRequired(row: Record<string, unknown>, model: string): boolean {
   const message = row.type === 'error' ? row.message
-    : row.type === 'turn.failed' && object(row.error) ? row.error.message : undefined;
+    : row.type === 'turn.failed' && isPlainObjectRecord(row.error) ? row.error.message : undefined;
   if (typeof message !== 'string') return false;
   try {
     const failure: unknown = JSON.parse(message);
-    return object(failure) && failure.type === 'error' && failure.status === 400 && object(failure.error) &&
+    return isPlainObjectRecord(failure) && failure.type === 'error' && failure.status === 400 && isPlainObjectRecord(failure.error) &&
       failure.error.type === 'invalid_request_error' && failure.error.message ===
         `The '${model}' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.`;
   } catch { return false; }
@@ -168,11 +164,11 @@ function parseCodex(output: string, model: string): ResourceWorkerResult {
   const failure = rows.some((row) => row.type === 'turn.failed' || row.type === 'error');
   let inputTokens: number | null = null; let outputTokens: number | null = null;
   if (terminal && completed.length && !failure) {
-    inputTokens = sum(completed.map((row) => object(row.usage) ? row.usage.input_tokens : undefined));
-    outputTokens = sum(completed.map((row) => object(row.usage) ? row.usage.output_tokens : undefined));
+    inputTokens = sum(completed.map((row) => isPlainObjectRecord(row.usage) ? row.usage.input_tokens : undefined));
+    outputTokens = sum(completed.map((row) => isPlainObjectRecord(row.usage) ? row.usage.output_tokens : undefined));
     if (inputTokens === null || outputTokens === null || !count(inputTokens + outputTokens)) { inputTokens = null; outputTokens = null; }
   }
-  const message = rows.filter((row) => row.type === 'item.completed' && object(row.item) &&
+  const message = rows.filter((row) => row.type === 'item.completed' && isPlainObjectRecord(row.item) &&
     row.item.type === 'agent_message').at(-1)?.item;
   const result = typeof (message as Record<string, unknown> | undefined)?.text === 'string'
     ? (message as { text: string }).text : '';
@@ -208,8 +204,8 @@ function parseClaude(output: string): ResourceWorkerResult {
   // https://github.com/anthropics/claude-agent-sdk-python/blob/main/src/claude_agent_sdk/_internal/message_parser.py
   if (rows.some((row) => row.type === 'conversation_reset')) return empty('worker-conversation-reset');
   if (terminal.origin !== undefined && terminal.origin !== null &&
-      (!object(terminal.origin) || terminal.origin.kind !== 'human')) return empty('worker-result-origin-unexpected');
-  const usage = object(terminal.usage) ? terminal.usage : {};
+      (!isPlainObjectRecord(terminal.origin) || terminal.origin.kind !== 'human')) return empty('worker-result-origin-unexpected');
+  const usage = isPlainObjectRecord(terminal.usage) ? terminal.usage : {};
   // Preserve the historical main-loop, cache-inclusive counter semantics.
   // modelUsage is a different, cumulative query-pipeline measurement; it must
   // not replace these fields or be summed with assistant/child usage. Helpers

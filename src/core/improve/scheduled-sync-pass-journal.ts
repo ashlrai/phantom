@@ -118,6 +118,7 @@ import type { SyncBetScoring } from '../metrics/bets-score-sync.js';
 import type { SyncLoopReport } from '../metrics/loop-sync.js';
 import type { ProposalPrStateSyncResult } from './proposal-pr-sync.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-scheduled-syncs.jsonl. */
 export const SCHEDULED_SYNC_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-scheduled-syncs.jsonl');
@@ -230,10 +231,6 @@ export interface ScheduledSyncPassJournalRow {
   detail: string;
   /** Gate-read verdict; null on error rows (unknown, never zeroed). */
   intact: boolean | null;
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendScheduledSyncRow(

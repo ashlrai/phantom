@@ -58,6 +58,7 @@ import { localDateKey } from '../autonomy/format.js';
 import { calendarDayStart } from '../growth/calendar-day.js';
 import { engineColor } from '../../../components/charts/colors.js';
 import { visibleWindows } from './provider-windows.js';
+import { asRecord } from '../../../../core/util/is-record.js';
 
 type SubscriptionEngineUsage = ControlSnapshot['subscriptionUsage'][number];
 type ControlLimit = ControlSnapshot['limits'][number];
@@ -487,12 +488,6 @@ const UNAVAILABLE_PROJECTION: VerseControlProjection = {
   foundryLimits: [],
 };
 
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function readNumber(source: Record<string, unknown> | null, keys: readonly string[]): number | null {
   if (!source) return null;
   for (const key of keys) {
@@ -516,18 +511,18 @@ function readNumber(source: Record<string, unknown> | null, keys: readonly strin
  * the `spend` block still renders a figure instead of "unknown".
  */
 export function projectVerseControl(raw: unknown, reason: string | null = null): VerseControlProjection {
-  const root = record(raw);
+  const root = asRecord(raw);
   if (!root) return { ...UNAVAILABLE_PROJECTION, reason };
 
-  const caps = record(root['caps']) ?? root;
-  const daemon = record(root['daemon']);
-  const spend = record(root['spend']);
+  const caps = asRecord(root['caps']) ?? root;
+  const daemon = asRecord(root['daemon']);
+  const spend = asRecord(root['spend']);
 
   const foundryLimits: ConfiguredFoundryLimit[] = [];
   const rawLimits = caps['foundryLimits'];
   if (Array.isArray(rawLimits)) {
     for (const entry of rawLimits) {
-      const e = record(entry);
+      const e = asRecord(entry);
       if (!e) continue;
       const engine = typeof e['engine'] === 'string' ? e['engine'] : null;
       const max = readNumber(e, ['max']);

@@ -5,6 +5,8 @@ import { validResourceNativeProcessForReceipt } from '../../core/resources/nativ
 import { clearMutationToken, getMutationToken, touchMutationHold } from './auth-store.js';
 import { ApiError, apiGet, apiPost } from './client.js';
 import type { QueryDef } from './queries.js';
+import { isRecord } from '../../core/util/is-record.js';
+import { canonicalTimestamp } from '../../core/util/iso-time.js';
 
 // These are existing wire byte budgets, not product account or worker tiers.
 const RESOURCE_SNAPSHOT_BYTES = 4 * 1024 * 1024;
@@ -26,11 +28,11 @@ function absolutePath(value: unknown): value is string {
 const QUOTA_STATES = new Set(['pending', 'refreshing', 'observed', 'failed', 'timed-out', 'cancelled', 'uncertain', 'expired', 'closed']);
 /** Passive local evidence, deliberately separate from an owning collector's lifecycle. */
 export function validResourceCollectorInspection(value: unknown): value is NonNullable<ResourceConsoleSnapshot['collectorInspection']> {
-  if (!record(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return false;
+  if (!isRecord(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return false;
   const keys = ['scope', 'sampledAt', 'state', 'markerVersion', 'reasonCode', 'recoveryAttempted'];
   if (Reflect.ownKeys(value).length !== keys.length || !Reflect.ownKeys(value).every(key => typeof key === 'string' &&
     keys.includes(key) && 'value' in Object.getOwnPropertyDescriptor(value, key)!) ||
-    value.scope !== 'local-record-inspection' || !timestamp(value.sampledAt) || value.recoveryAttempted !== false) return false;
+    value.scope !== 'local-record-inspection' || !canonicalTimestamp(value.sampledAt) || value.recoveryAttempted !== false) return false;
   return value.state === 'absent' && value.markerVersion === null && value.reasonCode === 'no-pending-record' ||
     value.state === 'pending' && (value.markerVersion === 1 && value.reasonCode === 'legacy-owner-evidence-missing' ||
       [2, 3, 4, 5].some(version => version === value.markerVersion) && value.reasonCode === 'recovery-not-evaluated') ||
@@ -38,53 +40,48 @@ export function validResourceCollectorInspection(value: unknown): value is NonNu
 }
 function validMetadataCollector(value: unknown): boolean {
   if (value === undefined) return true;
-  if (!record(value) || !exact(value, ['state', 'reasonCode', 'sampledAt', ...(Object.hasOwn(value, 'recovery') ? ['recovery'] : [])])) return false;
+  if (!isRecord(value) || !exact(value, ['state', 'reasonCode', 'sampledAt', ...(Object.hasOwn(value, 'recovery') ? ['recovery'] : [])])) return false;
   if (Object.hasOwn(value, 'recovery')) {
     const recovery = value.recovery;
-    if (value.state !== 'blocked' || value.reasonCode === 'collector-owned' || !record(recovery) ||
+    if (value.state !== 'blocked' || value.reasonCode === 'collector-owned' || !isRecord(recovery) ||
       !exact(recovery, ['reasonCode', 'markerVersion']) || typeof recovery.reasonCode !== 'string' ||
       !RESOURCE_COLLECTOR_RECOVERY_REASONS.some((reason) => reason === recovery.reasonCode) ||
       recovery.markerVersion !== null && ![1, 2, 3, 4, 5].includes(recovery.markerVersion as number)) return false;
     const reason = recovery.reasonCode as keyof typeof RESOURCE_COLLECTOR_RECOVERY_MARKER_VERSIONS;
     if (!RESOURCE_COLLECTOR_RECOVERY_MARKER_VERSIONS[reason].some((version) => version === recovery.markerVersion)) return false;
   }
-  return timestamp(value.sampledAt) &&
+  return canonicalTimestamp(value.sampledAt) &&
     (value.state === 'running' && value.reasonCode === 'collector-running' || value.state === 'blocked' &&
       typeof value.reasonCode === 'string' && ['collector-owned', 'reconciliation-required', 'collector-unavailable'].includes(value.reasonCode));
 }
 function validWorkerAccess(value: unknown): value is NonNullable<ResourceConsoleSnapshot['workerAccess']> {
-  if (!record(value) || !exact(value, ['pausedWorkerIds', 'revision', 'updatedAt']) ||
+  if (!isRecord(value) || !exact(value, ['pausedWorkerIds', 'revision', 'updatedAt']) ||
     !denseWireArray(value.pausedWorkerIds) ||
     value.pausedWorkerIds.some((id) => typeof id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) ||
     new Set(value.pausedWorkerIds).size !== value.pausedWorkerIds.length || !Number.isSafeInteger(value.revision) || Number(value.revision) < 0) return false;
-  return value.revision === 0 ? value.updatedAt === null && value.pausedWorkerIds.length === 0 : timestamp(value.updatedAt);
+  return value.revision === 0 ? value.updatedAt === null && value.pausedWorkerIds.length === 0 : canonicalTimestamp(value.updatedAt);
 }
 type ScopeExclusion = NonNullable<ResourceConsoleSnapshot['quotaScopeAccess']>['exclusions'][number];
 const scopeKey = (row: ScopeExclusion) => `${row.capacityKey}/${row.quotaScope}`;
 function validScopeExclusions(value: unknown): value is ScopeExclusion[] {
   return denseWireArray(value, RESOURCE_CONTROL_BYTES) && Object.keys(value).length === value.length &&
-    Array.from(value).every((row) => record(row) && exact(row, ['capacityKey', 'quotaScope']) &&
+    Array.from(value).every((row) => isRecord(row) && exact(row, ['capacityKey', 'quotaScope']) &&
       typeof row.capacityKey === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(row.capacityKey) &&
       (row.quotaScope === 'codex-general-v1' || row.quotaScope === 'codex-spark-v1')) &&
     new Set((value as ScopeExclusion[]).map(scopeKey)).size === value.length;
 }
 function validQuotaScopeAccess(value: unknown): value is NonNullable<ResourceConsoleSnapshot['quotaScopeAccess']> {
-  if (!record(value) || !exact(value, ['exclusions', 'revision', 'updatedAt']) || !validScopeExclusions(value.exclusions) ||
+  if (!isRecord(value) || !exact(value, ['exclusions', 'revision', 'updatedAt']) || !validScopeExclusions(value.exclusions) ||
     !Number.isSafeInteger(value.revision) || Number(value.revision) < 0) return false;
-  return value.revision === 0 ? value.updatedAt === null && value.exclusions.length === 0 : timestamp(value.updatedAt);
+  return value.revision === 0 ? value.updatedAt === null && value.exclusions.length === 0 : canonicalTimestamp(value.updatedAt);
 }
 const QUOTA_REASONS = new Set(['managed-allocation-unavailable', ...['pending', 'refreshing', 'observed', 'failed', 'timed-out', 'cancelled', 'uncertain',
   'expired', 'closed', 'future', 'unavailable', 'unknown', 'reserve-reached'].map((reason) => `managed-quota-${reason}`)]);
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
-function timestamp(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 const CONNECTION_REASONS = new Set([
   'connection-not-checked', 'connection-probe-unavailable', 'connection-monitor-stopped',
   ...['identity-unavailable', 'account-changed', 'native-reported', 'output-invalid', 'process-failed',
@@ -106,11 +103,11 @@ function boundedText(value: unknown, maxBytes: number): value is string {
 }
 function validConnections(value: unknown): boolean {
   if (value === undefined || value === null) return true;
-  if (!record(value) || !exact(value, ['sampledAt', 'refreshing', 'accounts']) || !timestamp(value.sampledAt) ||
+  if (!isRecord(value) || !exact(value, ['sampledAt', 'refreshing', 'accounts']) || !canonicalTimestamp(value.sampledAt) ||
     typeof value.refreshing !== 'boolean' || !denseWireArray(value.accounts)) return false;
   const ids = new Set<string>();
   for (const account of value.accounts) {
-    if (!record(account) || !exact(account, ['id', 'label', 'provider', 'state', 'authentication', 'health', 'planType',
+    if (!isRecord(account) || !exact(account, ['id', 'label', 'provider', 'state', 'authentication', 'health', 'planType',
       'observedAt', 'expiresAt', 'windows', 'reason', 'onDemandEnabled', 'executionSupported']) ||
       typeof account.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(account.id) || ids.has(account.id) ||
       !boundedText(account.label, 80) || !['codex', 'claude', 'grok'].includes(String(account.provider)) ||
@@ -118,7 +115,7 @@ function validConnections(value: unknown): boolean {
       !['signed-in', 'signed-out', 'unknown'].includes(String(account.authentication)) ||
       !['reachable', 'unknown', 'unavailable'].includes(String(account.health)) ||
       account.planType !== null && (typeof account.planType !== 'string' || !CONNECTION_PLANS.has(account.planType)) ||
-      ![account.observedAt, account.expiresAt].every((time) => time === null || timestamp(time)) ||
+      ![account.observedAt, account.expiresAt].every((time) => time === null || canonicalTimestamp(time)) ||
       typeof account.reason !== 'string' || !CONNECTION_REASONS.has(account.reason) ||
       account.onDemandEnabled !== null && typeof account.onDemandEnabled !== 'boolean' ||
       typeof account.executionSupported !== 'boolean' ||
@@ -126,12 +123,12 @@ function validConnections(value: unknown): boolean {
     ids.add(account.id);
     const windows = new Set<string>();
     for (const window of account.windows) {
-      if (!record(window) || !exact(window, ['id', 'usedPercent', 'resetsAt', ...(Object.hasOwn(window, 'nativeReport') ? ['nativeReport'] : [])]) || typeof window.id !== 'string' ||
+      if (!isRecord(window) || !exact(window, ['id', 'usedPercent', 'resetsAt', ...(Object.hasOwn(window, 'nativeReport') ? ['nativeReport'] : [])]) || typeof window.id !== 'string' ||
         !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(window.id) || windows.has(window.id) ||
         window.usedPercent !== null && (typeof window.usedPercent !== 'number' || !Number.isFinite(window.usedPercent) ||
-          window.usedPercent < 0 || window.usedPercent > 100) || window.resetsAt !== null && !timestamp(window.resetsAt)) return false;
+          window.usedPercent < 0 || window.usedPercent > 100) || window.resetsAt !== null && !canonicalTimestamp(window.resetsAt)) return false;
       if (Object.hasOwn(window, 'nativeReport') && (account.provider !== 'claude' || window.resetsAt !== null ||
-        !Number.isInteger(window.usedPercent) || !record(window.nativeReport) ||
+        !Number.isInteger(window.usedPercent) || !isRecord(window.nativeReport) ||
         !exact(window.nativeReport, ['source', 'resetDescription']) || window.nativeReport.source !== 'claude-usage' ||
         window.nativeReport.resetDescription !== null && !boundedText(window.nativeReport.resetDescription, 128))) return false;
       windows.add(window.id);
@@ -140,16 +137,16 @@ function validConnections(value: unknown): boolean {
   return true;
 }
 function validAllocation(value: unknown): value is NonNullable<ResourceConsoleSnapshot['allocation']> {
-  return record(value) && exact(value, ['ceilingPercent', 'revision', 'updatedAt']) &&
+  return isRecord(value) && exact(value, ['ceilingPercent', 'revision', 'updatedAt']) &&
     (value.ceilingPercent === null || Number.isSafeInteger(value.ceilingPercent) && Number(value.ceilingPercent) >= 0 && Number(value.ceilingPercent) <= 100) &&
     Number.isSafeInteger(value.revision) && Number(value.revision) >= 0 &&
-    (value.updatedAt === null || timestamp(value.updatedAt)) &&
+    (value.updatedAt === null || canonicalTimestamp(value.updatedAt)) &&
     (value.ceilingPercent === null ? value.revision === 0 && value.updatedAt === null : Number(value.revision) > 0 && value.updatedAt !== null);
 }
 /** Validate this optional extension before any provider-controlled values reach the inspector. */
 function validNativeDiagnostics(rows: unknown[], workers: ResourceConsoleSnapshot['pool']['workers']): boolean {
   return rows.every((row) => {
-    if (!record(row)) return false;
+    if (!isRecord(row)) return false;
     if (!Object.hasOwn(row, 'nativeProcess')) return true;
     if (!Array.isArray(workers)) return false;
     const worker = workers.find((candidate) => candidate?.id === row.workerId);
@@ -160,16 +157,16 @@ function validNativeDiagnostics(rows: unknown[], workers: ResourceConsoleSnapsho
 /** This optional extension is observation-only; malformed metadata never becomes a successful empty panel. */
 function validQuotaRefresh(value: unknown, workers: ResourceConsoleSnapshot['pool']['workers']): boolean {
   if (value === undefined || value === null) return true; // Older servers have no collector.
-  if (!record(value) || !exact(value, ['schemaVersion', 'scope', 'state', 'sampledAt', 'workers']) || value.schemaVersion !== 1 ||
-    value.scope !== 'codex-native-metadata' || value.state !== 'running' && value.state !== 'closed' || !timestamp(value.sampledAt) ||
+  if (!isRecord(value) || !exact(value, ['schemaVersion', 'scope', 'state', 'sampledAt', 'workers']) || value.schemaVersion !== 1 ||
+    value.scope !== 'codex-native-metadata' || value.state !== 'running' && value.state !== 'closed' || !canonicalTimestamp(value.sampledAt) ||
     !denseWireArray(value.workers) || value.workers.length < 1 || !Array.isArray(workers) || value.workers.length > workers.length) return false;
   const known = new Set(workers.filter((worker) => worker?.provider === 'codex').map((worker) => worker.id));
   const seen = new Set<string>();
   for (const row of value.workers) {
-    if (!record(row) || !exact(row, ['workerId', 'status', 'lastAttemptAt', 'lastSuccessAt', 'nextAttemptAt', 'reason']) ||
+    if (!isRecord(row) || !exact(row, ['workerId', 'status', 'lastAttemptAt', 'lastSuccessAt', 'nextAttemptAt', 'reason']) ||
       typeof row.workerId !== 'string' || !known.has(row.workerId) || seen.has(row.workerId) ||
       typeof row.status !== 'string' || !QUOTA_STATES.has(row.status) || typeof row.reason !== 'string' || !QUOTA_REASONS.has(row.reason) ||
-      ![row.lastAttemptAt, row.lastSuccessAt, row.nextAttemptAt].every((time) => time === null || timestamp(time)) ||
+      ![row.lastAttemptAt, row.lastSuccessAt, row.nextAttemptAt].every((time) => time === null || canonicalTimestamp(time)) ||
       row.lastSuccessAt !== null && row.lastAttemptAt === null ||
       value.state === 'closed' && (row.nextAttemptAt !== null || row.status !== 'closed' && row.status !== 'uncertain')) return false;
     seen.add(row.workerId);
@@ -183,7 +180,7 @@ function validProjects(scope: ResourceConsoleScope): boolean {
     scope.projects.length < 1 || scope.projects.length > 32) return false;
   const ids = new Set<string>(); const workspaces = new Set<string>();
   for (const project of scope.projects) {
-    if (!record(project) || !exact(project, ['id', 'label', 'workspace', 'enabled']) ||
+    if (!isRecord(project) || !exact(project, ['id', 'label', 'workspace', 'enabled']) ||
       typeof project.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(project.id) || ids.has(project.id) ||
       typeof project.label !== 'string' || !project.label.trim() || project.label !== project.label.trim() || new TextEncoder().encode(project.label).byteLength > 128 ||
       [...project.label].some((character) => character.charCodeAt(0) < 32 ||
@@ -284,7 +281,7 @@ export async function setResourceAllocation(ceilingPercent: number, expectedRevi
       'Allocation changes are disabled for this console.'].includes(error.message)) throw error;
     throw new Error('Allocation could not be saved. Refresh the current allocation before trying again.');
   }
-  if (!record(response) || !exact(response, ['allocation']) || !validAllocation(response.allocation) ||
+  if (!isRecord(response) || !exact(response, ['allocation']) || !validAllocation(response.allocation) ||
     response.allocation.ceilingPercent !== ceilingPercent || response.allocation.revision !== expectedRevision + 1) {
     throw new Error('The allocation response could not be verified. Refresh before trying again.');
   }
@@ -308,7 +305,7 @@ export async function setResourceWorkerAccessControl(pausedWorkerIds: string[], 
       'Fleet access controls are disabled for this console.'].includes(error.message)) throw error;
     throw new Error('Fleet access could not be saved. Refresh before trying again.');
   }
-  if (!record(response) || !exact(response, ['workerAccess']) || !validWorkerAccess(response.workerAccess) ||
+  if (!isRecord(response) || !exact(response, ['workerAccess']) || !validWorkerAccess(response.workerAccess) ||
     response.workerAccess.revision !== expectedRevision + 1 ||
     [...response.workerAccess.pausedWorkerIds].sort().join('\0') !== [...pausedWorkerIds].sort().join('\0')) {
     throw new Error('Fleet access response could not be verified. Refresh before trying again.');
@@ -333,7 +330,7 @@ export async function setResourceQuotaScopeAccess(exclusions: ScopeExclusion[], 
       'Quota reservation changes are disabled for this console.'].includes(error.message)) throw error;
     throw new Error('Quota reservations could not be saved. Refresh before trying again.');
   }
-  if (!record(response) || !exact(response, ['quotaScopeAccess']) || !validQuotaScopeAccess(response.quotaScopeAccess) ||
+  if (!isRecord(response) || !exact(response, ['quotaScopeAccess']) || !validQuotaScopeAccess(response.quotaScopeAccess) ||
     response.quotaScopeAccess.revision !== expectedRevision + 1 ||
     response.quotaScopeAccess.exclusions.map(scopeKey).sort().join('\n') !== requested.map(scopeKey).sort().join('\n')) {
     throw new Error('Quota reservation response could not be verified. Refresh before trying again.');
@@ -357,18 +354,18 @@ export async function readResourceTaskHistory(id: string, signal?: AbortSignal, 
   const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
   const validId = (candidate: unknown) => typeof candidate === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(candidate);
   const digest = (candidate: unknown) => typeof candidate === 'string' && /^[a-f0-9]{64}$/.test(candidate);
-  const validOutput = (candidate: unknown) => candidate === null || record(candidate) && exact(candidate, ['text', 'truncated']) &&
+  const validOutput = (candidate: unknown) => candidate === null || isRecord(candidate) && exact(candidate, ['text', 'truncated']) &&
     typeof candidate.text === 'string' && bytes(candidate.text) <= 64 * 1024 && typeof candidate.truncated === 'boolean';
-  const optional = ['transcriptDigest', 'parent', 'context', 'projectId'].filter((key) => record(value) && Object.hasOwn(value, key));
-  if (!record(value) || !exact(value, ['id', 'prompt', 'output', 'retention', ...optional]) || value.id !== id ||
+  const optional = ['transcriptDigest', 'parent', 'context', 'projectId'].filter((key) => isRecord(value) && Object.hasOwn(value, key));
+  if (!isRecord(value) || !exact(value, ['id', 'prompt', 'output', 'retention', ...optional]) || value.id !== id ||
     typeof value.prompt !== 'string' || bytes(value.prompt) > 32 * 1024 || value.retention !== 'local-until-deleted' ||
     !validOutput(value.output) || Object.hasOwn(value, 'transcriptDigest') && !digest(value.transcriptDigest) ||
     Object.hasOwn(value, 'projectId') && !validId(value.projectId) ||
     expectedProjectId !== undefined && (value.projectId ?? 'default') !== expectedProjectId ||
-    Object.hasOwn(value, 'parent') && (!record(value.parent) || !exact(value.parent, ['taskId', 'expectedTranscriptDigest']) ||
+    Object.hasOwn(value, 'parent') && (!isRecord(value.parent) || !exact(value.parent, ['taskId', 'expectedTranscriptDigest']) ||
       !validId(value.parent.taskId) || value.parent.taskId === id || !digest(value.parent.expectedTranscriptDigest)) ||
     Object.hasOwn(value, 'context') && (!Array.isArray(value.context) || value.context.length > 256 || value.context.some((turn) =>
-      !record(turn) || !exact(turn, ['taskId', 'prompt', 'output', 'outcome']) || !validId(turn.taskId) || turn.taskId === id ||
+      !isRecord(turn) || !exact(turn, ['taskId', 'prompt', 'output', 'outcome']) || !validId(turn.taskId) || turn.taskId === id ||
       typeof turn.prompt !== 'string' || bytes(turn.prompt) > 32 * 1024 || !validOutput(turn.output) ||
       turn.outcome !== null && !['reserved', 'completed', 'failed', 'timed-out', 'cancelled', 'uncertain'].includes(String(turn.outcome)))) ||
     bytes(JSON.stringify(value)) > 1024 * 1024) {
@@ -376,7 +373,7 @@ export async function readResourceTaskHistory(id: string, signal?: AbortSignal, 
   }
   if (value.parent !== undefined || value.context !== undefined) {
     const context = value.context as Array<{ taskId: string }> | undefined;
-    if (!digest(value.transcriptDigest) || !record(value.parent) || !context?.length ||
+    if (!digest(value.transcriptDigest) || !isRecord(value.parent) || !context?.length ||
       context.at(-1)?.taskId !== value.parent.taskId || new Set(context.map((turn) => turn.taskId)).size !== context.length) {
       throw new Error('The retained task transcript could not be verified.');
     }

@@ -10,6 +10,7 @@
 import { laneBar, sameLaneBar, type LaneBar } from './world-lane-bar.js';
 import { USAGE_SENSOR_STALE_MS } from '../../../../core/usage/sensor-reading.js';
 import { relativeTime } from '../../../lib/relative-time.js';
+import { finiteNumberOrNull } from '../../../../core/util/is-finite-number.js';
 
 /** Same bound as usage.sensors.v1. A reading this old is not current. */
 export const WORLD_LANE_STALE_MS = USAGE_SENSOR_STALE_MS;
@@ -105,10 +106,6 @@ function isFreshness(value: unknown): value is LaneFreshness {
   return value === 'fresh' || value === 'stale' || value === 'unknown';
 }
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 function clock(nowMs: number): number {
   return Number.isFinite(nowMs) ? nowMs : Date.now();
 }
@@ -192,7 +189,7 @@ function readWrapped(raw: unknown): Signal {
   const observedAt = typeof record['observedAt'] === 'string' && Number.isFinite(Date.parse(record['observedAt'])) ? record['observedAt'] : null;
   const freshness = record['freshness'];
   if (freshness !== 'fresh') return { present: true, value: null, source, observedAt, freshness };
-  const numeric = finiteNumber(record['value']);
+  const numeric = finiteNumberOrNull(record['value']);
   if (numeric !== null) return { present: true, value: numeric, source, observedAt, freshness };
   if (typeof record['value'] === 'string') return { present: true, value: record['value'], source, observedAt, freshness };
   if (record['value'] === null) return { present: true, value: null, source, observedAt, freshness: 'unknown' };
@@ -208,7 +205,7 @@ function readLaneSignal(lane: Record<string, unknown>, key: string): Signal {
   const source = typeof lane['source'] === 'string' && lane['source'].length > 0 ? lane['source'] : null;
   const observedAt = typeof lane['observedAt'] === 'string' && Number.isFinite(Date.parse(lane['observedAt'])) ? lane['observedAt'] : null;
   if (raw === null) return { present: true, value: null, source, observedAt, freshness: freshness === 'fresh' ? 'unknown' : freshness };
-  const numeric = finiteNumber(raw);
+  const numeric = finiteNumberOrNull(raw);
   const text = typeof raw === 'string' ? raw : null;
   if (numeric === null && text === null) return { present: true, value: null, source, observedAt, freshness: 'unknown' };
   if (freshness !== 'fresh') return { present: true, value: null, source, observedAt, freshness };
@@ -228,7 +225,7 @@ function fromWindow(window: Record<string, unknown> | null, key: string): Signal
   const raw = window[key];
   if (freshness !== 'fresh') return { present: true, value: null, source, observedAt, freshness };
   if (raw === null) return { present: true, value: null, source, observedAt, freshness: 'unknown' };
-  const numeric = finiteNumber(raw);
+  const numeric = finiteNumberOrNull(raw);
   if (numeric !== null) return { present: true, value: numeric, source, observedAt, freshness };
   if (typeof raw === 'string') return { present: true, value: raw, source, observedAt, freshness };
   return { present: true, value: null, source, observedAt, freshness: 'unknown' };

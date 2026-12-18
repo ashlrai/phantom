@@ -89,7 +89,7 @@ import { claudeEffortArgs, claudePermissionArgs } from '../session-controls.js';
 import type { VerseAdapter, VerseParsedEvent, VerseTurnParser } from './index.js';
 import { turnAttachmentDirs } from './turn-extras.js';
 import { claudeVerseMcpArgs } from '../verse-mcp-launch.js';
-
+import { asPositiveInt } from '../../util/is-finite-number.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -103,10 +103,6 @@ function num(value: unknown): number {
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
-}
-
-function positiveInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
 
 function nonNegativeInt(value: unknown): number | null {
@@ -305,14 +301,14 @@ export function runtimeContextWindow(modelUsage: unknown, model: string | null):
   if (model) {
     const wanted = canonicalModelId(model);
     const exact = rows.find(([key]) => canonicalModelId(key) === wanted);
-    const exactWindow = exact ? positiveInt(exact[1]['contextWindow']) : null;
+    const exactWindow = exact ? asPositiveInt(exact[1]['contextWindow']) : null;
     if (exactWindow !== null) return exactWindow;
     const wantedBase = stripOneMillionSuffix(wanted);
     const stripped = rows.find(([key]) => stripOneMillionSuffix(canonicalModelId(key)) === wantedBase);
-    const strippedWindow = stripped ? positiveInt(stripped[1]['contextWindow']) : null;
+    const strippedWindow = stripped ? asPositiveInt(stripped[1]['contextWindow']) : null;
     if (strippedWindow !== null) return strippedWindow;
   }
-  const windowed = rows.map(([, row]) => positiveInt(row['contextWindow'])).filter((w): w is number => w !== null);
+  const windowed = rows.map(([, row]) => asPositiveInt(row['contextWindow'])).filter((w): w is number => w !== null);
   return windowed.length === 1 ? windowed[0] : null;
 }
 
@@ -463,10 +459,10 @@ function thinkingKindFor(engineLabel: string, model: string | null): VerseThinki
  * word-shaped error tag, so nothing the network said is echoed verbatim.
  */
 function apiRetryMessage(ev: JsonObject): string {
-  const attempt = positiveInt(ev['attempt']);
-  const max = positiveInt(ev['max_retries']);
+  const attempt = asPositiveInt(ev['attempt']);
+  const max = asPositiveInt(ev['max_retries']);
   const delayMs = nonNegativeInt(ev['retry_delay_ms']);
-  const status = positiveInt(ev['error_status']);
+  const status = asPositiveInt(ev['error_status']);
   const tag = str(ev['error']);
   const cause = status !== null
     ? `HTTP ${status}`
@@ -1219,9 +1215,9 @@ function autocompactArgs(session: VerseSession, launch: VerseSeatLaunch): string
  * seat's, then the named default the local seats pin.
  */
 function localContextWindow(session: VerseSession, launch: VerseSeatLaunch): number {
-  return positiveInt(session.usage?.contextWindow)
-    ?? positiveInt(seatModelOption(session, launch)?.contextWindow)
-    ?? positiveInt(launch.seat?.contextWindow)
+  return asPositiveInt(session.usage?.contextWindow)
+    ?? asPositiveInt(seatModelOption(session, launch)?.contextWindow)
+    ?? asPositiveInt(launch.seat?.contextWindow)
     ?? VERSE_DEFAULT_CONTEXT_WINDOWS['local'];
 }
 

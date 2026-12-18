@@ -87,6 +87,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-cloud-refresh.jsonl. */
 export const CLOUD_REFRESH_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-cloud-refresh.jsonl');
@@ -194,10 +195,6 @@ function tallyDetail(input: CloudRefreshPassInput): string {
   push('replaced', tallyOf(input, 'replaced'));
   push('write-failed', tallyOf(input, 'writeFailed'));
   return parts.join(' ');
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendCloudRefreshRow(

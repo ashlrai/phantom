@@ -97,6 +97,8 @@ import {
   type LocalFleetSnapshotRead,
 } from '../daemon/local-fleet.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
+import { asString } from '../util/as-string.js';
 
 /** Items one call may emit; the cell space is three snapshot-health signals. */
 export const LOCAL_FLEET_BACKLOG_MAX_ITEMS = 3;
@@ -153,13 +155,6 @@ export type LocalFleetCell =
       skipped: number;
     };
 
-/** A snapshot sub-field read defensively: validSnapshot is shallow, so nested values are re-checked. */
-function str(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
 function strList(value: unknown, max: number): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is string => typeof v === 'string').slice(0, max);
@@ -175,21 +170,21 @@ function strList(value: unknown, max: number): string[] {
  */
 export function foldLocalFleetCells(read: LocalFleetRead): LocalFleetCell[] {
   if (read.freshness === 'unreadable') {
-    return [{ kind: 'unreadable', reason: str(read.reason) ?? 'unreadable' }];
+    return [{ kind: 'unreadable', reason: asString(read.reason) ?? 'unreadable' }];
   }
   if (read.freshness !== 'fresh') return [];
   const snap = read.snapshot;
   if (snap === null || snap.enabled !== true) return [];
 
   const health = snap.health;
-  const state = str(health?.state);
+  const state = asString(health?.state);
   if (state === 'runtime-down') {
     return [{
       kind: 'runtime-down',
       state,
-      consecutiveRuntimeFailures: num(health?.consecutiveRuntimeFailures),
-      backoffMs: num(health?.backoffMs),
-      lastRuntimeFailureAt: str(health?.lastRuntimeFailureAt),
+      consecutiveRuntimeFailures: finiteNumberOrNull(health?.consecutiveRuntimeFailures),
+      backoffMs: finiteNumberOrNull(health?.backoffMs),
+      lastRuntimeFailureAt: asString(health?.lastRuntimeFailureAt),
       reasons: strList(health?.reasons, 3),
     }];
   }
@@ -207,7 +202,7 @@ export function foldLocalFleetCells(read: LocalFleetRead): LocalFleetCell[] {
   let cancelled = 0;
   let skipped = 0;
   for (const entry of recent) {
-    const outcome = str(entry?.outcome);
+    const outcome = asString(entry?.outcome);
     if (outcome === 'proposed') { dispatched++; proposed++; }
     else if (outcome === 'no-proposal') { dispatched++; noProposal++; }
     else if (outcome === 'failed') { dispatched++; adverse++; failed++; }

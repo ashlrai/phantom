@@ -39,7 +39,6 @@
  * proposal stops · `owner-lane` PR for Mason, never auto-merged · `wait`
  * retry later (the reason says until when).
  */
-import { createHash } from 'node:crypto';
 
 import { canonicalizeDaemonActivationValue } from '../daemon/activation-permit.js';
 import {
@@ -83,6 +82,8 @@ import {
   type RepoHold,
   type WouldMergeRecord,
 } from './fleet-types.js';
+import { isoTimestamp } from '../util/iso-time.js';
+import { sha256Hex } from '../util/sha256.js';
 
 const GATE_ROW_DOMAIN = 'ashlr:gate-result:v1\0';
 const GATES_DIGEST_DOMAIN = 'ashlr:gates:v1\0';
@@ -128,14 +129,6 @@ function clampReason(reason: string): string {
   return scrubbed.length <= MAX_REASON_CHARS ? scrubbed : `${scrubbed.slice(0, MAX_REASON_CHARS - 1)}…`;
 }
 
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
-}
-
 // ---------------------------------------------------------------------------
 // Rows and digests
 // ---------------------------------------------------------------------------
@@ -156,7 +149,7 @@ export function gateRowDigest(fields: {
   code: string;
   inputs: Record<string, unknown>;
 }): string {
-  return sha256(`${GATE_ROW_DOMAIN}${canonicalizeDaemonActivationValue({
+  return sha256Hex(`${GATE_ROW_DOMAIN}${canonicalizeDaemonActivationValue({
     gate: fields.gate,
     proposalId: fields.proposalId,
     repo: fields.repo.toLowerCase(),
@@ -185,7 +178,7 @@ export function buildGateResult(input: {
     verdict: e.verdict,
     code: e.code,
     reason: e.reason,
-    at: iso(input.nowMs),
+    at: isoTimestamp(input.nowMs),
     digest: gateRowDigest({
       gate: input.gate,
       proposalId: input.proposalId,
@@ -213,14 +206,14 @@ export function combinedGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'di
     if (row.verdict !== 'pass') throw new Error(`gate ${gate} did not pass (${row.verdict})`);
     ordered.push(`${gate}:${row.digest}`);
   }
-  return sha256(`${GATES_DIGEST_DOMAIN}${ordered.join('\n')}`);
+  return sha256Hex(`${GATES_DIGEST_DOMAIN}${ordered.join('\n')}`);
 }
 
 /** A digest over the rows a PR was opened under (G0–G6, in order, whatever passed). */
 export function openGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'digest'>[]): string {
   const ordered = GATE_ORDER.filter((gate) => gate !== 'G7')
     .map((gate) => `${gate}:${rows.find((row) => row.gate === gate)?.digest ?? 'none'}`);
-  return sha256(`${GATES_DIGEST_DOMAIN}open\0${ordered.join('\n')}`);
+  return sha256Hex(`${GATES_DIGEST_DOMAIN}open\0${ordered.join('\n')}`);
 }
 
 type GateLedgerAppend = (row: GateResult, grantId: string | null) => { ok: true } | { ok: false; reason: string };
@@ -400,7 +393,7 @@ export function evaluateG0(input: G0Input): GateEvaluation {
       .sort((a, b) => a - b);
     if (recent.length >= cap) {
       const reopens = recent[recent.length - cap];
-      const next = reopens !== undefined ? iso(reopens + DAILY_CAP_WINDOW_MS) : null;
+      const next = reopens !== undefined ? isoTimestamp(reopens + DAILY_CAP_WINDOW_MS) : null;
       return evaluation(
         'wait',
         'daily-cap',
@@ -911,7 +904,7 @@ function assessJudgeVerdict(latest: DecisionEntry, input: G6Input, base: Record<
     issuedAt,
     eligibilityReason: eligibility.reason,
     inputs,
-    attestation: sha256(latest.judgeAttestation ?? ''),
+    attestation: sha256Hex(latest.judgeAttestation ?? ''),
   };
 }
 

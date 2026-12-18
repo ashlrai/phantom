@@ -244,8 +244,9 @@ import {
   USAGE_COVERAGE_SHADOW_POLICY,
   WALL_TIME_PER_MERGE_SHADOW_POLICY,
 } from '../router/shadow-policy.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; (policy, repo, task_class, work_class) cells stay well under this on a real fleet. */
 export const SHADOW_ROUTE_MAX_ITEMS = 10;
@@ -284,11 +285,6 @@ export interface ShadowRouteItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Ledger-recorded names are regex-bounded already; scrub and cap defensively before display. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

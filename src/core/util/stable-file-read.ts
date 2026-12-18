@@ -74,7 +74,8 @@ export function ownedByCurrentUser(uid: number | bigint): boolean {
   return typeof process.getuid !== 'function' || Number(uid) === process.getuid();
 }
 
-function ownedOnPosix(stat: BigIntStats): boolean {
+/** `ownedByCurrentUser` with the Windows skip: always true where POSIX uid checks don't apply. */
+export function ownedOnPosix(stat: BigIntStats): boolean {
   return process.platform === 'win32' || ownedByCurrentUser(stat.uid);
 }
 

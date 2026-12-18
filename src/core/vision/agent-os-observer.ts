@@ -24,6 +24,8 @@ import {
   verifyAgentOsSourceBundleV1,
   type AgentOsSourceTrustPolicyV1,
 } from './agent-os-source-bundle.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PLAIN_SHA256_RE = /^[a-f0-9]{64}$/;
@@ -149,17 +151,6 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   }
 }
 
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
 function digest(value: unknown): value is string {
   return typeof value === 'string' && SHA256_RE.test(value);
 }
@@ -171,7 +162,7 @@ function sameDigest(left: unknown, right: unknown): boolean {
 
 function validInput(value: unknown): value is AgentOsObserverInputV1 {
   const row = recordOf(value);
-  if (!row || !exactKeys(row, INPUT_KEYS)) return false;
+  if (!row || !hasExactKeys(row, INPUT_KEYS)) return false;
   const input = value as AgentOsObserverInputV1;
   return UUID_V4_RE.test(input.attemptId) && PLAIN_SHA256_RE.test(input.initiatingTickDigest) &&
     canonicalTimestamp(input.initiatingTickAt) && canonicalTimestamp(input.deadlineAt) &&

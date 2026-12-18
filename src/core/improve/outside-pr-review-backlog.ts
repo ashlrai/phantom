@@ -112,7 +112,8 @@ import {
   type OutsidePrScanJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Repo cells one call may emit; bounded by fleet-repo count (MAX_REPOS = 10 upstream). */
 export const OUTSIDE_PR_REVIEW_MAX_ITEMS = 6;
@@ -178,11 +179,6 @@ export interface OutsidePrReviewBacklogCell {
   /** ISO bounds of the unreviewed merges' mergedAt; null when none carried a parseable one. */
   firstUnreviewed: string | null;
   lastUnreviewed: string | null;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mergedAt);

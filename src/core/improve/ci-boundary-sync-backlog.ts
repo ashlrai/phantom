@@ -107,7 +107,9 @@ import {
 } from '../fleet/ci-boundary-sync.js';
 import { isFleetJobId } from '../fleet/runs-job-detail.js';
 import { readLedgerFile } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
 
 /** Items one call may emit: invalid plus per-repo dead/miss cells. */
 export const CI_BOUNDARY_SYNC_MAX_ITEMS = 8;
@@ -148,17 +150,6 @@ export interface CiBoundarySyncItemsOptions {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Mirrors the writer's private isIso helpers: a short string Date.parse accepts. */
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: unknown, max: number): string {
-  return scrubSecrets(typeof value === 'string' ? value : String(value ?? ''))
-    .replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 // ---------------------------------------------------------------------------
 // State file — the writer's readCiBoundaryState contract, mirrored field for field
@@ -291,7 +282,7 @@ function groupJobs(
   for (const [repo, list] of groups) {
     if (keep !== undefined && !keep(list)) continue;
     const bounds = { oldest: null as string | null, newest: null as string | null };
-    for (const f of list) pushBound(bounds, isIso(f.entry.updated) ? f.entry.updated : null);
+    for (const f of list) pushBound(bounds, isIsoTimestamp(f.entry.updated) ? f.entry.updated : null);
     const peakMisses = kind === 'misses'
       ? Math.max(...list.map((f) => f.entry.ghMisses))
       : 0;

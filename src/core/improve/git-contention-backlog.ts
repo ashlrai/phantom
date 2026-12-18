@@ -81,7 +81,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { gitOperationReceiptKey } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is three operations, so the cap bounds nothing real. */
 export const GIT_CONTENTION_MAX_ITEMS = 8;
@@ -156,11 +157,6 @@ export interface GitContentionCell {
   lastSeen: string;
   /** True when the bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** First parseable stamp among the ledger's timestamp fields — job-latency's boundaryTs dialect. */

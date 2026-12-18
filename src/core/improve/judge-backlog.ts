@@ -87,7 +87,8 @@ import {
   type JudgeTrace,
   type JudgeTracesReadResult,
 } from '../fleet/judge-trace.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; judge engines are few but unbounded in principle. */
 export const JUDGE_BACKLOG_MAX_ITEMS = 8;
@@ -102,8 +103,7 @@ export const JUDGE_SHIP_ADVERSE_MIN = 3;
 export const JUDGE_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded engine ids are unbounded text; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
@@ -122,11 +122,6 @@ export interface JudgeItemsOptions {
    * healthy-only bar and the sinceMs window.
    */
   readTraces?: (filter: { sinceMs?: number }) => JudgeTracesReadResult;
-}
-
-/** Ledger-recorded engine ids are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -311,7 +306,7 @@ const seenText = (cell: JudgeAdverseCell): string => {
 };
 
 function judgePrompt(cell: JudgeAdverseCell, windowDays: number): string {
-  const engine = fieldText(cell.engine) || 'unknown';
+  const engine = fieldText(cell.engine, 96) || 'unknown';
   const breakdown = [
     cell.shipReverted > 0 ? `reverted ${cell.shipReverted}` : null,
     cell.shipFollowedUp > 0 ? `followed-up ${cell.shipFollowedUp}` : null,
@@ -335,7 +330,7 @@ function judgePrompt(cell: JudgeAdverseCell, windowDays: number): string {
 }
 
 function judgeItem(cell: JudgeAdverseCell, repo: string, windowDays: number): CloudBacklogItem {
-  const engine = fieldText(cell.engine) || 'unknown';
+  const engine = fieldText(cell.engine, 96) || 'unknown';
   const display = engine.length > 80 ? `${engine.slice(0, 79)}…` : engine;
   return {
     id: `judge-ship-adverse-${sha(`judge-engine:${cell.engine}`)}`,

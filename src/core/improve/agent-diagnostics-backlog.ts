@@ -83,7 +83,8 @@ import {
 } from '../run/agent-diagnostics.js';
 import type { TerminationReason } from '../run/run-monitor.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by engine×signal diversity. */
 export const AGENTDIAG_BACKLOG_MAX_ITEMS = 8;
@@ -178,11 +179,6 @@ export interface AgentDiagnosticCell {
   lastSeen: string;
   /** True when the bounded scan left candidates unread: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** The writer's boundedCounter: a finite non-negative number truncated to a safe integer, else undefined. */

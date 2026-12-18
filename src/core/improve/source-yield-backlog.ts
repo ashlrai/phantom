@@ -83,7 +83,8 @@ import {
   JOB_STOP_RATE,
 } from '../fleet/slot-yield.js';
 import { yieldBy, type YieldByRow } from '../fleet/yield-by.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the producer vocabulary is six names, so the cap is belt-and-braces. */
 export const SOURCE_YIELD_MAX_ITEMS = 8;
@@ -107,8 +108,7 @@ export const SOURCE_YIELD_WINDOW_HOURS = 24 * 7;
 const QUEUE_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Producer names are ledger-derived text; flatten, scrub and cap before use. */
-const MAX_NAME_CHARS = 96;
+
 /** Sources that are catch-alls, not one producer — the same names worstYield refuses to call stoppable. */
 const NEVER_A_PRODUCER = new Set(['other', 'unknown']);
 
@@ -140,11 +140,6 @@ export interface SourceYieldItemsOptions {
   queueText?: string | null;
 }
 
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** What each producer name is, in the vocabulary yield-by.ts's jobSource documents. */
 const SOURCE_NOTES: Record<string, string> = {
   leader: 'the leader\'s bet proposals — queue rows tagged src=leader/bet/bets and the N<day><letter>Q8 job ids',
@@ -166,7 +161,7 @@ const EVIDENCE = 'The evidence is metrics/jobs.jsonl under the fleet runs direct
 const NO_CHANGE = 'If the window has rolled forward, the yield recovered, the launches were misrouted or starved rather than badly chosen, or the cause is pinned ops machinery, host state or owner-only — report no-change and name the evidence.';
 
 function sourceYieldPrompt(row: YieldByRow, windowHours: number, truncated: boolean): string {
-  const name = fieldText(row.name);
+  const name = fieldText(row.name, 96);
   const prs = row.prs;
   const mergeWord = `${row.merged} ${row.merged === 1 ? 'merge' : 'merges'}`;
   const lines = [
@@ -183,7 +178,7 @@ function sourceYieldPrompt(row: YieldByRow, windowHours: number, truncated: bool
 }
 
 function sourceYieldItem(row: YieldByRow, repo: string, windowHours: number, truncated: boolean): CloudBacklogItem {
-  const name = fieldText(row.name);
+  const name = fieldText(row.name, 96);
   const displayName = name.length > 120 ? `${name.slice(0, 119)}…` : name;
   const title = `Job producer '${displayName}' keeps launching work that never merges`;
   const id = `fleet-source-yield-${createHash('sha256').update(`source-yield:${row.name}`).digest('hex').slice(0, 16)}`;

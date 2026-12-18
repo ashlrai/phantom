@@ -7,25 +7,19 @@ import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { sameResourceAccountIdentity, validResourceAccountIdentityWitness, type ResourceAccountIdentityWitness } from './account-identity-witness.js';
 import { TYPED_MAX_AGE_MS, type Reading } from './lane-autopilot.js';
 import type { CreditPoolObservation, CreditPoolReadView, CreditPoolRowView } from './credit-pool-types.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const CREDIT_POOL_FILE = 'credit-pools.json';
 export const CREDIT_POOL_MAX_BYTES = 1024 * 1024;
 const ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 
-function object(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) &&
-    [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const own = Reflect.ownKeys(value);
   return own.length === keys.length && own.every(key => typeof key === 'string' && keys.includes(key) &&
     'value' in Object.getOwnPropertyDescriptor(value, key)!);
 }
-function iso(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const at = Date.parse(value);
-  return Number.isFinite(at) && new Date(at).toISOString() === value;
-}
+
 function decimal(value: unknown): value is string | null {
   return value === null || typeof value === 'string' && value.length <= 64 &&
     /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value));
@@ -48,27 +42,27 @@ function copyWitness(value: ResourceAccountIdentityWitness): ResourceAccountIden
 }
 function witness(value: unknown): value is ResourceAccountIdentityWitness {
   // Validate historical capture evidence at its original time, not as a new login.
-  return object(value) && exact(value, ['provider', 'accountId', 'accountDigest', 'profileDigest', 'generation', 'observedAt', 'expiresAt', 'source']) &&
-    iso(value.observedAt) && validResourceAccountIdentityWitness(value, Date.parse(value.observedAt));
+  return isPlainObjectRecord(value) && exact(value, ['provider', 'accountId', 'accountDigest', 'profileDigest', 'generation', 'observedAt', 'expiresAt', 'source']) &&
+    canonicalTimestamp(value.observedAt) && validResourceAccountIdentityWitness(value, Date.parse(value.observedAt));
 }
 const same = sameResourceAccountIdentity;
 function fresh(value: ResourceAccountIdentityWitness, nowMs: number): boolean {
-  return object(value) && validResourceAccountIdentityWitness(value, nowMs);
+  return isPlainObjectRecord(value) && validResourceAccountIdentityWitness(value, nowMs);
 }
 
 /** Strict whole-record validation; no getters, defaults, guessed composition or date normalization. */
 export function parseCreditPoolObservation(value: unknown, nowMs: number): CreditPoolObservation | null {
   try {
-    if (!Number.isFinite(nowMs) || !object(value) || !exact(value, ['v', 'poolId', 'kind', 'accountId', 'provider', 'amount', 'total',
+    if (!Number.isFinite(nowMs) || !isPlainObjectRecord(value) || !exact(value, ['v', 'poolId', 'kind', 'accountId', 'provider', 'amount', 'total',
       'unit', 'surface', 'capturedAt', 'expiresAt', 'expiryKind', 'source', 'capture']) || value.v !== 1 ||
       typeof value.poolId !== 'string' || !ID.test(value.poolId) || typeof value.accountId !== 'string' || !ID.test(value.accountId) ||
-      !decimal(value.amount) || !decimal(value.total) || !iso(value.capturedAt) || Date.parse(value.capturedAt) > nowMs ||
-      !(value.expiresAt === null || iso(value.expiresAt)) ||
+      !decimal(value.amount) || !decimal(value.total) || !canonicalTimestamp(value.capturedAt) || Date.parse(value.capturedAt) > nowMs ||
+      !(value.expiresAt === null || canonicalTimestamp(value.expiresAt)) ||
       !(typeof value.expiryKind === 'string' && ['fixed', 'rolling-release', 'unknown'].includes(value.expiryKind)) ||
       (value.expiryKind === 'unknown') !== (value.expiresAt === null) ||
       value.expiresAt !== null && Date.parse(value.expiresAt as string) <= Date.parse(value.capturedAt) ||
-      !object(value.source) || !exact(value.source, ['kind', 'adapter']) ||
-      !object(value.capture) || !exact(value.capture, ['before', 'after']) || !witness(value.capture.before) || !witness(value.capture.after)) return null;
+      !isPlainObjectRecord(value.source) || !exact(value.source, ['kind', 'adapter']) ||
+      !isPlainObjectRecord(value.capture) || !exact(value.capture, ['before', 'after']) || !witness(value.capture.before) || !witness(value.capture.after)) return null;
     const before = value.capture.before; const after = value.capture.after; const captureMs = Date.parse(value.capturedAt);
     if (before.source !== 'native-account-checked' || after.source !== 'native-account-checked' || !same(before, after) ||
       before.generation !== after.generation || before.provider !== value.provider || before.accountId !== value.accountId ||
@@ -101,7 +95,7 @@ function load(root: string, nowMs: number): { state: CreditPoolReadView['sourceS
     const read = readStableRegularFile(path, { anchorPath: root, maxFileBytes: CREDIT_POOL_MAX_BYTES, remainingBytes: CREDIT_POOL_MAX_BYTES });
     if (!read.ok) return { state: 'unavailable', observations: [] };
     const raw: unknown = JSON.parse(read.text);
-    if (!object(raw) || !exact(raw, ['v', 'observations']) || raw.v !== 1 || !dense(raw.observations)) return { state: 'unavailable', observations: [] };
+    if (!isPlainObjectRecord(raw) || !exact(raw, ['v', 'observations']) || raw.v !== 1 || !dense(raw.observations)) return { state: 'unavailable', observations: [] };
     const observations: CreditPoolObservation[] = []; const keys = new Set<string>();
     for (const item of raw.observations) {
       const row = parseCreditPoolObservation(item, nowMs);
@@ -196,9 +190,9 @@ function num(value: unknown): number | null {
 
 /** Anthropic API balance typed under budget-overrides.json `claude-api.gift`. Missing as_of means unknown. */
 export function anthropicBalanceReading(overrides: unknown): Reading<{ usdRemaining: number }> {
-  const lane = object(overrides) ? overrides['claude-api'] : undefined;
-  const gift = object(lane) ? lane['gift'] : undefined;
-  if (!object(gift)) return { value: null, asOf: null, ttlMs: TYPED_MAX_AGE_MS };
+  const lane = isPlainObjectRecord(overrides) ? overrides['claude-api'] : undefined;
+  const gift = isPlainObjectRecord(lane) ? lane['gift'] : undefined;
+  if (!isPlainObjectRecord(gift)) return { value: null, asOf: null, ttlMs: TYPED_MAX_AGE_MS };
   const usd = num(gift['usd_remaining']); const asOf = typedAsOf(gift);
   return { value: usd === null || asOf === null ? null : { usdRemaining: usd }, asOf, ttlMs: TYPED_MAX_AGE_MS };
 }
@@ -206,9 +200,9 @@ export function anthropicBalanceReading(overrides: unknown): Reading<{ usdRemain
 /** Devin period allowance typed under budget-overrides.json `devin.allowance` plus live v3 consumption totals. */
 export function devinAllowanceReading(overrides: unknown, usedAcus: number | null, nowMs: number):
 Reading<{ usedAcus: number; allowanceAcus: number; periodFraction: number }> {
-  const lane = object(overrides) ? overrides['devin'] : undefined;
-  const a = object(lane) ? lane['allowance'] : undefined;
-  if (!object(a) || usedAcus === null) return { value: null, asOf: null, ttlMs: TYPED_MAX_AGE_MS };
+  const lane = isPlainObjectRecord(overrides) ? overrides['devin'] : undefined;
+  const a = isPlainObjectRecord(lane) ? lane['allowance'] : undefined;
+  if (!isPlainObjectRecord(a) || usedAcus === null) return { value: null, asOf: null, ttlMs: TYPED_MAX_AGE_MS };
   const acus = num(a['acus']); const asOf = typedAsOf(a);
   const start = typeof a['period_start'] === 'string' ? Date.parse(a['period_start']) : NaN;
   const end = typeof a['period_end'] === 'string' ? Date.parse(a['period_end']) : NaN;
@@ -219,11 +213,11 @@ Reading<{ usedAcus: number; allowanceAcus: number; periodFraction: number }> {
 
 /** Codex usage from session rollout `rate_limits` only (as in PR #1138); never auth files. */
 export function codexQuotaReading(rateLimits: unknown, asOf: string | null): Reading<{ usedPercent: number }> {
-  if (!object(rateLimits) || asOf === null) return { value: null, asOf, ttlMs: AUTOPILOT_CODEX_TTL_MS };
+  if (!isPlainObjectRecord(rateLimits) || asOf === null) return { value: null, asOf, ttlMs: AUTOPILOT_CODEX_TTL_MS };
   const used: number[] = [];
   for (const key of ['primary', 'secondary']) {
     const w = rateLimits[key];
-    const pct = object(w) ? num(w['used_percent']) : null;
+    const pct = isPlainObjectRecord(w) ? num(w['used_percent']) : null;
     if (pct !== null) used.push(pct);
   }
   return { value: used.length ? { usedPercent: Math.max(...used) } : null, asOf, ttlMs: AUTOPILOT_CODEX_TTL_MS };

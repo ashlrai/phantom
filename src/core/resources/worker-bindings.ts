@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { normalizeNumericLoopbackOllamaBaseUrl } from '../run/ollama-identity.js';
 import { isResourceBridgeLane } from './pool-bridge-evidence.js';
 import { validateResourcePool, type ResourcePool, type ResourceWorker } from './pool-policy.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export type ResourceBinding =
   | { workerId: string; capacityKey: string; kind: 'native-cli'; command: string[] }
@@ -10,10 +11,6 @@ export type ResourceBinding =
   | { workerId: string; capacityKey: string; kind: 'mac-bridge' };
 const IDENTIFIER = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Reflect.ownKeys(value);
   return actual.length === keys.length && actual.every((key) => typeof key === 'string' && keys.includes(key) &&
@@ -42,8 +39,8 @@ export function validateResourceBindings(value: unknown, pool: ResourcePool): Re
   const seen = new Set<string>(); const capacities = new Map<string, ResourceWorker>(); const bridgeAccounts = new Map<string, string>();
   const result: ResourceBinding[] = [];
   for (const row of value) {
-    const kind = object(row) ? Object.getOwnPropertyDescriptor(row, 'kind')?.value : undefined;
-    if (!object(row) || !exact(row, kind === 'native-cli'
+    const kind = isPlainObjectRecord(row) ? Object.getOwnPropertyDescriptor(row, 'kind')?.value : undefined;
+    if (!isPlainObjectRecord(row) || !exact(row, kind === 'native-cli'
       ? ['workerId', 'capacityKey', 'kind', 'command'] : kind === 'mac-bridge'
         ? ['workerId', 'capacityKey', 'kind'] : ['workerId', 'capacityKey', 'kind', 'endpoint']) ||
         !identifier(row.workerId) || !identifier(row.capacityKey) || seen.has(row.workerId)) {

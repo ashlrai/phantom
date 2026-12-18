@@ -83,7 +83,9 @@ import { join } from 'node:path';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isoMs } from '../util/iso-time.js';
 
 /** Items one call may emit; the bucket set is closed at two. */
 export const GUARDIAN_REPAIR_BACKLOG_MAX_ITEMS = 4;
@@ -114,8 +116,7 @@ const GUARDIAN_REPAIR_LEDGER_MAX_BYTES = 8 * 1024 * 1024;
 const PROMPT_JOBS_MAX = 5;
 /** Journal-recorded job ids are unbounded text; cap before dedupe and prompt use. */
 const JOB_ID_MAX = 200;
-/** Journal-recorded names are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 120;
+
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -157,17 +158,6 @@ export interface GuardianRepair extends GuardianEnqueue {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-function isoMs(value: unknown): number | null {
-  if (typeof value !== 'string' || value.trim() === '') return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** Journal-recorded job ids are unbounded text; flatten, scrub and cap before prompt use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /**
  * Pure: parse guardian.jsonl text into validated FIXUP-MAIN enqueue rows.
@@ -300,7 +290,7 @@ function stalledPrompt(fold: GuardianRepairFold, repo: string, truncated: boolea
     .slice()
     .sort((a, b) => a.atMs - b.atMs)
     .slice(0, PROMPT_JOBS_MAX)
-    .map((r) => `'${fieldText(r.job)}' (enqueued ${r.utcDay})`);
+    .map((r) => `'${fieldText(r.job, 120)}' (enqueued ${r.utcDay})`);
   const rest = fold.stalled.length > shown.length ? `, and ${fold.stalled.length - shown.length} more` : '';
   const youngOpen = fold.repairs.length - fold.finished - fold.stalled.length;
   const days = [...new Set(fold.stalled.map((r) => r.utcDay))].sort();
@@ -321,7 +311,7 @@ function slowPrompt(fold: GuardianRepairFold, repo: string, truncated: boolean):
     .slice()
     .sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0))
     .slice(0, PROMPT_JOBS_MAX)
-    .map((r) => `'${fieldText(r.job)}' (${Math.round((r.durationMs ?? 0) / 3_600_000)}h, enqueued ${r.utcDay})`);
+    .map((r) => `'${fieldText(r.job, 120)}' (${Math.round((r.durationMs ?? 0) / 3_600_000)}h, enqueued ${r.utcDay})`);
   const rest = fold.slow.length > shown.length ? `, and ${fold.slow.length - shown.length} more` : '';
   const days = [...new Set(fold.slow.map((r) => r.utcDay))].sort();
   const spans = fold.slow.map((r) => (r.durationMs ?? 0) / 3_600_000);

@@ -24,6 +24,7 @@
 import type { VerseEngine, VerseSeat } from '../../core/verse/types.js';
 import { scrubSecrets } from '../../core/util/scrub.js';
 import { seatRows, type SeatRow } from '../routes/verse/agents/agents-model.js';
+import { isRecord } from '../../core/util/is-record.js';
 
 export const FLEET_SCHEMA = 'fleet.v1';
 
@@ -179,10 +180,6 @@ const MAX_TEXT = 200;
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function isoDate(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 40) return null;
   const t = Date.parse(value);
@@ -214,10 +211,10 @@ function oneOf<T extends string>(set: readonly T[], value: unknown): T | undefin
  * a single bad value never discards the operator's other choices.
  */
 export function parseRosterPreferences(value: unknown): RosterPreferences {
-  if (!record(value)) return {};
+  if (!isRecord(value)) return {};
   const out: Record<string, AgentPreference> = {};
   for (const [id, raw] of Object.entries(value).slice(0, MAX_AGENTS)) {
-    if (!safeAgentId(id) || !record(raw)) continue;
+    if (!safeAgentId(id) || !isRecord(raw)) continue;
     const pref: AgentPreference = {};
     const name = cleanText(raw.name, MAX_NAME);
     if (name) pref.name = name;
@@ -254,7 +251,7 @@ interface FleetRosterSource {
  * same way the host's own reader does.
  */
 export function readFleetRoster(value: unknown, now: number): FleetRosterSource {
-  if (!record(value) || value.schema !== FLEET_SCHEMA) throw new Error('Not a fleet.v1 snapshot.');
+  if (!isRecord(value) || value.schema !== FLEET_SCHEMA) throw new Error('Not a fleet.v1 snapshot.');
   const generatedAt = isoDate(value.generated_at);
   if (!generatedAt) throw new Error('Not a fleet.v1 snapshot.');
 
@@ -262,7 +259,7 @@ export function readFleetRoster(value: unknown, now: number): FleetRosterSource 
   if (Array.isArray(value.agents)) {
     agents = new Map();
     for (const row of value.agents.slice(0, MAX_AGENTS)) {
-      if (!record(row)) continue;
+      if (!isRecord(row)) continue;
       const id = safeAgentId(row.agent);
       if (!id) continue;
       const expiresAt = isoDate(row.expires_at);
@@ -280,7 +277,7 @@ export function readFleetRoster(value: unknown, now: number): FleetRosterSource 
   const pools: RosterPool[] = [];
   if (Array.isArray(value.pools)) {
     for (const row of value.pools) {
-      if (!record(row)) continue;
+      if (!isRecord(row)) continue;
       const id = oneOf(ROSTER_POOL_IDS, row.id);
       if (!id || pools.some((p) => p.id === id)) continue;
       pools.push({ id, label: POOL_LABELS[id], sharedWith: oneOf(ROSTER_POOL_IDS, row.shared_with) ?? null });

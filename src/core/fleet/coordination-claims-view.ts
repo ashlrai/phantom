@@ -1,11 +1,7 @@
 /** Public, read-only claim projection. Advisory ownership grants no authority. */
 import { parseSince } from './agent-messages.js';
 import { readFleetBoard, type FleetBoard, type FleetClaim } from './coordination.js';
-
-function iso(ms: number): string {
-  const date = new Date(ms);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : 'unknown';
-}
+import { isoTimestamp } from '../util/iso-time.js';
 
 /** The newest-first page the claims read serves; coverage reports what the cap hid. */
 const CLAIMS_VIEW_CAP = 50;
@@ -56,7 +52,7 @@ function matchesClaim(claim: FleetClaim, filters: CoordinationClaimsFilters): bo
 
 /** Explicitly select fields so messages, proposals and lease material stay local. */
 export function projectCoordinationClaims(board: FleetBoard | null, nowMs: number, filters?: CoordinationClaimsFilters) {
-  const base = { v: 1 as const, source: 'coordination-ledger' as const, asOf: iso(nowMs) };
+  const base = { v: 1 as const, source: 'coordination-ledger' as const, asOf: isoTimestamp(nowMs) };
   if (board === null || board.state === 'unknown') {
     return { ...base, state: 'unknown' as const, claims: [], expiredClaims: null,
       coverage: { parsedTotal: null, matched: null, omitted: null },
@@ -71,8 +67,8 @@ export function projectCoordinationClaims(board: FleetBoard | null, nowMs: numbe
     .slice(0, CLAIMS_VIEW_CAP)
     .map(c => ({
       id: c.id, repo: c.repo, task: claimTask(c.task), agent: c.agent,
-      claimedAt: iso(c.claimedAt), expiresAt: iso(c.expiresAt),
-      expiresInSeconds: observationKnown && iso(c.expiresAt) !== 'unknown'
+      claimedAt: isoTimestamp(c.claimedAt), expiresAt: isoTimestamp(c.expiresAt),
+      expiresInSeconds: observationKnown && isoTimestamp(c.expiresAt) !== 'unknown'
         ? Math.round((c.expiresAt - nowMs) / 1000) : null,
     }));
   return { ...base, state: board.state, claims, expiredClaims: board.expiredClaims,

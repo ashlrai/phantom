@@ -1,5 +1,6 @@
 import type { ProductionAttemptShape, RunActionCounts } from '../types.js';
 import { optionalBoolean } from './policy-assignment-identity.js';
+import { asNonNegativeInteger } from '../util/is-finite-number.js';
 
 export interface ProductionAttemptShapeSignals {
   outcome?: string | null;
@@ -103,11 +104,11 @@ function productionAttemptShapeFromSignals(
   const outcome = normalizeSignalText(signals.outcome);
   const captureMissing = isCaptureMissingSignal(signals);
   const counts = actionCountsRecord(signals.actionCounts);
-  const diffFiles = nonNegativeInteger(counts?.diffFiles);
-  const proposalBlocked = nonNegativeInteger(counts?.proposalBlocked) ?? 0;
-  const proposalDisabled = nonNegativeInteger(counts?.proposalDisabled) ?? 0;
-  const completenessGateRuns = nonNegativeInteger(counts?.completenessGateRuns) ?? 0;
-  const verifyRepairAttempts = nonNegativeInteger(counts?.verifyRepairAttempts) ?? 0;
+  const diffFiles = asNonNegativeInteger(counts?.diffFiles);
+  const proposalBlocked = asNonNegativeInteger(counts?.proposalBlocked) ?? 0;
+  const proposalDisabled = asNonNegativeInteger(counts?.proposalDisabled) ?? 0;
+  const completenessGateRuns = asNonNegativeInteger(counts?.completenessGateRuns) ?? 0;
+  const verifyRepairAttempts = asNonNegativeInteger(counts?.verifyRepairAttempts) ?? 0;
   const generatedRepairAttemptKind = generatedRepairAttemptKindFromSignals(signals);
   const produced = signals.proposalCreated === true || outcome === 'proposal-created';
   const cancelled = !produced && isCancellationSignal(signals);
@@ -197,10 +198,10 @@ function productionAttemptLearningLabelFromClassification(
     diagnosticNoProposal: classification.diagnosticNoProposal,
     diagnosticAttempt: classification.diagnosticAttempt,
     attemptShape: {
-      backendNoDiff: nonNegativeInteger(classification.attemptShape.backendNoDiff) ?? 0,
-      captureOrGateBlocked: nonNegativeInteger(classification.attemptShape.captureOrGateBlocked) ?? 0,
-      repairAttempts: nonNegativeInteger(classification.attemptShape.repairAttempts) ?? 0,
-      policyDisabled: nonNegativeInteger(classification.attemptShape.policyDisabled) ?? 0,
+      backendNoDiff: asNonNegativeInteger(classification.attemptShape.backendNoDiff) ?? 0,
+      captureOrGateBlocked: asNonNegativeInteger(classification.attemptShape.captureOrGateBlocked) ?? 0,
+      repairAttempts: asNonNegativeInteger(classification.attemptShape.repairAttempts) ?? 0,
+      policyDisabled: asNonNegativeInteger(classification.attemptShape.policyDisabled) ?? 0,
     },
   };
 }
@@ -313,19 +314,14 @@ export function generatedRepairAttemptKindFromSignals(
   return undefined;
 }
 
-function nonNegativeInteger(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value));
-}
-
 function productionAttemptShapeFromUnknown(value: unknown): ProductionAttemptShape | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   return {
-    backendNoDiff: nonNegativeInteger(record['backendNoDiff']) ?? 0,
-    captureOrGateBlocked: nonNegativeInteger(record['captureOrGateBlocked']) ?? 0,
-    repairAttempts: nonNegativeInteger(record['repairAttempts']) ?? 0,
-    policyDisabled: nonNegativeInteger(record['policyDisabled']) ?? 0,
+    backendNoDiff: asNonNegativeInteger(record['backendNoDiff']) ?? 0,
+    captureOrGateBlocked: asNonNegativeInteger(record['captureOrGateBlocked']) ?? 0,
+    repairAttempts: asNonNegativeInteger(record['repairAttempts']) ?? 0,
+    policyDisabled: asNonNegativeInteger(record['policyDisabled']) ?? 0,
   };
 }
 
@@ -342,8 +338,8 @@ function learningFlagsForKind(kind: ProductionAttemptLearningKind): {
 }
 
 function safeAdd(left: number, right: number): number {
-  const a = nonNegativeInteger(left) ?? 0;
-  const b = nonNegativeInteger(right) ?? 0;
+  const a = asNonNegativeInteger(left) ?? 0;
+  const b = asNonNegativeInteger(right) ?? 0;
   return Math.min(a + b, Number.MAX_SAFE_INTEGER);
 }
 

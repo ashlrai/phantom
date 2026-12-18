@@ -95,6 +95,8 @@ import type {
   RepoHoldChange,
   SetRepoHoldRequest,
 } from './fleet-types.js';
+import { isIsoTimestamp, isoTimestamp } from '../util/iso-time.js';
+import { errorMessage } from '../util/errors.js';
 
 // ---------------------------------------------------------------------------
 // Policy constants (SPEC-310B §2). Exported so tests and the UI quote the same numbers.
@@ -355,10 +357,6 @@ export interface PostMergeWatchDeps {
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
-}
-
 function clean(text: unknown, max = MAX_DETAIL_CHARS): string {
   const s = scrubSecrets(typeof text === 'string' ? text : String(text)).replace(/\s+/g, ' ').trim();
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
@@ -366,14 +364,6 @@ function clean(text: unknown, max = MAX_DETAIL_CHARS): string {
 
 function short(sha: string): string {
   return sha.slice(0, 12);
-}
-
-function errText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
 }
 
 function currentGrantId(): string | null {
@@ -399,7 +389,7 @@ export function landingRefusal(record: unknown): string | null {
   if (typeof l.headSha !== 'string' || !GIT_SHA_RE.test(l.headSha)) return 'the landing head SHA is malformed';
   if (typeof l.grantId !== 'string' || l.grantId.length === 0) return 'the landing carries no grant id';
   if (!Number.isSafeInteger(l.prNumber) || (l.prNumber ?? 0) <= 0) return 'the landing PR number is malformed';
-  if (!isIso(l.landedAt)) return 'the landing time is not ISO';
+  if (!isIsoTimestamp(l.landedAt)) return 'the landing time is not ISO';
   if (l.kind === 'revert' && (typeof l.revertsLandingId !== 'string' || l.revertsLandingId.length === 0)) {
     return 'a revert landing must name the landing it reverts';
   }
@@ -410,9 +400,9 @@ export function landingRefusal(record: unknown): string | null {
 export function effectiveWatchUntil(landing: LandingRecord): string {
   const landed = Date.parse(landing.landedAt);
   const fallback = landed + POST_MERGE_WATCH_MS;
-  const claimed = isIso(landing.watchUntil) ? Date.parse(landing.watchUntil) : Number.NaN;
+  const claimed = isIsoTimestamp(landing.watchUntil) ? Date.parse(landing.watchUntil) : Number.NaN;
   const until = Number.isFinite(claimed) && claimed > landed ? Math.min(claimed, landed + MAX_WATCH_WINDOW_MS) : fallback;
-  return iso(until);
+  return isoTimestamp(until);
 }
 
 /**
@@ -554,7 +544,7 @@ type StoreRead = { ok: true; store: WatchStoreV1 } | { ok: false; reason: string
 function isHistoryRow(v: unknown): v is HistoryRow {
   if (!v || typeof v !== 'object') return false;
   const r = v as Record<string, unknown>;
-  return typeof r['repo'] === 'string' && isIso(r['at']) && (r['landingId'] === null || typeof r['landingId'] === 'string');
+  return typeof r['repo'] === 'string' && isIsoTimestamp(r['at']) && (r['landingId'] === null || typeof r['landingId'] === 'string');
 }
 
 function isWatch(v: unknown): v is PostMergeWatch {
@@ -562,7 +552,7 @@ function isWatch(v: unknown): v is PostMergeWatch {
   const w = v as Record<string, unknown>;
   return w['v'] === 1 && landingRefusal(w['landing']) === null &&
     (w['phase'] === 'watching' || w['phase'] === 'reverting' || w['phase'] === 'done') &&
-    isIso(w['registeredAt']) && isIso(w['watchUntil']) &&
+    isIsoTimestamp(w['registeredAt']) && isIsoTimestamp(w['watchUntil']) &&
     !!w['suite'] && typeof w['suite'] === 'object' && Array.isArray(w['pendingLedger']);
 }
 
@@ -624,7 +614,7 @@ function mutateStore<T>(fn: (store: WatchStoreV1) => T): { ok: true; value: T } 
     if (JSON.stringify(read.store) !== before) writeStoreUnlocked(read.store);
     return { ok: true, value };
   } catch (error) {
-    return { ok: false, reason: `the post-merge watch store could not be written (${errText(error)})` };
+    return { ok: false, reason: `the post-merge watch store could not be written (${errorMessage(error)})` };
   } finally {
     releaseLocalStoreLock(lock);
   }
@@ -635,7 +625,7 @@ function newWatch(landing: LandingRecord, nowMs: number): PostMergeWatch {
     v: 1,
     landing: { ...landing },
     phase: 'watching',
-    registeredAt: iso(nowMs),
+    registeredAt: isoTimestamp(nowMs),
     watchUntil: effectiveWatchUntil(landing),
     lastCheckedAt: null,
     ci: null,
@@ -812,7 +802,7 @@ export async function advancePostMergeWatches(opts: PostMergeWatchPassOptions = 
         await stepWatch(watch.landing.id, deps, budget, result, opts.signal);
       } catch (error) {
         // A step that threw has proven nothing; the watch stays open and is retried next pass.
-        result.escalations.push(`post-merge watch of ${watch.landing.id} failed this pass: ${clean(errText(error))}`);
+        result.escalations.push(`post-merge watch of ${watch.landing.id} failed this pass: ${clean(errorMessage(error))}`);
       }
     }
 
@@ -828,7 +818,7 @@ export async function advancePostMergeWatches(opts: PostMergeWatchPassOptions = 
     result.open = final.value;
     return result;
   } catch (error) {
-    return { ...result, ok: false, reason: `post-merge watch pass failed: ${clean(errText(error))}` };
+    return { ...result, ok: false, reason: `post-merge watch pass failed: ${clean(errorMessage(error))}` };
   } finally {
     if (passLock) releaseLocalStoreLock(passLock);
     passInFlight = false;
@@ -937,7 +927,7 @@ async function stepWatch(
 
   // ── observe CI ─────────────────────────────────────────────────────────
   w.ci = await safeCi(deps, landing.repo, landing.mergeSha);
-  w.lastCheckedAt = iso(nowMs);
+  w.lastCheckedAt = isoTimestamp(nowMs);
 
   // ── attribute red CI before paying for the suite ───────────────────────
   // Failing checks the first parent did not also fail convict the landing on
@@ -1068,7 +1058,7 @@ function buildResult(
     suite: w.suite.state === 'pass' ? 'pass' : w.suite.state === 'fail' ? 'fail' : 'not-run',
     verdict,
     detail: clean(detail),
-    checkedAt: iso(nowMs),
+    checkedAt: isoTimestamp(nowMs),
   };
 }
 
@@ -1093,7 +1083,7 @@ async function finalizeUnproven(
   w.phase = 'done';
   ledgerOrQueue(deps, w, { kind: 'post-merge:result', data: result });
   quarantine(w, history, deps, nowMs, `post-merge of ${short(w.landing.mergeSha)} could not be verified within the watch`, pass);
-  saveWatch(w, (h) => pushOnce(h.quarantines, { repo: w.landing.repo, at: iso(nowMs), landingId: w.landing.id }));
+  saveWatch(w, (h) => pushOnce(h.quarantines, { repo: w.landing.repo, at: isoTimestamp(nowMs), landingId: w.landing.id }));
   pass.finalized.push(result);
 }
 
@@ -1115,7 +1105,7 @@ function quarantine(
     repo,
     kind: 'quarantine',
     actor: 'post-merge-watch',
-    hold: { reason, until: iso(nowMs + QUARANTINE_MS), landingId: w.landing.id },
+    hold: { reason, until: isoTimestamp(nowMs + QUARANTINE_MS), landingId: w.landing.id },
   }, { nowMs });
   pass.escalations.push(q.ok
     ? `${repo} quarantined for 6 h: ${reason}`
@@ -1151,7 +1141,7 @@ async function softKill(
   try {
     armed = deps.softKill(reason);
   } catch (error) {
-    armed = { ok: false, changed: false, reason: errText(error) };
+    armed = { ok: false, changed: false, reason: errorMessage(error) };
   }
   pass.softKilled = pass.softKilled || armed.ok;
   pass.escalations.push(armed.ok
@@ -1177,7 +1167,7 @@ async function softKill(
     summary: clean(reason),
     result: armed.ok ? 'ok' : 'error',
   });
-  return { at: iso(nowMs), reason: clean(reason) };
+  return { at: isoTimestamp(nowMs), reason: clean(reason) };
 }
 
 async function revokeMergesAfterSoftKill(deps: PostMergeWatchDeps, reason: string, pass: PostMergeWatchPassResult): Promise<void> {
@@ -1187,7 +1177,7 @@ async function revokeMergesAfterSoftKill(deps: PostMergeWatchDeps, reason: strin
     outcome = await revoke(`post-merge soft kill: ${clean(reason, 200)}`);
   } catch (error) {
     // The contract says never throws; an injected one might. Still reported.
-    outcome = { revoked: 0, failed: [errText(error)] };
+    outcome = { revoked: 0, failed: [errorMessage(error)] };
   }
   if (outcome.revoked > 0) pass.escalations.push(`revoked ${outcome.revoked} armed fleet merge(s) after the soft kill`);
   if (outcome.failed.length > 0) {
@@ -1285,7 +1275,7 @@ async function onRed(
     w.phase = 'done';
     ledgerOrQueue(deps, w, { kind: 'post-merge:result', data: result });
     quarantine(w, history, deps, nowMs, detail, pass);
-    saveWatch(w, (h) => pushOnce(h.quarantines, { repo: landing.repo, at: iso(nowMs), landingId: landing.id }));
+    saveWatch(w, (h) => pushOnce(h.quarantines, { repo: landing.repo, at: isoTimestamp(nowMs), landingId: landing.id }));
     pass.finalized.push(result);
     return;
   }
@@ -1300,7 +1290,7 @@ async function onRed(
 
   // ── 1. quarantine first (lowering authority; see header) ────────────────
   quarantine(w, history, deps, nowMs, `fleet merge PR #${landing.prNumber} (${short(landing.mergeSha)}) went red: ${detail}`, pass);
-  const redRow = { repo: landing.repo, at: iso(nowMs), landingId: landing.id };
+  const redRow = { repo: landing.repo, at: isoTimestamp(nowMs), landingId: landing.id };
   const projected: EscalationHistory = { ...history, reds: [...history.reds, redRow] };
   const redRepos = redReposWithin(projected, nowMs);
   const kills: { at: string; reason: string }[] = [];
@@ -1312,7 +1302,7 @@ async function onRed(
   if (!commit) {
     // Transient: GitHub could not be read. Retry the proof and the revert next pass.
     w.phase = 'reverting';
-    w.revert = { attempts: 0, lastError: 'could not read the merge commit from GitHub', revertLandingId: null, authorshipProven: false, startedAt: iso(nowMs) };
+    w.revert = { attempts: 0, lastError: 'could not read the merge commit from GitHub', revertLandingId: null, authorshipProven: false, startedAt: isoTimestamp(nowMs) };
     saveWatch(w, (h) => { pushOnce(h.reds, redRow); pushOnce(h.quarantines, { ...redRow }); h.kills.push(...kills); });
     return;
   }
@@ -1329,7 +1319,7 @@ async function onRed(
 
   // ── 3. revert ───────────────────────────────────────────────────────────
   w.phase = 'reverting';
-  w.revert = { attempts: 0, lastError: null, revertLandingId: null, authorshipProven: true, startedAt: iso(nowMs) };
+  w.revert = { attempts: 0, lastError: null, revertLandingId: null, authorshipProven: true, startedAt: isoTimestamp(nowMs) };
   saveWatch(w, (h) => { pushOnce(h.reds, redRow); pushOnce(h.quarantines, { ...redRow }); h.kills.push(...kills); });
   await attemptRevert(w, deps, pass);
 }
@@ -1344,7 +1334,7 @@ function redDetail(w: PostMergeWatch): string {
 async function attemptRevert(w: PostMergeWatch, deps: PostMergeWatchDeps, pass: PostMergeWatchPassResult): Promise<void> {
   const landing = w.landing;
   const nowMs = deps.now();
-  const state: RevertState = w.revert ?? { attempts: 0, lastError: null, revertLandingId: null, authorshipProven: false, startedAt: iso(nowMs) };
+  const state: RevertState = w.revert ?? { attempts: 0, lastError: null, revertLandingId: null, authorshipProven: false, startedAt: isoTimestamp(nowMs) };
   w.revert = state;
 
   // Prove authorship first if an earlier pass could not read the commit.
@@ -1378,7 +1368,7 @@ async function attemptRevert(w: PostMergeWatch, deps: PostMergeWatchDeps, pass: 
       actor: 'post-merge-watch',
     });
   } catch (error) {
-    outcome = { ok: false, code: 'github', retryable: true, reason: errText(error) };
+    outcome = { ok: false, code: 'github', retryable: true, reason: errorMessage(error) };
   }
   if (outcome.ok) {
     const bad = revertLandingRefusal(outcome.landing, landing);
@@ -1396,7 +1386,7 @@ async function attemptRevert(w: PostMergeWatch, deps: PostMergeWatchDeps, pass: 
       // In flight (checks running, mirror catching up, verification capacity
       // busy): not an attempt. Bounded by the overall deadline instead.
       const startedMs = state.startedAt ? Date.parse(state.startedAt) : Number.NaN;
-      if (!Number.isFinite(startedMs)) state.startedAt = iso(nowMs);
+      if (!Number.isFinite(startedMs)) state.startedAt = isoTimestamp(nowMs);
       const elapsedMs = Number.isFinite(startedMs) ? nowMs - startedMs : 0;
       state.lastError = clean(outcome.reason);
       if (elapsedMs < REVERT_PENDING_DEADLINE_MS) {
@@ -1432,7 +1422,7 @@ async function attemptRevert(w: PostMergeWatch, deps: PostMergeWatchDeps, pass: 
   // Repair task (U5). Idempotent on dedupeKey; a failure is retried next pass.
   fileRepair(w, deps);
 
-  const revertRow = { repo: landing.repo, at: iso(nowMs), landingId: landing.id };
+  const revertRow = { repo: landing.repo, at: isoTimestamp(nowMs), landingId: landing.id };
   const kills: { at: string; reason: string }[] = [];
   const snapshot = readWatch(landing.id);
   const history = snapshot?.history ?? emptyHistory();
@@ -1500,7 +1490,7 @@ function fileRepair(w: PostMergeWatch, deps: PostMergeWatchDeps): void {
     const r = deps.enqueueRepairTask(input);
     if (r.ok) { w.repairTaskId = r.task.id; w.repairError = null; } else w.repairError = clean(r.reason);
   } catch (error) {
-    w.repairError = clean(errText(error));
+    w.repairError = clean(errorMessage(error));
   }
 }
 
@@ -1514,7 +1504,7 @@ async function safeCi(deps: PostMergeWatchDeps, repo: string, sha: string): Prom
     if (!ci || typeof ci.state !== 'string') return { state: 'unknown', failing: [], detail: 'CI reader returned nothing' };
     return { state: ci.state, failing: Array.isArray(ci.failing) ? ci.failing.map((n) => clean(n, 80)) : [], detail: clean(ci.detail ?? '') };
   } catch (error) {
-    return { state: 'unknown', failing: [], detail: `CI unreadable: ${clean(errText(error))}` };
+    return { state: 'unknown', failing: [], detail: `CI unreadable: ${clean(errorMessage(error))}` };
   }
 }
 
@@ -1526,7 +1516,7 @@ async function safeSuite(deps: PostMergeWatchDeps, repo: string, sha: string, si
     }
     return { result: run.result, detail: clean(run.detail ?? ''), commandsRun: run.commandsRun ?? 0 };
   } catch (error) {
-    return { result: 'not-run', detail: `suite could not run: ${clean(errText(error))}`, commandsRun: 0 };
+    return { result: 'not-run', detail: `suite could not run: ${clean(errorMessage(error))}`, commandsRun: 0 };
   }
 }
 
@@ -1592,7 +1582,7 @@ export async function landRevertViaHostMerge(req: FleetRevertRequest): Promise<F
   try {
     mod = (await import('./host-merge.js')) as unknown as Record<string, unknown>;
   } catch (error) {
-    return { ok: false, code: 'unavailable', retryable: false, reason: `host-merge could not load: ${errText(error)}` };
+    return { ok: false, code: 'unavailable', retryable: false, reason: `host-merge could not load: ${errorMessage(error)}` };
   }
   let fn: unknown;
   try {
@@ -1815,13 +1805,13 @@ export async function runSuiteInMirrorWorktree(repo: string, sha: string, opts: 
   try {
     leaseKey = mirrorLeaseKey(mirror);
   } catch (error) {
-    return { result: 'not-run', detail: `mirror lease key: ${clean(errText(error))}`, commandsRun: 0 };
+    return { result: 'not-run', detail: `mirror lease key: ${clean(errorMessage(error))}`, commandsRun: 0 };
   }
   let tempRoot: string;
   try {
     tempRoot = mkdtempSync(join(tmpdir(), 'ashlr-post-merge-watch-'));
   } catch (error) {
-    return { result: 'not-run', detail: `temp dir: ${clean(errText(error))}`, commandsRun: 0 };
+    return { result: 'not-run', detail: `temp dir: ${clean(errorMessage(error))}`, commandsRun: 0 };
   }
   // Two worktrees: `detect` at the parent (read the command set, then gone),
   // `wt` at the merge SHA (run it). Nothing ever runs git INSIDE a worktree.
@@ -1857,7 +1847,7 @@ export async function runSuiteInMirrorWorktree(repo: string, sha: string, opts: 
       try {
         confined = await openStandingVerificationConfinement(worktree, { readOnlyPaths: installGrants });
       } catch (error) {
-        return { result: 'not-run', detail: `suite confinement unavailable under the standing grant: ${clean(errText(error))}`, commandsRun: 0 };
+        return { result: 'not-run', detail: `suite confinement unavailable under the standing grant: ${clean(errorMessage(error))}`, commandsRun: 0 };
       }
     }
     const runOpts: Pick<RunVerifyCommandAsyncOptions, '_runSubprocess'> = confined ? { _runSubprocess: confined.runSubprocess } : {};
@@ -1894,7 +1884,7 @@ export async function runSuiteInMirrorWorktree(repo: string, sha: string, opts: 
       throw error;
     }
   } catch (error) {
-    return { result: 'not-run', detail: `suite harness: ${clean(errText(error))}`, commandsRun: 0 };
+    return { result: 'not-run', detail: `suite harness: ${clean(errorMessage(error))}`, commandsRun: 0 };
   } finally {
     confined?.close();
     const cleanup = (): void => {

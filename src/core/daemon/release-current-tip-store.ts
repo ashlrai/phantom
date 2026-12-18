@@ -24,6 +24,7 @@ import {
   type ImmutablePrivateRecordReadStopReason,
   type ImmutablePrivateRecordStoreConfig,
 } from '../util/immutable-private-record-store.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const PROTOCOL = 'release-tip-settlement-v1' as const;
 const GENESIS_DIGEST = '0'.repeat(64);
@@ -236,12 +237,6 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
   } catch {
     return false;
   }
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > 40) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function validSequence(value: unknown): value is number {

@@ -83,6 +83,7 @@ import {
   type LocalOnlyMode,
 } from '../policy/local-only.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** "1 slot" / "4 slots" — kept local so no new module joins the Tier-1 import closure. */
 function slotCount(n: number): string {
@@ -228,10 +229,6 @@ function boundedMs(value: unknown, fallback: number, min: number, max: number): 
 
 function isoNow(nowMs: number): string {
   return new Date(nowMs).toISOString();
-}
-
-function utcDay(nowMs: number): string {
-  return new Date(nowMs).toISOString().slice(0, 10);
 }
 
 // ---------------------------------------------------------------------------

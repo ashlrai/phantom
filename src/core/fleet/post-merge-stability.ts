@@ -26,7 +26,9 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
-import { ownedByCurrentUser } from '../util/stable-file-read.js';
+
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode, isPrivateFileStat, isPrivateDirectoryStat } from '../util/fs-identity.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -229,12 +231,6 @@ function exactKeys(row: Record<string, unknown>, keys: ReadonlySet<string>): boo
 
 function safeId(value: unknown): value is string {
   return typeof value === 'string' && ID_RE.test(value);
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function validDate(value: unknown): value is string {
@@ -457,26 +453,15 @@ export function verifyPostMergeStabilityCohortManifest(value: unknown): value is
   return reconstructManifest(value, true) !== null;
 }
 
-
-function sameNode(a: Stats, b: Stats): boolean { return a.dev === b.dev && a.ino === b.ino; }
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-function privateFile(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 interface DirectoryState { home: Stats; fleet: Stats; stability: Stats }
 
 function makePrivateDirectory(path: string): Stats {
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
   const before = lstatSync(path);
-  if (!privateDirectory(before)) throw new Error('unsafe post-merge stability directory');
+  if (!isPrivateDirectoryStat(before)) throw new Error('unsafe post-merge stability directory');
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (!privateDirectory(after) || !sameNode(before, after)) throw new Error('post-merge stability directory changed');
+  if (!isPrivateDirectoryStat(after) || !sameNode(before, after)) throw new Error('post-merge stability directory changed');
   return after;
 }
 
@@ -486,7 +471,7 @@ function ensureDirectories(): DirectoryState {
   const fleet = makePrivateDirectory(join(homePath, 'fleet'));
   const stability = makePrivateDirectory(postMergeStabilityDir());
   const currentHome = lstatSync(homePath);
-  if (!privateDirectory(currentHome) || !sameNode(home, currentHome)) throw new Error('stability ancestor changed');
+  if (!isPrivateDirectoryStat(currentHome) || !sameNode(home, currentHome)) throw new Error('stability ancestor changed');
   return { home: currentHome, fleet, stability };
 }
 
@@ -494,7 +479,7 @@ function inspectDirectories(): DirectoryState | undefined {
   const paths = [storageHome(), join(storageHome(), 'fleet'), postMergeStabilityDir()];
   if (paths.some((path) => !existsSync(path))) return undefined;
   const [home, fleet, stability] = paths.map((path) => lstatSync(path)) as [Stats, Stats, Stats];
-  if (![home, fleet, stability].every(privateDirectory)) throw new Error('unsafe post-merge stability directory');
+  if (![home, fleet, stability].every(isPrivateDirectoryStat)) throw new Error('unsafe post-merge stability directory');
   return { home, fleet, stability };
 }
 
@@ -507,7 +492,7 @@ function verifyDirectories(expected: DirectoryState): void {
 function existingFile(path: string): Stats | undefined {
   if (!existsSync(path)) return undefined;
   const stat = lstatSync(path);
-  if (!privateFile(stat)) throw new Error('unsafe post-merge stability partition');
+  if (!isPrivateFileStat(stat)) throw new Error('unsafe post-merge stability partition');
   return stat;
 }
 
@@ -567,11 +552,11 @@ function appendCohort(
     const before = existingFile(path);
     fd = openSync(path, fsConstants.O_APPEND | fsConstants.O_CREAT | fsConstants.O_RDWR | fsConstants.O_NOFOLLOW, 0o600);
     let opened = fstatSync(fd);
-    if (!privateFile(opened) || (before && !sameNode(before, opened)) || opened.size > MAX_PARTITION_BYTES) return 'failed';
+    if (!isPrivateFileStat(opened) || (before && !sameNode(before, opened)) || opened.size > MAX_PARTITION_BYTES) return 'failed';
     fchmodSync(fd, 0o600);
     opened = fstatSync(fd);
     const named = lstatSync(path);
-    if (!privateFile(named) || !sameNode(opened, named)) return 'failed';
+    if (!isPrivateFileStat(named) || !sameNode(opened, named)) return 'failed';
     verifyDirectories(directories);
     const existing = readAll(fd, opened.size);
     validateExistingPartition(existing);
@@ -588,16 +573,16 @@ function appendCohort(
       opened.size + witnessBytes.reduce((sum, row) => sum + row.length, 0) + manifestBytes.length > MAX_PARTITION_BYTES ||
       existingRows.length + witnesses.length + 1 > HARD_MAX_ROWS) return 'failed';
     const stable = fstatSync(fd);
-    if (!privateFile(stable) || !sameNode(stable, opened) || stable.size !== opened.size) return 'failed';
+    if (!isPrivateFileStat(stable) || !sameNode(stable, opened) || stable.size !== opened.size) return 'failed';
     for (const row of witnessBytes) writeAll(fd, row);
     fsyncSync(fd);
     writeAll(fd, manifestBytes);
     fsyncSync(fd);
     const persisted = fstatSync(fd);
     const expectedSize = opened.size + witnessBytes.reduce((sum, row) => sum + row.length, 0) + manifestBytes.length;
-    if (!privateFile(persisted) || !sameNode(persisted, opened) || persisted.size !== expectedSize) return 'failed';
+    if (!isPrivateFileStat(persisted) || !sameNode(persisted, opened) || persisted.size !== expectedSize) return 'failed';
     const current = lstatSync(path);
-    if (!privateFile(current) || !sameNode(current, persisted)) return 'failed';
+    if (!isPrivateFileStat(current) || !sameNode(current, persisted)) return 'failed';
     verifyDirectories(directories);
     fsyncDirectory(postMergeStabilityDir());
     verifyDirectories(directories);
@@ -724,7 +709,7 @@ export function readPostMergeStability(
       try {
         fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
         const opened = fstatSync(fd);
-        if (!privateFile(opened) || !sameNode(opened, before)) throw new Error('partition changed');
+        if (!isPrivateFileStat(opened) || !sameNode(opened, before)) throw new Error('partition changed');
         const bytes = readAll(fd, opened.size);
         filesRead += 1;
         bytesRead += bytes.length;
@@ -751,7 +736,7 @@ export function readPostMergeStability(
         if (torn) { physicalRows += 1; invalidRows += 1; stops.add('invalid-row'); }
         const after = fstatSync(fd);
         const named = lstatSync(path);
-        if (!privateFile(after) || !privateFile(named) || !sameNode(after, opened) ||
+        if (!isPrivateFileStat(after) || !isPrivateFileStat(named) || !sameNode(after, opened) ||
             !sameNode(named, opened) || after.size !== opened.size) throw new Error('partition changed');
       } catch { stops.add('io-error'); }
       finally { if (fd !== undefined) { try { closeSync(fd); } catch { stops.add('io-error'); } } }

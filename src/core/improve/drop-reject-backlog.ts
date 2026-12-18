@@ -88,6 +88,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseDoneName } from '../fleet/drop-job-fate.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { bump } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by reason-shape diversity. */
 export const DROP_REJECT_MAX_ITEMS = 8;
@@ -187,10 +188,6 @@ function fieldText(value: string, max: number): string {
  */
 function reasonShape(reason: string): string {
   return fieldText(reason, MAX_REASON_CHARS * 2).replace(/[0-9]+/g, '#');
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): DropRejectTally[] {

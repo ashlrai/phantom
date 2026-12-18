@@ -112,7 +112,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { isSafeExecutionIdentity } from '../fleet/attempt-identity.js';
 import { canonicalDispatchRepoIdentity } from '../fleet/dispatch-production-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Items one call may emit; (repo, outcome, backend) cells are bounded by vocabulary size. */
 export const REPAIR_HANDOFF_BACKLOG_MAX_ITEMS = 8;
@@ -137,8 +138,7 @@ const V1_FILE = 'repair-handoffs.jsonl';
 const V2_FILE = 'repair-handoffs-v2.jsonl';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The writer's safeItemId bound: 1-180 chars, no control characters. */
 const MAX_ITEM_ID_CHARS = 180;
 /** Example parent item ids quoted inside one prompt. */
@@ -217,11 +217,6 @@ const REPAIR_SOURCES = new Set([
 ]);
 const REPAIR_TREATMENTS = new Set(['baseline-reslice', 'target-localization']);
 const SHA256_RE = /^[a-f0-9]{64}$/;
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /** The repo path's last segment — the checkout's directory name, lowercased for matching. */
 function repoNameOfPath(repo: string): string {
@@ -391,10 +386,6 @@ export interface RepairHandoffCell {
   lastSeen: string | null;
   /** True when a bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): RepairHandoffTally[] {

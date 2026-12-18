@@ -449,7 +449,7 @@ export async function terminateTree(
   while (Date.now() < deadline) {
     const alive = processAlive(pid) || descendants.some((child) => processAlive(child));
     if (!alive) return true;
-    await sleep(TERMINATE_POLL_MS);
+    await abortableSleep(TERMINATE_POLL_MS);
   }
 
   for (const child of descendants) signal(child, 'SIGKILL');
@@ -460,20 +460,9 @@ export async function terminateTree(
   while (Date.now() < hardDeadline) {
     const alive = processAlive(pid) || descendants.some((child) => processAlive(child));
     if (!alive) return true;
-    await sleep(TERMINATE_POLL_MS);
+    await abortableSleep(TERMINATE_POLL_MS);
   }
   return !processAlive(pid);
 }
 
-/**
- * Promise-based sleep. Local so this module has no dependency on a helper.
- *
- * The timer is deliberately NOT unref'd. An unref'd poll tick lets Node decide
- * the event loop is empty and exit the process mid-await — which it did: `stop`
- * terminated with an "unsettled top-level await" warning and exit 13 while the
- * server it was waiting on was still alive and the ownership record was still
- * on disk. Every wait here is bounded, so holding the loop open costs nothing.
- */
-export function sleep(ms: number): Promise<void> {
-  return abortableSleep(ms);
-}
+export { abortableSleep as sleep } from '../../util/await-support.js';

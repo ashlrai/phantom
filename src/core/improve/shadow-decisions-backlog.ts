@@ -86,8 +86,9 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { decisionsLogPath, DECISIONS_LOG_MAX_BYTES } from '../routing/budget-store.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText, tallyOf, type UsageTally } from './backlog-shared.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
 export const SHADOW_DECISIONS_BACKLOG_MAX_ITEMS = 12;
@@ -137,11 +138,6 @@ export interface ShadowDecisionsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -377,12 +373,6 @@ export function foldShadowDecisions(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface UsageTally {
-  /** Sanitized recorded text (a source, task or kind label). */
-  text: string;
-  count: number;
-}
-
 interface CellBase {
   /** Contributing decision rows inside the window. */
   rows: number;
@@ -419,13 +409,6 @@ export interface EmptyEvalCell extends CellBase {
 }
 
 export type ShadowDecisionsCell = SeatExclusionCell | NoSeatCell | EmptyEvalCell;
-
-function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
-  return [...map.entries()]
-    .map(([text, count]) => ({ text, count }))
-    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
-    .slice(0, max);
-}
 
 const baseOf = (
   rows: number, days: Set<string>, firstMs: number | null, lastMs: number | null,
@@ -649,3 +632,5 @@ export async function shadowDecisionsBacklogItems(opts: ShadowDecisionsItemsOpti
     return [];
   }
 }
+
+export type { UsageTally } from './backlog-shared.js';

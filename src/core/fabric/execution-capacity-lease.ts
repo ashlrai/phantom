@@ -26,7 +26,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, parse, resolve } from 'node:path';
 import { types as utilTypes } from 'node:util';
 
 import {
@@ -47,6 +47,7 @@ import {
   timingSafeUtf8Equal as sameDigest,
 } from './external-contract-codec.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { nestedWithin } from '../util/fs-identity.js';
 
 export const EXECUTION_CAPACITY_LEASE_V1_PROTOCOL = 'ashlr-execution-capacity-lease-v1' as const;
 export const EXECUTION_CAPACITY_EVIDENCE_V1_PROTOCOL = 'ashlr-execution-capacity-evidence-v1' as const;
@@ -432,12 +433,6 @@ function captureVerifier(value: unknown): {
     verify: row['verify'] as ExecutionCapacityEvidenceVerifierV1['verify'],
   };
 }
-
-function nestedWithin(anchor: string, target: string): boolean {
-  const nested = relative(anchor, target);
-  return nested === '' || (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
-}
-
 
 function privateMode(stat: BigIntStats, mode: number): boolean {
   return process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(mode);

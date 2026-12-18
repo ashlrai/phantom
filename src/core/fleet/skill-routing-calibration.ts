@@ -1,4 +1,6 @@
 import { isRecord } from '../util/is-record.js';
+import { asCanonicalTimestamp } from '../util/iso-time.js';
+import { isNonNegativeInt } from '../util/is-finite-number.js';
 
 const PROTOCOL = 'skill-routing-calibration-v1' as const;
 export const SKILL_ROUTING_CALIBRATION_POLICY_VERSION = 'm450-tfidf-v1';
@@ -175,16 +177,6 @@ function hasExactKeys(value: Record<string, unknown>, expected: readonly string[
   return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
 }
 
-function canonicalTimestamp(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? value : null;
-}
-
-function nonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
 function validationFailure<T>(reason: SkillRoutingCalibrationReasonV1): ValidationResult<T> {
   return { ok: false, reason };
 }
@@ -225,8 +217,8 @@ function normalizeSnapshot(value: unknown): ValidationResult<NormalizedSnapshot>
     typeof value['projectionPolicyVersion'] !== 'string' ||
     !VERSION_RE.test(value['projectionPolicyVersion']) ||
     (value['sourceState'] !== 'healthy' && value['sourceState'] !== 'degraded') ||
-    !nonNegativeInteger(value['invalidRows']) || !nonNegativeInteger(value['duplicateRows']) ||
-    !nonNegativeInteger(value['conflictingRows'])) {
+    !isNonNegativeInt(value['invalidRows']) || !isNonNegativeInt(value['duplicateRows']) ||
+    !isNonNegativeInt(value['conflictingRows'])) {
     return validationFailure('invalid-input');
   }
   if (value['limitExceeded']) return validationFailure('input-limit-exceeded');
@@ -264,7 +256,7 @@ function normalizeSnapshot(value: unknown): ValidationResult<NormalizedSnapshot>
     const ownerSkillId = rawCase['ownerSkillId'];
     const excludedSkillId = rawCase['excludedSkillId'];
     const kind = rawCase['kind'];
-    const observedAt = canonicalTimestamp(rawCase['observedAt']);
+    const observedAt = asCanonicalTimestamp(rawCase['observedAt']);
     if (typeof caseId !== 'string' || !OPAQUE_HMAC_RE.test(caseId) || caseIds.has(caseId) ||
       typeof ownerSkillId !== 'string' || !OPAQUE_HMAC_RE.test(ownerSkillId) || !skillIds.has(ownerSkillId) ||
       (kind !== 'positive-owner' && kind !== 'negative-owner') || observedAt === null) {
@@ -363,7 +355,7 @@ export function evaluateSkillRoutingCalibration(
     if (!isRecord(input) || !hasExactKeys(input, ['asOf', 'firstSnapshot', 'secondSnapshot'])) {
       return baseResult('withheld', 'invalid-input', 'degraded', null, 0);
     }
-    const asOf = canonicalTimestamp(input.asOf);
+    const asOf = asCanonicalTimestamp(input.asOf);
     if (asOf === null) return baseResult('withheld', 'invalid-as-of', 'degraded', null, 0);
     const first = normalizeSnapshot(input.firstSnapshot);
     if (!first.ok) return baseResult('withheld', first.reason, 'degraded', null, 0);

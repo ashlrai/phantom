@@ -90,7 +90,8 @@ import {
 } from '../routing/budget-store.js';
 import { BUDGET_SEAT_ID_RE } from '../routing/policy.js';
 import { RUNTIME_JOURNAL_ADVERSE_KINDS } from './runtime-journal-backlog.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; one blind cell, five surface sources and bounded seat cells stay under this. */
 export const SEAT_DECISION_BACKLOG_MAX_ITEMS = 10;
@@ -138,11 +139,6 @@ export interface SeatDecisionItemsOptions {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
@@ -430,7 +426,7 @@ const tally = (map: Map<string, number>, max: number = MAX_PROMPT_TALLIES): { te
   [...map.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, max)
-    .map(([text, count]) => ({ text: fieldText(text), count }));
+    .map(([text, count]) => ({ text: fieldText(text, 80), count }));
 
 const daysList = (days: ReadonlySet<string>): string[] => [...days].sort();
 

@@ -51,6 +51,7 @@ import {
   type DispatchProductionEvent,
 } from '../fleet/dispatch-production-ledger.js';
 import { repairHandoffFromDispatchEvent } from '../fleet/repair-handoff-journal.js';
+import { bump } from './backlog-shared.js';
 
 /** Evidence window: one week of dated partitions, matching sibling feeds. */
 const DISPATCH_PRODUCTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -144,10 +145,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 const inWindow = (atMs: number, windowStartMs: number, nowMs: number): boolean =>
   atMs >= windowStartMs && atMs <= nowMs + DISPATCH_PRODUCTION_FUTURE_SKEW_MS;
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
-}
 
 function tallyOf(map: Map<string, number>, max: number): DispatchProductionTally[] {
   return [...map.entries()]

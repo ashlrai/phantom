@@ -46,6 +46,7 @@ import { RETRO_MODEL_CALLS_PER_DAY, loadRetroModel, refineRetro, type RetroModel
 import { pruneRetros, readSweepState, recordRetroSweep, retroExists, saveRetro, writeSweepState } from './store.js';
 import type { RetroV1 } from './types.js';
 import { isPlaybookRef, type PlaybookRef } from '../../playbooks/types.js';
+import { localDay } from '../../util/iso-time.js';
 
 export type SweepProposal = Pick<Proposal, 'id' | 'title' | 'summary' | 'status' | 'createdAt'> &
   Partial<Pick<Proposal, 'diff' | 'verifyResult' | 'decidedAt' | 'result' | 'decisionReason' | 'engineModel' | 'runId'>>;
@@ -123,11 +124,6 @@ const OUTSIDE_PR_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
 const OUTSIDE_PR_FUTURE_SKEW_MS = 60_000;
 
 const LEDGER_KINDS = ['gate:result', 'pr:opened', 'pr:closed', 'merge:landed', 'post-merge:result', 'revert:landed', 'revert:failed'] as const;
-
-function localDay(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 function proposalFacts(p: SweepProposal | null): Pick<FleetEndInput, 'title' | 'summary' | 'paths' | 'engine' | 'verify'> {
   if (!p) return { title: null, summary: null, paths: [], engine: null, verify: null };

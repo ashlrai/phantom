@@ -24,6 +24,9 @@ import {
   type ImmutablePrivateRecordReadResult,
   type ImmutablePrivateRecordStoreConfig,
 } from '../util/immutable-private-record-store.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 const PROTOCOL = 'mission-observation-receipt-v1' as const;
 const RECORD_TYPE = 'mission-observation' as const;
@@ -240,11 +243,6 @@ type CanonicalValue = null | boolean | number | string | CanonicalValue[] | {
   [key: string]: CanonicalValue;
 };
 
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
 function recordOf(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   try {
@@ -261,16 +259,6 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
-function codeUnitCompare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function canonicalJson(value: unknown, maxBytes: number): string | null {
@@ -367,7 +355,7 @@ function boundedIdentifier(value: unknown): value is string {
 
 function validSource(source: MissionObservationSourceInput): boolean {
   const row = recordOf(source);
-  return row !== null && exactKeys(row, SOURCE_INPUT_KEYS) &&
+  return row !== null && hasExactKeys(row, SOURCE_INPUT_KEYS) &&
     (source.sourceState === 'missing' || source.sourceState === 'healthy') &&
     source.complete === true && SHA256_RE.test(source.digest);
 }
@@ -388,7 +376,7 @@ function normalizeMilestone(
   key: Buffer,
 ): MissionObservationMilestoneV1 | null {
   const row = recordOf(input);
-  if (!row || !exactKeys(row, MILESTONE_INPUT_KEYS) || !boundedIdentifier(input.milestoneId) ||
+  if (!row || !hasExactKeys(row, MILESTONE_INPUT_KEYS) || !boundedIdentifier(input.milestoneId) ||
     !new Set<MissionObservationMilestoneStatus>([
       'pending', 'in-progress', 'proposed', 'paused', 'skipped', 'blocked', 'done',
     ]).has(input.status) || typeof input.verificationPassed !== 'boolean') return null;
@@ -435,7 +423,7 @@ function normalizeNode(
   key: Buffer,
 ): MissionObservationNodeV1 | null {
   const row = recordOf(input);
-  if (!row || !exactKeys(row, NODE_INPUT_KEYS) || !KEY_RE.test(input.nodeKey) ||
+  if (!row || !hasExactKeys(row, NODE_INPUT_KEYS) || !KEY_RE.test(input.nodeKey) ||
     (input.kind !== 'work' && input.kind !== 'human-gate') ||
     !Array.isArray(input.blockedBy) || input.blockedBy.length > MAX_BLOCKED_BY ||
     !Array.isArray(input.milestones) || input.milestones.length > MAX_MILESTONES_PER_NODE) return null;
@@ -540,7 +528,7 @@ function createWithKey(
   key: Buffer,
 ): MissionObservationReceiptV1 | null {
   const inputRow = recordOf(input);
-  if (key.length !== 32 || !inputRow || !exactKeys(inputRow, RECEIPT_INPUT_KEYS) ||
+  if (key.length !== 32 || !inputRow || !hasExactKeys(inputRow, RECEIPT_INPUT_KEYS) ||
     !canonicalTimestamp(input.recordedAt) ||
     input.captureKind !== 'explicit-reconcile' || !KEY_RE.test(input.missionKey) ||
     !SHA256_RE.test(input.graphDigest) || !validSource(input.enrollmentSource) ||
@@ -616,7 +604,7 @@ function createWithKey(
 
 function parseNode(value: unknown): MissionObservationNodeV1 | null {
   const row = recordOf(value);
-  if (!row || !exactKeys(row, NODE_KEYS) || typeof row['nodeKey'] !== 'string' ||
+  if (!row || !hasExactKeys(row, NODE_KEYS) || typeof row['nodeKey'] !== 'string' ||
     !KEY_RE.test(row['nodeKey']) ||
     (row['kind'] !== 'work' && row['kind'] !== 'human-gate') ||
     !Array.isArray(row['blockedBy']) || row['blockedBy'].length > MAX_BLOCKED_BY ||
@@ -634,7 +622,7 @@ function parseNode(value: unknown): MissionObservationNodeV1 | null {
   const milestones: MissionObservationMilestoneV1[] = [];
   for (const value of row['milestones']) {
     const milestone = recordOf(value);
-    if (!milestone || !exactKeys(milestone, MILESTONE_KEYS) ||
+    if (!milestone || !hasExactKeys(milestone, MILESTONE_KEYS) ||
       typeof milestone['milestoneRef'] !== 'string' || !SHA256_RE.test(milestone['milestoneRef']) ||
       typeof milestone['verificationPassed'] !== 'boolean' ||
       typeof milestone['engineeringRealized'] !== 'boolean') return null;
@@ -693,7 +681,7 @@ function parseNode(value: unknown): MissionObservationNodeV1 | null {
 
 function reconstructWithKey(value: unknown, key: Buffer): MissionObservationReceiptV1 | null {
   const row = recordOf(value);
-  if (key.length !== 32 || !row || !exactKeys(row, RECEIPT_KEYS) || row['schemaVersion'] !== 1 ||
+  if (key.length !== 32 || !row || !hasExactKeys(row, RECEIPT_KEYS) || row['schemaVersion'] !== 1 ||
     row['protocol'] !== PROTOCOL || row['recordType'] !== RECORD_TYPE ||
     row['authority'] !== 'observation-only' || row['planningAuthority'] !== false ||
     row['executionAuthority'] !== false || row['proposalAuthority'] !== false ||
@@ -858,7 +846,7 @@ export function recordMissionObservationReceipt(
 ): MissionObservationReceiptRecordResult {
   try {
     const row = recordOf(input);
-    if (!row || !exactKeys(row, RECEIPT_INPUT_KEYS)) {
+    if (!row || !hasExactKeys(row, RECEIPT_INPUT_KEYS)) {
       return { disposition: 'invalid', receipt: null };
     }
     if (!sourcesComplete(input)) {

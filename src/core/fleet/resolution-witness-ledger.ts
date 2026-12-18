@@ -26,6 +26,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { loadOrCreateKey } from '../foundry/provenance.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode, isPrivateDirectoryStat } from '../util/fs-identity.js';
+import { hasNoControlCharacters } from '../util/is-bounded-string.js';
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_ROWS = 25_000;
@@ -104,17 +107,8 @@ function resolutionWitnessLockPath(): string {
   return `${resolutionWitnessLedgerPath()}.lock`;
 }
 
-
-function noControlCharacters(value: string): boolean {
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 function safeRepo(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 1_024 || !noControlCharacters(value)) return null;
+  if (typeof value !== 'string' || value.length < 1 || value.length > 1_024 || !hasNoControlCharacters(value)) return null;
   try {
     const canonical = resolve(value);
     return isAbsolute(canonical) && canonical.length <= 1_024 ? canonical : null;
@@ -124,13 +118,7 @@ function safeRepo(value: unknown): string | null {
 }
 
 function safeItemId(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= 240 && noControlCharacters(value);
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
+  return typeof value === 'string' && value.length >= 1 && value.length <= 240 && hasNoControlCharacters(value);
 }
 
 type ResolutionIdentity = Pick<
@@ -258,15 +246,6 @@ interface PrivatePathState {
   fleet: Stats;
 }
 
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
-    && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function privateLedger(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && ownedByCurrentUser(stat.uid) && stat.nlink === 1
     && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
@@ -275,10 +254,10 @@ function privateLedger(stat: Stats): boolean {
 function createAndValidatePrivateDirectory(path: string): Stats {
   if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
   const before = lstatSync(path);
-  if (!privateDirectory(before)) throw new Error('unsafe resolution witness directory');
+  if (!isPrivateDirectoryStat(before)) throw new Error('unsafe resolution witness directory');
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (!privateDirectory(after) || !sameNode(before, after)) {
+  if (!isPrivateDirectoryStat(after) || !sameNode(before, after)) {
     throw new Error('resolution witness directory changed during validation');
   }
   return after;
@@ -289,7 +268,7 @@ function ensurePrivateDirectories(): PrivatePathState {
   const ashlr = createAndValidatePrivateDirectory(ashlrPath);
   const fleet = createAndValidatePrivateDirectory(join(ashlrPath, 'fleet'));
   const currentAshlr = lstatSync(ashlrPath);
-  if (!privateDirectory(currentAshlr) || !sameNode(ashlr, currentAshlr)) {
+  if (!isPrivateDirectoryStat(currentAshlr) || !sameNode(ashlr, currentAshlr)) {
     throw new Error('resolution witness ancestor changed during validation');
   }
   return { ashlr: currentAshlr, fleet };
@@ -299,7 +278,7 @@ function verifyPrivateDirectories(expected: PrivatePathState): void {
   const ashlr = lstatSync(join(homedir(), '.ashlr'));
   const fleet = lstatSync(dirname(resolutionWitnessLedgerPath()));
   if (
-    !privateDirectory(ashlr) || !privateDirectory(fleet)
+    !isPrivateDirectoryStat(ashlr) || !isPrivateDirectoryStat(fleet)
     || !sameNode(ashlr, expected.ashlr) || !sameNode(fleet, expected.fleet)
   ) throw new Error('resolution witness directory replaced');
 }
@@ -402,7 +381,7 @@ function appendWitness(
     try {
       dirFd = openSync(dirname(path), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
       const openedDirectory = fstatSync(dirFd);
-      if (!privateDirectory(openedDirectory) || !sameNode(openedDirectory, directories.fleet)) return 'failed';
+      if (!isPrivateDirectoryStat(openedDirectory) || !sameNode(openedDirectory, directories.fleet)) return 'failed';
       fsyncSync(dirFd);
     } finally {
       if (dirFd !== undefined) closeSync(dirFd);
@@ -468,7 +447,7 @@ export function readResolutionWitnesses(options: { lockWaitMs?: number } = {}): 
   const ashlrPath = join(homedir(), '.ashlr');
   if (!existsSync(ashlrPath)) return emptyRead('missing');
   try {
-    if (!privateDirectory(lstatSync(ashlrPath))) return emptyRead('degraded', { invalidRows: 1 });
+    if (!isPrivateDirectoryStat(lstatSync(ashlrPath))) return emptyRead('degraded', { invalidRows: 1 });
   } catch {
     return emptyRead('degraded', { invalidRows: 1 });
   }

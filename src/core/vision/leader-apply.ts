@@ -109,6 +109,7 @@ import {
   type LeaderPowersContext,
   type LeaderPowersPorts,
 } from './leader-powers.js';
+import { sha256Hex } from '../util/sha256.js';
 
 // Ranks duplicated from authority/types.ts on purpose: that module is a leaf
 // of the authority surface, and this one must stay importable by the router
@@ -129,10 +130,6 @@ export function leaderDirectivesPath(): string {
 
 export function leaderStandardsPath(): string {
   return join(leaderRoot(), 'standards.json');
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +422,7 @@ function projectInverse(inverse: LeaderInverse | null): LeaderInverse | null {
       if (priorStatus === undefined) {
         try { priorStatus = (JSON.parse(b.record) as Goal).status; } catch { /* unknown */ }
       }
-      return { goalId: b.goalId, record: null, recordSha256: b.recordSha256 ?? sha256(b.record), ...(priorStatus ? { priorStatus } : {}) };
+      return { goalId: b.goalId, record: null, recordSha256: b.recordSha256 ?? sha256Hex(b.record), ...(priorStatus ? { priorStatus } : {}) };
     }),
   };
 }
@@ -654,7 +651,7 @@ function readGoalRaw(goalId: string): string | null {
 function goalInverseEntry(goalId: string, priorBytes: string): { goalId: string; record: null; recordSha256: string; priorStatus?: GoalStatus } {
   let priorStatus: GoalStatus | undefined;
   try { priorStatus = (JSON.parse(priorBytes) as Goal).status; } catch { /* unknown: a veto then leaves the status alone */ }
-  return { goalId, record: null, recordSha256: sha256(priorBytes), ...(priorStatus ? { priorStatus } : {}) };
+  return { goalId, record: null, recordSha256: sha256Hex(priorBytes), ...(priorStatus ? { priorStatus } : {}) };
 }
 
 function rolledStatus(goal: Goal): GoalStatus {
@@ -670,7 +667,7 @@ function restoreGoalBytes(goalId: string, bytes: string, expectSha: string | nul
   if (!lock) return false;
   try {
     const current = readGoalRaw(goalId);
-    if (expectSha !== null && (current === null || sha256(current) !== expectSha)) return false;
+    if (expectSha !== null && (current === null || sha256Hex(current) !== expectSha)) return false;
     const target = goalFile(goalId);
     const tmp = `${target}.leader-restore-${process.pid}.tmp`;
     writeFileSync(tmp, bytes, { encoding: 'utf8', mode: 0o600 });
@@ -1187,7 +1184,7 @@ async function applyDirectivesChange(
   return {
     status: 'applied',
     inverse: { op: 'restore-directives', before },
-    restore: [{ target: 'directives', existed: beforeBytes !== null, before: beforeBytes, afterSha: sha256(written) }],
+    restore: [{ target: 'directives', existed: beforeBytes !== null, before: beforeBytes, afterSha: sha256Hex(written) }],
     detail: null,
   };
 }
@@ -1211,7 +1208,7 @@ async function applyGoalStatus(
     status: 'applied',
     // Digest + prior status only; the bytes stay in the local snapshot (d5).
     inverse: { op: 'restore-goals', before: [goalInverseEntry(goalId, beforeBytes)] },
-    restore: [{ target: `goal:${goalId}`, existed: true, before: beforeBytes, afterSha: after === null ? null : sha256(after) }],
+    restore: [{ target: `goal:${goalId}`, existed: true, before: beforeBytes, afterSha: after === null ? null : sha256Hex(after) }],
     detail: null,
   };
 }
@@ -1265,7 +1262,7 @@ async function executeAction(deps: LeaderApplyDeps, action: LeaderAction): Promi
       }
       for (let i = 0; i < ids.length; i += 1) {
         const after = readGoalRaw(ids[i]!);
-        restore.push({ target: `goal:${ids[i]!}`, existed: true, before: befores[i]!, afterSha: after === null ? null : sha256(after) });
+        restore.push({ target: `goal:${ids[i]!}`, existed: true, before: befores[i]!, afterSha: after === null ? null : sha256Hex(after) });
       }
       return {
         status: 'applied',
@@ -1308,7 +1305,7 @@ async function executeAction(deps: LeaderApplyDeps, action: LeaderAction): Promi
         // The legacy title key remains only for actions without that identity.
         dedupeKey: task.milestoneId
           ? null
-          : `leader:${task.repo}:${sha256(task.title.toLowerCase()).slice(0, 16)}`,
+          : `leader:${task.repo}:${sha256Hex(task.title.toLowerCase()).slice(0, 16)}`,
       });
       if (!res.ok) return { status: 'failed', reason: res.reason };
       if (res.deduped) return { status: 'refused', reason: 'An identical task is already queued.' };
@@ -1321,7 +1318,7 @@ async function executeAction(deps: LeaderApplyDeps, action: LeaderAction): Promi
         return { status: 'refused', reason: 'That standard is already in force.' };
       }
       const standard: LeaderStandard = {
-        id: `std-${sha256(`${action.id}\0${rule}`).slice(0, 12)}`,
+        id: `std-${sha256Hex(`${action.id}\0${rule}`).slice(0, 12)}`,
         rule,
         appliesTo: action.params.appliesTo,
         evidence: action.params.evidence,
@@ -1399,7 +1396,7 @@ async function executeAction(deps: LeaderApplyDeps, action: LeaderAction): Promi
       return {
         status: 'applied',
         inverse: { op: 'restore-budget', before },
-        restore: [{ target: 'budget', existed: beforeBytes !== null, before: beforeBytes, afterSha: after === null ? null : sha256(after) }],
+        restore: [{ target: 'budget', existed: beforeBytes !== null, before: beforeBytes, afterSha: after === null ? null : sha256Hex(after) }],
         detail: null,
       };
     }
@@ -1856,7 +1853,7 @@ async function runInverse(
       }
       const snap = restoreFor('directives');
       const currentBytes = readRawFile(leaderDirectivesPath(), MAX_DIRECTIVES_BYTES);
-      if (snap && currentBytes !== null && snap.afterSha === sha256(currentBytes)) {
+      if (snap && currentBytes !== null && snap.afterSha === sha256Hex(currentBytes)) {
         if (inverse.before === null) {
           try { unlinkSync(leaderDirectivesPath()); } catch { /* already gone */ }
         } else {
@@ -1885,7 +1882,7 @@ async function runInverse(
       const path = deps.budget.path();
       const snap = restoreFor('budget');
       const currentBytes = readRawFile(path, 64 * 1024);
-      if (snap && currentBytes !== null && snap.afterSha === sha256(currentBytes)) {
+      if (snap && currentBytes !== null && snap.afterSha === sha256Hex(currentBytes)) {
         if (!snap.existed) {
           try { unlinkSync(path); } catch { /* already gone */ }
           return { restored: true, detail: 'Budget restored exactly (back to defaults).', ran: true };
@@ -1920,7 +1917,7 @@ async function runInverse(
         // (ledger's) inverse carries, so a tampered actions.json cannot
         // smuggle other bytes into a goal.
         let priorBytes: string | null = entry.record;
-        if (priorBytes === null && snap?.before != null && typeof entry.recordSha256 === 'string' && sha256(snap.before) === entry.recordSha256) {
+        if (priorBytes === null && snap?.before != null && typeof entry.recordSha256 === 'string' && sha256Hex(snap.before) === entry.recordSha256) {
           priorBytes = snap.before;
         }
         if (priorBytes !== null && snap && restoreGoalBytes(goalId, priorBytes, snap.afterSha)) continue;

@@ -25,6 +25,7 @@ import {
 import { scrubSecrets } from '../../../../core/util/scrub.js';
 import { relativePhrase } from '../context/context-model.js';
 import { safeHref } from './cloud-model.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export type TimelineBadge = 'verified' | 'claim' | 'estimate' | 'unknown';
 
@@ -65,10 +66,6 @@ export function badgeFor(step: Pick<TimelineStep, 'kind' | 'verified'>): Timelin
 }
 
 const VERIFIED_VALUES: readonly TimelineVerified[] = [true, false, 'unknown'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 type LinkHost = 'github.com' | 'claude.ai' | 'app.devin.ai';
 

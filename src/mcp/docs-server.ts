@@ -12,6 +12,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { docsPageUrl, isSafeSlug, listDocsPages, readDocsPage, searchDocsPages } from '../../scripts/lib/docs-pages.mjs';
+import { isRecord } from '../core/util/is-record.js';
 
 const MAX_QUERY_CHARS = 512;
 const MAX_LIMIT = 50;
@@ -22,13 +23,9 @@ function invalid(): never {
   throw new McpError(ErrorCode.InvalidParams, 'Invalid docs arguments. Use search {query, limit?: 1..50}, list_pages {prefix?} or get_page {slug}; no other fields are accepted.');
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function parseArgs(args: unknown, allowed: readonly string[]): Record<string, unknown> {
   const value = args === undefined ? {} : args;
-  if (!isObject(value) || !Object.keys(value).every(key => allowed.includes(key))) invalid();
+  if (!isRecord(value) || !Object.keys(value).every(key => allowed.includes(key))) invalid();
   return value;
 }
 

@@ -8,6 +8,7 @@
  * and never zero-filled.
  */
 import type { Bet, BetObservation } from './bets.js';
+import { isRecord } from '../util/is-record.js';
 
 export const LOOP_SCHEMA = 'metrics.loop.v1';
 export const HINTS_SCHEMA = 'metrics.selection-hints.v1' as const;
@@ -61,10 +62,6 @@ const PHASE_KEYS = ['state', 'outcome', 'status', 'phase', 'result', 'conclusion
 const TS_FIELDS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt'] as const;
 export const LEDGER_URL_KEYS = ['url', 'pr_url', 'prUrl', 'pr', 'html_url'] as const;
 export const LEDGER_LANE_KEYS = ['lane', 'pool', 'arm'] as const;
-
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
 
 export function firstLedgerString(row: Record<string, unknown>, keys: readonly string[]): string | null {
   for (const key of keys) {
@@ -124,7 +121,7 @@ export function jobTimelines(text: string | null, now: number): Map<string, JobT
     if (!line.trim()) continue;
     let raw: unknown;
     try { raw = JSON.parse(line); } catch { continue; }
-    if (!isPlainRecord(raw)) continue;
+    if (!isRecord(raw)) continue;
     const row = raw;
     const id = firstLedgerString(row, LEDGER_JOB_KEYS);
     const state = stateOf(row);
@@ -257,10 +254,10 @@ export function feedbackLoop(jobs: Map<string, JobTimeline>, installed: Measured
 export interface SlotLane { lane: string; target: number | null; held: boolean; hardCap: number | null }
 /** slots.json lane rows; accepts the direct map and the `lanes`-wrapped form. Global keys are skipped. */
 export function slotLanes(raw: unknown): SlotLane[] {
-  if (!isPlainRecord(raw)) return [];
-  const map = isPlainRecord(raw.lanes) ? raw.lanes : raw;
+  if (!isRecord(raw)) return [];
+  const map = isRecord(raw.lanes) ? raw.lanes : raw;
   const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
-  return Object.entries(map).filter(([lane, v]) => !['hard_cap', 'last_change_by', 'lanes'].includes(lane) && isPlainRecord(v))
+  return Object.entries(map).filter(([lane, v]) => !['hard_cap', 'last_change_by', 'lanes'].includes(lane) && isRecord(v))
     .map(([lane, v]) => { const r = v as Record<string, unknown>; return { lane, target: count(r.target), held: r.held === true, hardCap: count(r.hard_cap) }; })
     .sort((a, b) => a.lane.localeCompare(b.lane));
 }
@@ -466,7 +463,7 @@ export function morningFields(report: LoopReport): MorningFields {
  */
 export function mergeMorning(existing: unknown, fields: MorningFields): Record<string, unknown> | null {
   if (existing === undefined || existing === null) return { ...fields };
-  if (!isPlainRecord(existing)) return null;
+  if (!isRecord(existing)) return null;
   return { ...existing, ...fields };
 }
 
@@ -475,3 +472,5 @@ export function dayStamp(at: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${at.getFullYear()}${p(at.getMonth() + 1)}${p(at.getDate())}`;
 }
+
+export { isRecord as isPlainRecord } from '../util/is-record.js';

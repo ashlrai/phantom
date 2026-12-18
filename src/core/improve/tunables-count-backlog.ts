@@ -79,7 +79,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; at most one verdict per kind per host. */
 export const TUNABLES_COUNT_MAX_ITEMS = 8;
@@ -128,8 +129,7 @@ const TUNABLES_COUNT_LEDGER_RELATIVE = join('ledger', 'tunables-count.jsonl');
 const TUNABLES_COUNT_SCHEMA = 'ashlr.tunables-count/v1';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Recorded host aliases, repo names, categories and rule keys are writer-shaped identifiers. */
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Defensive caps on per-row breakdown fan-out so one fat row cannot dominate the fold. */
@@ -210,14 +210,9 @@ const positiveIntOrNull = (value: unknown): number | null => {
 const finiteOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const textOr = (value: unknown, fallback: string): string => {
   if (typeof value !== 'string') return fallback;
-  const text = fieldText(value);
+  const text = fieldText(value, 160);
   return text === '' ? fallback : text;
 };
 

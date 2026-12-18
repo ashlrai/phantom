@@ -31,11 +31,12 @@
  * `result_empty` before `batch_leased`); `undefined` only when there is
  * no ready text to enumerate.
  */
-import { readFile, stat } from 'node:fs/promises';
+
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
 import { isRecord } from '../util/is-record.js';
+import { probeReadText } from './probe-read.js';
 
 /** The reason codes the dead-supply fold records, in dispatchd's check order. */
 export const DEAD_SUPPLY_RECOVERY_PARENT = 'recovery_superseded';
@@ -208,16 +209,6 @@ export interface ReadyDeadIo {
 
 export interface ReadyDeadReadOptions {
   io?: ReadyDeadIo;
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**

@@ -101,7 +101,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Most items one discovery pass emits from this feed (hard cap below). */
 export const PUBLISH_JUDGE_BACKLOG_MAX_ITEMS = 6;
@@ -121,8 +122,7 @@ export const PUBLISH_JUDGE_MIN_DAYS = 2;
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Job ids quoted inside one prompt; the count stays exact. */
 const SAMPLE_JOBS = 8;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
@@ -326,11 +326,6 @@ export function foldPublishJudgeCells(records: readonly PublishJudgeRecord[], no
     .filter((cell) => cell.rows >= PUBLISH_JUDGE_MIN_ROWS && cell.days.size >= PUBLISH_JUDGE_MIN_DAYS)
     .sort((a, b) => a.repo.localeCompare(b.repo) || a.kind.localeCompare(b.kind));
   return { cells, coverage };
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 function sampleJobs(jobs: ReadonlySet<string>): string {

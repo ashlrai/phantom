@@ -40,16 +40,11 @@ import type {
   ServingRuntimeSnapshot,
   ServingRuntimeState,
 } from './fleet-contract.js';
+import { asRecord } from '../../../../core/util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Structural narrowing
 // ---------------------------------------------------------------------------
-
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function str(source: Record<string, unknown>, key: string): string | null {
   const v = source[key];
@@ -106,7 +101,7 @@ function oneOf<T extends string>(
 }
 
 function projectParallelism(raw: unknown): ServingRuntimeParallelism {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return { capable: null, refusal: null, slots: null };
   return { capable: bool(r, 'capable'), refusal: str(r, 'refusal'), slots: count(r, 'slots') };
 }
@@ -138,7 +133,7 @@ const LLAMA_STATE: Readonly<Record<string, ServingRuntimeState>> = {
 function projectLlamaShape(r: Record<string, unknown>): ServingRuntimeSnapshot | null {
   const rawState = r['state'];
   if (typeof rawState !== 'string' || !(rawState in LLAMA_STATE)) return null;
-  const slots = record(r['slots']);
+  const slots = asRecord(r['slots']);
   const host = str(r, 'host');
   const port = count(r, 'port');
   const configured = slots ? count(slots, 'configured') : null;
@@ -204,7 +199,7 @@ function humaneModelName(raw: string | null): string | null {
 }
 
 export function projectServingRuntime(raw: unknown): ServingRuntimeSnapshot | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   // A body already in this surface's own shape wins; otherwise try owner R's.
   if (!('kind' in r) && 'slots' in r && 'state' in r) {
@@ -231,7 +226,7 @@ export function projectServingRuntime(raw: unknown): ServingRuntimeSnapshot | nu
 }
 
 function projectAgent(raw: unknown): FleetAgent | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const id = str(r, 'id');
   if (id === null) return null;
@@ -248,7 +243,7 @@ function projectAgent(raw: unknown): FleetAgent | null {
 }
 
 export function projectFleet(raw: unknown): FleetSnapshot | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const rawAgents = Array.isArray(r['agents']) ? (r['agents'] as unknown[]) : [];
   return {
@@ -262,7 +257,7 @@ export function projectFleet(raw: unknown): FleetSnapshot | null {
 }
 
 function projectRefusal(raw: unknown): LocalOnlyRefusal | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const engine = str(r, 'engine');
   if (engine === null) return null;
@@ -289,7 +284,7 @@ const PINNED_SOURCES: ReadonlySet<LocalOnlySource> = new Set<LocalOnlySource>([
 ]);
 
 export function projectLocalOnly(raw: unknown): LocalOnlyPolicy | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const rawRefusals = Array.isArray(r['refuses']) ? (r['refuses'] as unknown[]) : [];
   const source = oneOf(r, 'source', LOCAL_ONLY_SOURCES, 'unknown');

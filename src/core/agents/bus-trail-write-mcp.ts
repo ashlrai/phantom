@@ -44,6 +44,7 @@ import {
   type TrailAcquireResult, type TrailMutateResult, type TrailReleaseResult,
 } from '../stigmergy.js';
 import { parseClaimKey } from './bus-v2-schema.js';
+import { invalid, optString, reqString, optInteger, optEnum, ownerLabel } from './bus-mcp-args.js';
 
 /** The `phm trail` write verbs the tool mirrors — `save`/`sweep` stay CLI-only. */
 export const AGENT_BUS_TRAIL_WRITE_OPS = ['claim', 'beat', 'release'] as const;
@@ -65,45 +66,6 @@ const OP_KEYS: Record<AgentBusTrailWriteOp, readonly string[]> = {
   beat: ['op', 'claimKey', 'token', 'note', 'leaseMs'],
   release: ['op', 'claimKey', 'token', 'outcome'],
 };
-
-function invalid(message: string): never {
-  throw new Error(message);
-}
-
-function optString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') invalid(`${key} must be a string.`);
-  return value;
-}
-
-function reqString(args: Record<string, unknown>, key: string): string {
-  const value = optString(args, key);
-  if (value === undefined || value.length === 0) invalid(`${key} is required.`);
-  return value;
-}
-
-function optInteger(args: Record<string, unknown>, key: string): number | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) invalid(`${key} must be an integer.`);
-  return value;
-}
-
-function optEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
-  return value as T;
-}
-
-/** The claim owner label: the argument wins, PHM_AGENT_ID is the fallback — the `--owner` flag's value resolved the way every bus claim owner resolves. */
-function ownerLabel(args: Record<string, unknown>): string | undefined {
-  const value = optString(args, 'owner');
-  if (value !== undefined && value.length > 0) return value;
-  const self = process.env['PHM_AGENT_ID'];
-  return self !== undefined && self.length > 0 ? self : undefined;
-}
 
 /** The v2 claim-key grammar every `phm trail` verb and `parseClaimKey` share — validated before the store is touched. */
 function reqClaimKey(args: Record<string, unknown>): string {

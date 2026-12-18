@@ -36,6 +36,7 @@
  * Honesty rule (DESIGN §6, VERSE-TELEMETRY-V2): unknown is absent, never 0.
  */
 import type { VerseEvent, VerseSource, VerseSourceKind, VerseThinkingKind } from './types.js';
+import { asRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Tool classification (shared with web-ui chat/tool-semantics.ts)
@@ -112,12 +113,6 @@ export function isWebSearchTool(name: string): boolean {
 // Payload readers
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function str(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
@@ -138,7 +133,7 @@ const PATH_KEYS = [
  * `changes: [{path, kind}]`.
  */
 export function toolInputPaths(input: unknown): string[] {
-  const rec = record(input);
+  const rec = asRecord(input);
   if (!rec) return [];
   const out: string[] = [];
   const push = (value: unknown) => {
@@ -148,7 +143,7 @@ export function toolInputPaths(input: unknown): string[] {
   for (const key of PATH_KEYS) push(rec[key]);
   for (const key of ['paths', 'file_paths', 'files', 'changes']) {
     const list = rec[key];
-    if (Array.isArray(list)) for (const item of list) push(typeof item === 'string' ? item : record(item)?.['path']);
+    if (Array.isArray(list)) for (const item of list) push(typeof item === 'string' ? item : asRecord(item)?.['path']);
   }
   return out;
 }
@@ -414,7 +409,7 @@ function searchResultLinks(output: string): Array<{ title: string | null; url: s
       const parsed: unknown = JSON.parse(block[1]!);
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
-          const rec = record(item);
+          const rec = asRecord(item);
           const url = str(rec?.['url']);
           if (url) links.push({ title: str(rec?.['title']), url });
         }
@@ -456,7 +451,7 @@ export interface ToolCallForSources {
 export function sourcesFromToolCall(call: ToolCallForSources): VerseSource[] {
   if (call.output === null || call.isError) return [];
   const action = toolActionForName(call.name);
-  const rec = record(call.input);
+  const rec = asRecord(call.input);
   const id = call.toolUseId;
   const out: VerseSource[] = [];
 
@@ -866,7 +861,7 @@ const optionalLine = (v: unknown): boolean => v === undefined || (typeof v === '
 
 /** A `source` payload is well-formed. Malformed lines are dropped, never drawn. */
 export function isVerseSource(value: unknown): value is VerseSource {
-  const rec = record(value);
+  const rec = asRecord(value);
   if (!rec) return false;
   return typeof rec['kind'] === 'string' && SOURCE_KIND_SET.has(rec['kind'])
     && typeof rec['ref'] === 'string' && rec['ref'].length > 0 && rec['ref'].length <= 4096

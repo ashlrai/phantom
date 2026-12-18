@@ -83,8 +83,9 @@ import {
   readLedgerTail,
   ROUTER_MARKET_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; churn and lane cells stay well under this. */
 export const REROUTE_BACKLOG_MAX_ITEMS = 10;
@@ -375,11 +376,6 @@ const EVIDENCE = 'The evidence is metrics/work-market.jsonl under the fleet runs
 const PINNED_NOTE = ' contrib/mac/dispatchd.py and contrib/mac/work_market.py are pinned dispatcher machinery: a fix there needs Security review and re-pin before install — prefer evidence-backed changes in this repository\'s src/ where the cause lives (the Leader\'s routing inputs in src/core/vision/leader.ts and src/core/usage/resource-live/, the queue producers\' specs, the market and outcome folds), and document pinned-side findings for the owner rather than working around them.';
 
 const NO_CHANGE = 'If the window has rolled forward, the re-hints settled (each job found its lane and launched or the expiring window passed), the churn traces to a deliberate operator state (a quota window rotating on schedule, a lane held for maintenance) or owner-only cause (credentials, billing, host capacity), the not-held rows trace to causes outside the re-hint (the jobs\' own specs, lane health, deliberate closes), or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
-
-/** Ledger-recorded names are regex-bounded already; scrub and cap defensively before display. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 

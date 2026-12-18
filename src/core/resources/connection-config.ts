@@ -2,6 +2,7 @@
 import { isAbsolute } from 'node:path';
 import type { ResourceAccountConnection } from './connection-types.js';
 import { RESOURCE_POOL_MANIFEST_MAX_BYTES } from './pool-policy.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export interface ResourceConnectionConfig {
   schemaVersion: 1;
@@ -10,9 +11,7 @@ export interface ResourceConnectionConfig {
     expectedAccountHint?: string }>;
 }
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
+
 function exact(value: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
   return required.every((key) => Object.hasOwn(value, key)) && Reflect.ownKeys(value).every((key) => typeof key === 'string' &&
     [...required, ...optional].includes(key) && 'value' in Object.getOwnPropertyDescriptor(value, key)!);
@@ -31,13 +30,13 @@ function array(value: unknown, max: number): value is unknown[] {
 
 /** Account count follows explicit enrollment; collection keeps its two-client bound and reader byte limits. */
 export function validateResourceConnectionConfig(value: unknown): ResourceConnectionConfig {
-  if (!record(value) || !exact(value, ['schemaVersion', 'intervalMs', 'accounts']) || value.schemaVersion !== 1 ||
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'intervalMs', 'accounts']) || value.schemaVersion !== 1 ||
     !Number.isSafeInteger(value.intervalMs) || Number(value.intervalMs) < 30_000 || Number(value.intervalMs) > 3_600_000 || !array(value.accounts, Math.floor(RESOURCE_POOL_MANIFEST_MAX_BYTES / 2))) {
     throw new Error('Invalid native connection configuration');
   }
   const ids = new Set<string>();
   const accounts = value.accounts.map((row) => {
-    if (!record(row) || !exact(row, ['id', 'label', 'provider', 'command'], ['expectedAccountHint']) ||
+    if (!isPlainObjectRecord(row) || !exact(row, ['id', 'label', 'provider', 'command'], ['expectedAccountHint']) ||
       !text(row.id, 64) || !ID.test(row.id) || ids.has(row.id) || !text(row.label, 80) ||
       typeof row.provider !== 'string' || !['codex', 'claude', 'grok'].includes(row.provider) || !array(row.command, 32) ||
       !row.command.every((arg) => text(arg, 4096)) || !isAbsolute(row.command[0] as string) ||

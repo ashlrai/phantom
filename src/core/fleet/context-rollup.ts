@@ -8,8 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import type { AgentActionEvent } from './agent-action-ledger.js';
-
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const CONTEXT_ROLLUP_ACTION = 'daemon:context-rollup';
 export const CONTEXT_ROLLUP_SUMMARY = 'Autonomous context metadata rollup recorded.';
@@ -69,12 +68,6 @@ export type ContextRollupDecision =
   };
 
 const COUNT_KEYS = new Set<string>(CONTEXT_ROLLUP_COUNT_KEYS);
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || !ISO_RE.test(value)) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
 
 function nonNegativeSafeInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;

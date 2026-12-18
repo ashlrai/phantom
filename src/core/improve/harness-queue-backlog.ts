@@ -85,8 +85,9 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { harnessStatePath } from '../learn/harness-registry.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
 export const HARNESS_QUEUE_MAX_ITEMS = 6;
@@ -230,11 +231,6 @@ function readQueueState(statePath: string): QueueRead {
     });
   }
   return { kind: 'ok', hypotheses, experiments };
-}
-
-/** Recorded identifiers are unbounded text; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** Identifier-shaped ids are safe to name; anything else is counted, never printed. */

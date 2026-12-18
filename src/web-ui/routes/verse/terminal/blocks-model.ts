@@ -13,6 +13,7 @@
 import type { VerseTerminalBlock } from '../../../data/api-types.js';
 import type { TranscriptItem } from '../verse-transcript.js';
 import { readToolFacts } from '../chat/tool-semantics.js';
+import { asRecord } from '../../../../core/util/is-record.js';
 
 /** One block as the list renders it. */
 export interface BlockView {
@@ -87,10 +88,6 @@ export function markerKey(seq: number, ordinal: number): string {
 // Agent blocks
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
 /**
  * Every shell command the chat's agents ran, oldest first: a tool call whose
  * input carries a command line (Claude Code's Bash, Codex's
@@ -102,7 +99,7 @@ export function agentBlocksFromTranscript(items: readonly TranscriptItem[]): Blo
     if (item.kind !== 'tool') continue;
     const facts = readToolFacts({ name: item.name, input: item.input, result: item.result });
     if (!facts.command) continue;
-    const input = record(item.input);
+    const input = asRecord(item.input);
     const cwd = typeof input?.['cwd'] === 'string' ? (input['cwd'] as string)
       : typeof input?.['workdir'] === 'string' ? (input['workdir'] as string) : null;
     const pending = item.result === null;

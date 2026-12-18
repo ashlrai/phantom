@@ -5,6 +5,8 @@
 import { scrubSecrets } from '../util/scrub.js';
 import type { BottleneckItem, HumanDecision } from './types.js';
 import { BOTTLENECKS_SCHEMA, HUMAN_STEPS_SCHEMA } from './types.js';
+import { asRecord } from '../util/is-record.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
 
 const METRICS = new Set([
   'worktree_checkout_time',
@@ -15,10 +17,6 @@ const METRICS = new Set([
   'release_merge_to_installed',
   'lane_underfill',
 ]);
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
 
 function clean(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
@@ -33,10 +31,6 @@ function iso(value: unknown): string | null {
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 export interface HumanStepsFile {
   source: string | null;
   stepsRemaining: number | null;
@@ -45,7 +39,7 @@ export interface HumanStepsFile {
 }
 
 export function parseHumanSteps(raw: unknown): HumanStepsFile {
-  const body = record(raw);
+  const body = asRecord(raw);
   if (!body || body['schema'] !== HUMAN_STEPS_SCHEMA) {
     return { source: null, stepsRemaining: null, decisions: [], reason: 'human-steps file is missing or not ashlr.human-steps/v1' };
   }
@@ -55,7 +49,7 @@ export function parseHumanSteps(raw: unknown): HumanStepsFile {
   }
   const decisions: HumanDecision[] = [];
   for (const row of Array.isArray(body['decisions']) ? body['decisions'] : []) {
-    const item = record(row);
+    const item = asRecord(row);
     if (!item) continue;
     const id = clean(item['id'], 80);
     const at = iso(item['at']);
@@ -70,25 +64,25 @@ export function parseHumanSteps(raw: unknown): HumanStepsFile {
 }
 
 export function parseBottlenecks(raw: unknown): { source: string | null; top: BottleneckItem[]; reason: string | null } {
-  const body = record(raw);
+  const body = asRecord(raw);
   if (!body || body['schema'] !== BOTTLENECKS_SCHEMA || !Array.isArray(body['items'])) {
     return { source: null, top: [], reason: 'bottlenecks file is missing or not bottlenecks.v1' };
   }
   const top: BottleneckItem[] = [];
   for (const row of body['items']) {
     if (top.length >= 3) break;
-    const item = record(row);
+    const item = asRecord(row);
     if (!item) continue;
     const id = clean(item['id'], 80);
     const metric = typeof item['metric'] === 'string' ? item['metric'] : '';
     const unit = clean(item['unit'], 40);
     const owner = clean(item['owner'], 80);
-    const value = num(item['value']);
+    const value = finiteNumberOrNull(item['value']);
     if (!id || !METRICS.has(metric) || !unit || !owner || value === null) continue;
     top.push({
       id, metric, value, unit, owner,
-      before: num(item['before']),
-      after: num(item['after']),
+      before: finiteNumberOrNull(item['before']),
+      after: finiteNumberOrNull(item['after']),
       verifiedAt: iso(item['verifiedAt']),
     });
   }

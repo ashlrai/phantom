@@ -16,7 +16,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+
 import { basename, dirname, join } from 'node:path';
 
 import {
@@ -33,6 +33,8 @@ import {
 } from '../foundry/provenance.js';
 import { assurePrivateStoragePath, assurePrivateStoragePaths } from './private-storage.js';
 import { ownedByCurrentUser } from './stable-file-read.js';
+import { canonicalTimestamp } from './iso-time.js';
+import { stateRoot } from './state-root.js';
 
 const SCHEMA_VERSION = 1 as const;
 const EFFECT_DOMAIN = 'ashlr:tool-effect:v1';
@@ -193,11 +195,6 @@ interface JournalDirectory {
   ino: number;
 }
 
-
-function stateRoot(): string {
-  return join(homedir(), '.ashlr');
-}
-
 export function effectJournalDirectory(): string {
   return join(stateRoot(), 'effect-journal');
 }
@@ -222,12 +219,6 @@ function safeId(value: string): boolean {
 
 function boundedOpaqueId(value: unknown, maxBytes = 4_096): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= maxBytes;
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function canonicalArguments(value: unknown): string | null {

@@ -103,7 +103,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import { loadConfigReadOnly } from '../config.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are per failure mode / goal category plus a handful of machinery states. */
 export const REFLECTION_BACKLOG_MAX_ITEMS = 8;
@@ -142,8 +143,6 @@ export const REFLECTION_SUCCESS_MIN_TERMINAL = 6;
 export const REFLECTION_SUCCESS_FLOOR = 0.5;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Report-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 96;
 
 export interface ReflectionReportItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -159,12 +158,6 @@ export interface ReflectionReportItemsOptions {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-/** Report-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null | undefined, max = FIELD_MAX): string {
-  if (value === null || value === undefined) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const isNum = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isObj = (value: unknown): value is Record<string, unknown> =>

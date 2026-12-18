@@ -82,7 +82,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the repo's bucket set is closed at three. */
 export const BRANCH_GARDENER_MAX_ITEMS = 8;
@@ -116,8 +117,7 @@ const MAX_TITLE_CHARS = 200;
 const PROMPT_BRANCHES_MAX = 8;
 /** Recorded error strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_ERRORS_MAX = 3;
-/** Journal-recorded names are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 120;
+
 /** The journal's path inside the fleet runs dir (branch-gardener.py appends it). */
 const BRANCH_GARDENER_JOURNAL_RELATIVE = join('metrics', 'branch-gardener.jsonl');
 const JOURNAL_SCHEMA = 'branch-gardener.v1';
@@ -156,11 +156,6 @@ interface ResultEvent {
   rows: BranchRow[];
   /** Non-empty recorded error string, or null when the pass was clean. */
   error: string | null;
-}
-
-/** Journal-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
@@ -331,7 +326,7 @@ const truncationNote = (truncated: boolean): string =>
 function strandedPrompt(branches: Array<{ branch: string; track: FlagTrack }>, fold: RepoFold, repo: string, truncated: boolean): string {
   const shown = branches.slice(0, PROMPT_BRANCHES_MAX).map(({ branch, track }) => {
     const reasons = [...track.reasons].sort().join('/') || 'unrecorded';
-    return `'${fieldText(branch)}' (${track.observations} flag(s) over ${daySpan(track.firstMs, track.lastMs)} day(s), reason ${reasons})`;
+    return `'${fieldText(branch, 120)}' (${track.observations} flag(s) over ${daySpan(track.firstMs, track.lastMs)} day(s), reason ${reasons})`;
   });
   const rest = branches.length > shown.length ? `, and ${branches.length - shown.length} more` : '';
   const totalFlags = [...fold.flags.values()].reduce((n, t) => n + t.observations, 0);
@@ -347,7 +342,7 @@ function strandedPrompt(branches: Array<{ branch: string; track: FlagTrack }>, f
 }
 
 function deleteUncertainPrompt(fold: RepoFold, repo: string, truncated: boolean): string {
-  const shown = [...fold.deleteFailBranches].sort().slice(0, PROMPT_BRANCHES_MAX).map((b) => `'${fieldText(b)}'`);
+  const shown = [...fold.deleteFailBranches].sort().slice(0, PROMPT_BRANCHES_MAX).map((b) => `'${fieldText(b, 120)}'`);
   const rest = fold.deleteFailBranches.size > shown.length ? `, and ${fold.deleteFailBranches.size - shown.length} more` : '';
   return [
     `Phantom's branch gardener keeps failing its atomic branch deletes on ${repo} — push batches report failed-or-uncertain, so remote branches may or may not be gone.`,

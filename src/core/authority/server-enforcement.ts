@@ -32,6 +32,7 @@
 import { execFile } from 'node:child_process';
 
 import type { RepoEnforcement } from '../fleet/fleet-types.js';
+import { asRecord } from '../util/is-record.js';
 
 /** What a failed GitHub read means (drives the wording and whether a draft may treat it as definitive). */
 export type GithubReadFailure =
@@ -118,12 +119,8 @@ function parseJson(text: string): unknown {
   }
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 function failureMessage(result: { stdout: string; stderr: string }): string {
-  const body = record(parseJson(result.stdout));
+  const body = asRecord(parseJson(result.stdout));
   const apiMessage = typeof body?.['message'] === 'string' ? body['message'] as string : '';
   return `${result.stderr} ${apiMessage}`.replace(/\s+/gu, ' ').trim().slice(0, 300);
 }
@@ -138,19 +135,19 @@ export function countRequiredChecks(rules: unknown, branch: unknown): number {
   const contexts = new Set<string>();
   if (Array.isArray(rules)) {
     for (const rule of rules) {
-      const r = record(rule);
+      const r = asRecord(rule);
       if (r?.['type'] !== 'required_status_checks') continue;
-      const checks = record(r['parameters'])?.['required_status_checks'];
+      const checks = asRecord(r['parameters'])?.['required_status_checks'];
       if (!Array.isArray(checks)) continue;
       for (const check of checks) {
-        const context = record(check)?.['context'];
+        const context = asRecord(check)?.['context'];
         if (typeof context === 'string' && context.length > 0) contexts.add(context);
       }
     }
   }
-  const classic = record(record(record(branch)?.['protection'])?.['required_status_checks']);
+  const classic = asRecord(asRecord(asRecord(branch)?.['protection'])?.['required_status_checks']);
   if (classic && classic['enforcement_level'] !== 'off') {
-    for (const list of [classic['contexts'], Array.isArray(classic['checks']) ? (classic['checks'] as unknown[]).map((c) => record(c)?.['context']) : []]) {
+    for (const list of [classic['contexts'], Array.isArray(classic['checks']) ? (classic['checks'] as unknown[]).map((c) => asRecord(c)?.['context']) : []]) {
       if (!Array.isArray(list)) continue;
       for (const context of list) if (typeof context === 'string' && context.length > 0) contexts.add(context);
     }
@@ -177,7 +174,7 @@ export async function probeServerEnforcement(nameWithOwner: string, get: GithubG
     const failure = classifyGithubReadFailure({ message: failureMessage(repo) });
     return out('unreadable', null, failure, `could not read ${nameWithOwner}: ${describeGithubReadFailure(failure)}`);
   }
-  const info = record(parseJson(repo.stdout));
+  const info = asRecord(parseJson(repo.stdout));
   const isPrivate = info?.['private'] === true ? true : info?.['private'] === false ? false : null;
   const branchName = typeof info?.['default_branch'] === 'string' && BRANCH_RE.test(info['default_branch'] as string) ? info['default_branch'] as string : null;
   if (!branchName) return out('unreadable', isPrivate, 'unknown', `${nameWithOwner} has no readable default branch`);

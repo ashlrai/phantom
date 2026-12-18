@@ -70,6 +70,8 @@ import {
   type AgentWorkTriggerV1,
 } from '../learning/agent-work-transitions.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameNode } from '../util/fs-identity.js';
+import { asFiniteNumber } from '../util/is-finite-number.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
@@ -522,10 +524,6 @@ function boundedOptionalText(value: unknown, max: number): string | undefined {
   return boundedText(value, max);
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
 function enumValue<T extends string>(value: unknown, allowed: ReadonlySet<T>): T | undefined {
   return typeof value === 'string' && allowed.has(value as T) ? value as T : undefined;
 }
@@ -632,8 +630,8 @@ function sanitizeEvent(event: AgentActionEvent, remintSemanticOccurrence = false
     event.backend === 'llama-server' && traceTags.includes('trace:local-leader-completion-v1') &&
     traceTags.includes('role:leader') && traceTags.some(tag => /^runtime-binding:[a-f0-9]{64}$/.test(tag));
   const counts = sanitizeCounts(event.counts, localTrace);
-  const durationMs = finiteNumber(event.durationMs);
-  const spentUsd = finiteNumber(event.spentUsd);
+  const durationMs = asFiniteNumber(event.durationMs);
+  const spentUsd = asFiniteNumber(event.spentUsd);
   const learningLabel = sanitizeProductionAttemptLearningLabel(event.learningLabel);
   const source = enumValue(event.source, WORK_SOURCES);
   const backend = event.backend === null ? null : enumValue(event.backend, ENGINE_IDS);
@@ -944,11 +942,6 @@ export interface AgentActionsReadResult extends AgentActionSourceQuality {
   events: AgentActionEvent[];
 }
 
-function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-
 export function isSafeAgentActionLedgerFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
@@ -969,7 +962,7 @@ function sameDirectorySnapshot(
   left: ReturnType<typeof fstatSync>,
   right: ReturnType<typeof fstatSync>,
 ): boolean {
-  return sameFile(left, right) && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+  return sameNode(left, right) && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
 function writeAll(fd: number, bytes: Buffer): void {
@@ -991,7 +984,7 @@ function appendAgentActionLine(
   let fd: number | undefined;
   try {
     const directoryBefore = lstatSync(dir);
-    if (!sameFile(directorySnapshot, directoryBefore) || !isSafeAgentActionLedgerDirectory(directoryBefore)) {
+    if (!sameNode(directorySnapshot, directoryBefore) || !isSafeAgentActionLedgerDirectory(directoryBefore)) {
       throw new Error('agent-action directory identity changed');
     }
     let pathBefore: NonNullable<ReturnType<typeof lstatSync>> | undefined;
@@ -1010,7 +1003,7 @@ function appendAgentActionLine(
       0o600,
     );
     const opened = fstatSync(fd);
-    if (!isSafeAgentActionLedgerFile(opened) || (pathBefore && !sameFile(pathBefore, opened))) {
+    if (!isSafeAgentActionLedgerFile(opened) || (pathBefore && !sameNode(pathBefore, opened))) {
       throw new Error('agent-action ledger is not a safe regular file');
     }
     fchmodSync(fd, 0o600);
@@ -1027,9 +1020,9 @@ function appendAgentActionLine(
     const pathAfter = lstatSync(path);
     const directoryAfter = lstatSync(dir);
     if (
-      !isSafeAgentActionLedgerFile(after) || !sameFile(opened, after) ||
-      pathAfter.isSymbolicLink() || !pathAfter.isFile() || !sameFile(after, pathAfter) ||
-      !sameFile(directorySnapshot, directoryAfter) || !isSafeAgentActionLedgerDirectory(directoryAfter)
+      !isSafeAgentActionLedgerFile(after) || !sameNode(opened, after) ||
+      pathAfter.isSymbolicLink() || !pathAfter.isFile() || !sameNode(after, pathAfter) ||
+      !sameNode(directorySnapshot, directoryAfter) || !isSafeAgentActionLedgerDirectory(directoryAfter)
     ) throw new Error('agent-action append identity changed');
     if (sync && !pathBefore) fsyncDirectory(dir);
   } finally {
@@ -1142,7 +1135,7 @@ function readAgentActionFile(
     if (pathBefore.size > maxBytes) return { ok: false, reason: 'byte-limit' };
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const before = fstatSync(fd);
-    if (!isSafeAgentActionLedgerFile(before) || !sameFile(pathBefore, before)) {
+    if (!isSafeAgentActionLedgerFile(before) || !sameNode(pathBefore, before)) {
       return { ok: false, reason: 'io-error' };
     }
     if (before.size > maxBytes) return { ok: false, reason: 'byte-limit' };
@@ -1152,7 +1145,7 @@ function readAgentActionFile(
     const pathAfter = lstatSync(path);
     if (
       pathAfter.isSymbolicLink() || !pathAfter.isFile() || !isSafeAgentActionLedgerFile(after) ||
-      !sameFile(before, after) || !sameFile(after, pathAfter) ||
+      !sameNode(before, after) || !sameNode(after, pathAfter) ||
       after.size !== before.size || bytesRead !== before.size
     ) return { ok: false, reason: 'io-error' };
     return { ok: true, text: buffer.toString('utf8'), bytesRead };
@@ -1656,7 +1649,7 @@ export function summarizeAgentWorkspace(
     if (event.backend) increment(byBackend, event.backend);
     if (event.source) increment(bySource, event.source);
     if (event.machineId) activeMachines.add(event.machineId);
-    spendUsd += finiteNumber(event.spentUsd) ?? 0;
+    spendUsd += asFiniteNumber(event.spentUsd) ?? 0;
     if (!latestAt || Date.parse(event.ts) > Date.parse(latestAt)) latestAt = event.ts;
   }
 

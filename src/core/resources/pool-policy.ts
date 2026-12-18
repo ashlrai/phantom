@@ -3,6 +3,8 @@ import { validSubscriptionOnlyBoundary } from '../routing/subscription-only.js';
 import { resourceQuotaBuckets, validateResourceQuotaScope, type ResourceQuotaScope } from './quota-scope.js';
 import { isResourceBridgeLane, isResourceBridgeModel, isResourceBridgePin, qualifyResourceBridgeEvidence,
   type ResourceBridgeLane, type ResourceBridgePin } from './pool-bridge-evidence.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 export interface ResourceWorker {
   id: string;
   provider: 'codex' | 'claude' | 'local' | ResourceBridgeLane;
@@ -133,12 +135,7 @@ export const RESOURCE_OBSERVATION_OVERFLOW = 'hub_observation_overflow';
  */
 export const WORKER_1M_CONTEXT_CREDITS_STOP_REASON = 'worker-1m-context-credits-stop';
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
   const keys = Reflect.ownKeys(value);
   return required.every((key) => keys.includes(key)) && keys.every((key) => typeof key === 'string' &&
@@ -159,10 +156,7 @@ function integer(value: unknown, low: number, high: number): value is number {
 function percent(value: unknown, high = 100): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= high;
 }
-function timestamp(value: unknown): value is string {
-  return typeof value === 'string' && ISO.test(value) && Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString() === value;
-}
+
 function model(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 160 && value.trim().length > 0 &&
     [...value].every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127);
@@ -179,13 +173,13 @@ function immutable<T>(value: T): T {
  * File/transport byte bounds and each worker's execution limits still apply.
  * No runtime or credential locators are accepted. */
 export function validateResourcePool(value: unknown): ResourcePool {
-  if (!object(value) || !exact(value, ['schemaVersion', 'id', 'workers']) || value.schemaVersion !== 1 ||
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'id', 'workers']) || value.schemaVersion !== 1 ||
       !identifier(value.id) || !array(value.workers, 1, Math.floor(RESOURCE_POOL_MANIFEST_MAX_BYTES / 2))) {
     throw new Error('Invalid resource pool: explicit identity and dense worker roster required');
   }
   const known = new Set<string>(); const workers: ResourceWorker[] = [];
   for (const worker of value.workers) {
-    if (!object(worker) || !exact(worker, ['id', 'provider', 'model', 'maxConcurrent', 'reservePercent',
+    if (!isPlainObjectRecord(worker) || !exact(worker, ['id', 'provider', 'model', 'maxConcurrent', 'reservePercent',
       'maxTasksPerWindow', 'taskWindowMs', 'priority'], ['allowUnknownQuota', 'quotaScope', 'bridge']) || !identifier(worker.id) ||
       known.has(worker.id) || typeof worker.provider !== 'string' ||
       !(['codex', 'claude', 'local'].includes(worker.provider) || isResourceBridgeLane(worker.provider)) ||
@@ -213,7 +207,7 @@ export function validateResourcePool(value: unknown): ResourcePool {
 
 /** Missing observations are allowed as input, never implicitly interpreted as known capacity. */
 function validCommissioning(value: unknown): boolean {
-  if (!object(value) || !exact(value, ['planDigest', 'poolDigest', 'profileMetadataDigest', 'profileEpochDigest', 'collectorBindingDigest', 'collectorOwner'], ['subscriptionOnlyBoundary'])) return false;
+  if (!isPlainObjectRecord(value) || !exact(value, ['planDigest', 'poolDigest', 'profileMetadataDigest', 'profileEpochDigest', 'collectorBindingDigest', 'collectorOwner'], ['subscriptionOnlyBoundary'])) return false;
   if (!['planDigest', 'poolDigest', 'profileMetadataDigest', 'profileEpochDigest', 'collectorBindingDigest', 'collectorOwner'].every(key => typeof value[key] === 'string' && /^[a-f0-9]{64}$/.test(value[key] as string))) return false;
   return value.subscriptionOnlyBoundary === undefined || validSubscriptionOnlyBoundary(value.subscriptionOnlyBoundary);
 }
@@ -223,23 +217,23 @@ export function validateResourceObservations(value: unknown, pool: ResourcePool)
   const known = new Set(definition.workers.map((worker) => worker.id)); const seen = new Set<string>();
   const observations: ResourceObservation[] = [];
   for (const observation of value) {
-    if (!object(observation) || !exact(observation, ['workerId', 'observedAt', 'expiresAt', 'health', 'windows', 'retryAfter'], ['updatedAt', 'commissioning']) ||
+    if (!isPlainObjectRecord(observation) || !exact(observation, ['workerId', 'observedAt', 'expiresAt', 'health', 'windows', 'retryAfter'], ['updatedAt', 'commissioning']) ||
         !identifier(observation.workerId) || !known.has(observation.workerId) || seen.has(observation.workerId) ||
-        !timestamp(observation.observedAt) || !timestamp(observation.expiresAt) || observation.expiresAt <= observation.observedAt ||
+        !canonicalTimestamp(observation.observedAt) || !canonicalTimestamp(observation.expiresAt) || observation.expiresAt <= observation.observedAt ||
         Date.parse(observation.expiresAt) - Date.parse(observation.observedAt) > MAX_RESOURCE_OBSERVATION_AGE_MS ||
-        (observation.updatedAt !== undefined && (!timestamp(observation.updatedAt) || observation.updatedAt < observation.observedAt)) ||
+        (observation.updatedAt !== undefined && (!canonicalTimestamp(observation.updatedAt) || observation.updatedAt < observation.observedAt)) ||
         typeof observation.health !== 'string' || !['ready', 'unavailable'].includes(observation.health) ||
         !array(observation.windows, 0, MAX_RESOURCE_OBSERVATION_WINDOWS) ||
-        (observation.retryAfter !== null && !timestamp(observation.retryAfter)) ||
+        (observation.retryAfter !== null && !canonicalTimestamp(observation.retryAfter)) ||
         (observation.commissioning !== undefined && !validCommissioning(observation.commissioning))) {
       throw new Error('Invalid resource observations: unique enrolled identities and canonical time bounds required');
     }
     const windowIds = new Set<string>(); const windows: ResourceQuotaWindow[] = [];
     const buckets = resourceQuotaBuckets(definition.workers.find((worker) => worker.id === observation.workerId)!);
     for (const window of observation.windows) {
-      if (!object(window) || !exact(window, ['id', 'usedPercent', 'resetsAt'], ['limitReached']) || !identifier(window.id) ||
+      if (!isPlainObjectRecord(window) || !exact(window, ['id', 'usedPercent', 'resetsAt'], ['limitReached']) || !identifier(window.id) ||
           windowIds.has(window.id) || (window.usedPercent !== null && !percent(window.usedPercent)) ||
-          (window.resetsAt !== null && !timestamp(window.resetsAt)) ||
+          (window.resetsAt !== null && !canonicalTimestamp(window.resetsAt)) ||
           // A flag is only ever the literal `true` riding the denial sentinel:
           // a flagged window that is not at 100 would let the flag and the
           // number disagree about whether the account can admit work.
@@ -264,7 +258,7 @@ export function validateResourceObservations(value: unknown, pool: ResourcePool)
 function validateCounts(value: unknown, known: Set<string>, reservations: false): Record<string, number>;
 function validateCounts(value: unknown, known: Set<string>, reservations: true): Record<string, ResourceTaskReservationCount>;
 function validateCounts(value: unknown, known: Set<string>, reservations: boolean): Record<string, number | ResourceTaskReservationCount> {
-  if (!object(value) || Reflect.ownKeys(value).length > known.size) throw new Error('Invalid resource assignment: bounded count map required');
+  if (!isPlainObjectRecord(value) || Reflect.ownKeys(value).length > known.size) throw new Error('Invalid resource assignment: bounded count map required');
   const result: Record<string, number | ResourceTaskReservationCount> = Object.create(null);
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key !== 'string' || !known.has(key) || !('value' in Object.getOwnPropertyDescriptor(value, key)!)) {
@@ -272,8 +266,8 @@ function validateCounts(value: unknown, known: Set<string>, reservations: boolea
     }
     const row = value[key];
     if (reservations) {
-      if (!object(row) || !exact(row, ['count', 'nextEligibleAt']) || !integer(row.count, 0, Number.MAX_SAFE_INTEGER) ||
-          (row.nextEligibleAt !== null && !timestamp(row.nextEligibleAt))) {
+      if (!isPlainObjectRecord(row) || !exact(row, ['count', 'nextEligibleAt']) || !integer(row.count, 0, Number.MAX_SAFE_INTEGER) ||
+          (row.nextEligibleAt !== null && !canonicalTimestamp(row.nextEligibleAt))) {
         throw new Error('Invalid resource assignment: reservation counts require bounded integers and canonical retry times');
       }
       result[key] = { count: row.count, nextEligibleAt: row.nextEligibleAt };
@@ -292,9 +286,9 @@ function validateCounts(value: unknown, known: Set<string>, reservations: boolea
  * fresh quota. Known exhaustion/unavailability cannot be erased by stale data.
  */
 export function planResourceAssignment(input: ResourceAssignmentInput): ResourceAssignmentPlan {
-  if (!object(input) || !exact(input, ['pool', 'observations', 'allowedWorkerIds', 'activeCounts', 'taskReservationCounts', 'nowMs'],
+  if (!isPlainObjectRecord(input) || !exact(input, ['pool', 'observations', 'allowedWorkerIds', 'activeCounts', 'taskReservationCounts', 'nowMs'],
     ['quotaScopeExcludedWorkerIds', 'bridgeEvidence', 'bridgeDispatchUnavailable']) ||
-      input.bridgeEvidence !== undefined && !object(input.bridgeEvidence) ||
+      input.bridgeEvidence !== undefined && !isPlainObjectRecord(input.bridgeEvidence) ||
       input.bridgeDispatchUnavailable !== undefined && input.bridgeDispatchUnavailable !== true ||
       !integer(input.nowMs, 0, Date.parse('9999-12-31T23:59:59.999Z'))) {
     throw new Error('Invalid resource assignment: exact snapshot and bounded current time required');

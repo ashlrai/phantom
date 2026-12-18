@@ -69,8 +69,9 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { queueJournalPath } from '../queue/journal.js';
 import { estimateQueueStats, isQueueVisit, queueVisitKey, type QueueVisit } from '../queue/stats.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is stations × pools × two kinds. */
 export const QUEUE_VISIT_BACKLOG_MAX_ITEMS = 8;
@@ -128,11 +129,6 @@ export interface QueueVisitItemsOptions {
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 // ---------------------------------------------------------------------------
 // Fold — one pass over the journal tail

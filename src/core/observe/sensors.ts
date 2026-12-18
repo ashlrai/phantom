@@ -4,13 +4,10 @@
  * A stale number is not room and is not shown as a live used or limit.
  */
 import type { UsageWindow } from './types.js';
+import { asRecord } from '../util/is-record.js';
 
 const LANES = ['devin', 'codex-personal', 'claude-max', 'grok-ultra', 'terra'] as const;
 const STALE_MS = 15 * 60_000;
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
 
 function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -84,14 +81,14 @@ function windowFrom(raw: Record<string, unknown>, nowMs: number): UsageWindow | 
 
 /** Project a sensors report or a readings array. Invalid input is an empty unknown list. */
 export function projectSensors(raw: unknown, nowMs: number): UsageWindow[] {
-  const body = record(raw);
+  const body = asRecord(raw);
   if (!body) return [];
   const rows = Array.isArray(body['lanes']) ? body['lanes']
     : Array.isArray(body['readings']) ? body['readings']
     : Array.isArray(raw) ? raw as unknown[] : [];
   const byLane = new Map<string, UsageWindow>();
   for (const row of rows) {
-    const rec = record(row);
+    const rec = asRecord(row);
     if (!rec) continue;
     const view = windowFrom(rec, nowMs);
     if (view) byLane.set(view.lane, view);

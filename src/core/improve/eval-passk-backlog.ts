@@ -130,6 +130,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isNonNegativeInt } from '../util/is-finite-number.js';
 
 /** Items one call may emit: at most one per evidence axis. */
 export const EVAL_PASSK_MAX_ITEMS = 3;
@@ -258,11 +259,6 @@ export interface EvalPassKEvidence {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A non-negative safe integer, the shape every recorded count takes. */
-function nonNegativeInt(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
 /** A positive safe integer, the shape trials/k take. */
 function positiveInt(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 1;
@@ -304,7 +300,7 @@ export function parseEvalPassKReportDoc(value: unknown): EvalPassKReportSummary 
   if (!isRecord(dataset)) return null;
   const datasetSha = dataset['sha256'];
   const datasetTasks = dataset['tasks'];
-  if (typeof datasetSha !== 'string' || datasetSha === '' || !nonNegativeInt(datasetTasks)) return null;
+  if (typeof datasetSha !== 'string' || datasetSha === '' || !isNonNegativeInt(datasetTasks)) return null;
   const trials = report['trials'];
   const k = report['k'];
   if (!positiveInt(trials) || !positiveInt(k) || (k as number) > (trials as number)) return null;
@@ -313,7 +309,7 @@ export function parseEvalPassKReportDoc(value: unknown): EvalPassKReportSummary 
   for (const raw of rawLanes) {
     if (!isRecord(raw)) return null;
     if (fieldText(raw['lane'], 64) === '' || fieldText(raw['model'], 64) === '') return null;
-    if (!nonNegativeInt(raw['trialsTotal']) || !nonNegativeInt(raw['passesTotal'])) return null;
+    if (!isNonNegativeInt(raw['trialsTotal']) || !isNonNegativeInt(raw['passesTotal'])) return null;
     if (!unitRate(raw['meanPass1'])) return null;
     if (raw['meanPassAtK'] !== null && !unitRate(raw['meanPassAtK'])) return null;
     if (raw['meanPassPowK'] !== null && !unitRate(raw['meanPassPowK'])) return null;
@@ -321,7 +317,7 @@ export function parseEvalPassKReportDoc(value: unknown): EvalPassKReportSummary 
     for (const task of raw['tasks']) {
       if (!isRecord(task)) return null;
       if (fieldText(task['taskId'], 128) === '') return null;
-      if (!nonNegativeInt(task['trials']) || !nonNegativeInt(task['passes'])) return null;
+      if (!isNonNegativeInt(task['trials']) || !isNonNegativeInt(task['passes'])) return null;
       if (!unitRate(task['pass1'])) return null;
       if (task['passAtK'] !== null && !unitRate(task['passAtK'])) return null;
       if (task['passPowK'] !== null && !unitRate(task['passPowK'])) return null;

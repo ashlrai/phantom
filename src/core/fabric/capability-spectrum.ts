@@ -17,6 +17,7 @@ import {
   sha256,
   type ExecutionIdentityPublicResourceV1,
 } from './execution-identity.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 export const CAPABILITY_SPECTRUM_PROTOCOL = 'capability-spectrum-shadow-v1' as const;
 const CAPABILITY_SPECTRUM_OBSERVATION_MAX_AGE_MS = 5 * 60_000;
@@ -248,10 +249,6 @@ function localKind(value: unknown): value is LocalCapabilityKind {
   return ['compute', 'worktree', 'tool'].includes(String(value));
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 /** Hash a non-secret capability label before it enters the public projection. */
 export function digestCapabilityClassV1(capabilityKind: CapabilityKind, label: unknown): Digest | null {
   if (!kind(capabilityKind) || typeof label !== 'string' || !ENGINE_RE.test(label)) return null;
@@ -342,8 +339,8 @@ function lane(value: unknown): CapabilitySpectrumLaneV1 | null {
       kind: requirement['kind'], classDigest: requirement['classDigest'], units: Number(requirement['units']),
     });
   }
-  requirements.sort((left, right) => compareText(left.kind, right.kind) ||
-    compareText(left.classDigest, right.classDigest));
+  requirements.sort((left, right) => codeUnitCompare(left.kind, right.kind) ||
+    codeUnitCompare(left.classDigest, right.classDigest));
   return {
     laneDigest: row['laneDigest'], queueRank: Number(row['queueRank']),
     sourceComplete: row['sourceComplete'], requirements,
@@ -430,7 +427,7 @@ function normalizeLocalInventory(resource: CapabilitySpectrumLocalResourceV1, as
 function spendOrder(left: CapabilitySpectrumInventoryV1, right: CapabilitySpectrumInventoryV1): number {
   const leftReset = left.resetAt === null ? Number.POSITIVE_INFINITY : Date.parse(left.resetAt);
   const rightReset = right.resetAt === null ? Number.POSITIVE_INFINITY : Date.parse(right.resetAt);
-  return leftReset - rightReset || compareText(left.resourceDigest, right.resourceDigest);
+  return leftReset - rightReset || codeUnitCompare(left.resourceDigest, right.resourceDigest);
 }
 
 function assignSpendPriorities(inventory: CapabilitySpectrumInventoryV1[]): void {
@@ -457,7 +454,7 @@ function projectLanes(
     reservationAuthority: false, dispatchAuthority: false,
   }));
   for (const candidate of lanes.sort((left, right) => left.queueRank - right.queueRank ||
-    compareText(left.laneDigest, right.laneDigest))) {
+    codeUnitCompare(left.laneDigest, right.laneDigest))) {
     if (!candidate.sourceComplete) {
       projected.push({
         laneDigest: candidate.laneDigest, queueRank: candidate.queueRank, state: 'degraded',
@@ -504,7 +501,7 @@ function projectLanes(
     });
   }
   return projected.sort((left, right) => left.queueRank - right.queueRank ||
-    compareText(left.laneDigest, right.laneDigest));
+    codeUnitCompare(left.laneDigest, right.laneDigest));
 }
 
 function projectContention(
@@ -533,7 +530,7 @@ function projectContention(
       state: trustedUnits === 0 && requestedUnits > 0 ? 'unavailable' as const
         : shortageUnits > 0 ? 'contended' as const : 'clear' as const,
     };
-  }).sort((left, right) => compareText(left.kind, right.kind) || compareText(left.classDigest, right.classDigest));
+  }).sort((left, right) => codeUnitCompare(left.kind, right.kind) || codeUnitCompare(left.classDigest, right.classDigest));
 }
 
 /** Build a deterministic shadow view. Only shared identity collisions halt it. */
@@ -604,8 +601,8 @@ export function buildCapabilitySpectrumShadowV1(value: unknown): CapabilitySpect
     ...validLocals.map((item) => normalizeLocalInventory(item, asOfMs)),
   ];
   assignSpendPriorities(inventory);
-  inventory.sort((left, right) => compareText(left.kind, right.kind) ||
-    compareText(left.classDigest, right.classDigest) || spendOrder(left, right));
+  inventory.sort((left, right) => codeUnitCompare(left.kind, right.kind) ||
+    codeUnitCompare(left.classDigest, right.classDigest) || spendOrder(left, right));
 
   const invalidLaneDigests = input['lanes'].map((candidate) => {
     const row = record(candidate);
@@ -752,8 +749,8 @@ function verifyCapabilitySpectrumShadowEnvelopeV1(value: unknown): CapabilitySpe
   const typedInventory = row['inventory'] as CapabilitySpectrumInventoryV1[];
   const expectedInventory = typedInventory.map((item) => ({ ...item, spendPriority: null }));
   assignSpendPriorities(expectedInventory);
-  expectedInventory.sort((left, right) => compareText(left.kind, right.kind) ||
-    compareText(left.classDigest, right.classDigest) || spendOrder(left, right));
+  expectedInventory.sort((left, right) => codeUnitCompare(left.kind, right.kind) ||
+    codeUnitCompare(left.classDigest, right.classDigest) || spendOrder(left, right));
   if (canonicalJson(expectedInventory) !== canonicalJson(typedInventory)) return null;
 
   const seenLanes = new Set<string>();

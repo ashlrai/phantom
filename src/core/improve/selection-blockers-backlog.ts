@@ -109,6 +109,7 @@ import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '.
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { flatText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is bounded by lanes × kinds. */
 export const SELECTION_BLOCKERS_MAX_ITEMS = 10;
@@ -209,11 +210,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
-function flatText(value: string): string {
-  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-}
 
 /** A recorded count: finite and non-negative; anything else reads as unrecorded, never a guessed number. */
 function countValue(value: unknown): number | null {
@@ -469,13 +465,6 @@ export function foldSelectionBlockers(
 const EVIDENCE = 'The evidence is <ashlr>/agent-actions/<UTC-date>.jsonl under the Phantom state directory ($ASHLR_HOME when absolute, else ~/.ashlr — agentActionsDir() in src/core/fleet/agent-action-ledger.ts) — one append-only partition per UTC day named for the row\'s own timestamp, never rotated or deleted. recordAgentAction appends one sanitized AgentActionEvent per fleet action; the daemon loop\'s recordQueueSelectionAgentAction (src/core/daemon/loop.ts) writes one kind:\'selection\' action \'daemon:selection\' row per tick that reaches the claim stage with a non-empty backlog, carrying the selection gates\' per-tick tallies in `counts` (backlogItems, eligibleItems, pendingBlocked, cooldownBlocked, attemptCapBlocked, routeBlocked, fastRepairCooldown, rawSelectCount, selectCount, selected, claimed) plus the claim verdict as outcome (\'ok\' claimed work, \'blocked\' eligible work but zero claims, \'skipped\' nothing eligible) and the drain lane as a \'drain:<mode>\' tag. Its only readers until this feed were the web workspace card and control recent-actions list, the verse outcome-task context and fleet-live projections, the autonomy attempt/trajectory record folds, and agent-actions-backlog\'s failed/unknown recurrence cells — bounded views and a different outcome vocabulary, never a fold of the gate tallies. Dry-run ticks record the same action tagged \'dry-run\' and are excluded here.';
 
 const NO_CHANGE = 'If the window has rolled forward, the gated or claim-starved rows were a transient burst the later selections recovered from, the recorded blockers name designed backpressure or an owner-intended hold (pending-proposal dedupe doing its job while merges catch up, cooldowns spacing retries, attempt caps parking exhausted items, routes legitimately unavailable for the enrolled fleet), the cause is owner-side or pinned ops machinery (credentials, billing, host resources, the installed schedules, the Security-reviewed files under contrib/mac and ~/.ashlr-runs/bin), or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncatedFiles: number, invalidRows: number, unreadableFiles: number, outsideWindow: number, dryRun: number): string {
   const notes: string[] = [];

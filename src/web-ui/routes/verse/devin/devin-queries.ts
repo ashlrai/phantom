@@ -29,6 +29,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import { refreshActivity } from '../shell/useActivity.js';
 import type { OptionalRead } from '../command/surface-data.js';
 import { narrowDevinOverview } from './devin-model.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const DEVIN_KEY = 'verse-devin';
 export const DEVIN_POLL_MS = 60_000;
@@ -47,10 +48,6 @@ export class DevinLaunchRefusedError extends Error {
     super(message);
     this.name = 'DevinLaunchRefusedError';
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function absence(err: unknown): string {

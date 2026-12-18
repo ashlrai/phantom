@@ -17,6 +17,7 @@ import {
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameNode, isPrivateFileStat } from '../util/fs-identity.js';
 
 const SHA_RE = /^[a-f0-9]{40}$/;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
@@ -28,19 +29,9 @@ export function getRemoteHandoffKeyDiagnostic(): string | null {
   return reconciliationKeyDiagnostic;
 }
 
-
 function privateDir(stat: Stats): boolean {
   return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function storageHome(): string {
@@ -109,7 +100,7 @@ function loadDedicatedKey(create: boolean): Buffer | null {
         fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
         const opened = fstatSync(fd);
         uncommitted = opened;
-        if (!privateFile(opened)) return null;
+        if (!isPrivateFileStat(opened)) return null;
         const createdAssurance = assurePrivateStoragePath(path, 'file', 'secure-created', {
           anchorPath: storageHome(),
         });
@@ -118,14 +109,14 @@ function loadDedicatedKey(create: boolean): Buffer | null {
           return null;
         }
         const assured = lstatSync(path);
-        if (!privateFile(assured) || !sameNode(opened, assured) || assured.size !== 0) return null;
+        if (!isPrivateFileStat(assured) || !sameNode(opened, assured) || assured.size !== 0) return null;
         if (writeSync(fd, bytes) !== bytes.length) return null;
         fchmodSync(fd, 0o600);
         fsyncSync(fd);
         closeSync(fd);
         fd = undefined;
         const installed = lstatSync(path);
-        if (!privateFile(installed) || !sameNode(opened, installed) || installed.size !== 32) return null;
+        if (!isPrivateFileStat(installed) || !sameNode(opened, installed) || installed.size !== 32) return null;
         fsyncDirectory(dirname(path));
         uncommitted = undefined;
       } catch (error) {
@@ -134,7 +125,7 @@ function loadDedicatedKey(create: boolean): Buffer | null {
     }
     if (!existsSync(path)) return null;
     const named = lstatSync(path);
-    if (!privateFile(named) || named.size !== 32) return null;
+    if (!isPrivateFileStat(named) || named.size !== 32) return null;
     const existingAssurance = assurePrivateStoragePath(path, 'file', 'inspect-existing', {
       anchorPath: storageHome(),
     });
@@ -143,15 +134,15 @@ function loadDedicatedKey(create: boolean): Buffer | null {
       return null;
     }
     const assured = lstatSync(path);
-    if (!privateFile(assured) || !sameNode(named, assured) || assured.size !== named.size) return null;
+    if (!isPrivateFileStat(assured) || !sameNode(named, assured) || assured.size !== named.size) return null;
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || !sameNode(named, opened) || opened.size !== 32) return null;
+    if (!isPrivateFileStat(opened) || !sameNode(named, opened) || opened.size !== 32) return null;
     const bytes = Buffer.alloc(32);
     if (readSync(fd, bytes, 0, 32, 0) !== 32) return null;
     const after = fstatSync(fd);
     const reboundFile = lstatSync(path);
-    if (!privateFile(after) || !privateFile(reboundFile) || !sameNode(opened, after) ||
+    if (!isPrivateFileStat(after) || !isPrivateFileStat(reboundFile) || !sameNode(opened, after) ||
       !sameNode(after, reboundFile) || after.size !== 32) return null;
     return bytes;
   } catch { return null; }

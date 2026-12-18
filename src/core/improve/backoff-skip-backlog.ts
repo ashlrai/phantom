@@ -70,6 +70,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerLane } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** Items one call may emit; cells are bounded by lane x closed-vocabulary diversity. */
 export const BACKOFF_SKIP_MAX_ITEMS = 10;
@@ -160,10 +161,6 @@ export interface BackoffSkipCell {
   lastSeen: string | null;
 }
 
-function dayOf(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
 interface SkipRow {
   family: 'usage' | 'auth';
   event: string;
@@ -240,7 +237,7 @@ export function foldBackoffSkipCells(text: string, nowMs: number, windowMs: numb
     }
     cell.rows += 1;
     cell.jobIds.add(parsed.job);
-    cell.days.add(dayOf(ms));
+    cell.days.add(utcDay(ms));
     if (SAFE_JOB_ID.test(parsed.job)
         && cell.examples.length < MAX_EXAMPLE_JOBS && !cell.examples.includes(parsed.job)) {
       cell.examples.push(parsed.job);

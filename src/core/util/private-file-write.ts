@@ -17,20 +17,16 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { fsyncDirectory } from './durability.js';
 import { assurePrivateStoragePath } from './private-storage.js';
 import { ownedByCurrentUser } from './stable-file-read.js';
+import { sameIdentity } from './fs-identity.js';
 
 export interface PrivateFileWriteOptions {
   anchorPath: string;
   label: string;
 }
 
-
 function safeRegularFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&
     ownedByCurrentUser(stat.uid) && (process.platform === 'win32' || (stat.mode & 0o022n) === 0n);
-}
-
-function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function removeExactPath(path: string, identity: BigIntStats | undefined): void {

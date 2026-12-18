@@ -23,6 +23,7 @@ import {
   type MissionReconcileSuggestionV1,
 } from './mission-reconcile-shadow.js';
 import type { BriefingAdoptionPreview } from './strategist.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 export interface MissionShadowObservationInput extends MissionObservationCaptureInput {
   preview: BriefingAdoptionPreview;
@@ -69,10 +70,6 @@ export type MissionShadowObservation =
       reason: Exclude<MissionShadowObservationReason, 'would-create' | MissionReconcileShadowHoldReason | 'receipt-missing'>;
       suggestion: null;
     });
-
-function codeUnitCompare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
 
 function latestReceiptForMission(
   receipts: readonly MissionObservationReceiptV1[],

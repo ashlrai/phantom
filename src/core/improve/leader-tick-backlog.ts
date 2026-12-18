@@ -84,7 +84,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the four adverse classes bound the cells. */
 export const LEADER_TICK_BACKLOG_MAX_ITEMS = 8;
@@ -108,8 +109,7 @@ const LEADER_TICK_TAIL_BYTES = 4 * 1024 * 1024;
 export const LEADER_TICK_LOG_RELATIVE = 'watch/leader-tick.log';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct sample messages quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 /** Distinct plan reasons / restock rc codes quoted inside one prompt before the rest is summarized. */
@@ -286,13 +286,8 @@ export interface LeaderTickFold {
 const newStat = (verdict: LeaderTickVerdict): LeaderTickStat =>
   ({ verdict, count: 0, days: new Set(), samples: [], sampleOverflow: false, reasons: new Set(), rcCodes: new Set(), firstMs: null, lastMs: null });
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function addSample(stat: LeaderTickStat, detail: string): void {
-  const cleaned = fieldText(detail === '' ? '-' : detail);
+  const cleaned = fieldText(detail === '' ? '-' : detail, 160);
   if (cleaned === '') return;
   if (stat.samples.includes(cleaned)) return;
   if (stat.samples.length >= PROMPT_SAMPLES_MAX) { stat.sampleOverflow = true; return; }

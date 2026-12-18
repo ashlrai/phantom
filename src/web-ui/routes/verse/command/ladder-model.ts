@@ -25,6 +25,7 @@ import type {
 } from '../../../../core/verse/autonomy-ladder.js';
 import type { ChipTone } from './authority-model.js';
 import { formatDateTime } from '../../../components/format/locale-format.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -32,10 +33,6 @@ const DAY = 24 * HOUR;
 
 /** Re-approve is offered once the grant has less than this left (the chip warns at 3 days; this card earlier). */
 export const GRANT_WARN_MS = 7 * DAY;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');
 

@@ -86,8 +86,9 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { fleetCoordinationPath } from '../fleet/coordination.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by the window's own event diversity. */
 export const COORDINATION_MAX_ITEMS = 8;
@@ -106,8 +107,7 @@ const COORDINATION_TAIL_BYTES = 4 * 1024 * 1024;
 const MAX_EVENT_LINE_CHARS = 16 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded identifiers and tasks are unbounded text; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Task text quoted inside one prompt before the remainder is elided. */
 const MAX_TASK_CHARS = 120;
 /** Repos / agents / days quoted inside one prompt before the rest is summarized. */
@@ -122,11 +122,6 @@ export interface CoordinationItemsOptions {
   limit?: number;
   /** Clock anchoring the window, ms epoch (default: now). */
   now?: number;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const isIdent = (value: unknown): value is string =>
@@ -259,12 +254,12 @@ const NO_CHANGE = 'If the window has rolled forward, the claims or agents change
 const EVIDENCE = 'The evidence is fleet/coordination.jsonl under the Phantom state directory (~/.ashlr or $ASHLR_HOME, PHANTOM_FLEET_LEDGER_PATH overrides it), the advisory claim ledger written by src/core/fleet/coordination.ts — `phm fleet coordination board --json` reads the live claims/messages/proposals, `phm fleet coordination returns --json` reads the RESULT receipts, and `phm fleet coordination <claim|release|return|handoff|post|assign>` appends the lifecycle events this fold counts (the expiry itself is journaled by reapExpiredClaims in src/core/fleet/claim-lease-reap.ts when the next mutation or board read notices expiresAt has passed).';
 
 function leasePrompt(cell: LeaseCell): string {
-  const owner = fieldText(cell.owner);
+  const owner = fieldText(cell.owner, 96);
   const days = [...cell.days].sort();
   const repos = [...cell.repos.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const repoText = repos.length === 0
     ? 'no claim row for them survives in the bounded tail, so the work repos are unknown'
-    : repos.slice(0, MAX_PROMPT_EXAMPLES).map(([repo, count]) => `'${fieldText(repo)}' (${count})`).join(', ')
+    : repos.slice(0, MAX_PROMPT_EXAMPLES).map(([repo, count]) => `'${fieldText(repo, 96)}' (${count})`).join(', ')
       + (repos.length > MAX_PROMPT_EXAMPLES ? `, and ${repos.length - MAX_PROMPT_EXAMPLES} more` : '');
   return [
     `Phantom's fleet coordination ledger shows agent '${owner}'s claims keep expiring mid-lease — ${cell.claims.size} distinct claims lease-expired across ${days.length} days inside the ${Math.round(COORDINATION_WINDOW_MS / 86_400_000)}-day window.`,
@@ -278,7 +273,7 @@ function leasePrompt(cell: LeaseCell): string {
 }
 
 function leaseItem(cell: LeaseCell, repo: string): CloudBacklogItem {
-  const owner = fieldText(cell.owner);
+  const owner = fieldText(cell.owner, 96);
   const id = `coord-lease-${createHash('sha256').update(`coord-lease:${owner.toLowerCase()}`).digest('hex').slice(0, 16)}`;
   return {
     id,
@@ -291,10 +286,10 @@ function leaseItem(cell: LeaseCell, repo: string): CloudBacklogItem {
 }
 
 function handoffPrompt(cell: HandoffCell): string {
-  const repo = fieldText(cell.repo);
+  const repo = fieldText(cell.repo, 96);
   const task = fieldText(cell.task, MAX_TASK_CHARS);
   const days = [...cell.days].sort();
-  const agents = [...new Set(cell.agents.map((agent) => fieldText(agent)))].slice(0, MAX_PROMPT_EXAMPLES);
+  const agents = [...new Set(cell.agents.map((agent) => fieldText(agent, 96)))].slice(0, MAX_PROMPT_EXAMPLES);
   const agentText = agents.length === 0 ? 'unrecorded' : agents.join(', ');
   return [
     `Phantom's fleet coordination ledger shows work on ${repo} — "${task}" — keeps changing hands: ${cell.handoffs} handoffs across ${cell.claims.size} distinct claims in ${days.length} days inside the ${Math.round(COORDINATION_WINDOW_MS / 86_400_000)}-day window.`,
@@ -308,7 +303,7 @@ function handoffPrompt(cell: HandoffCell): string {
 }
 
 function handoffItem(cell: HandoffCell, repo: string): CloudBacklogItem {
-  const displayRepo = fieldText(cell.repo);
+  const displayRepo = fieldText(cell.repo, 96);
   const displayTask = fieldText(cell.task, MAX_TASK_CHARS);
   const task = displayTask.length > 60 ? `${displayTask.slice(0, 59)}…` : displayTask;
   const id = `coord-handoff-${createHash('sha256').update(`coord-handoff:${cell.workKey}`).digest('hex').slice(0, 16)}`;
@@ -374,7 +369,7 @@ export async function coordinationBacklogItems(opts: CoordinationItemsOptions): 
         cell.days.add(utcDay(reap.at));
         const claim = claims.get(reap.id);
         if (claim !== undefined) {
-          const repoKey = fieldText(claim.repo).toLowerCase();
+          const repoKey = fieldText(claim.repo, 96).toLowerCase();
           cell.repos.set(repoKey, (cell.repos.get(repoKey) ?? 0) + 1);
         }
       }

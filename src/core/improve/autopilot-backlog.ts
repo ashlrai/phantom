@@ -86,7 +86,8 @@ import { join } from 'node:path';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-PR stop cells are the only unbounded set and the cap bounds them. */
 export const AUTOPILOT_BACKLOG_MAX_ITEMS = 8;
@@ -112,8 +113,7 @@ const AUTOPILOT_TAIL_BYTES = 512 * 1024;
 const AUTOPILOT_JOURNAL_RELATIVE = join('autopilot', 'outcomes.jsonl');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct stop reasons / refusal details quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 /** Distinct PR numbers quoted inside one repo-cell prompt before the rest is summarized. */
@@ -166,11 +166,6 @@ export interface AutopilotRow {
   reason: string;
   result: string;
   detail: string[];
-}
-
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
@@ -266,7 +261,7 @@ const newRepoFold = (): RepoFold => ({
 function tallySample(tally: RepoTally, detail: readonly string[]): void {
   const seen = new Set<string>();
   for (const raw of detail) {
-    const line = fieldText(raw);
+    const line = fieldText(raw, 160);
     if (line === '' || seen.has(line)) continue;
     seen.add(line);
     if (!tally.samples.has(line) && tally.samples.size >= PROMPT_SAMPLES_MAX * 4) continue;
@@ -298,7 +293,7 @@ export function foldAutopilotRows(
       track.days.add(row.utcDay);
       track.firstMs = Math.min(track.firstMs, row.atMs);
       track.lastMs = Math.max(track.lastMs, row.atMs);
-      const reason = fieldText(row.reason) || '(unrecorded reason)';
+      const reason = fieldText(row.reason, 160) || '(unrecorded reason)';
       if (track.reasons.has(reason) || track.reasons.size < PROMPT_SAMPLES_MAX * 4) {
         track.reasons.set(reason, (track.reasons.get(reason) ?? 0) + 1);
       }

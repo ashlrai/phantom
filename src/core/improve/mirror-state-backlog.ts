@@ -108,6 +108,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { mirrorSlug, mirrorStateRoot, parseNameWithOwner } from '../fleet/mirrors.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { asString } from '../util/as-string.js';
 
 /** Items one call may emit; the cell space is per-mirror sync failures plus one unreadable cell. */
 export const MIRROR_STATE_BACKLOG_MAX_ITEMS = 8;
@@ -194,10 +195,6 @@ export type MirrorStateDirRead =
   | { state: 'unreadable'; reason: string }
   | { state: 'read'; files: MirrorStateFileEntry[]; truncated: boolean };
 
-function str(value: unknown): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
 /**
  * Parse one record the way readMirrorState accepts it: a JSON object
  * with v === 1 and a nameWithOwner that is already the canonical
@@ -222,17 +219,17 @@ export function parseMirrorStateRecord(value: unknown): MirrorStateRecord | null
     const dr = d as Record<string, unknown>;
     const status = dr['status'];
     if (status === 'installed' || status === 'none' || status === 'failed') {
-      deps = { status, error: str(dr['error']), at: str(dr['at']) };
+      deps = { status, error: asString(dr['error']), at: asString(dr['at']) };
     }
   }
   const headSha = row['headSha'];
   return {
     nameWithOwner: identity.nameWithOwner,
-    base: str(row['base']),
+    base: asString(row['base']),
     lastSyncOk: typeof row['lastSyncOk'] === 'boolean' ? row['lastSyncOk'] : null,
-    lastSyncAt: str(row['lastSyncAt']),
+    lastSyncAt: asString(row['lastSyncAt']),
     headSha: typeof headSha === 'string' && HEAD_SHA_RE.test(headSha) ? headSha : null,
-    lastError: str(row['lastError']),
+    lastError: asString(row['lastError']),
     lastAuth: row['lastAuth'] === 'token' || row['lastAuth'] === 'anonymous' ? row['lastAuth'] : null,
     deps,
   };

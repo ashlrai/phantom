@@ -107,7 +107,8 @@ import {
   type OutsidePrScanJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Agent cells one call may emit; the attribution table bounds the slug space. */
 export const OUTSIDE_PR_AGENT_MAX_ITEMS = 8;
@@ -186,11 +187,6 @@ export interface OutsidePrAgentBacklogCell {
   /** ISO bounds of the reverted merges' mergedAt; null when none carried a parseable one. */
   firstMerged: string | null;
   lastMerged: string | null;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mergedAt);

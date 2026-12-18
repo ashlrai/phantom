@@ -73,7 +73,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended fingerprint cells. */
 export const DESKTOP_ERROR_BACKLOG_MAX_ITEMS = 12;
@@ -95,8 +96,7 @@ export const DESKTOP_ERROR_MIN_DAYS = 2;
 export const DESKTOP_ERROR_FILE_TAIL_BYTES = 3 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The writer's ingest contract bounds surface to 64 chars; a longer string is off-contract. */
 const MAX_SURFACE_CHARS = 64;
 /** The writer's fingerprint is 16 hex chars; accept a bounded string and hash it for identity. */
@@ -230,11 +230,6 @@ export interface DesktopErrorCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /**
  * Pure: fold validated rows into per-fingerprint tallies. Every record
  * is a crash — the writer has no non-adverse vocabulary — so all
@@ -294,13 +289,6 @@ const EVIDENCE = 'The evidence is desktop/errors.jsonl (and its single errors.1.
 
 const NO_CHANGE = 'If the window has rolled forward, the crashes were a one-off burst a restart or deploy already fixed, or the cause is owner-side or pinned ops machinery — report no-change and name the evidence.';
 
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
-
 function coverageNote(truncatedFiles: number, invalidRows: number, unreadableFiles: number, outsideWindow: number): string {
   const notes: string[] = [];
   if (truncatedFiles > 0) notes.push(`${truncatedFiles} ledger tail(s) dropped older rows, so every count is a lower bound`);
@@ -316,7 +304,7 @@ function surfaceText(surface: string): string {
 
 function crashPrompt(cell: DesktopErrorCell, truncatedFiles: number, invalidRows: number, unreadableFiles: number, outsideWindow: number): string {
   const surface = surfaceText(cell.surface);
-  const message = fieldText(cell.message) || 'no message recorded';
+  const message = fieldText(cell.message, 160) || 'no message recorded';
   const frame = fieldText(cell.stackFrame, STACK_FRAME_MAX);
   const version = cell.appVersion === null ? '' : ` Latest app version recorded: '${fieldText(cell.appVersion, 128)}'.`;
   const frameText = frame === '' ? 'No stack frame was recorded.' : ` First stack frame: '${frame}'.`;

@@ -38,6 +38,7 @@ import { hasReleasedPostMergeCredit } from './post-merge-credit.js';
 // cycle. See post-merge-credit-label.ts's doc comment for the full story.
 import { POST_MERGE_CREDIT_RELEASE_LABEL } from './post-merge-credit-label.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameNode } from '../util/fs-identity.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -229,7 +230,6 @@ function metadataText(value: unknown, maxBytes: number): string | null {
   return clean;
 }
 
-
 export function isSafeJudgeTraceFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
@@ -267,7 +267,7 @@ function appendTraceLine(path: string, line: string): boolean {
       0o600,
     );
     const stat = fstatSync(fd);
-    if (!isSafeJudgeTraceFile(stat) || (pathBefore && !sameFile(pathBefore, stat))) return false;
+    if (!isSafeJudgeTraceFile(stat) || (pathBefore && !sameNode(pathBefore, stat))) return false;
     fchmodSync(fd, 0o600);
     if (stat.size > 0) {
       const tail = Buffer.alloc(1);
@@ -278,8 +278,8 @@ function appendTraceLine(path: string, line: string): boolean {
     const pathAfter = lstatSync(path);
     const directoryAfter = lstatSync(dirname(path));
     if (
-      !isSafeJudgeTraceFile(pathAfter) || !sameFile(stat, pathAfter) ||
-      !isSafeJudgeTraceDirectory(directoryAfter) || !sameFile(directoryBefore, directoryAfter)
+      !isSafeJudgeTraceFile(pathAfter) || !sameNode(stat, pathAfter) ||
+      !isSafeJudgeTraceDirectory(directoryAfter) || !sameNode(directoryBefore, directoryAfter)
     ) return false;
     return true;
   } catch {
@@ -411,10 +411,6 @@ function pushStopReason(reasons: JudgeTraceReadStopReason[], reason: JudgeTraceR
   if (!reasons.includes(reason)) reasons.push(reason);
 }
 
-function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 function readTraceFile(
   path: string,
   maxBytes: number,
@@ -428,7 +424,7 @@ function readTraceFile(
     if (Number(pathBefore.size) > maxBytes) return { ok: false, reason: 'byte-limit' };
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const before = fstatSync(fd);
-    if (!isSafeJudgeTraceFile(before) || !sameFile(pathBefore, before)) {
+    if (!isSafeJudgeTraceFile(before) || !sameNode(pathBefore, before)) {
       return { ok: false, reason: 'io-error' };
     }
     const size = Number(before.size);
@@ -441,8 +437,8 @@ function readTraceFile(
       pathAfter.isSymbolicLink() ||
       !pathAfter.isFile() ||
       !isSafeJudgeTraceFile(after) ||
-      !sameFile(before, after) ||
-      !sameFile(after, pathAfter) ||
+      !sameNode(before, after) ||
+      !sameNode(after, pathAfter) ||
       Number(after.size) !== size ||
       bytesRead !== size
     ) return { ok: false, reason: 'io-error' };
@@ -664,7 +660,7 @@ export function readJudgeTracesDetailed(filter: ReadJudgeTracesOptions = {}): Ju
     }
     try {
       const dirAfter = lstatSync(dir);
-      if (!isSafeJudgeTraceDirectory(dirAfter) || !sameFile(dirBefore, dirAfter) ||
+      if (!isSafeJudgeTraceDirectory(dirAfter) || !sameNode(dirBefore, dirAfter) ||
         dirBefore.mtimeMs !== dirAfter.mtimeMs || dirBefore.ctimeMs !== dirAfter.ctimeMs) {
         pushStopReason(result.stopReasons, 'io-error');
         result.complete = false;

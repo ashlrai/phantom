@@ -60,7 +60,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, coverageNote } from './backlog-shared.js';
 
 /** Items one call may emit; (kind, subject) cells are bounded by ask-kind diversity. */
 export const ASKS_BACKLOG_MAX_ITEMS = 8;
@@ -137,11 +138,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 /** Normalize a journal-recorded string for cell identity: trimmed, lowercased, bounded. */
 function cellKeyText(value: unknown, max = MAX_FIELD_CHARS): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, max) : '';
-}
-
-/** Journal-recorded strings are untrusted text; scrub secrets and home paths, flatten, cap. */
-function fieldText(value: string, max = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /**
@@ -304,13 +300,6 @@ const EVIDENCE = 'The evidence is asks-ledger.jsonl under the fleet runs directo
 
 const NO_CHANGE = 'If the kind is correctly owner-gated — a credential, 2FA, device or payment ask that only Mason may answer — or the recorded window no longer reproduces on the default branch, or the recurrence is pinned ops machinery this repo must not rewrite — report no-change and name the evidence.';
 
-function coverageNote(truncated: boolean, invalidRows: number): string {
-  const notes: string[] = [];
-  if (truncated) notes.push('the bounded tail dropped older rows, so every count is a lower bound');
-  if (invalidRows > 0) notes.push(`${invalidRows} malformed or off-contract lines dropped`);
-  return notes.length === 0 ? '' : ` ${notes.join('; ')}.`;
-}
-
 function spanText(cell: AskCell): string {
   if (!Number.isFinite(cell.firstAtMs) || !Number.isFinite(cell.lastAtMs)) return '';
   const first = new Date(cell.firstAtMs).toISOString();
@@ -319,23 +308,23 @@ function spanText(cell: AskCell): string {
 }
 
 function kindLabel(cell: AskCell): string {
-  const kind = fieldText(cell.kind);
-  const subject = fieldText(cell.subject);
+  const kind = fieldText(cell.kind, 80);
+  const subject = fieldText(cell.subject, 80);
   return subject === '' ? `'${kind}'` : `'${kind}' on '${subject}'`;
 }
 
 function typeText(cell: AskCell): string {
-  return [...cell.types.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `'${fieldText(t)}' ×${n}`).join(', ');
+  return [...cell.types.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `'${fieldText(t, 80)}' ×${n}`).join(', ');
 }
 
 function channelText(cell: AskCell): string {
   if (cell.channels.size === 0) return '';
-  return ` Answered via ${[...cell.channels].sort().map((c) => `'${fieldText(c)}'`).join(', ')}.`;
+  return ` Answered via ${[...cell.channels].sort().map((c) => `'${fieldText(c, 80)}'`).join(', ')}.`;
 }
 
 function decisionText(cell: AskCell): string {
   if (cell.decisions.size === 0) return '';
-  return ` Decisions recorded: ${[...cell.decisions.entries()].sort((a, b) => b[1] - a[1]).map(([d, n]) => `'${fieldText(d)}' ×${n}`).join(', ')}.`;
+  return ` Decisions recorded: ${[...cell.decisions.entries()].sort((a, b) => b[1] - a[1]).map(([d, n]) => `'${fieldText(d, 80)}' ×${n}`).join(', ')}.`;
 }
 
 function samplesText(cell: AskCell): string {
@@ -347,7 +336,7 @@ function samplesText(cell: AskCell): string {
 function sensorText(kind: string, fleetActions: FleetActionCounts): string {
   const n = fleetActions.get(kind) ?? 0;
   if (n === 0) return '';
-  return ` The fleet's own sensor self-answered ${n} '${fieldText(kind)}' ask(s) in the same window — the self-answer path exists but is not covering every case.`;
+  return ` The fleet's own sensor self-answered ${n} '${fieldText(kind, 80)}' ask(s) in the same window — the self-answer path exists but is not covering every case.`;
 }
 
 function cellTitle(cell: AskCell): string {
@@ -361,11 +350,11 @@ function cellPrompt(cell: AskCell, fleetActions: FleetActionCounts, truncated: b
     ? 'usage asks carry a self-answer sensor (asksOrAnswerWithSensor in asks-sensor.ts reads a fresh usage reading and records a fleet-action instead of raising the ask), so a Mason answer means the sensor lacked a fresh reading'
     : cell.kind === 'approval' || cell.kind === 'payment'
       ? `${cell.kind} asks are owner decisions by design — a recurrence is either correctly gated or a standing rule/approval the fleet should already hold`
-      : `'${fieldText(cell.kind)}' asks reaching Mason may be correctly owner-gated (credentials, 2FA, device or payment per the constitution) or a coverage gap — the recorded evidence decides`;
+      : `'${fieldText(cell.kind, 80)}' asks reaching Mason may be correctly owner-gated (credentials, 2FA, device or payment per the constitution) or a coverage gap — the recorded evidence decides`;
   return [
     `Phantom's NEEDS-MASON answers ledger shows ask kind ${label} needing Mason's answer repeatedly — the self-improvement work this backlog exists for.`,
     '',
-    `Inside the 7-day window the ledger recorded ${cell.rows} mason-sourced '${fieldText(cell.kind)}' answer row(s)${cell.subject === '' ? '' : ` on subject '${fieldText(cell.subject)}'`} across ${cell.days.size} distinct UTC day(s).${spanText(cell)} Types: ${typeText(cell)}.${channelText(cell)}${decisionText(cell)}${coverageNote(truncated, invalidRows)}`,
+    `Inside the 7-day window the ledger recorded ${cell.rows} mason-sourced '${fieldText(cell.kind, 80)}' answer row(s)${cell.subject === '' ? '' : ` on subject '${fieldText(cell.subject, 80)}'`} across ${cell.days.size} distinct UTC day(s).${spanText(cell)} Types: ${typeText(cell)}.${channelText(cell)}${decisionText(cell)}${coverageNote(truncated, invalidRows)}`,
     '',
     `${kindNote}.${sensorText(cell.kind, fleetActions)}`,
     '',

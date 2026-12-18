@@ -30,6 +30,7 @@ import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { parseLeaderQuestionSubmission, LEADER_QUESTION_FORM_LIMITS, LEADER_QUESTION_REVISION_RE,
   type LeaderQuestionForm, type LeaderQuestionSubmission } from '../vision/leader-thread-types.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export type TelegramThreadKind =
   | 'message'
@@ -90,7 +91,7 @@ function validMessageId(value: unknown): value is number {
 }
 
 function validEntry(value: unknown): value is TelegramThreadEntry {
-  if (!object(value) || !validMessageId(value['tg']) || typeof value['at'] !== 'string' || typeof value['kind'] !== 'string' ||
+  if (!isPlainObjectRecord(value) || !validMessageId(value['tg']) || typeof value['at'] !== 'string' || typeof value['kind'] !== 'string' ||
       !['message', 'question', 'answer', 'memo', 'directive', 'update', 'action', 'notification', 'mason'].includes(value['kind'])) return false;
   return ['threadId', 'memoId', 'questionId'].every(key => value[key] === undefined || typeof value[key] === 'string') &&
     (value['actionIds'] === undefined || Array.isArray(value['actionIds']) && value['actionIds'].every(id => typeof id === 'string'));
@@ -234,12 +235,9 @@ const THREAD_ID = /^lt-\d{14}-[a-f0-9]{6}$/;
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).sort().join(',') === [...keys].sort().join(',');
 }
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
+
 export function validTelegramQuestionForm(value: unknown): value is LeaderQuestionForm {
-  if (!object(value) || value['schemaVersion'] !== 1 || typeof value['revision'] !== 'string' || !LEADER_QUESTION_REVISION_RE.test(value['revision']) ||
+  if (!isPlainObjectRecord(value) || value['schemaVersion'] !== 1 || typeof value['revision'] !== 'string' || !LEADER_QUESTION_REVISION_RE.test(value['revision']) ||
       typeof value['expiresAt'] !== 'string' || !Number.isFinite(Date.parse(value['expiresAt'])) ||
       new Date(value['expiresAt']).toISOString() !== value['expiresAt']) return false;
   if (value['mode'] === 'short-answer') return exactKeys(value, ['schemaVersion', 'revision', 'mode', 'expiresAt']);
@@ -252,7 +250,7 @@ export function validTelegramQuestionForm(value: unknown): value is LeaderQuesti
     options.join('; ').length <= LEADER_QUESTION_FORM_LIMITS.answerMaxChars;
 }
 function validDraft(value: unknown): value is TelegramQuestionDraft {
-  if (!object(value) || !exactKeys(value, ['token', 'namespace', 'questionId', 'threadId', 'form', 'revision',
+  if (!isPlainObjectRecord(value) || !exactKeys(value, ['token', 'namespace', 'questionId', 'threadId', 'form', 'revision',
       'selected', 'messageId', 'callbacks', 'claim']) || typeof value['token'] !== 'string' || !TOKEN.test(value['token']) ||
       typeof value['namespace'] !== 'string' || !HEX.test(value['namespace']) || typeof value['questionId'] !== 'string' ||
       !QUESTION_ID.test(value['questionId']) || typeof value['threadId'] !== 'string' || !THREAD_ID.test(value['threadId']) ||
@@ -266,7 +264,7 @@ function validDraft(value: unknown): value is TelegramQuestionDraft {
   if (!selected.every(index => Number.isInteger(index) && index >= 0 && index < (form.options?.length ?? 0)) ||
       new Set(selected).size !== selected.length || form.mode === 'single' && selected.length > 1) return false;
   if (value['claim'] === null) return true;
-  if (!object(value['claim']) || !exactKeys(value['claim'], ['submission', 'messageId', 'inboundMessageId'])) return false;
+  if (!isPlainObjectRecord(value['claim']) || !exactKeys(value['claim'], ['submission', 'messageId', 'inboundMessageId'])) return false;
   const submission = parseLeaderQuestionSubmission(value['claim']['submission']);
   return submission !== null && submission.formRevision === form.revision &&
     (submission.kind === 'text' ? form.mode === 'short-answer' && value['claim']['inboundMessageId'] !== null
@@ -322,7 +320,7 @@ function questionState<T>(operation: (drafts: TelegramQuestionDraft[]) => T): T 
         if (!read || read.truncated || before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
             before.ctimeMs !== after.ctimeMs || before.mtimeMs !== after.mtimeMs || before.mode !== after.mode) return null;
         const state: unknown = JSON.parse(read.text);
-        if (!object(state) || !exactKeys(state, ['schemaVersion', 'drafts']) || state['schemaVersion'] !== 1 ||
+        if (!isPlainObjectRecord(state) || !exactKeys(state, ['schemaVersion', 'drafts']) || state['schemaVersion'] !== 1 ||
             !Array.isArray(state['drafts']) || state['drafts'].length > QUESTION_KEEP || !state['drafts'].every(validDraft) ||
             new Set(state['drafts'].map(draft => draft.token)).size !== state['drafts'].length) return null;
         drafts = state['drafts'];

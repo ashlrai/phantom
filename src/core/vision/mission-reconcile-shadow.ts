@@ -14,6 +14,8 @@ import {
   verifyMissionObservationReceipt,
   type MissionObservationReceiptV1,
 } from './mission-receipt.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 export const MISSION_RECONCILE_SUGGESTION_PROTOCOL = 'mission-reconcile-suggestion-v1' as const;
 export const MAX_MISSION_RECONCILE_PREVIEW_CANDIDATES = 24;
@@ -213,15 +215,6 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-function exactKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
-  const actual = Object.keys(value);
-  return actual.length === keys.size && actual.every((key) => keys.has(key));
-}
-
-function codeUnitCompare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function sha(domain: string, value: unknown): string {
@@ -470,7 +463,7 @@ export function planMissionReconcileShadow(
 
 function parseBasis(value: unknown): MissionReconcileSuggestionBasisV1 | null {
   const row = recordOf(value);
-  if (!row || !exactKeys(row, BASIS_KEYS) || typeof row['missionKey'] !== 'string' ||
+  if (!row || !hasExactKeys(row, BASIS_KEYS) || typeof row['missionKey'] !== 'string' ||
     !NODE_KEY_RE.test(row['missionKey']) || !Number.isSafeInteger(row['activeGoalThreshold']) ||
     (row['activeGoalThreshold'] as number) < 1 ||
     (row['activeGoalThreshold'] as number) > MAX_MISSION_RECONCILE_ACTIVE_GOAL_THRESHOLD) return null;
@@ -495,7 +488,7 @@ function parseBasis(value: unknown): MissionReconcileSuggestionBasisV1 | null {
 /** Strictly reconstruct a canonical all-false suggestion; unknown fields fail closed. */
 export function verifyMissionReconcileSuggestion(value: unknown): MissionReconcileSuggestionV1 | null {
   const row = recordOf(value);
-  if (!row || !exactKeys(row, SUGGESTION_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!row || !hasExactKeys(row, SUGGESTION_KEYS) || row['schemaVersion'] !== 1 ||
     row['protocol'] !== MISSION_RECONCILE_SUGGESTION_PROTOCOL ||
     row['recordType'] !== 'mission-reconcile-suggestion' || row['mode'] !== 'shadow' ||
     row['authority'] !== 'observation-only' || row['planningAuthority'] !== false ||
@@ -510,14 +503,14 @@ export function verifyMissionReconcileSuggestion(value: unknown): MissionReconci
   const bounds = recordOf(row['bounds']);
   const decision = recordOf(row['decision']);
   const effects = recordOf(row['effects']);
-  if (!basis || !bounds || !exactKeys(bounds, BOUNDS_KEYS) || bounds['maxSuggestions'] !== 1 ||
+  if (!basis || !bounds || !hasExactKeys(bounds, BOUNDS_KEYS) || bounds['maxSuggestions'] !== 1 ||
     bounds['maxGoalCreations'] !== 0 ||
     bounds['previewCandidateLimit'] !== MAX_MISSION_RECONCILE_PREVIEW_CANDIDATES ||
     !Number.isSafeInteger(bounds['activeGoalThreshold']) ||
     (bounds['activeGoalThreshold'] as number) < 1 ||
     (bounds['activeGoalThreshold'] as number) > MAX_MISSION_RECONCILE_ACTIVE_GOAL_THRESHOLD ||
     bounds['activeGoalThreshold'] !== basis.activeGoalThreshold ||
-    !decision || !exactKeys(decision, DECISION_KEYS) || !effects || !exactKeys(effects, EFFECT_KEYS) ||
+    !decision || !hasExactKeys(decision, DECISION_KEYS) || !effects || !hasExactKeys(effects, EFFECT_KEYS) ||
     Object.values(effects).some((effect) => effect !== false)) return null;
 
   const disposition = decision['disposition'];

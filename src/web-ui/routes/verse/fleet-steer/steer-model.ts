@@ -8,6 +8,7 @@
  */
 import type { VerseSeat } from '../../../../core/verse/types.js';
 import { buildAgentRoster, type AgentRoster } from '../../../data/agent-roster.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const WB_STEER_READ_PATH = '/api/wb/v1/steer';
 /** Mirror of STRAY_ID_PATTERN (core/fleet/stray-slots.ts) — what job.stop accepts. */
@@ -38,10 +39,6 @@ export interface SteerSnapshot {
   queue: SteerQueueLine[];
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function text(value: unknown, max = 240): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
 }
@@ -51,7 +48,7 @@ const sourceState = (value: unknown): SteerSourceState =>
   typeof value === 'string' && SOURCE_STATES.includes(value) ? value as SteerSourceState : 'unavailable';
 
 function queueLine(value: unknown): SteerQueueLine | null {
-  if (!record(value)) return null;
+  if (!isRecord(value)) return null;
   const id = text(value.id, 128), status = text(value.status, 20), priority = text(value.priority, 20);
   if (!id || !status || !priority) return null;
   return { id, status, priority, pool: text(value.pool, 80), tier: text(value.tier, 40), scope: text(value.scope) };
@@ -59,11 +56,11 @@ function queueLine(value: unknown): SteerQueueLine | null {
 
 /** Seats pass through to the roster adapter, which validates every field it copies. */
 function seats(value: unknown): VerseSeat[] {
-  return Array.isArray(value) ? value.filter((row): row is VerseSeat => record(row) && typeof row.id === 'string') : [];
+  return Array.isArray(value) ? value.filter((row): row is VerseSeat => isRecord(row) && typeof row.id === 'string') : [];
 }
 
 export function parseSteerSnapshot(value: unknown, now: number): SteerSnapshot {
-  const doc = record(value) ? value : null;
+  const doc = isRecord(value) ? value : null;
   const fleetState = sourceState(doc?.fleetState);
   let roster: AgentRoster | null = null;
   // fleet.v1 goes through the adapter untouched — it validates rows itself.

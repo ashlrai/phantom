@@ -101,6 +101,7 @@ import {
   type RouterOutcomeRead,
 } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { round, rateText, coverageText } from './backlog-shared.js';
 
 /** Items one call may emit; adverse cells sort deepest-churn first. */
 export const TASK_CHURN_BACKLOG_MAX_ITEMS = 8;
@@ -335,26 +336,6 @@ const NO_CHANGE = 'If the window has rolled forward, the task\'s recorded attemp
 const EVIDENCE = 'The evidence is the append-only jobs ledger metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR) folded by src/core/router/outcomes.ts into one router.outcome.v1 record per job over the retained tail window. contrib/mac/dispatchd.py\'s claim_identity spreads launch_precheck\'s attempt identity onto `claim` rows and the empty gate\'s `skipped_empty` declines: `task_hash` is the sha256 of the normalized task text alone — job id, scheduling attrs, case and whitespace excluded — so re-cuts under new job ids, re-routes across lanes and retries on newer bases share one identity (the same key the empty gate\'s task_empty_repeat_24h count uses); `prompt_hash`/`base_sha`/`rebase_hash` ride the same receipts. The fold keeps the newest recognized value per field: jobs claimed only through a batch session (`batch_claim`/`task_outcome` rows carry no identity spread) and non-dispatchd dialects record none and join no cell — a recorded floor, never a guessed grouping. `merged`/`reverted` are the standing merge and revert verdicts joined from the merge-events, reward-signal, authority and revert-outcomes ledgers; `skipped`/`deferred`/`noop` are the fleet\'s recorded launch-decline, keep-queued and terminal no-op verdicts; `empty`/`exit_code`/`failure_class`/`task_outcome` are the attempt\'s recorded finish verdicts.';
 
 const REPRO = 'Reproduce the fold read-only with `phm router outcomes --json` (or --runs-dir <dir>): it returns one router.outcome.v1 record per job carrying the `task_hash` field; group the records by `task_hash` and tally attempts (records per hash), decided (any recorded verdict), resolved (merged non-null), held (merged true, reverted not true), reverted (merged true, reverted true), closed (merged false), the recorded skip/defer/noop/empty verdicts and the cost/wall means — every rate over its own recorded denominator, unknown staying unknown.';
-
-/** Ledger health worth naming in a prompt: a degraded side ledger means the quoted tallies are recorded floors. */
-function coverageText(read: RouterOutcomeRead): string {
-  const parts: string[] = [];
-  if (read.spend_state !== 'read') parts.push(`the spend ledger is ${read.spend_state}, so cost_usd tallies are unrecorded`);
-  if (read.merge_events_state !== 'read') parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-verdict tallies are unrecorded`);
-  if (read.reward_state !== 'read') parts.push(`the reward-signal ledger is ${read.reward_state}, so reward-joined merge/cost evidence is unrecorded`);
-  if (read.revert_ledger_state !== 'read') parts.push(`the revert-outcomes ledger is ${read.revert_ledger_state}, so scan-detected reverts are unrecorded`);
-  if (read.authority_state !== 'read' && read.authority_state !== 'skipped') parts.push(`the authority ledger is ${read.authority_state}, so authority-joined reverts are unrecorded`);
-  return parts.length === 0 ? '' : ` Coverage: ${parts.join('; ')}.`;
-}
-
-function round(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
-}
-
-/** `rate=share(known)` over a recorded rate; 'unknown' when the fold recorded no denominator — never a guessed zero. */
-function rateText(rate: number | null, known: number, label: string): string {
-  return rate === null ? `${label}=unknown` : `${label}=${rate}(${known} known)`;
-}
 
 /** The cell's recorded tallies in one compact line every prompt quotes — denominators named, unknowns never zero-filled. */
 function talliesText(cell: TaskChurnCell): string {

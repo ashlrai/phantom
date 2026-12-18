@@ -91,6 +91,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { flatText } from './backlog-shared.js';
 
 /**
  * Freshness bound on observed_at. dispatchd ticks back-to-back under
@@ -140,11 +141,6 @@ export interface ProcessSnapshotVerdict {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
-function flatText(value: string): string {
-  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-}
 
 /**
  * Pure: validate the snapshot document against the writer's contract.

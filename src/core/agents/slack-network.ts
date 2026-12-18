@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { parseCommsConfirmation, parseTeamIdentities, type TeamIdentity } from './channel-policy.js';
+import { isRecord } from '../util/is-record.js';
 
 export const AGENT_NETWORK_TOML_MAX_BYTES = 256 * 1024;
 export const SLACK_MAP_MAX_ENTRIES = 64;
@@ -76,10 +77,6 @@ export interface AgentNetworkConfig {
   slack: SlackSection;
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 const SLACK_KEYS = new Set(['bridge_id', 'team_id', 'own_user_id', 'own_bot_id', 'bot_token_ref', 'app_token_ref', 'map']);
 const MAP_KEYS = new Set(['topic', 'channel']);
 
@@ -91,7 +88,7 @@ const MAP_KEYS = new Set(['topic', 'channel']);
 function parseSlackSection(doc: Record<string, unknown>): SlackBridgeConfig | null | undefined {
   if (!Object.hasOwn(doc, 'slack')) return undefined;
   const slack = doc['slack'];
-  if (!record(slack)) return null;
+  if (!isRecord(slack)) return null;
   if (Object.keys(slack).some((key) => !SLACK_KEYS.has(key))) return null;
   if (!isSlackTeamId(slack['team_id'])) return null;
   if (Object.hasOwn(slack, 'bridge_id') && !isBusLabel(slack['bridge_id'])) return null;
@@ -105,7 +102,7 @@ function parseSlackSection(doc: Record<string, unknown>): SlackBridgeConfig | nu
   const topics = new Set<string>();
   const channels = new Set<string>();
   for (const entry of rawMap) {
-    if (!record(entry) || Object.keys(entry).some((key) => !MAP_KEYS.has(key)) ||
+    if (!isRecord(entry) || Object.keys(entry).some((key) => !MAP_KEYS.has(key)) ||
         !isBusLabel(entry['topic']) || !isSlackChannelId(entry['channel'])) return null;
     const topic = entry['topic'];
     const channel = entry['channel'];
@@ -151,7 +148,7 @@ export function loadAgentNetworkConfig(options: { path?: string; home?: string }
   } catch {
     return { path, state: 'invalid', teamIdentities: [], slack: undefined };
   }
-  if (!record(doc)) return { path, state: 'invalid', teamIdentities: [], slack: undefined };
+  if (!isRecord(doc)) return { path, state: 'invalid', teamIdentities: [], slack: undefined };
   const slack = parseSlackSection(doc);
   return { path, state: 'ok', teamIdentities, slack: slack === null ? 'invalid' : slack };
 }

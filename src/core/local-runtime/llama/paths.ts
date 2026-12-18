@@ -10,15 +10,11 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-
-/** `~/.ashlr` — the hub root. */
-export function ashlrHome(): string {
-  return join(homedir(), '.ashlr');
-}
+import { stateRoot } from '../../util/state-root.js';
 
 /** `~/.ashlr/local-runtime` — this runtime's private state directory. */
 export function localRuntimeDir(): string {
-  return join(ashlrHome(), 'local-runtime');
+  return join(stateRoot(), 'local-runtime');
 }
 
 /** `~/.ashlr/local-runtime/llama-server.json` — the ownership record. */
@@ -40,7 +36,7 @@ export function launchAgentShimPath(): string {
 
 /** `~/.ashlr/logs` — where a supervised process's stdout/stderr land. */
 export function logsDir(): string {
-  return join(ashlrHome(), 'logs');
+  return join(stateRoot(), 'logs');
 }
 
 /** Absolute stdout log path for the supervised runtime. */
@@ -111,3 +107,5 @@ export function ollamaModelsRoot(): string {
   if (override) return override;
   return join(homedir(), '.ollama', 'models');
 }
+
+export { stateRoot as ashlrHome } from '../../util/state-root.js';

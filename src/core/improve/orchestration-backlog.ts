@@ -111,7 +111,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
 import { readLedgerFile } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Cells one call may emit: invalid journal, reserved, stale-admitted, capacity. */
 export const ORCHESTRATION_MAX_ITEMS = 4;
@@ -169,11 +170,6 @@ export interface OrchestrationItemsOptions {
 }
 
 type Receipt = OrchestrationJournal['receipts'][number];
-
-/** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const ageText = (ageMs: number): string =>
   ageMs >= 48 * 3_600_000 ? `${Math.floor(ageMs / 86_400_000)}d` : `${Math.max(1, Math.round(ageMs / 3_600_000))}h`;
