@@ -21,6 +21,8 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 ### Documentation
 
 - Link `docs/CODE-MODE.md` (`phm codemode status|compile|replay|savings|candidates`, shipped in 4.0.5) from the docs index, where it was reachable only through the generated `docs/llms.txt`.
+- Correct `docs/ROUTINES.md` examples to use the canonical `phm routines` spelling throughout the user-facing guide.
+- Add front-door pointers for `phm node readiness --json`, `phm fleet replay --json`, and voice command mode (`⌃⌥⇧V`) so README and the docs index match current commands and desktop behavior.
 
 ### Since v4.0.7
 

@@ -36,7 +36,6 @@
  *  - Shares the /api/events connection cap (registerSse / deregisterSse).
  */
 
-import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { AshlrConfig } from '../types.js';
@@ -48,6 +47,7 @@ import { getCachedWbGhStatus } from './fleet-status-cache.js';
 import { registerSse, deregisterSse, sseConnectionCapReached } from './api.js';
 import { sendJson } from './read-session.js';
 import { readWbSnapshot } from './wb-read-api.js';
+import { sha256Hex } from '../util/sha256.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -96,10 +96,6 @@ export function publishWbEvent(kind: WbEventKind, fields: WbEventFields = {}): v
 // ---------------------------------------------------------------------------
 // Digests — change detection for the poll-derived kinds
 // ---------------------------------------------------------------------------
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
 
 /**
  * The snapshot+budget digest input: exactly what GET /api/wb/v1/snapshot and
@@ -238,7 +234,7 @@ export function handleWbEventsSse(
   let lastGhDigest: string | null = null;
   let inFlight = false;
 
-  const digestOf = (value: unknown): string => sha256(JSON.stringify(value ?? null));
+  const digestOf = (value: unknown): string => sha256Hex(JSON.stringify(value ?? null));
 
   const tick = async (): Promise<void> => {
     if (ended || inFlight || congested) return;

@@ -14,6 +14,7 @@ import { credentialSpawnSync as spawnSync, providerSpawnSync } from '../integrat
 import type { ShipCheck, ShipGate } from '../types.js';
 import { loadConfig } from '../config.js';
 import { withToolEnv } from '../env-bridge.js';
+import { readJsonSyncOrNull } from '../util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -106,14 +107,7 @@ function summarizeErrOutput(preferred: string, fallback: string): string {
 
 /** Read and parse package.json in a project directory. Returns null on any failure. */
 function readPackageJson(projectPath: string): Record<string, unknown> | null {
-  try {
-    const pkgPath = join(projectPath, 'package.json');
-    if (!existsSync(pkgPath)) return null;
-    const raw = readFileSync(pkgPath, 'utf8');
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  return readJsonSyncOrNull<Record<string, unknown>>(join(projectPath, 'package.json'));
 }
 
 /** Extract the scripts map from a parsed package.json. */

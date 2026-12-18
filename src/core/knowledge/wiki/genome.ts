@@ -11,6 +11,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { toPosixPath } from '../../util/posix-path.js';
 import { scrubSecrets } from '../../util/scrub.js';
 import type { WikiGenomeNote } from './store.js';
 
@@ -51,7 +52,7 @@ export async function snapshotGenome(repo: string): Promise<GenomeSnapshot> {
         const st = await lstat(abs);
         if (!st.isFile() || st.size > MAX_NOTE_BYTES) continue;
         const raw = await readFile(abs, 'utf8');
-        const rel = path.relative(repo, abs).split(path.sep).join('/');
+        const rel = toPosixPath(path.relative(repo, abs));
         const heading = /^#{1,3}\s+(.+)$/m.exec(raw)?.[1]?.trim();
         const text = scrubSecrets(raw).slice(0, MAX_NOTE_CHARS);
         if (!text.trim()) continue;

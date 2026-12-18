@@ -38,6 +38,7 @@ import { constants } from 'node:fs';
 import { lstat, open, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { abortableSleep } from '../util/await-support.js';
 
 /** Matches the reader bound in runs-parked-queue.ts. */
 const MAX_READY_BYTES = 2 * 1024 * 1024;
@@ -201,7 +202,7 @@ export async function rewriteReadyRows(
   const changed = changedCount(before, after, touched);
   const verifyMs = Math.max(0, opts.verifyMs ?? 2000);
   const maxAttempts = Math.max(1, Math.floor(opts.attempts ?? 3));
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = opts.sleep ?? abortableSleep;
 
   let temp: string | undefined;
   try {

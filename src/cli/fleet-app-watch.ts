@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { FLEET_APPS } from '../core/fleet/app-await.js';
 import { selfCliPrefix, type AppsEnsureChildRunner } from './fleet-apps-ensure.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const execFileAsync = promisify(execFile);
 const usage = 'Usage: ashlr fleet app-watch <app> --duration-ms <1..300000> [--interval-ms <100..60000>] [--root <dir>] [--stop-file <path>] [--json | --jsonl]';
@@ -68,10 +69,7 @@ export async function cmdFleetAppWatch(args: string[], deps: FleetAppWatchDeps =
   let lastObservedState: 'running' | null = null;
   let outcome: 'completed' | 'failed' | 'cancelled' = 'completed';
   const signal = deps.signal;
-  const sleep = deps.sleep ?? ((ms: number, childSignal: AbortSignal) => new Promise<void>(resolve => {
-    const timer = setTimeout(resolve, ms);
-    childSignal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
-  }));
+  const sleep = deps.sleep ?? abortableSleep;
 
   const emitSummary = () => {
     const summary = { app, outcome, checks, recoveries, lastObservedState, elapsedMs: Math.max(0, Math.min(duration, Math.floor(elapsed()))) };

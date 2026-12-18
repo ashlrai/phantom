@@ -28,6 +28,7 @@
 
 import { makeColors, pad } from './ui.js';
 import { parsePositiveInt } from './args.js';
+import { cliErrorMessage } from './errors.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameInboxProposals } from '../core/agents/bus-cli-adapters.js';
 import type { Proposal, ProposalStatus } from '../core/types.js';
@@ -165,10 +166,9 @@ async function loadInboxConfig(
       loadConfig: () => import('../core/types.js').AshlrConfig;
     };
     return loadConfig();
-  } catch {
-    const msg = 'could not load config (src/core/config.ts).';
-    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
-    else console.error(col.red('error: ') + msg);
+  } catch (err) {
+    refuse(jsonMode, col, `Could not load Phantom configuration (${cliErrorMessage(err)}).`,
+      'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then check it with `phm config list`.');
     return null;
   }
 }
@@ -478,8 +478,7 @@ async function cmdInboxList(opts: InboxListOptions): Promise<number> {
 
   const storeOk = await loadStoreModule();
   if (!storeOk || !_listProposals) {
-    console.error(col.red('error: ') + 'inbox requires src/core/inbox/store.ts (M23 module not yet built).');
-    return 1;
+    return refuseIncompleteInstall(opts.json, col, 'its proposal store');
   }
 
   const all = _listProposals();
@@ -597,8 +596,7 @@ async function cmdInboxShow(id: string, jsonMode: boolean, openMd: boolean, fram
 
   const storeOk = await loadStoreModule();
   if (!storeOk || !_loadProposal) {
-    console.error(col.red('error: ') + 'inbox requires src/core/inbox/store.ts (M23 module not yet built).');
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'its proposal store');
   }
 
   if (!id) {
@@ -713,12 +711,7 @@ async function cmdInboxSubmit(id: string, yes: boolean, jsonMode: boolean): Prom
   const tty = process.stdout.isTTY === true;
   const col = makeColors(tty);
 
-  if (!tty && !yes) {
-    const msg = 'non-TTY: inbox submit requires --yes to prevent silent protected-PR submission';
-    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
-    else console.error(col.red('error: ') + msg);
-    return 2;
-  }
+  if (!tty && !yes) return refuseNeedsYes('submit', id, jsonMode, col);
   if (!id) {
     const msg = 'Usage: ashlr inbox submit <id> [--yes] [--json]';
     if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
@@ -728,10 +721,7 @@ async function cmdInboxSubmit(id: string, yes: boolean, jsonMode: boolean): Prom
 
   const storeOk = await loadStoreModule();
   if (!storeOk || !_loadProposal || !_listProposals) {
-    const msg = 'inbox proposal store is unavailable.';
-    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
-    else console.error(col.red('error: ') + msg);
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'its proposal store');
   }
   const proposal = resolveProposal(id);
   if (!proposal) {
@@ -739,9 +729,9 @@ async function cmdInboxSubmit(id: string, yes: boolean, jsonMode: boolean): Prom
     return 1;
   }
   if (proposal.status !== 'pending' && proposal.status !== 'awaiting-host-merge') {
-    const msg = `Proposal ${proposal.id.slice(0, 12)} is ${proposal.status}; submit requires pending or an existing authenticated host handoff.`;
-    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg, status: proposal.status }));
-    else console.error(col.yellow('warning: ') + msg);
+    refuse(jsonMode, col,
+      `Proposal ${proposal.id.slice(0, 12)} is ${proposal.status}; submit requires pending or an existing authenticated host handoff.`,
+      otherStateNext(proposal), proposal.status);
     return 1;
   }
   if (proposal.isPartial === true) {
@@ -784,10 +774,7 @@ async function cmdInboxSubmit(id: string, yes: boolean, jsonMode: boolean): Prom
 
   const mergeOk = await loadMergeModule();
   if (!mergeOk || !_submitProtectedPr) {
-    const msg = 'protected PR handoff module is unavailable.';
-    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
-    else console.error(col.red('error: ') + msg);
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'the protected PR handoff, so nothing was submitted');
   }
 
   const cfg = await loadInboxConfig(jsonMode, col);
@@ -828,16 +815,7 @@ async function cmdInboxApprove(id: string, yes: boolean, jsonMode: boolean): Pro
   const col = makeColors(tty);
 
   // Guard: non-TTY without --yes refuses
-  if (!tty && !yes) {
-    const msg = 'non-TTY: inbox approve requires --yes to prevent silent auto-approval';
-    if (jsonMode) {
-      console.log(JSON.stringify({ ok: false, error: msg }));
-    } else {
-      console.error(col.red('error: ') + msg);
-      console.error(col.dim('  Use `ashlr inbox approve <id> --yes` in non-interactive environments.'));
-    }
-    return 2;
-  }
+  if (!tty && !yes) return refuseNeedsYes('approve', id, jsonMode, col);
 
   if (!id) {
     const msg = 'Usage: ashlr inbox approve <id> [--yes] [--json]';
@@ -848,8 +826,7 @@ async function cmdInboxApprove(id: string, yes: boolean, jsonMode: boolean): Pro
 
   const storeOk = await loadStoreModule();
   if (!storeOk || !_loadProposal || !_setStatus) {
-    console.error(col.red('error: ') + 'inbox requires src/core/inbox/store.ts (M23 module not yet built).');
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'its proposal store');
   }
 
   // Load proposal — resolve by prefix if needed
@@ -864,12 +841,8 @@ async function cmdInboxApprove(id: string, yes: boolean, jsonMode: boolean): Pro
   // applied) can still be applied — we skip the re-decision but run the gate.
   // Refuse only terminal/rejected states: rejected / applied / failed.
   if (p.status !== 'pending' && p.status !== 'approved') {
-    const msg = `Proposal ${p.id.slice(0, 12)} is ${p.status}, not pending — nothing to approve.`;
-    if (jsonMode) {
-      console.log(JSON.stringify({ ok: false, error: msg, status: p.status }));
-    } else {
-      console.error(col.yellow('warning: ') + msg);
-    }
+    refuse(jsonMode, col, `Proposal ${p.id.slice(0, 12)} is ${p.status}, not pending — nothing to approve.`,
+      otherStateNext(p), p.status);
     return p.status === 'applied' ? 0 : 1;
   }
 
@@ -930,13 +903,7 @@ async function cmdInboxApprove(id: string, yes: boolean, jsonMode: boolean): Pro
   if (!applyOk || !_applyProposal) {
     // apply module not built yet — mark back to pending + report
     _setStatus(p.id, 'pending'); // revert
-    const msg = 'inbox/apply.ts not yet built — approval reverted to pending';
-    if (jsonMode) {
-      console.log(JSON.stringify({ ok: false, error: msg }));
-    } else {
-      console.error(col.red('error: ') + msg);
-    }
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'the apply step, so nothing was applied and the proposal is pending again');
   }
 
   if (!jsonMode) {
@@ -983,8 +950,7 @@ async function cmdInboxReject(id: string, jsonMode: boolean): Promise<number> {
 
   const storeOk = await loadStoreModule();
   if (!storeOk || !_setStatus) {
-    console.error(col.red('error: ') + 'inbox requires src/core/inbox/store.ts (M23 module not yet built).');
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'its proposal store');
   }
 
   const p = resolveProposal(id);
@@ -994,12 +960,8 @@ async function cmdInboxReject(id: string, jsonMode: boolean): Promise<number> {
   }
 
   if (p.status !== 'pending') {
-    const msg = `Proposal ${p.id.slice(0, 12)} is already ${p.status}.`;
-    if (jsonMode) {
-      console.log(JSON.stringify({ ok: false, error: msg, status: p.status }));
-    } else {
-      console.error(col.yellow('warning: ') + msg);
-    }
+    refuse(jsonMode, col, `Proposal ${p.id.slice(0, 12)} is already ${p.status}, so there is nothing to reject.`,
+      otherStateNext(p), p.status);
     return 1;
   }
 
@@ -1044,8 +1006,7 @@ async function cmdInboxAutoMerge(id: string, jsonMode: boolean): Promise<number>
 
   const storeOk = await loadStoreModule();
   if (!storeOk || !_loadProposal || !_listProposals) {
-    console.error(col.red('error: ') + 'inbox requires src/core/inbox/store.ts (M23 module not yet built).');
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'its proposal store');
   }
 
   const p = resolveProposal(id);
@@ -1056,13 +1017,7 @@ async function cmdInboxAutoMerge(id: string, jsonMode: boolean): Promise<number>
 
   const mergeOk = await loadMergeModule();
   if (!mergeOk || !_autoMerge) {
-    const msg = 'inbox/merge.ts not yet built (M47 module unavailable).';
-    if (jsonMode) {
-      console.log(JSON.stringify({ ok: false, error: msg }));
-    } else {
-      console.error(col.red('error: ') + msg);
-    }
-    return 1;
+    return refuseIncompleteInstall(jsonMode, col, 'the auto-merge gate, so nothing was merged');
   }
 
   // Load the active config so the gate can read cfg.foundry.autoMerge / mergeAuthority.
@@ -1109,11 +1064,54 @@ async function cmdInboxAutoMerge(id: string, jsonMode: boolean): Promise<number>
 
 const PROPOSAL_NOT_FOUND_NEXT = 'List proposal ids with `phm inbox --status all`; an id prefix must match exactly one proposal.';
 
+const otherStateNext = (p: Proposal): string =>
+  `List what is still pending with \`phm inbox\`, or see this one with \`phm inbox show ${p.id.slice(0, 12)}\`.`;
+const REINSTALL_NEXT = 'Reinstall with `npm i -g @ashlr/phantom` (source checkout: `npm ci && npm run build`), then retry.';
+
+/**
+ * One refusal shape for every inbox verb: what happened, then the command
+ * that fixes it. JSON callers get both on stdout as `error` and `next`; a
+ * `status` marks a proposal that is simply in another state (a warning).
+ */
+function refuse(
+  jsonMode: boolean,
+  col: ReturnType<typeof makeColors>,
+  error: string,
+  next: string,
+  status?: ProposalStatus,
+): void {
+  if (jsonMode) console.log(JSON.stringify({ ok: false, error, ...(status ? { status } : {}), next }));
+  else console.error((status ? col.yellow('warning: ') : col.red('error: ')) + error + '\n' + next);
+}
+
+/** A lazily loaded inbox module is missing: the install is broken, not the user's input. */
+function refuseIncompleteInstall(jsonMode: boolean, col: ReturnType<typeof makeColors>, what: string): number {
+  refuse(jsonMode, col, `\`phm inbox\` could not load ${what}. This Phantom install is incomplete or out of date.`, REINSTALL_NEXT);
+  return 1;
+}
+
+/** approve and submit act outward, so without a terminal to confirm on they need an explicit --yes. */
+function refuseNeedsYes(
+  verb: 'approve' | 'submit',
+  id: string,
+  jsonMode: boolean,
+  col: ReturnType<typeof makeColors>,
+): number {
+  refuse(jsonMode, col,
+    `\`phm inbox ${verb}\` asks for confirmation, and this shell is not interactive, so nothing was ${verb === 'approve' ? 'approved' : 'submitted'}.`,
+    `Re-run as \`phm inbox ${verb} ${id || '<id>'} --yes\` to confirm without a prompt.`);
+  return 2;
+}
+
 /** One refusal for an unknown or ambiguous id across show/approve/submit/reject/automerge. */
 function reportProposalNotFound(id: string, jsonMode: boolean, col: ReturnType<typeof makeColors>): void {
-  const error = `Proposal not found: ${id}`;
-  if (jsonMode) console.log(JSON.stringify({ ok: false, error, next: PROPOSAL_NOT_FOUND_NEXT }));
-  else console.error(col.red('error: ') + error + '\n' + PROPOSAL_NOT_FOUND_NEXT);
+  const matches = _listProposals?.().filter(p => p.id.startsWith(id)) ?? [];
+  if (matches.length > 1) {
+    refuse(jsonMode, col, `Id prefix "${id}" matches ${matches.length} proposals, so Phantom cannot tell which one you mean.`,
+      `Use more characters of the id. Matching ids: ${matches.slice(0, 5).map(p => p.id).join(', ')}${matches.length > 5 ? ', …' : ''}`);
+    return;
+  }
+  refuse(jsonMode, col, `Proposal not found: ${id}`, PROPOSAL_NOT_FOUND_NEXT);
 }
 
 function resolveProposal(idOrPrefix: string): Proposal | null {
@@ -1123,16 +1121,9 @@ function resolveProposal(idOrPrefix: string): Proposal | null {
   const exact = _loadProposal(idOrPrefix);
   if (exact) return exact;
 
-  // Try prefix match
-  const all = _listProposals();
-  const matches = all.filter(p => p.id.startsWith(idOrPrefix));
-  if (matches.length === 1) return matches[0] ?? null;
-  if (matches.length > 1) {
-    console.error(makeColors(process.stdout.isTTY === true).red('error: ') +
-      `Ambiguous id prefix "${idOrPrefix}" matches ${matches.length} proposals. Use more characters.`);
-    return null;
-  }
-  return null;
+  // A prefix must match exactly one proposal; reportProposalNotFound names the ambiguous case.
+  const matches = _listProposals().filter(p => p.id.startsWith(idOrPrefix));
+  return matches.length === 1 ? matches[0] ?? null : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1148,6 +1139,9 @@ const INBOX_USAGE: Record<'list' | 'show' | 'approve' | 'submit' | 'reject' | 'a
   reject: 'Usage: ashlr inbox reject <id> [--json]',
   automerge: 'Usage: ashlr inbox automerge <id> [--json]',
 };
+
+const FRAME_REQUIRES = `--frame requires one of: ${BUS_CLIS.join(', ')}`;
+const FRAME_EXAMPLE = 'Example: `phm inbox --frame claude`';
 
 const INBOX_TOP_LEVEL_USAGE = `Usage: ashlr inbox [subcommand] [flags]
 
@@ -1209,8 +1203,9 @@ export async function cmdInbox(args: string[]): Promise<number> {
     } else if (a === '--status') {
       const v = args[++i];
       if (!v || !INBOX_STATUS_FILTERS.has(v as ProposalStatus | 'all')) {
-        console.error(col.red('error: ') +
-          `--status requires one of: pending, approved, rejected, awaiting-host-merge, applied, failed, all; got: ${v ?? '(missing)'}`);
+        refuse(false, col,
+          `--status requires one of: pending, approved, rejected, awaiting-host-merge, applied, failed, all; got: ${v ?? '(missing)'}`,
+          'Example: `phm inbox --status all`');
         return 2;
       }
       statusFilter = v as ProposalStatus | 'all';
@@ -1218,7 +1213,8 @@ export async function cmdInbox(args: string[]): Promise<number> {
       const v = args[++i];
       const ms = v !== undefined ? Date.parse(v) : NaN;
       if (v === undefined || isNaN(ms)) {
-        console.error(col.red('error: ') + `--since requires an ISO timestamp or YYYY-MM-DD, got: ${v ?? '(missing)'}`);
+        refuse(false, col, `--since requires an ISO timestamp or YYYY-MM-DD, got: ${v ?? '(missing)'}`,
+          'Example: `phm inbox --since 2026-01-31`');
         return 2;
       }
       sinceMs = ms;
@@ -1226,20 +1222,19 @@ export async function cmdInbox(args: string[]): Promise<number> {
     } else if (a === '--limit') {
       const parsed = parsePositiveInt('limit', args[++i]);
       if ('error' in parsed) {
-        console.error(col.red('error: ') + parsed.error);
+        refuse(false, col, parsed.error, 'Example: `phm inbox --limit 20`');
         return 2;
       }
       limit = parsed.n;
     } else if (a === '--frame' || a?.startsWith('--frame=')) {
       const v = a === '--frame' ? args[++i] : a.slice('--frame='.length);
       if (frameArg !== undefined || v === undefined || v === '' || v.startsWith('--')) {
-        console.error(col.red('error: ') + `--frame requires one of: ${BUS_CLIS.join(', ')}`);
+        refuse(false, col, FRAME_REQUIRES, FRAME_EXAMPLE);
         return 2;
       }
       frameArg = v;
     } else if (a?.startsWith('-')) {
-      console.error(col.red('error: ') + `Unknown flag: ${a}`);
-      console.error(col.dim(INBOX_USAGE.list));
+      refuse(false, col, `Unknown flag: ${a}`, 'See the flags `phm inbox` accepts with `phm inbox --help`.');
       return 2;
     } else {
       positionals.push(a);
@@ -1271,12 +1266,12 @@ export async function cmdInbox(args: string[]): Promise<number> {
   // enforces, so a write verb or an unknown CLI is an argument error.
   if (frameArg !== undefined) {
     if (!(BUS_CLIS as readonly string[]).includes(frameArg)) {
-      console.error(col.red('error: ') + `--frame requires one of: ${BUS_CLIS.join(', ')}`);
+      refuse(false, col, `${FRAME_REQUIRES}; got: ${frameArg}`, FRAME_EXAMPLE);
       return 2;
     }
     if (subcmd !== 'list' && subcmd !== 'show') {
-      console.error(col.red('error: ') + '--frame applies to the list and show reads only.');
-      console.error(col.dim(INBOX_USAGE[subcmd]));
+      refuse(false, col, `--frame applies to the list and show reads only, not \`phm inbox ${subcmd}\`.`,
+        `Drop --frame, or read the proposal framed with \`phm inbox show ${targetId || '<id>'} --frame ${frameArg}\`.`);
       return 2;
     }
   }

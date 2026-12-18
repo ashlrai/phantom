@@ -72,7 +72,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import {
@@ -98,8 +98,6 @@ export const AGENTDIAG_MIN_DAYS = 2;
 const MAX_TITLE_CHARS = 200;
 /** Engine strings already match the writer's charset (64 chars, safe charset); flatten, scrub and cap at that bound. */
 const MAX_ENGINE_CHARS = 64;
-/** The fleet's own repository label: diagnostics evidence is this install's engine invocations, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's engine-name charset, mirrored from agent-diagnostics.ts's closed ENGINE_IDS (every EngineId matches it). */
 const ENGINE_SHAPE = /^[A-Za-z0-9._-]{1,64}$/;
 /** The writer names each run's file <runRef>.jsonl where runRef is the sha256 hex of the run id. */
@@ -180,11 +178,6 @@ export interface AgentDiagnosticCell {
   lastSeen: string;
   /** True when the bounded scan left candidates unread: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

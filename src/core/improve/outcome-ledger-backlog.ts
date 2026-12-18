@@ -81,7 +81,7 @@
  *     outcomes.ts — with the usual no-change escape when the window
  *     no longer reproduces or the cause is owner-side.
  */
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { outcomesLedgerPath, readLedger, type LedgerRead, type LedgerRecord } from './outcomes.js';
 
@@ -110,8 +110,6 @@ const CELL_REASON_CAP = 25;
 /** 'other:' keys and prompt labels stay bounded; writer reasons are already capped at 300 chars. */
 const REASON_KEY_CHARS = 120;
 const REASON_LABEL_CHARS = 80;
-/** The fleet's own repository label: ledger evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -404,11 +402,6 @@ export function foldOutcomeLedgerEvidence(
     oldestAt: rows === 0 ? null : new Date(oldestMs).toISOString(),
     newestAt: rows === 0 ? null : new Date(newestMs).toISOString(),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the failures or refusals were a one-off burst the next runs recovered from, the metric or gate inputs were fixed or retuned since, the ledger break was repaired, or the cause is owner-side or pinned ops machinery (credentials, billing, host state outside this repository, or consumption the loop was never built to measure) — report no-change and name the evidence.';

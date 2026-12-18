@@ -101,7 +101,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -114,8 +114,6 @@ import {
   type CodexResetBankUnknownReason, type ResourceHistoryFile, type ResourceLiveAllowance,
 } from '../usage/resource-live/types.js';
 
-/** The fleet's own repository label: sidecar evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Reader cap on state/resource-live.json — store.ts's MAX_SIDECAR_BYTES, mirrored so 'too-large' names the bound consumers hit. */
 const SIDECAR_MAX_BYTES = 512 * 1024;
 /** Reader cap on state/resource-live-history.json — store.ts's 8 MiB bound. */
@@ -215,11 +213,6 @@ export function resourceLiveSidecarProblems(raw: unknown): string[] {
     if (!isRecord(raw[field])) problems.push(`${field} is missing or not an object`);
   }
   return problems;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const cellId = (cell: string, key: string): string =>

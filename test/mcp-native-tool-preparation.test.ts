@@ -63,4 +63,25 @@ describe('native tool preparation', { timeout: 60_000 }, () => {
     expect(attempts).toBe(1);
     expect(order).toEqual(['handler:a', 'handler:b']);
   });
+
+  it('skips scoped preparations for unrelated tools and runs them once for matching tools', async () => {
+    let attempts = 0;
+    native.registerNativeTools([{
+      name: 'test_preparation_other',
+      description: 'Another tool that should not trigger scoped setup.',
+      inputSchema: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'] },
+      safety: 'read',
+      handler: async args => { order.push(`other:${String(args.label)}`); return { ok: true }; },
+    }]);
+    native.registerNativeToolPreparation(
+      async () => { attempts += 1; order.push('scoped'); },
+      toolName => toolName === 'test_preparation_probe',
+    );
+    expect((await native.callNativeTool('test_preparation_other', { label: 'x' })).isError).toBeFalsy();
+    expect(attempts).toBe(0);
+    expect((await native.callNativeTool('test_preparation_probe', { label: 'y' })).isError).toBeFalsy();
+    expect((await native.callNativeTool('test_preparation_probe', { label: 'z' })).isError).toBeFalsy();
+    expect(attempts).toBe(1);
+    expect(order).toEqual(['other:x', 'scoped', 'handler:y', 'handler:z']);
+  });
 });

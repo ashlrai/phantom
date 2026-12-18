@@ -70,7 +70,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -103,8 +103,6 @@ const MAX_SURFACE_CHARS = 64;
 const MAX_FINGERPRINT_CHARS = 64;
 /** The first stack frame quoted inside one prompt is capped tighter than journal text. */
 const STACK_FRAME_MAX = 200;
-/** The fleet's own repository label: desktop evidence is this install's console, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger file names the writer produces under <runsDir>/desktop/. */
 const LIVE_FILE = 'errors.jsonl';
 const ROTATED_FILE = 'errors.1.jsonl';
@@ -136,11 +134,6 @@ export interface DesktopErrorRow {
   appVersion: string | null;
   /** The first `at ...` frame of stack, else componentStack — the writer's own localization hint. */
   stackFrame: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

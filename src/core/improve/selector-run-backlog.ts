@@ -84,7 +84,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { SELECTOR_SCHEMA } from '../routing/selector.js';
@@ -111,8 +111,6 @@ export const SELECTOR_RUN_TAIL_BYTES = 4 * 1024 * 1024;
 export const SELECTOR_RUN_WINDOW_EVENTS = 168;
 /** A cell emits only at this many recorded occurrences inside the window. */
 export const SELECTOR_RUN_MIN_EVENTS = 3;
-/** The fleet's own repository label: selector evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Diagnostic signatures are unbounded stderr text; scrub, flatten, fold digits and cap. */
@@ -133,11 +131,6 @@ export interface SelectorRunItemsOptions {
   windowEvents?: number;
   /** Most items one call emits (default SELECTOR_RUN_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

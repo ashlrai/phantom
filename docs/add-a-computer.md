@@ -14,6 +14,12 @@ node fail later during beats.
 Join with the owner scope used by the jobs you want to run; the node ID
 defaults to this computer's hostname, so the shortest join is:
 
+Before you join, `phm node readiness --json` gives one machine-readable snapshot
+of this computer's grants, pool CLI versions, free capacity and concrete
+blockers, and `--write` saves the same advisory report to
+`~/.ashlr/node/readiness.json` for handoff or later inspection. It never joins a
+node, changes authority, or guesses around missing evidence.
+
 ```sh
 phm node join --owner acme --caps build,gh --json
 ```

@@ -95,12 +95,10 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
 
-/** The fleet's own repository label: batch machinery is this install's, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's schema literal (batcher.TUNING_SCHEMA). */
 export const BATCH_TUNING_SCHEMA = 'dispatchd.batch-tuning.v1';
 /** Journal path under the runs dir: queue/batch-tuning.json, the writer's own location. */
@@ -341,11 +339,6 @@ export function batchTuningLaneCells(doc: BatchTuningDocument, nowMs: number): B
   }
   cells.sort((a, b) => b.adverse - a.adverse || a.lane.localeCompare(b.lane));
   return cells;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();

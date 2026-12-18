@@ -68,7 +68,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -90,8 +90,6 @@ const CRUISE_SHADOW_JOURNAL_RELATIVE = join('metrics', 'cruise-shadow.jsonl');
 const CRUISE_SHADOW_SCHEMA = 'ashlr.cruise.shadow.v1';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: cruise evidence is this install's host and fleet, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Five-minute future skew tolerance for clock drift between the writer's host and the reader, matching the sibling folds. */
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
 /** Zone/action strings are producer vocabulary; anything past this bound is foreign and the row is skipped. */
@@ -201,11 +199,6 @@ export interface CruiseShadowCell {
   lastSeen: string | null;
   /** True when the journal's bounded tail cut older records: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const finite = (value: unknown): number | null =>

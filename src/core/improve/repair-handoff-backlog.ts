@@ -107,7 +107,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { isSafeExecutionIdentity } from '../fleet/attempt-identity.js';
 import { canonicalDispatchRepoIdentity } from '../fleet/dispatch-production-ledger.js';
@@ -181,11 +181,6 @@ export interface RepairHandoffRow {
   /** Recorded parent work source, or null on the same terms. */
   source: string | null;
   schemaVersion: 1 | 2;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

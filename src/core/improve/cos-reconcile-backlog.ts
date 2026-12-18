@@ -63,7 +63,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { cosDir } from '../cos/intake.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -81,8 +81,6 @@ export const COS_RECONCILE_MIN_RETRIES = 3;
 export const COS_RECONCILE_MIN_DAYS = 2;
 /** Distinct delivery ids those rows must span — one retried send is one delivery. */
 export const COS_RECONCILE_MIN_IDS = 2;
-/** The fleet's own repository label: the ledger describes this install's comms, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The ledger filename inside the runs dir's cos/ folder — the writer's appendFile target. */
@@ -360,7 +358,7 @@ function cosReconcileItem(cell: CosReconcileCell, repo: string): CloudBacklogIte
 export async function cosReconcileBacklogItems(opts: CosReconcileItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || (repo.split('/').pop() ?? repo).trim().toLowerCase() !== FLEET_REPO_NAME) return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const home = opts.homeDir ?? homedir();
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
     const journalPath = opts.journalPath ?? join(cosDir(runsDir), LEDGER_FILE);

@@ -39,6 +39,7 @@
 import { normalizeRepoPath } from '../authority/protected-paths.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { parsePrHygieneOpenPr, type PrHygieneOpenPr } from './pr-hygiene.js';
+import { isRecord } from '../util/is-record.js';
 
 export const MERGE_BATCH_SCHEMA = 'fleet.merge-batch.v1' as const;
 
@@ -100,9 +101,6 @@ const bounded = (value: unknown, max = MAX_TEXT_CHARS): string =>
 
 const iso = (value: unknown): string | null =>
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** File list from either wire form — `[{path}]` gh rows or `["a/b.ts"]` report items. */
 function fileList(value: unknown): string[] {

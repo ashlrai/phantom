@@ -86,7 +86,7 @@ import { join } from 'node:path';
 
 import { pathEntryExists as exists } from '../util/fs-probes.js';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ROUTER_QUEUE_LIMITS, routerQueueRoot } from '../fleet/router-queue.js';
 import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
@@ -117,8 +117,6 @@ const CONFIG_MAX_BYTES = 4096;
 const STATE_MAX_BYTES = 8 * 1024 * 1024;
 /** Job ids named inside one prompt before the remainder is counted. */
 const MAX_LISTED_IDS = 5;
-/** The fleet's own repository label: queue evidence is this install's bridge, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 // The writer's record contract, restated from src/core/fleet/router-queue.ts
 // (its constants are module-private): a read-only fold cannot import the
@@ -591,11 +589,6 @@ function readAudit(queueDir: string, nowMs: number): AuditRead | null {
     newestWholeFileAt,
     truncated: tail.truncated,
   };
-}
-
-/** The fleet's own repository label check, same last-segment rule as sibling feeds. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Recorded identifiers are unbounded text; scrub secrets, flatten to one line and cap. */

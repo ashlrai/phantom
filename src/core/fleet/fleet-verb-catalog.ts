@@ -185,7 +185,7 @@ const READ_ONLY_HELPERS = new Set([
   // Pure resolvers and projections: read-only git rev-parse probes, path/owner
   // resolution, report-row builders and the read-only update-feed diagnosis.
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
-  'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateFeedDiagnosis',
+  'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateWhy',
   'runPrecheckBatch', 'runCodingEvidenceCli', 'runBranches', 'runHead', 'runEventLogPath',
   // runCommsRequestsCli is the shared comms-requests parse-and-render both
   // `phm comms requests` and `ashlr fleet comms-requests` dispatch through —

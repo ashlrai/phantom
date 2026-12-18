@@ -85,7 +85,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readKnowledgeNoteOutcomes } from '../learn/retro/knowledge-outcomes.js';
 import { readKnowledge } from '../learn/retro/store.js';
@@ -113,8 +113,6 @@ export const KNOWLEDGE_OUTCOME_WINDOW_HOURS = 24 * 7;
 export const KNOWLEDGE_OUTCOME_RECORD_LIMIT = 500;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: knowledge evidence is this repo's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
 const MAX_FIELD_CHARS = 96;
 /** The knowledge-runs ledger only ever records note ids in this shape. */
@@ -141,11 +139,6 @@ export interface KnowledgeOutcomeItemsOptions {
    * when set. Used only to gate rows to still-approved notes.
    */
   notes?: readonly KnowledgeNoteV1[];
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */

@@ -759,11 +759,12 @@ an oversized or unparsable `peers post` work-json prints the usage block on
 stderr and exits 2 — stdout stays silent, reserved for real JSON results, so
 a refused argv never emits a fake page.
 
-The admitted peer-mail page also has an MCP surface that needs no peer
-session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes
-a required `agent` ref, resolves the live callsigns the agent's identity
-denotes through the same bindings join `agents bus work mine --peers` and
-`agents bus status` apply, and serves the same admission proofs and full
+The native `phm mcp` gateway's `ashlr_agent_bus_peer_inbox` and the isolated
+`phm mcp fleet` server's `fleet_peer_inbox` serve the admitted peer-mail page
+without a peer session. Both take a required `agent` ref, resolve the live
+callsigns that identity denotes through the same bindings join as
+`agents bus work mine --peers` and `agents bus status`, and apply the same
+admission proofs and full
 `peers read` filter set as a cursor-paged read — `after`/`limit`/`nextCursor`,
 `matched`/`omitted` (null when the count is unproven), per-row `admittedFor`
 and each store's own missing/available/unavailable coverage — so an

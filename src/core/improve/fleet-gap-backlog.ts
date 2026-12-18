@@ -74,7 +74,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { dispatchEventsCandidates } from '../fleet/dispatch-events-path.js';
 import { ledgerAtMs, ledgerRows } from '../fleet/empty-cause.js';
@@ -115,8 +115,6 @@ const DISPATCH_EVENTS_TAIL_BYTES = 8 * 1024 * 1024;
  * unknown rather than risk a fabricated gap.
  */
 const JOBS_LEDGER_TAIL_BYTES = 32 * 1024 * 1024;
-/** The fleet's own repository label: gap evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 const HOUR_MS = 3_600_000;
 
 export interface FleetGapItemsOptions {
@@ -176,11 +174,6 @@ export interface FleetGapEvidence {
   admission: GapCellTally & { reasons: { reason: string; count: number }[]; modalReason: string | null };
   /** Gaps whose cause stayed unattributed — no tick or no launch while work was queued or unknown. */
   unattributed: GapCellTally & { noTick: number; noLaunch: number };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

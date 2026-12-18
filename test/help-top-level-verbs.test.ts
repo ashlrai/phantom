@@ -10,7 +10,7 @@ const commands = [...new Set(buildCommandCatalog(HELP_ENTRIES).map(command => co
 // usage and exit 0 since src/cli/route.ts:142). The existing
 // cli-help-no-side-effects suite pins the first three; owner-live also
 // requires one of its documented verbs before it accepts any flags.
-const strictUsage = new Set(['improve', 'skills', 'signals', 'owner-live']);
+const strictUsage = new Set(['skills', 'signals', 'owner-live']);
 const fixture = createHelpFixture();
 afterAll(() => removeHelpFixture(fixture));
 

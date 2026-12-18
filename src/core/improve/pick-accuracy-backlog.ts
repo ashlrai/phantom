@@ -87,7 +87,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { GRADE_WINDOWS, type GradeWindow } from '../fleet/pick-grader.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -127,8 +127,6 @@ export const PICK_ACCURACY_MAE_BAR = 0.4;
 /** Pick ids are never quoted in prompts (they carry queue identities); counted only. */
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: grading evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 const GRADE_WINDOW_IDS = Object.keys(GRADE_WINDOWS) as GradeWindow[];
 
@@ -147,11 +145,6 @@ export interface PickAccuracyItemsOptions {
   limit?: number;
   /** Clock anchoring the evidence window (default: now). */
   now?: Date;
-}
-
-/** The repository name the fleet-machinery rule matches: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

@@ -92,7 +92,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   leaderNetworkItemResolver,
@@ -102,8 +102,6 @@ import {
 import { readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** The fleet's own repository label: order machinery evidence is this install's, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * Owed grace: the verb is manual and unscheduled, so a receipt owed
  * more than three days after its job's merge stamp means the pipeline
@@ -163,11 +161,6 @@ export interface OrderResultsCell {
   sources: OrderTraceV1['sources'];
   /** Up to MAX_EXAMPLES stale receipts, oldest merge first. */
   examples: OwedOrderResult[];
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const flat = (value: string): string => scrubSecrets(value).replace(/\s+/g, ' ').trim();

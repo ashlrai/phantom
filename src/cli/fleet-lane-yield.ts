@@ -1,6 +1,6 @@
 /** Read-only yield per lane from the host jobs ledger. Exit 1 when any lane is red. */
 import { readTaskCheckJobs, type TaskCheckReader } from './fleet-task-check.js';
-import { isNodePoolLedgerRow, isPrecheckSkipRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent } from '../core/fleet/jobs-ledger-dialect.js';
+import { isNodePoolLedgerRow, isPrecheckSkipRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, ledgerRowOutcome } from '../core/fleet/jobs-ledger-dialect.js';
 import { ledgerLane, ledgerPhase } from '../core/fleet/empty-cause.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
@@ -18,18 +18,6 @@ const FINISH_EVENTS: ReadonlySet<string> = new Set(['finish', 'finished', 'compl
  * every sibling yield reader skips the prefix.
  */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
-
-/**
- * Merge evidence, the same rule lane-yield-weight and lane-yield-verdict apply:
- * a `merged: true` flag, a 'merged' event name, or a MERGED phase on an
- * outcome-ish row — 'outcome' (named or phase-inferred, which covers reconciler
- * rows), 'publish' (a reconciler row copied from a publish row keeps its event)
- * or the wider outcome event names. GitHub-resolved merges arrive through the
- * metrics-outcomes reconciler in exactly these spellings.
- */
-const mergeEvidence = (row: Record<string, unknown>, event: string | null, phase: string): boolean =>
-  row['merged'] === true || event === 'merged'
-  || (phase === 'MERGED' && event !== null && (event === 'publish' || OUTCOME_EVENTS.has(event)));
 
 /** Empty evidence: `empty: true` on a finish or outcome-ish row, or a terminal no-work phase on an outcome row. */
 const emptyEvidence = (row: Record<string, unknown>, event: string | null, phase: string): boolean =>
@@ -76,7 +64,7 @@ export async function fleetLaneYield(read: TaskCheckReader = readTaskCheckJobs, 
   let raw: string | null;
   try { raw = await read(); } catch { raw = null; }
   if (raw === null) return report;
-  const parsed: { row: Record<string, unknown>; id: string | null; at: number; event: string | null; phase: string }[] = [];
+  const parsed: { row: Record<string, unknown>; id: string | null; at: number; event: string | null; phase: string; outcome: string | null }[] = [];
   const launchLane = new Map<string, string>();
   for (const line of raw.split(/\r?\n/)) {
     let row: unknown;
@@ -87,16 +75,17 @@ export async function fleetLaneYield(read: TaskCheckReader = readTaskCheckJobs, 
     const id = ledgerJobId(r);
     if (id !== null && id.startsWith(BATCH_SESSION_PREFIX)) continue;
     const phaseValue = ledgerPhase(r);
+    const outcome = ledgerRowOutcome(r);
     const event = ledgerLifecycleEvent(r, phaseValue);
-    const at = ledgerEventTs(r, phaseValue);
+    const at = ledgerEventTs(r, outcome ?? phaseValue);
     if (at === null) continue;
     const lane = ledgerLane(r);
     if (event === 'launch' && id !== null && lane !== null) launchLane.set(id, lane);
-    parsed.push({ row: r, id, at, event, phase: phaseValue ?? '' });
+    parsed.push({ row: r, id, at, event, phase: phaseValue ?? '', outcome });
   }
   const lanes = new Map<string, LaneYieldRow>();
   const mergedJobs = new Set<string>();
-  for (const { row, id, at, event, phase } of parsed) {
+  for (const { row, id, at, event, phase, outcome } of parsed) {
     if (at > now || at < now - hours * 3_600_000) continue;
     const name = ledgerLane(row) ?? (id === null ? null : launchLane.get(id)) ?? 'unknown';
     const entry = lanes.get(name) ?? { lane: name, launches: 0, skips_by_code: {}, skips: 0, empty_finishes: 0, merged: 0, rows: 0, yield: null, red: false };
@@ -107,7 +96,7 @@ export async function fleetLaneYield(read: TaskCheckReader = readTaskCheckJobs, 
       const code = row.code === undefined || row.code === null ? 'none' : String(row.code);
       entry.skips_by_code[code] = (entry.skips_by_code[code] ?? 0) + 1;
       entry.skips++;
-    } else if (mergeEvidence(row, event, phase)) {
+    } else if (outcome === 'MERGED') {
       // A merge receipt that cannot add a new job (repeated outcome row, or no
       // job id to dedupe on) still blocks the empty check — merged dominates.
       if (id !== null && !mergedJobs.has(id)) { mergedJobs.add(id); entry.merged++; }

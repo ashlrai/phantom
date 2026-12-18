@@ -76,7 +76,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { isDecisionKind } from '../decide/registry.js';
 import { jevLedgerDir, localDay } from '../decide/ledger.js';
@@ -112,8 +112,6 @@ const JEV_DAY_FILE_BYTES = 512 * 1024;
  * directory listing.
  */
 const JEV_DAY_OFFSETS = [-9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2] as const;
-/** The fleet's own repository label: decision-ledger evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -156,11 +154,6 @@ export interface JevItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now, ms epoch). */
   now?: number;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */

@@ -86,14 +86,12 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** The fleet's own repository label: dispatcher evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * Freshness bound on observed_at. dispatchd ticks back-to-back under
  * dispatchd.sh's lockf and a single tick can run for minutes, so the
@@ -184,11 +182,6 @@ export function parseStatusLastTick(text: string): number | null {
   if (!isRecord(doc)) return null;
   if (doc['schema'] !== 'dispatchd.status.v1') return null;
   return parseLedgerTs(doc['last_tick']);
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();

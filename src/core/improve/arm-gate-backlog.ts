@@ -113,7 +113,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -150,11 +150,6 @@ const PROMPT_SUBJECTS_MAX = 4;
 /** The journals' paths inside the fleet runs dir (the plist's __RUNS__/logs). */
 const ARM_GATE_LOG_RELATIVE = join('logs', 'arm-gate-sweep.out.log');
 const ARM_GATE_ERR_RELATIVE = join('logs', 'arm-gate-sweep.err.log');
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name the gate matches: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 // ---------------------------------------------------------------------------

@@ -52,7 +52,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { latestTestSupplyProbeSupply } from './test-supply-probe-pass-journal.js';
@@ -62,8 +62,6 @@ import type { TestSupplyProbeSupply } from '../driver/test-supply-probe.js';
 export const TEST_SUPPLY_QUEUE_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the queue corpus is this repo's supply. */
-const FLEET_REPO_NAME = 'phantom';
 
 const TESTSUPPLY_JOB_ID = /\bRQ-TESTSUPPLY-[A-Z0-9][A-Z0-9-]*/g;
 
@@ -76,11 +74,6 @@ export interface TestSupplyItemsOptions {
   homeDir?: string;
   /** Queue markdown path override (default: <runsDir>/queue/router-queue.md). */
   queuePath?: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 interface SupplyEvidence {

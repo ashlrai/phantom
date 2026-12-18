@@ -77,7 +77,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -120,8 +120,6 @@ const MAX_NODE_CHARS = 80;
 const MAX_PROMPT_TALLIES = 4;
 /** Example job ids quoted per cell inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** The fleet's own repository label: offload evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * The writer's own event-schema constant (NODES_OFFLOAD_EVENT_SCHEMA in
  * src/core/fleet/nodes-offload.ts), inlined so this reader validates the
@@ -188,11 +186,6 @@ export interface NodesOffloadCell {
   lastSeen: string | null;
   /** True when the journal's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

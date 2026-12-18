@@ -80,7 +80,7 @@
  *    bounded window artifact, the save was a one-off diagnostic, or
  *    the concentration is the designed steady state.
  */
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadAttentionReports } from '../eval/attention-store.js';
 import type { AttentionEvalReport } from '../eval/attention.js';
@@ -97,8 +97,6 @@ const ATTENTION_REPORT_ITEM_HARD_MAX = 25;
 export const ATTENTION_REPORT_WINDOW = 12;
 /** Future-skew allowance on report timestamps, the sibling feeds' one-minute tolerance for same-host clock drift. */
 export const ATTENTION_REPORT_FUTURE_SKEW_MS = 60_000;
-/** The fleet's own repository label: attention evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Report-recorded strings are bounded writer output; flatten, scrub and cap before use. */
@@ -243,11 +241,6 @@ export function foldAttentionReportEvidence(
       recurringWarnings,
     },
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const EVIDENCE = 'The evidence is <eval root>/eval/attention/reports/*.json — AttentionEvalReport records (schemaVersion 1, src/core/eval/attention.ts) written by `phm eval attention --save` through saveAttentionReport (src/core/eval/attention-store.ts); the eval root resolves ASHLR_HOME else ~/.ashlr (resolveEvalRoot in src/core/eval/dataset-jsonl.ts). --save refuses unless the agent-action source read healthy and complete, so every persisted report is authoritative. Each report is a metadata-only roll-up (dataQuality.privacyMode \'metadata-only\', persistedTextFields 0) over the agent-action ledger (<state>/agent-actions/<UTC-date>.jsonl, agentActionsDir in src/core/fleet/agent-action-ledger.ts): repoAttention.verdict is the writer\'s own quiet|balanced|concentrated call — concentrated at topRepoShare >= 0.75 — and dataQuality.warnings its own coverage codes (no-events, no-context-summary-events, no-production-attempts). The agent-context backlog feed folds the same ledger per-day for context-pressure and retrieval recurrence, but it reads live partitions and never sees the saved report\'s verdicts; until this feed loadAttentionReports had no non-test caller, so a deliberately persisted evaluation never became work. `phm eval attention --window 1d|7d|30d --save` writes another report; `phm eval attention` prints the same roll-up without saving.';

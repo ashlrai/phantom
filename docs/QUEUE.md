@@ -2382,9 +2382,13 @@ exclude items for this plan. Re-run planning after restoring the precheck.
 
 The typed `fleet.restock-plan.v1` response contains `readOnly: true`,
 `jobs` (stable job ids, repository, original items and combined prompt),
-`excluded` (id, precheck code and reason), `held` (ids waiting for enough
-items), and `invalid` (admission lint drops). Groups smaller than six wait
-for more work. No candidate task text is executed by the planner. The
+`excluded` (id plus structured precheck context: code, reason,
+classification, action, retryable flag, and a small context object naming
+which target failed without copying raw precheck output), `held` (ids waiting
+for enough items), and `invalid` (admission lint drops). This lets tests and
+operators distinguish invalid targets, duplicate work, transient failures, and
+unproven completion evidence without logging secrets. Groups smaller than six
+wait for more work. No candidate task text is executed by the planner. The
 planner does not install or change host scripts. A missing or unreadable
 `router-queue.md` answers the same schema with `readOnly` and an `error`
 message naming the probed path — under `--json` on stdout, otherwise on

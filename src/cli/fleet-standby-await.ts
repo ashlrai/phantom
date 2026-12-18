@@ -6,6 +6,7 @@ import {
   validateStandbyValues,
   type FleetStandbyDeps, type FleetStandbyExec,
 } from './fleet-standby.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -98,7 +99,7 @@ export async function cmdFleetStandbyAwait(args: string[], deps: FleetStandbyAwa
   if (!checked) return invalid();
 
   const now = deps.now ?? Date.now;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
+  const sleep = deps.sleep ?? abortableSleep;
   const exec = deps.exec ?? defaultExec;
   const start = now();
   let attempts = 0;

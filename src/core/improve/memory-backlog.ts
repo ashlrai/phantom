@@ -85,7 +85,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   parseSwapoutRow,
@@ -119,8 +119,6 @@ export const MEMORY_HOUR_MIN_SAMPLES = 6;
 export const MEMORY_RECURRING_HOURS = 6;
 /** Those recurring hours must span at least this many separate UTC days — one bad day is an incident, not a pattern. */
 export const MEMORY_MIN_DAYS = 2;
-/** The fleet's own repository label: host memory evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface MemoryItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -177,11 +175,6 @@ export interface MemoryEvidence {
   pressureHours: MemoryHourEvidence;
   /** Recurring withheld-raise hour buckets and the days they span. */
   blockedHours: MemoryHourEvidence;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

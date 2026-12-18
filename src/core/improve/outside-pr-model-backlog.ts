@@ -92,7 +92,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   OUTSIDE_PR_REVERTED_RECURRING,
@@ -135,12 +135,6 @@ const MAX_AUTHORS = 3;
 const MAX_AGENTS = 4;
 /** Repositories quoted per cell inside one prompt. */
 const MAX_REPOS = 5;
-
-const FLEET_REPO_NAME = 'phantom';
-
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
 
 /** One declared-model label's in-window outside-merge cell: recorded verdict tallies plus quoted evidence. */
 export interface OutsidePrModelBacklogCell {

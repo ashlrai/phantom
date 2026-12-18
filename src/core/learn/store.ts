@@ -51,11 +51,6 @@ export function reportsDir(): string {
   return join(learnDir(), 'reports');
 }
 
-/** Ensure a directory exists, silently creating it if needed. */
-function ensureDir(dir: string): void {
-  tryEnsureDir(dir);
-}
-
 /** Derive a filename-safe, chronologically-sortable stem from an ISO ts. */
 function reportStem(generatedAt: string): string {
   // Epoch-ms keeps lexicographic order == chronological order. Fall back to a
@@ -81,7 +76,7 @@ function reportStem(generatedAt: string): string {
 export function saveReport(report: ReflectionReport): string | null {
   try {
     const dir = reportsDir();
-    ensureDir(dir);
+    tryEnsureDir(dir);
     const dest = join(dir, `${reportStem(report.generatedAt)}.json`);
     const tmp = dest + '.tmp';
     writeFileSync(tmp, JSON.stringify(report, null, 2) + '\n', 'utf8');

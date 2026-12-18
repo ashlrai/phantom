@@ -92,7 +92,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { SELF_TICK_HISTORY } from '../fleet/self-tick-last.js';
 import { SELF_TICK_STEP_ORDER } from '../fleet/self-tick.js';
@@ -121,8 +121,6 @@ const MAX_TITLE_CHARS = 200;
 const FIELD_MAX = 160;
 /** Distinct sample texts quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
-/** The fleet's own repository label: self-tick evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 /** The record schema the writer stamps on every history line. */
 const RECORD_SCHEMA = 'fleet.self-tick-record.v1';
@@ -184,11 +182,6 @@ export interface SelfTickRecord {
   failedSteps: SelfTickFailedStep[];
   hooks: SelfTickHookRow[];
   familyStops: SelfTickFamilyStop[];
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

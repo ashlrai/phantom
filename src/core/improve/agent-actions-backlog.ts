@@ -97,7 +97,7 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -134,8 +134,6 @@ const FIELD_MAX = 160;
 const MAX_REASON_CHARS = 200;
 /** Distinct recorded repo samples quoted inside one prompt before the rest is summarized. */
 const PROMPT_REPO_SAMPLES_MAX = 4;
-/** The fleet's own repository label: agent-action evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Date-partition file names the writer produces: one <UTC-day>.jsonl per day. */
 const PARTITION_RE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -204,11 +202,6 @@ export interface AgentActionRow {
   repo: string;
   /** Recorded durationMs when finite and non-negative; prompt context only. */
   durationMs: number | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

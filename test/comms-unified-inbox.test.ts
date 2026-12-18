@@ -6,6 +6,7 @@
  * network, no model calls.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appendBoardNotifyAttempts, boardNotifyDir, type BoardNotifyAttemptRow, type BoardNotifyAttemptsRead } from '../src/core/fleet/work-board-notify.js';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, setWorkStatus, type CoordinationView, type WorkStatusView } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead, type TeammateTaskLedgerRead} from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type CosIntakePendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead, type TeammateTaskLedgerRead} from '../src/core/comms/unified-inbox.js';
 import '../src/core/comms/unified-inbox-apps-recovery.js';
 import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
@@ -12348,6 +12349,86 @@ describe('readUnifiedInbox cos deliveries', () => {
   });
 });
 
+describe('readUnifiedInbox cos intake', () => {
+  const ID_A = `cos-${'a'.repeat(32)}`;
+  const ID_B = `cos-${'b'.repeat(32)}`;
+  const ID_C = `cos-${'c'.repeat(32)}`;
+  const ID_D = `cos-${'d'.repeat(32)}`;
+  const route = JSON.stringify({ kind: 'cos-intake', origin: { channel: 'cli', senderId: 'owner' } });
+  const job = (id: string, status: string, over: Record<string, unknown> = {}) => ({
+    id, status, acceptance: route, deps: [], claims: [], ...over,
+  });
+  const writeQueue = (jobs: unknown[], doc: Record<string, unknown> = { schema: 'queue.v1' }) => {
+    const dir = join(runsDir, 'queue');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'queue.v1.json'), JSON.stringify({ ...doc, jobs }), { mode: 0o600 });
+  };
+  const items = (inbox: UnifiedInbox) => inbox.items.filter(i => i.source === 'cos-intake');
+
+  it('lists unsettled cos jobs under their own kinds; settled, non-cos and covered BLOCKED rows never list', async () => {
+    const claimedAt = new Date(now - 60_000).toISOString();
+    const finishedAt = new Date(now - 30_000).toISOString();
+    writeQueue([
+      job(ID_A, 'READY'),
+      job(ID_B, 'CLAIMED', { claims: [{ owner: 'worker-1', claimedAt }] }),
+      job(ID_C, 'BLOCKED', { claims: [{ owner: 'w', claimedAt, finishedAt }], blockedReason: 'pass failed' }),
+      job(ID_D, 'HOLD'),
+      job(`cos-${'e'.repeat(32)}`, 'DONE'),
+      job('RQ-OTHER-1', 'READY', { acceptance: 'plain text' }),
+      // BLOCKED root carried forward by a live replay: only the replay lists.
+      job(`cos-${'f'.repeat(32)}`, 'BLOCKED'),
+      job(`cos-${'f'.repeat(32)}.replay.1`, 'READY', { replayOf: `cos-${'f'.repeat(32)}`, replayedAt: finishedAt }),
+    ]);
+    const inbox = await read();
+    expect(inbox.sources['cos-intake']).toEqual({ state: 'healthy', pending: 5 });
+    const byId = new Map(items(inbox).map(i => [i.id, i]));
+    expect([...byId.keys()].sort()).toEqual([
+      `cos-intake:${ID_A}`, `cos-intake:${ID_B}`, `cos-intake:${ID_C}`, `cos-intake:${ID_D}`,
+      `cos-intake:cos-${'f'.repeat(32)}.replay.1`,
+    ].sort());
+    expect(byId.get(`cos-intake:${ID_A}`)).toMatchObject({
+      kind: 'cos-intake-waiting', severity: 'warn', blocking: false, since: null, expiresAt: null, jobIds: [ID_A],
+    });
+    expect(byId.get(`cos-intake:${ID_B}`)).toMatchObject({ kind: 'cos-intake-claimed', since: claimedAt });
+    expect(byId.get(`cos-intake:${ID_B}`)!.detail).toContain('worker-1');
+    expect(byId.get(`cos-intake:${ID_C}`)).toMatchObject({ kind: 'cos-intake-blocked', since: finishedAt });
+    expect(byId.get(`cos-intake:${ID_C}`)!.detail).toContain('pass failed');
+    expect(byId.get(`cos-intake:${ID_D}`)).toMatchObject({ kind: 'cos-intake-held', severity: 'info' });
+    const replay = byId.get(`cos-intake:cos-${'f'.repeat(32)}.replay.1`)!;
+    expect(replay.jobIds).toContain(`cos-${'f'.repeat(32)}`);
+    expect(replay.act[0]).toBe(`phm fleet cos status cos-${'f'.repeat(32)} --json`);
+  });
+
+  it('reports missing, unavailable and degraded real-store states', async () => {
+    const missing = await read();
+    expect(missing.sources['cos-intake']).toEqual({ state: 'missing', pending: 0 });
+
+    writeQueue([], { schema: 'queue.v0' });
+    const offContract = await read();
+    expect(offContract.sources['cos-intake']).toEqual({ state: 'unavailable', pending: null });
+    expect(items(offContract)).toHaveLength(0);
+
+    writeQueue([job(ID_A, 'READY'), { id: 'x' }, job(`cos-${'9'.repeat(32)}.replay.1`, 'READY', { replayOf: 'gone' })]);
+    const degraded = await read();
+    expect(degraded.sources['cos-intake']).toEqual({ state: 'degraded', pending: 1 });
+    expect(items(degraded).map(i => i.id)).toEqual([`cos-intake:${ID_A}`]);
+  });
+
+  it('maps the seam: throw is unavailable, skipped rows degrade, and the source and kind filters apply', async () => {
+    const ok: CosIntakePendingRead = { state: 'healthy', skipped: 0, items: [{
+      id: ID_A, rootId: ID_A, status: 'READY', channel: 'cli', claimOwner: null, claimedAt: null,
+      finishedAt: null, blockedReason: null, replayOf: null, since: null, unfinishedDeps: 2,
+    }] };
+    const throwing = await read({ readCosIntakes: () => { throw new Error('boom'); } });
+    expect(throwing.sources['cos-intake']).toEqual({ state: 'unavailable', pending: null });
+    const skipped = await read({ readCosIntakes: () => ({ ...ok, skipped: 1 }) });
+    expect(skipped.sources['cos-intake']).toEqual({ state: 'degraded', pending: 1 });
+    const filtered = await read({ readCosIntakes: () => ok, filter: { kind: 'cos-intake-waiting' } });
+    expect(items(filtered).map(i => i.id)).toEqual([`cos-intake:${ID_A}`]);
+    expect(items(filtered)[0]!.detail).toContain('2 deps unfinished');
+  });
+});
+
 describe('readUnifiedInbox bus mirror', () => {
   const lagOk = (over: Partial<Extract<BusMirrorLagRead, { status: 'ok' }>> = {}): BusMirrorLagRead => ({
     status: 'ok', pending: 0, stale: 0, cursor: 'present', cursorAt: null,
@@ -13354,5 +13435,74 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(byKind).map(i => i.id)).toEqual(['store-capacity:bus-inbox']);
     const otherKind = await read({ filter: { kind: 'work-claim-expired' } });
     expect(capacityItems(otherKind)).toHaveLength(0);
+  });
+});
+
+describe('board-notify attempt journal in the unified inbox', () => {
+  const row = (over: Partial<BoardNotifyAttemptRow> = {}): BoardNotifyAttemptRow => ({
+    v: 1, at: new Date(now - 3_600_000).toISOString(), itemId: 'env-1', state: 'BLOCKED', channel: 'slack',
+    thread: null, stage: 'send', outcome: 'refused', reason: 'unmapped-channel', ...over,
+  });
+  const journal = (entries: BoardNotifyAttemptRow[], over: Partial<BoardNotifyAttemptsRead> = {}) =>
+    read({ readBoardNotifyAttempts: async () => ({ state: 'ok', entries, ...over }) });
+  const only = (inbox: UnifiedInbox) => inbox.items.filter(i => i.source === 'board-notify');
+
+  it('folds send outcomes and plan drops into one warn item per cell, skipping deliberate dedupe', async () => {
+    const inbox = await journal([
+      row(), row({ itemId: 'env-1' }), row({ itemId: 'env-2', at: new Date(now - 7_200_000).toISOString() }),
+      row({ outcome: 'unavailable', reason: 'timeout' }),
+      row({ outcome: 'no-sender', channel: 'email', reason: '' }),
+      row({ stage: 'plan', outcome: 'drop', reason: 'BLOCKED dropped: no dependency named' }),
+      row({ stage: 'plan', outcome: 'drop', reason: 'BLOCKED dropped: already notified' }),
+      row({ at: new Date(now - 48 * 3_600_000).toISOString(), outcome: 'unavailable', channel: 'old' }),
+    ]);
+    expect(inbox.sources['board-notify']).toEqual({ state: 'healthy', pending: 4 });
+    const items = only(inbox);
+    expect(items.map(i => i.kind).sort()).toEqual([
+      'board-notify-plan-dropped', 'board-notify-send-no-sender', 'board-notify-send-refused', 'board-notify-send-unavailable']);
+    const refused = items.find(i => i.kind === 'board-notify-send-refused')!;
+    expect(refused).toMatchObject({
+      severity: 'warn', blocking: false, expiresAt: null, title: 'Board notices refused on slack',
+      act: ['phm fleet board-notify --dry-run --json', 'phm fleet board-notify --json'],
+    });
+    expect(refused.detail).toContain('3 send outcomes across 2 distinct items');
+    expect(refused.detail).toContain('channel slack · reason unmapped-channel');
+    expect(refused.channels).toBeUndefined();
+    expect(items.find(i => i.kind === 'board-notify-plan-dropped')!.title).toBe('Board BLOCKED notice missing dependency');
+    expect(items.some(i => /already notified/.test(`${i.title} ${i.detail}`))).toBe(false);
+  });
+
+  it('maps source state from the read and never passes unknown off as empty', async () => {
+    const seam = (r: Partial<BoardNotifyAttemptsRead>) => read({ readBoardNotifyAttempts: async () => ({ state: 'ok', entries: [], ...r }) });
+    expect((await seam({})).sources['board-notify']).toEqual({ state: 'healthy', pending: 0 });
+    expect((await seam({ state: 'missing' })).sources['board-notify'].state).toBe('missing');
+    expect((await seam({ state: 'degraded' })).sources['board-notify'].state).toBe('degraded');
+    for (const over of [{ truncated: true }, { projectionOmitted: true }, { skipped: 1 }]) {
+      expect((await seam(over)).sources['board-notify'].state).toBe('degraded');
+    }
+    const throwing = await read({ readBoardNotifyAttempts: async () => { throw new Error('boom'); } });
+    expect(throwing.sources['board-notify']).toEqual({ state: 'unavailable', pending: null });
+    expect(only(throwing)).toHaveLength(0);
+  });
+
+  it('scrubs untrusted journal text and ignores rows outside the trailing day', async () => {
+    const inbox = await journal([
+      row({ reason: 'token sk-abcdefghijklmnop leaked' }),
+      row({ at: new Date(now + 3_600_000).toISOString(), channel: 'future' }),
+      row({ at: 'garbage', channel: 'bad-at' }),
+    ]);
+    const items = only(inbox);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.detail).toContain('[REDACTED]');
+    expect(items[0]!.detail).not.toContain('sk-abcdefghijklmnop');
+  });
+
+  it('reads the real attempts journal under runsDir and narrows by source', async () => {
+    const rows = [row({ stage: 'plan', outcome: 'drop', reason: 'VERIFIED dropped: no PR, head or test artifact' })];
+    expect(appendBoardNotifyAttempts(boardNotifyDir(runsDir), rows)).toEqual({ ok: true });
+    const inbox = await read({ filter: { source: 'board-notify' } });
+    expect(inbox.items).toHaveLength(1);
+    expect(inbox.items[0]).toMatchObject({ source: 'board-notify', title: 'Board VERIFIED notice missing evidence' });
+    expect(inbox.sources['board-notify']).toEqual({ state: 'healthy', pending: 1 });
   });
 });
