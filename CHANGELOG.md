@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.14 |
-| Latest dated changelog release (2026-12-18) | 4.0.14 |
+| Source package | 4.0.15 |
+| Latest dated changelog release (2026-12-18) | 4.0.15 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,16 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.15](https://github.com/ashlrai/phantom/compare/v4.0.14...v4.0.15) (2026-12-18)
-
-
-### Changes
-
-* **RQ-LF-DOCSTRUTH-PHANTOM-1218025629:** RQ-LF-DOCSTRUTH-PHANTOM-1218025629 — docstruth ([#14591](https://github.com/ashlrai/phantom/issues/14591)) ([7600d7b](https://github.com/ashlrai/phantom/commit/7600d7b5b8e857ff6b79b21df2637c58a635a8b1))
-* **RQ-PHX-DOTCLIOWNERBOUND1218S10:** BRIDGE_NOTES ([#14590](https://github.com/ashlrai/phantom/issues/14590)) ([10565af](https://github.com/ashlrai/phantom/commit/10565af65cf1da3fac1f828f6acb01f182769659))
-* **RQ-PHX-DOTTERMINALSAFE1218S13:** Terminal-safe dot evidence ([#14592](https://github.com/ashlrai/phantom/issues/14592)) ([8baff92](https://github.com/ashlrai/phantom/commit/8baff923a3d895550b610ac31a749bb892bdafc1))
-* **RQ-PHX-SLACKOWNERBOUND1218S14:** BRIDGE_NOTES ([#14594](https://github.com/ashlrai/phantom/issues/14594)) ([621736b](https://github.com/ashlrai/phantom/commit/621736b6c51bc15ef7178727923aa2918fe3f3a1))
 
 ## [Unreleased]
 
@@ -238,6 +228,16 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.15] - 2026-12-18
+
+
+### Changes
+
+* **RQ-LF-DOCSTRUTH-PHANTOM-1218025629:** RQ-LF-DOCSTRUTH-PHANTOM-1218025629 — docstruth ([#14591](https://github.com/ashlrai/phantom/issues/14591)) ([7600d7b](https://github.com/ashlrai/phantom/commit/7600d7b5b8e857ff6b79b21df2637c58a635a8b1))
+* **RQ-PHX-DOTCLIOWNERBOUND1218S10:** BRIDGE_NOTES ([#14590](https://github.com/ashlrai/phantom/issues/14590)) ([10565af](https://github.com/ashlrai/phantom/commit/10565af65cf1da3fac1f828f6acb01f182769659))
+* **RQ-PHX-DOTTERMINALSAFE1218S13:** Terminal-safe dot evidence ([#14592](https://github.com/ashlrai/phantom/issues/14592)) ([8baff92](https://github.com/ashlrai/phantom/commit/8baff923a3d895550b610ac31a749bb892bdafc1))
+* **RQ-PHX-SLACKOWNERBOUND1218S14:** BRIDGE_NOTES ([#14594](https://github.com/ashlrai/phantom/issues/14594)) ([621736b](https://github.com/ashlrai/phantom/commit/621736b6c51bc15ef7178727923aa2918fe3f3a1))
 
 ## [4.0.14] - 2026-12-18
 
