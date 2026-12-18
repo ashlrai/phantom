@@ -19,8 +19,7 @@
  *
  * `{surface:'mind'}` is an additive form of the seen route: B-U8's memos are
  * "unseen" until the operator opens Mind, and that fact belongs with the rest
- * of the read state rather than in a second route family. (C0 request:
- * add `VerseActivitySeenSurfaceRequest` to workbench-types §3.)
+ * of the read state rather than in a second route family.
  *
  * FAILURES ARE NAMED, NOT EMPTIED. If the chat engine cannot start, the
  * session-meta routes and the seen route answer 503 `{ code:
@@ -67,11 +66,6 @@ import {
 
 const BODY_MAX_BYTES = 4 * 1024;
 const SESSION_ID_RE = /^[\w.-]{1,200}$/;
-
-/** Additive seen form (see header). */
-export interface VerseActivitySeenSurfaceRequest {
-  surface: 'mind';
-}
 
 // ===========================================================================
 // Wiring (module singletons, with test seams)

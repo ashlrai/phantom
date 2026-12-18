@@ -1,6 +1,4 @@
 /** Local timestamps and nearest-rank percentiles, matching dispatcher log format. */
-import { join } from 'node:path';
-import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { localTimestamp } from './runs-parked-queue.js';
 
 /** Read only completed-tick measurements; no raw log fields leave this projection. */
@@ -70,8 +68,4 @@ export function parseTickCost(text: string | null, now = Date.now(), hours = 2, 
     tickCount: walls.length, tickWallP50: walls[Math.ceil(walls.length * 0.5) - 1] ?? null,
     tickWallP95: walls[Math.ceil(walls.length * 0.95) - 1] ?? null, slowCount, slowByHour,
     slowPerHour: coverageComplete ? slowCount / hours : null };
-}
-export async function readTickCost(root = runsRoot()): Promise<TickCostReport> {
-  const tail = await readTail(join(root, 'dispatchd.log'), 256 * 1024);
-  return parseTickCost(tail?.text ?? null, Date.now(), 2, tail?.truncated ?? false);
 }
