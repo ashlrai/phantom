@@ -16,6 +16,15 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.19](https://github.com/ashlrai/phantom/compare/v4.0.18...v4.0.19) (2026-12-18)
+
+
+### Changes
+
+* **RQ-PHX-SLACKFACTORYTEST1218S43:** RQ-PHX-SLACKFACTORYTEST1218S43 handoff ([#14628](https://github.com/ashlrai/phantom/issues/14628)) ([d0ff1b2](https://github.com/ashlrai/phantom/commit/d0ff1b256c9290c5acaa710510cb71cc857d5862))
+* **RQ-PHX-SLACKMAPFACTORY1218S45:** Slack map default factory qualification ([#14630](https://github.com/ashlrai/phantom/issues/14630)) ([b176086](https://github.com/ashlrai/phantom/commit/b176086b4f21224c7e18a7290c1d9e149fb3c53c))
+* **RQ-PHX-SLACKSTATUSFACTORY1218S44:** Slack status default factory qualification ([#14629](https://github.com/ashlrai/phantom/issues/14629)) ([a85c07a](https://github.com/ashlrai/phantom/commit/a85c07a113f137f9d883501950d23f303d41cfbf))
+
 ## [Unreleased]
 
 ### Documentation
