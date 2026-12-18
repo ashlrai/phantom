@@ -88,9 +88,16 @@ export interface SurfaceOwnerDeps {
 const label = (value: string | null): string =>
   value !== null && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) && scrubSecrets(value) === value ? value : UNKNOWN;
 
+/** Accept only delimited literal references, including an optional path line number. */
+function containsReference(task: string, reference: string, path = false): boolean {
+  const escaped = reference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const line = path ? '(?::[0-9]+)?' : '';
+  return new RegExp(`(?:^|[\\s\x60"'(),])${escaped}${line}(?=$|[\\s\x60"'(),])`).test(task);
+}
+
 /**
  * One bounded snapshot for a named surface. A claim names a surface when its
- * task contains the surface id or one of its paths as an exact substring.
+ * task contains the surface id or one of its paths as a complete reference.
  * The catalog describes this repository's tree, so only claims on the Hub
  * repository identity (ashlrai/phantom or its pre-rename label, matched
  * case-insensitively like the rest of coordination) can name an owner;
@@ -116,7 +123,7 @@ export async function readSurfaceOwner(surface: string, deps: SurfaceOwnerDeps =
   } else {
     const namesSurface = (claim: FleetBoard['claims'][number]): boolean =>
       typeof claim.task === 'string'
-        && (claim.task.includes(surface) || paths.some(path => claim.task.includes(path)));
+        && (containsReference(claim.task, surface) || paths.some(path => containsReference(claim.task, path, true)));
     const matches = board.claims.filter(claim => claim.expiresAt > now
       && typeof claim.repo === 'string' && isHubRepositoryLabel(claim.repo) && namesSurface(claim));
     const foreign = board.claims.filter(claim => claim.expiresAt > now
