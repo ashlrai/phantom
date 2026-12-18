@@ -668,7 +668,7 @@ describe('model catalog — grok-cli is seat-routed', () => {
     expect(pickModel({ capability: 'coder', preferCheap: true })?.engine).not.toBe('grok-cli');
     expect(pickModel({ capability: 'reasoning', preferStrong: true, excludeIds: new Set() })?.engine).not.toBe('grok-cli');
     expect(pickModel({ engine: 'grok-cli' })?.id).toBe('grok-cli:grok-4.7');
-    expect(pickModel({ engine: 'grok-cli', maxEffort: 1 })?.id).toBe('grok-cli:grok-4.7-build-fast');
+    expect(pickModel({ engine: 'grok-cli', maxEffort: 1 })?.id).toBe('grok-cli:grok-4.7');
     expect(canonicalModelTag('grok-cli', 'grok-cli:grok-4.7')).toBe('grok-4.7');
   });
 });

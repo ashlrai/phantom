@@ -91,32 +91,32 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
 }
 
 describe('foldMergeSignalOutcomes', () => {
-  it('returns no cells for an empty set, unrecorded merge_queue, or a record with only untallied rows', () => {
+  it('reports unavailable check data for both missing and check-free queue records', () => {
     expect(foldMergeSignalOutcomes([])).toEqual([]);
     expect(foldMergeSignalOutcomes([
       outcome('A', { merge_queue: null }),
       // A record whose rows were all untallied kinds — bare
       // opened/queued/eligible/state rows with no counted signal —
-      // evidences no kind and joins no cell.
+      // also has unavailable check data.
       outcome('B', { merge_queue: mq({ events: 4 }) }),
-    ])).toEqual([]);
+    ])).toMatchObject([{ signal: 'check_data_unavailable', jobs: 2, observations: 0 }]);
   });
 
   it('tallies jobs, summed observations and the outcome block per recorded signal kind', () => {
     const cells = foldMergeSignalOutcomes([
       // A: a full friction history plus the green boundary and an armed
-      // auto-merge — one job evidences ten kinds at once.
+      // auto-merge, including an explicitly optional failure.
       outcome('A', {
         merge_queue: mq({
           events: 9, blocked_reasons: ['required_checks', 'review'], conflicts: 2,
-          check_failures: 2, required_check_failures: 1, checks_passed: 1,
+          check_failures: 2, required_check_failures: 1, optional_check_failures: 1, checks_passed: 1,
           check_observations: 4, retries: 1, retry_failures: 1, recuts: 1,
           auto_merge: 'enabled',
         }),
         merged: true, ci_first_pass: true, cost_usd: 1.5, wall_s: 600, empty: false,
       }),
       // B: friction without any blocked row — a conflict, a failed
-      // (unrequired) check observation, two retries and a dropped
+      // check observation with unknown requiredness, two retries and a dropped
       // auto-merge toggle.
       outcome('B', {
         merge_queue: mq({
@@ -125,17 +125,17 @@ describe('foldMergeSignalOutcomes', () => {
         }),
         merged: false, ci_first_pass: false, cost_usd: 3, wall_s: 900, empty: true,
       }),
-      // C: check observations only — coverage with no failure, no
+      // C: pending check observations only — coverage with no failure, no
       // boundary, no toggle.
       outcome('C', {
-        merge_queue: mq({ events: 3, check_observations: 3 }),
+        merge_queue: mq({ events: 3, check_observations: 3, pending_checks: 3 }),
         merged: true, reverted: true, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null,
       }),
-      // D and E join no cell.
+      // D and E have unavailable check data.
       outcome('D', { merge_queue: null }),
       outcome('E', { merge_queue: mq({ events: 2 }) }),
     ]);
-    expect(cells).toHaveLength(11);
+    expect(cells).toHaveLength(15);
     const bySignal = new Map(cells.map((c) => [c.signal, c]));
     expect(bySignal.get('check_observed')).toMatchObject({
       signal: 'check_observed', jobs: 3, observations: 8,
@@ -152,6 +152,10 @@ describe('foldMergeSignalOutcomes', () => {
       jobs: 1, observations: 2, resolved: 1, held: 1, merge_rate: 1,
     });
     expect(bySignal.get('required_check_failed')).toMatchObject({ jobs: 1, observations: 1 });
+    expect(bySignal.get('optional_check_failed')).toMatchObject({ jobs: 1, observations: 1, held: 1 });
+    expect(bySignal.get('unknown_requiredness_check_failed')).toMatchObject({ jobs: 1, observations: 1, held: 0 });
+    expect(bySignal.get('check_pending')).toMatchObject({ jobs: 1, observations: 3, reverted: 1 });
+    expect(bySignal.get('check_data_unavailable')).toMatchObject({ jobs: 2, observations: 0 });
     expect(bySignal.get('checks_passed')).toMatchObject({ jobs: 1, observations: 1 });
     expect(bySignal.get('retry_failed')).toMatchObject({ jobs: 1, observations: 1 });
     expect(bySignal.get('recut')).toMatchObject({ jobs: 1, observations: 1 });
@@ -161,9 +165,9 @@ describe('foldMergeSignalOutcomes', () => {
     expect(bySignal.get('auto_merge_disabled')).toMatchObject({ jobs: 1, observations: 1 });
     // Largest cell first, ties by signal name.
     expect(cells.map((c) => c.signal)).toEqual([
-      'check_observed', 'check_failed', 'conflict', 'retried',
-      'auto_merge_disabled', 'auto_merge_enabled', 'blocked',
-      'checks_passed', 'recut', 'required_check_failed', 'retry_failed',
+      'check_observed', 'check_data_unavailable', 'check_failed', 'conflict', 'retried',
+      'auto_merge_disabled', 'auto_merge_enabled', 'blocked', 'check_pending',
+      'checks_passed', 'optional_check_failed', 'recut', 'required_check_failed', 'retry_failed', 'unknown_requiredness_check_failed',
     ]);
   });
 
@@ -178,7 +182,7 @@ describe('foldMergeSignalOutcomes', () => {
         merged: null, ci_first_pass: null, cost_usd: null, wall_s: null, empty: null,
       }),
     ]);
-    expect(cells).toHaveLength(2);
+    expect(cells).toHaveLength(3);
     for (const c of cells) {
       expect(c).toMatchObject({
         jobs: 2, resolved: 0, held: 0, reverted: 0, merge_rate: null,
@@ -213,11 +217,12 @@ describe('router outcomes merge_signals block', () => {
       ],
     }), 1);
     expect(report.returned).toBe(1);
-    expect(report.merge_signals).toHaveLength(3);
+    expect(report.merge_signals).toHaveLength(4);
     const bySignal = new Map(report.merge_signals.map((c) => [c.signal, c]));
     expect(bySignal.get('blocked')).toMatchObject({ jobs: 1, observations: 1, held: 1 });
     expect(bySignal.get('conflict')).toMatchObject({ jobs: 1, observations: 1 });
     expect(bySignal.get('auto_merge_disabled')).toMatchObject({ jobs: 1, observations: 1, held: 0 });
+    expect(bySignal.get('check_data_unavailable')).toMatchObject({ jobs: 3, observations: 0 });
   });
 
   it('renders one text line per signal before the outcome rows', () => {
@@ -240,6 +245,7 @@ describe('router outcomes merge_signals block', () => {
     expect(blockLines).toEqual([
       'merge_signal=auto_merge_enabled jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'merge_signal=blocked jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
+      'merge_signal=check_data_unavailable jobs=1 observations=0 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
       'merge_signal=check_failed jobs=1 observations=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'merge_signal=check_observed jobs=1 observations=3 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=0 (1 known) cost_usd_mean=2 wall_s_mean=300 empty=0 (1 known)',
       'merge_signal=checks_passed jobs=1 observations=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
@@ -254,12 +260,12 @@ describe('router outcomes merge_signals block', () => {
     expect(afterSignals.some((l) => l.includes('merged='))).toBe(true);
   });
 
-  it('stays empty when no retained outcome carried a recorded queue signal', () => {
+  it('surfaces missing check evidence in JSON and text when no recorded queue signal exists', () => {
     const report = buildRouterOutcomesReport(read({
       outcomes: [outcome('A', { merge_queue: null }), outcome('B', { merge_queue: mq({ events: 3 }) })],
     }), 100);
-    expect(report.merge_signals).toEqual([]);
-    expect(routerOutcomeLines(report).some((l) => l.startsWith('merge_signal='))).toBe(false);
+    expect(report.merge_signals).toMatchObject([{ signal: 'check_data_unavailable', jobs: 2, observations: 0 }]);
+    expect(routerOutcomeLines(report).some((l) => l.startsWith('merge_signal=check_data_unavailable jobs=2 observations=0'))).toBe(true);
   });
 
   it('populates the block end-to-end from real jobs and merge-events ledgers', async () => {
@@ -287,6 +293,10 @@ describe('router outcomes merge_signals block', () => {
       '{"repo":"ashlrai/phantom","pr":100,"type":"blocked","reason":"required_checks","at":"2026-11-01T00:31:00Z"}',
       '{"repo":"ashlrai/phantom","pr":100,"type":"conflict","at":"2026-11-01T00:32:00Z"}',
       '{"repo":"ashlrai/phantom","pr":100,"type":"check_observed","conclusion":"failure","required":true,"at":"2026-11-01T00:33:00Z"}',
+      '{"repo":"ashlrai/phantom","pr":100,"type":"check_observed","conclusion":"failure","required":false,"at":"2026-11-01T00:33:01Z"}',
+      '{"repo":"ashlrai/phantom","pr":100,"type":"check_observed","conclusion":"failure","at":"2026-11-01T00:33:02Z"}',
+      '{"repo":"ashlrai/phantom","pr":100,"type":"check_observed","conclusion":"pending","at":"2026-11-01T00:33:03Z"}',
+      '{"repo":"ashlrai/phantom","pr":100,"type":"check_observed","conclusion":"pending","at":"2026-11-01T00:33:03Z"}',
       '{"repo":"ashlrai/phantom","pr":100,"type":"retry_requested","head_sha":"abc123","at":"2026-11-01T00:34:00Z"}',
       '{"repo":"ashlrai/phantom","pr":100,"type":"merged","at":"2026-11-01T02:00:00Z"}',
       '{"repo":"ashlrai/phantom","pr":101,"type":"checks_passed","at":"2026-11-01T01:00:00Z"}',
@@ -300,13 +310,18 @@ describe('router outcomes merge_signals block', () => {
     const result = await readRouterOutcomes({ runsDir: root, authorityEvidence: null });
     const report = buildRouterOutcomesReport(result, 100);
     expect(report.merge_events_state).toBe('read');
-    // J1 evidences six kinds, J2 two, J3's untallied-only record and
-    // J4's missing claim join no cell — eight cells total.
-    expect(report.merge_signals).toHaveLength(8);
+    // J3's check-free record and J4's missing claim share the unavailable cohort.
+    expect(report.merge_signals).toHaveLength(12);
     const bySignal = new Map(report.merge_signals.map((c) => [c.signal, c]));
-    for (const signal of ['blocked', 'conflict', 'check_observed', 'check_failed', 'required_check_failed', 'retried']) {
+    for (const signal of ['blocked', 'conflict', 'required_check_failed', 'optional_check_failed', 'unknown_requiredness_check_failed', 'check_pending', 'retried']) {
       expect(bySignal.get(signal)).toMatchObject({ jobs: 1, observations: 1, held: 1, merge_rate: 1 });
     }
+    expect(bySignal.get('check_observed')).toMatchObject({ jobs: 1, observations: 4 });
+    expect(bySignal.get('check_failed')).toMatchObject({ jobs: 1, observations: 3 });
+    expect(bySignal.get('check_data_unavailable')).toMatchObject({ jobs: 2, observations: 0 });
+    expect(report.outcomes.find(o => o.job_id === 'J1')?.merge_queue).toMatchObject({
+      check_failures: 3, required_check_failures: 1, optional_check_failures: 1, pending_checks: 1,
+    });
     expect(bySignal.get('checks_passed')).toMatchObject({ jobs: 1, observations: 1, held: 0, merge_rate: 0 });
     expect(bySignal.get('auto_merge_disabled')).toMatchObject({ jobs: 1, observations: 1, held: 0, merge_rate: 0 });
     expect(bySignal.has('auto_merge_enabled')).toBe(false);

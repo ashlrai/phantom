@@ -1510,6 +1510,27 @@ LANDONLY_PREFIXES = ("RQ-DESK-",)   # fixed strings in code; never read from the
 def _landonly_ids():   # exact tokens only (whitespace-split, as before); tokens that are not valid job ids are ignored
     return {t for t in rd(R + "/PUBLISH_LANDONLY").split() if JID.match(t)}
 def _landonly_ok(j): return j in _landonly_ids() or j.startswith(LANDONLY_PREFIXES)
+VERIFY_PR = re.compile(r"(?:RQ-)?VERIFY-PR(?:[-_]?([0-9]+)(?:[-_.][A-Za-z0-9._-]+)?)?")
+_reported = {(r.get("job"), r.get("report_source")) for r in JOBS_RAW
+             if r.get("event") == "report" and r.get("state") == "REPORTED"
+             and isinstance(r.get("job"), str) and r.get("report_source") in ("queue", "worktree")}
+_report_pr_states = None
+
+def report_verification(job, repo, target, source):
+    """Record observed PR state without invoking the maintainer App check or a publisher."""
+    global _report_pr_states
+    if (job, source) in _reported: return
+    if _report_pr_states is None: _, _report_pr_states = admission_history(JOBS, NOW)
+    number = target.group(1)
+    if number and (len(number) > 10 or number.startswith("0")): number = None
+    repo = repo.removeprefix("ashlrai/")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", repo): repo = None
+    url = f"https://github.com/ashlrai/{repo}/pull/{number}" if repo and number else None
+    metric(dict(event="report", state="REPORTED", job=job, repo=repo, report_source=source,
+                pr_number=int(number) if number else None, pr_state=_report_pr_states.get(url, "unknown")))
+    _reported.add((job, source))
+    ev(f"REPORTED {job} [VERIFY-PR {source}]")
+
 tick_phase("worktree_account", 5)
 for bp in glob.glob(R + "/*.base"):
     j = os.path.basename(bp)[:-5]; b = base(j)
@@ -1581,6 +1602,11 @@ def reap_worktrees():
             if _rc(j) is None and not result(j):
                 target = drain_target(j, _job_repo(j))
                 if target: drain_targets.add(target)
+            continue
+        verification = VERIFY_PR.fullmatch(j)
+        if verification:
+            report_verification(j, b[1], verification, "worktree")
+            kept.append(j)
             continue
         if work_market.FRESHNESS_JOB.fullmatch(j) and (_rc(j) == 0 or published):
             if os.path.realpath(wt) == os.path.join(os.path.realpath(WTROOT), j):
@@ -2074,6 +2100,10 @@ for line in _raw + requeue:
     if parked_row(line) or len(f) < 5 or not JID.fullmatch(f[0]):
         routed.append(line); continue
     job, proposed = f[0], f[2]
+    verification = VERIFY_PR.fullmatch(job)
+    if verification:
+        report_verification(job, f[1], verification, "queue")
+        continue
     # Capture the enqueue hint before reconciling any external pool proposal.
     if len(f) == 5:
         match = re.search(r"(?m)^- [A-Z][A-Z-]* (?:[A-Za-z0-9._:@/-]+ )*?" + re.escape(job) + r"(?: r\d+)? \(([^)\n]*)\):", PRIORITY_QUEUE)

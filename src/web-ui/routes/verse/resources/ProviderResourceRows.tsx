@@ -3,7 +3,9 @@
  *
  * Each row: brand mark + a clear two-line name (title over what kind of
  * resource it is), a solid rounded meter of what is LEFT with the number
- * beside it, and quiet secondary text for the reset and the reading's age. A
+ * beside it, and quiet secondary text for the reset, the measured pace and
+ * the reading's age. A row forecast to run dry before its reset, or whose
+ * short cap is used up, turns its bar and that line amber. A
  * small dot carries freshness: live (green, a slow pulse), stale (muted
  * amber, age in the tooltip), awaiting (a hollow ring). Status-only resources
  * (an API key, an agent, a local runtime) have no limit, so they show
@@ -79,7 +81,10 @@ const ProviderRow = memo(function ProviderRow({ row, expanded }: { row: Provider
           <span className={styles.value}>{row.value}</span>
         </span>
       )}
-      {row.meta ? <span className={styles.meta}>{row.meta}</span> : null}
+      {row.meta ? (
+        <span className={styles.meta} data-pace={row.pace ?? undefined}
+          data-warn={row.pace === 'runs-out' || row.capReached || undefined}>{row.meta}</span>
+      ) : null}
     </>
   ) : (
     <>

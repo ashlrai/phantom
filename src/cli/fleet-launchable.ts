@@ -29,8 +29,11 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 /** The jobs ledger carries every lifecycle event; the retry-evidence fold reads its tail (as `phm fleet unfed` does). */
 const JOBS_TAIL_BYTES = 32 * 1024 * 1024;
-const USAGE = `Usage: ashlr fleet launchable [--json] [--lane <name>]
+const USAGE = `Usage: ashlr fleet launchable [--failover] [--json] [--lane <name>]
 Count ready jobs that can start per lane and compare them with free slots.
+--failover lists jobs blocked on their preferred lane and eligible alternatives
+with free slots. Exit 1 when jobs are blocked, 0 when none are blocked, or 2
+when the live verdict is unknown. Alternatives are advisory and per job.
 Lane-open ready rows are shared supply for the lanes that accept open
 work — never the local lanes, which need an explicit hint. Reads
 ~/.ashlr-runs/queue (override with ASHLR_RUNS_DIR). When the work-market
@@ -85,13 +88,14 @@ const COMMAND = 'phm fleet launchable';
 /** Read-only: never changes holds or launches work. */
 export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
-  // --json and --lane <name>/--lane=<name> compose in either order; a stray
-  // positional, an unknown flag, a missing or repeated --lane value or a
-  // repeated --json keeps the usage refusal. --json still answers with the
-  // report envelope — read off raw argv since the refusal can fire before a
-  // later --json token is consumed — so a --json consumer never parses the
-  // stderr usage text for the verdict.
+  // --failover, --json and --lane <name>/--lane=<name> compose in any order;
+  // a stray positional, an unknown flag, a missing or repeated --lane value or
+  // a repeated --json/--failover keeps the usage refusal. --json still answers
+  // with the report envelope — read off raw argv since the refusal can fire
+  // before a later --json token is consumed — so a --json consumer never
+  // parses the stderr usage text for the verdict.
   let json = false;
+  let failover = false;
   let lane: string | null = null;
   let refused = false;
   for (let i = 0; i < args.length && !refused; i++) {
@@ -99,6 +103,9 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     if (arg === '--json') {
       if (json) refused = true;
       else json = true;
+    } else if (arg === '--failover') {
+      if (failover) refused = true;
+      else failover = true;
     } else if (arg === '--lane') {
       const value = args[i + 1];
       if (lane !== null || value === undefined || value.startsWith('-') || value.trim() === '') refused = true;
@@ -138,13 +145,14 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   let ready: string, skipped: string, routerQueue: string, hold: boolean;
   try {
     [ready, skipped, routerQueue, hold] = await Promise.all([
-      read(join(queue, 'ready.tsv'), true),
+      read(join(queue, 'ready.tsv'), !failover),
       read(join(queue, 'skipped-empty.tsv'), true),
       read(join(queue, 'router-queue.md'), true, ROUTER_QUEUE_MAX_BYTES),
       exists(join(queue, 'FILLER_HOLD')),
     ]);
   } catch {
-    return fail(`Cannot read queue data under ${queue}: an input file exists but cannot be read.`);
+    return fail(failover ? `Cannot read queue data under ${queue}: a required input is missing or unreadable.`
+      : `Cannot read queue data under ${queue}: an input file exists but cannot be read.`);
   }
   // The market inputs are advisory evidence like lane-starve's: any read
   // failure degrades the replay to unmeasured, never to a wrong answer.
@@ -298,7 +306,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
         market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight },
         diskGuarded, diskGate,
       },
-      { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
+      { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now(), failover },
     );
   } catch {
     // planLaunchable throws only on the status document — market-rejected
@@ -320,13 +328,24 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     rows = [selected];
     verdictPlan = { ...plan, lanes: rows };
   }
-  if (json) console.log(JSON.stringify({
+  const report = {
     schema: SCHEMA, readOnly: true, fillerHold: hold, openRows,
     statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh,
     marketMeasured: plan.marketMeasured,
     ledgerTruncated: jobsRead?.truncated === true, lanes: rows,
     ...(lane === null ? {} : { selection: { lane } }),
-  }));
+  };
+  if (failover) {
+    const jobs = [slots, models, budget, adaptive, operatorHold, batchSessions, claudeRecoveries, resourceLive].includes(null)
+      ? null : plan.failover ?? null;
+    if (json) console.log(JSON.stringify({ ...report, failover: jobs }));
+    else if (jobs === null) console.log('Lane failover unknown. Refresh dispatcher status and check work-market inputs.');
+    else if (!jobs.length) console.log('No jobs blocked on their preferred lane.');
+    else for (const job of jobs) console.log(`${job.job} (${job.tier}) on ${job.lane}: ${job.reasons.join(', ').replaceAll('_', ' ')}. ${
+      job.alternatives.length ? `Alternatives: ${job.alternatives.map(lane => `${lane.lane} (${lane.free} free)`).join(', ')}` : 'No eligible alternative with free capacity.'}`);
+    return jobs === null ? 2 : jobs.length ? 1 : 0;
+  }
+  if (json) console.log(JSON.stringify(report));
   else {
     const note = jobsTailNote(jobsRead?.truncated === true, JOBS_TAIL_BYTES);
     const body = rows.map(l => laneText(l)).join('\n') || 'No lanes.';

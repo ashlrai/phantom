@@ -35,6 +35,8 @@ export interface ConsumerUpgradeDependencies extends ConsumerInstallDependencies
     authority?: ConsumerApprovalAuthority;
   };
   ownerConfirm?: OwnerUpgradeConfirmation;
+  /** Optional byte bound for the content-addressed public artifact cache (default 1 GiB). */
+  artifactCacheMaxBytes?: number;
 }
 /** ownerConfirm: `--owner-confirm`, a Touch ID approval for one manual upgrade on a grant-less or worker host. */
 export interface ConsumerUpgradeOptions {mode:'upgrade'|'rollback'; apply:boolean; requireApp:boolean; to?:string; ownerConfirm?:boolean}
@@ -66,6 +68,11 @@ const attemptFile='consumer-attempt.json';
 const approvalClosedFile='approval-closed.json';
 const consumerStaging=(home:string)=>join(home,'.ashlr/updates/consumer-staging');
 const consumerStage=(home:string,id:string)=>join(consumerStaging(home),`upgrade-${id}`);
+const consumerArtifactCache=(home:string)=>join(home,'.ashlr/updates/consumer-artifact-cache');
+const cacheEntryPattern=/^entry-([a-f0-9]{64})$/;
+const cacheLeasePattern=/^lease-([a-f0-9]{64})-([a-f0-9]{32})\.json$/;
+const cacheEntryChildren=new Set(['meta.json','app.tar.gz','package.tgz','app','package']);
+const DEFAULT_ARTIFACT_CACHE_MAX_BYTES=1024*1024*1024;
 class Held extends Error {}
 function need(value:unknown,reason:string):asserts value {if(!value)throw new Held(reason);}
 function heldReason(error:unknown,r:ConsumerUpgradeResult):string|null {
@@ -98,6 +105,11 @@ interface Admission {
   /** Expiry of an owner-confirmed (Touch ID) approval for this manual transaction. */
   ownerConfirmedUntil?: number;
   retryCommand:string;
+  stageMaterializer?: (opts: {envelope?: UpdateEnvelope; includeAppTree: boolean; includePackageTree: boolean}) => {
+    stage: string;
+    pins: PinnedRuntimeArchiveOptions;
+    source?: ReturnType<ConsumerTransaction['inspectLocalApp']>;
+  };
 }
 const appPaths=['/Applications/Phantom.app','/Applications/Ashlr.app'];
 function appPresent(io:ConsumerInstallIo):boolean {
@@ -157,11 +169,461 @@ function touchId(r:ConsumerUpgradeResult,root:string,digest:string,signed:boolea
   r.daemon.restart.reason=r.daemon.restart.touchId===true?'authority-surface-changed: the standing grant does not carry to this release; run phm authority grant (Touch ID) before resident start':null;
   enforceGrantDeployGate(digest, r, signed);
 }
+interface CacheLease {
+  key: string;
+  leaseId: string;
+  release(): void;
+}
+type VerifiedPublicArtifacts = {
+  appBytes: Buffer;
+  cliBytes: Buffer;
+  source: ReturnType<ConsumerTransaction['inspectLocalApp']>;
+  pins: PinnedRuntimeArchiveOptions;
+  archive: Awaited<ReturnType<typeof readPinnedRuntimeArchive>>;
+  pkgDir: string;
+  cleanupTemp?: () => void;
+};
+function statAllocatedBytes(stat: fs.Stats): number {
+  const blocks = Number.isFinite(stat.blocks) && stat.blocks > 0 ? stat.blocks * 512 : 0;
+  return Math.max(blocks, stat.size);
+}
+function inspectCacheTree(root: string, privateOnly: boolean): { identity: fs.Stats; bytes: number } {
+  const rootStat = directory(root, privateOnly);
+  let total = statAllocatedBytes(rootStat);
+  const stack = [root];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const name of fs.readdirSync(current)) {
+      const child = join(current, name);
+      const s = fs.lstatSync(child);
+      if (s.isSymbolicLink() || s.uid !== process.getuid?.()) throw new ConsumerInstallHeld('unsafe-stage', child);
+      if (s.isDirectory()) {
+        if ((s.mode & (privateOnly ? 0o077 : 0o022)) || fs.realpathSync(child) !== child) throw new ConsumerInstallHeld('unsafe-local-path', child);
+        total += statAllocatedBytes(s);
+        stack.push(child);
+      } else if (s.isFile()) {
+        if (s.nlink !== 1 || (s.mode & (privateOnly ? 0o077 : 0o022))) throw new ConsumerInstallHeld('unsafe-stage', child);
+        total += statAllocatedBytes(s);
+      } else {
+        throw new ConsumerInstallHeld('unsafe-stage', child);
+      }
+    }
+  }
+  return { identity: rootStat, bytes: total };
+}
+function inspectCacheEntry(entryDir: string): { identity: fs.Stats; bytes: number } {
+  const entryStat = directory(entryDir, true);
+  let total = statAllocatedBytes(entryStat);
+  for (const name of fs.readdirSync(entryDir)) {
+    const child = join(entryDir, name);
+    if (!cacheEntryChildren.has(name)) throw new ConsumerInstallHeld('unsafe-stage', child);
+    if (name === 'app' || name === 'package') {
+      directory(child, true);
+      total += inspectCacheTree(child, false).bytes;
+    } else {
+      const s = fs.lstatSync(child);
+      if (!s.isFile() || s.isSymbolicLink() || s.nlink !== 1 || s.uid !== process.getuid?.() || (s.mode & 0o077)) {
+        throw new ConsumerInstallHeld('unsafe-stage', child);
+      }
+      total += statAllocatedBytes(s);
+    }
+  }
+  return { identity: entryStat, bytes: total };
+}
+function cacheEntryId(digest: string, manifest: CompatibleUpdateManifest, platform: string, architecture: string): string {
+  return sha(Buffer.from(canonicalJson({
+    schema: 'consumer-artifact-cache.v1',
+    manifestDigest: digest,
+    manifestPlatform: manifest.platform,
+    platform,
+    architecture,
+    appSha256: manifest.app.sha256,
+    appBytes: manifest.app.bytes,
+    cliSha256: manifest.cli.sha256,
+    cliBytes: manifest.cli.bytes,
+  })));
+}
+function ensureLeasesDir(cacheRoot: string): string {
+  const leasesDir = join(cacheRoot, 'leases');
+  try {
+    directory(leasesDir, true);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    fs.mkdirSync(leasesDir, { mode: 0o700 });
+    fsyncDirectory(cacheRoot);
+    directory(leasesDir, true);
+  }
+  return leasesDir;
+}
+function acquireCacheLease(cacheRoot: string, key: string, now: number): CacheLease {
+  const leasesDir = ensureLeasesDir(cacheRoot);
+  const leaseId = randomBytes(16).toString('hex');
+  const leasePath = join(leasesDir, `lease-${key}-${leaseId}.json`);
+  write(leasePath, Buffer.from(canonicalJson({
+    schema: 'consumer-artifact-cache-lease.v1',
+    key,
+    leaseId,
+    pid: process.pid,
+    acquiredAtMs: now,
+  })));
+  fsyncDirectory(leasesDir);
+  const { identity } = owned(leasePath, 4096);
+  let released = false;
+  return {
+    key,
+    leaseId,
+    release() {
+      if (released) return;
+      released = true;
+      try {
+        const current = fs.lstatSync(leasePath);
+        if (current.isFile() && !current.isSymbolicLink() && current.nlink === 1 &&
+            current.uid === process.getuid?.() && current.dev === identity.dev && current.ino === identity.ino) {
+          fs.unlinkSync(leasePath);
+          fsyncDirectory(leasesDir);
+        }
+      } catch { /* Preserve uncertain lease ownership. */ }
+    },
+  };
+}
+function readActiveCacheLeases(cacheRoot: string, ignoreLeaseId?: string): Set<string> | null {
+  const leasesDir = join(cacheRoot, 'leases');
+  try {
+    directory(leasesDir, true);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set();
+    return null;
+  }
+  const leased = new Set<string>();
+  let names: string[];
+  try { names = fs.readdirSync(leasesDir); } catch { return null; }
+  for (const name of names) {
+    const match = cacheLeasePattern.exec(name);
+    if (!match) return null;
+    const [, key, leaseId] = match;
+    if (leaseId === ignoreLeaseId) continue;
+    const leasePath = join(leasesDir, name);
+    try {
+      const { data } = owned(leasePath, 4096);
+      const parsed = JSON.parse(data.toString('utf8')) as { schema?: unknown; key?: unknown; leaseId?: unknown };
+      if (parsed.schema !== 'consumer-artifact-cache-lease.v1' || parsed.key !== key || parsed.leaseId !== leaseId) return null;
+      leased.add(key!);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return null;
+    }
+  }
+  return leased;
+}
+function removeOwnedCacheDir(cacheRoot: string, dirPath: string, expected: fs.Stats): boolean {
+  try {
+    const current = directory(dirPath, true);
+    if (current.dev !== expected.dev || current.ino !== expected.ino) return false;
+    const trash = join(cacheRoot, `tmp-${randomBytes(16).toString('hex')}`);
+    fs.renameSync(dirPath, trash);
+    fsyncDirectory(cacheRoot);
+    fs.rmSync(trash, { recursive: true, force: true });
+    fsyncDirectory(cacheRoot);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function evictCacheEntries(cacheRoot: string, maxBytes: number, protectedKey: string): void {
+  try { directory(cacheRoot, true); } catch { return; }
+  const initialLeases = readActiveCacheLeases(cacheRoot);
+  if (initialLeases === null) return;
+  initialLeases.add(protectedKey);
+  type EntryRow = { key: string; dir: string; identity: fs.Stats; bytes: number; mtimeMs: number; leased: boolean };
+  const rows: EntryRow[] = [];
+  let names: string[];
+  try { names = fs.readdirSync(cacheRoot); } catch { return; }
+  for (const name of names) {
+    const match = cacheEntryPattern.exec(name);
+    if (!match) continue;
+    const key = match[1]!;
+    const dir = join(cacheRoot, name);
+    try {
+      const inspected = inspectCacheEntry(dir);
+      rows.push({ key, dir, identity: inspected.identity, bytes: inspected.bytes, mtimeMs: inspected.identity.mtimeMs, leased: initialLeases.has(key) });
+    } catch {
+      /* Never evict entries with unknown or unverified ownership. */
+    }
+  }
+  let totalBytes = rows.reduce((sum, row) => sum + row.bytes, 0);
+  if (totalBytes <= maxBytes) return;
+  const candidates = rows.filter(row => !row.leased).sort((a, b) => a.mtimeMs - b.mtimeMs || a.key.localeCompare(b.key));
+  for (const candidate of candidates) {
+    if (totalBytes <= maxBytes) break;
+    const freshLeases = readActiveCacheLeases(cacheRoot);
+    if (freshLeases === null) return;
+    if (freshLeases.has(candidate.key) || candidate.key === protectedKey) continue;
+    if (removeOwnedCacheDir(cacheRoot, candidate.dir, candidate.identity)) {
+      totalBytes -= candidate.bytes;
+    }
+  }
+}
+async function readVerifiedCacheEntry(params: {
+  entryDir: string;
+  entryKey: string;
+  digest: string;
+  manifest: CompatibleUpdateManifest;
+  deps: ConsumerUpgradeDependencies;
+  helper: ConsumerTransaction;
+  io: ConsumerInstallIo;
+  now: number;
+}): Promise<{ status: 'miss' } | { status: 'mismatch'; identity: fs.Stats } | ({ status: 'hit' } & VerifiedPublicArtifacts)> {
+  const { entryDir, entryKey, digest, manifest: m, deps, helper, io, now } = params;
+  let inspected: { identity: fs.Stats; bytes: number };
+  try {
+    inspected = inspectCacheEntry(entryDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'miss' };
+    throw error;
+  }
+  try {
+    const metaPath = join(entryDir, 'meta.json');
+    const appArchivePath = join(entryDir, 'app.tar.gz');
+    const cliArchivePath = join(entryDir, 'package.tgz');
+    const appRoot = join(entryDir, 'app', 'Phantom.app');
+    const pkgDir = join(entryDir, 'package');
+    const metaStat = fs.lstatSync(metaPath);
+    const appStat = fs.lstatSync(appArchivePath);
+    const cliStat = fs.lstatSync(cliArchivePath);
+    if (metaStat.size <= 0 || metaStat.size > 16384 || appStat.size !== m.app.bytes || cliStat.size !== m.cli.bytes) {
+      return { status: 'mismatch', identity: inspected.identity };
+    }
+    const meta = JSON.parse(owned(metaPath, 16384).data.toString('utf8')) as Record<string, unknown>;
+    if (meta.schema !== 'consumer-artifact-cache-entry.v1' || meta.key !== entryKey || meta.manifestDigest !== digest ||
+        meta.platform !== m.platform || meta.hostPlatform !== deps.platform || meta.hostArchitecture !== deps.architecture ||
+        meta.appSha256 !== m.app.sha256 || meta.appBytes !== m.app.bytes ||
+        meta.cliSha256 !== m.cli.sha256 || meta.cliBytes !== m.cli.bytes) {
+      return { status: 'mismatch', identity: inspected.identity };
+    }
+    const appBytes = owned(appArchivePath, m.app.bytes).data;
+    const cliBytes = owned(cliArchivePath, m.cli.bytes).data;
+    if (appBytes.length !== m.app.bytes || sha(appBytes) !== m.app.sha256) return { status: 'mismatch', identity: inspected.identity };
+    verifyMinisign(appBytes, m.app.signature, deps.trust.publicKey);
+    if (cliBytes.length !== m.cli.bytes || sha(cliBytes) !== m.cli.sha256) return { status: 'mismatch', identity: inspected.identity };
+    verifyMinisign(cliBytes, m.cli.signature, deps.trust.publicKey);
+    const source = helper.inspectLocalApp(appRoot, m.app.signer, io);
+    if (source.inventory !== m.app.inventorySha256) return { status: 'mismatch', identity: inspected.identity };
+    verifyUpdateBundleRecord(ioRead(appRoot), m);
+    const pins: PinnedRuntimeArchiveOptions = {
+      artifactPath: cliArchivePath,
+      sha256: m.cli.sha256,
+      revision: m.source.revision,
+      version: m.version,
+      identityProfile: 'canonical-v2',
+    };
+    const archive = await readPinnedRuntimeArchive(pins);
+    await packageReady(pkgDir, { pins, manifest: m });
+    try { fs.utimesSync(entryDir, now / 1000, now / 1000); } catch { /* Best-effort LRU timestamp. */ }
+    return { status: 'hit', appBytes, cliBytes, source, pins, archive, pkgDir };
+  } catch {
+    // Re-check ownership: fail closed if ownership was tampered, otherwise treat as mismatched cache bytes.
+    inspectCacheEntry(entryDir);
+    return { status: 'mismatch', identity: inspected.identity };
+  }
+}
+async function acquireVerifiedPublicArtifacts(params: {
+  deps: ConsumerUpgradeDependencies;
+  helper: ConsumerTransaction;
+  io: ConsumerInstallIo;
+  manifest: CompatibleUpdateManifest;
+  digest: string;
+  tightenedPaths?: string[];
+  now: number;
+}): Promise<{ lease: CacheLease; artifacts: VerifiedPublicArtifacts }> {
+  const { deps, helper, io, manifest: m, digest, tightenedPaths, now } = params;
+  const maxBytes = deps.artifactCacheMaxBytes === undefined ? DEFAULT_ARTIFACT_CACHE_MAX_BYTES : deps.artifactCacheMaxBytes;
+  need(Number.isSafeInteger(maxBytes) && maxBytes >= 0, 'unsafe-local-path');
+  const cacheRoot = consumerArtifactCache(deps.home);
+  parents(deps.home, cacheRoot, true, tightenedPaths);
+  const entryKey = cacheEntryId(digest, m, deps.platform, deps.architecture);
+  const entryDir = join(cacheRoot, `entry-${entryKey}`);
+  const lease = acquireCacheLease(cacheRoot, entryKey, now);
+  try {
+    const cached = await readVerifiedCacheEntry({ entryDir, entryKey, digest, manifest: m, deps, helper, io, now });
+    if (cached.status === 'hit') {
+      evictCacheEntries(cacheRoot, maxBytes, entryKey);
+      return { lease, artifacts: cached };
+    }
+    if (cached.status === 'mismatch') {
+      const otherLeases = readActiveCacheLeases(cacheRoot, lease.leaseId);
+      if (otherLeases !== null && !otherLeases.has(entryKey)) {
+        removeOwnedCacheDir(cacheRoot, entryDir, cached.identity);
+      }
+    }
+    const downloaded = await Promise.all([deps.download(m.app.url, m.app.bytes), deps.download(m.cli.url, m.cli.bytes)]);
+    for (const [i, artifact] of [m.app, m.cli].entries()) {
+      try {
+        need(downloaded[i]!.length === artifact.bytes && sha(downloaded[i]!) === artifact.sha256, 'artifact-mismatch');
+        verifyMinisign(downloaded[i]!, artifact.signature, deps.trust.publicKey);
+      } catch {
+        throw new Held('artifact-mismatch');
+      }
+    }
+    const tmpDir = join(cacheRoot, `tmp-${randomBytes(16).toString('hex')}`);
+    fs.mkdirSync(tmpDir, { mode: 0o700 });
+    const tmpIdentity = directory(tmpDir, true);
+    let published = false;
+    let keepTempForCaller = false;
+    try {
+      write(join(tmpDir, 'app.tar.gz'), downloaded[0]!);
+      write(join(tmpDir, 'package.tgz'), downloaded[1]!);
+      let source: ReturnType<ConsumerTransaction['inspectLocalApp']>;
+      try {
+        const appStage = join(tmpDir, 'app');
+        fs.mkdirSync(appStage, { mode: 0o700 });
+        const appRoot = extractSignedAppArchive(downloaded[0]!, appStage);
+        source = helper.inspectLocalApp(appRoot, m.app.signer, io);
+        need(source.inventory === m.app.inventorySha256, 'app-artifact');
+        verifyUpdateBundleRecord(ioRead(appRoot), m);
+      } catch {
+        throw new Held('app-artifact');
+      }
+      const tmpPins: PinnedRuntimeArchiveOptions = {
+        artifactPath: join(tmpDir, 'package.tgz'),
+        sha256: m.cli.sha256,
+        revision: m.source.revision,
+        version: m.version,
+        identityProfile: 'canonical-v2',
+      };
+      const archive = await readPinnedRuntimeArchive(tmpPins);
+      const tmpPkg = join(tmpDir, 'package');
+      fs.mkdirSync(tmpPkg, { mode: 0o700 });
+      extractPinnedRuntimeArchive(archive, tmpPkg);
+      await packageReady(tmpPkg, { pins: tmpPins, manifest: m });
+      const allocatedBytes = inspectCacheTree(tmpDir, false).bytes;
+      write(join(tmpDir, 'meta.json'), Buffer.from(canonicalJson({
+        schema: 'consumer-artifact-cache-entry.v1',
+        key: entryKey,
+        manifestDigest: digest,
+        platform: m.platform,
+        hostPlatform: deps.platform,
+        hostArchitecture: deps.architecture,
+        appSha256: m.app.sha256,
+        appBytes: m.app.bytes,
+        cliSha256: m.cli.sha256,
+        cliBytes: m.cli.bytes,
+        allocatedBytes,
+      })));
+      fsyncDirectory(tmpDir);
+      try {
+        fs.renameSync(tmpDir, entryDir);
+        fsyncDirectory(cacheRoot);
+        published = true;
+        try { fs.utimesSync(entryDir, now / 1000, now / 1000); } catch { /* Best-effort LRU timestamp. */ }
+      } catch (renameError) {
+        const code = (renameError as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && code !== 'EISDIR') throw renameError;
+      }
+      if (published) {
+        evictCacheEntries(cacheRoot, maxBytes, entryKey);
+        const verified = await readVerifiedCacheEntry({ entryDir, entryKey, digest, manifest: m, deps, helper, io, now });
+        need(verified.status === 'hit', 'artifact-mismatch');
+        return { lease, artifacts: verified };
+      }
+      // Another writer already holds entryDir (e.g. concurrent publication or leased mismatch).
+      const concurrent = await readVerifiedCacheEntry({ entryDir, entryKey, digest, manifest: m, deps, helper, io, now });
+      if (concurrent.status === 'hit') {
+        evictCacheEntries(cacheRoot, maxBytes, entryKey);
+        return { lease, artifacts: concurrent };
+      }
+      keepTempForCaller = true;
+      return {
+        lease,
+        artifacts: {
+          appBytes: downloaded[0]!,
+          cliBytes: downloaded[1]!,
+          source,
+          pins: tmpPins,
+          archive,
+          pkgDir: tmpPkg,
+          cleanupTemp: () => { removeOwnedCacheDir(cacheRoot, tmpDir, tmpIdentity); },
+        },
+      };
+    } finally {
+      if (!published && !keepTempForCaller) {
+        removeOwnedCacheDir(cacheRoot, tmpDir, tmpIdentity);
+      }
+    }
+  } catch (error) {
+    lease.release();
+    throw error;
+  }
+}
+function materializeConsumerStage(params: {
+  home: string;
+  stageId: string;
+  tightenedPaths?: string[];
+  appBytes: Buffer;
+  cliBytes: Buffer;
+  archive: Awaited<ReturnType<typeof readPinnedRuntimeArchive>>;
+  manifest: CompatibleUpdateManifest;
+  envelope?: UpdateEnvelope;
+  includeAppTree: boolean;
+  includePackageTree: boolean;
+  helper: ConsumerTransaction;
+  io: ConsumerInstallIo;
+}): { stage: string; pins: PinnedRuntimeArchiveOptions; source?: ReturnType<ConsumerTransaction['inspectLocalApp']> } {
+  const { home, stageId, tightenedPaths, appBytes, cliBytes, archive, manifest: m, envelope, includeAppTree, includePackageTree, helper, io } = params;
+  const staging = consumerStaging(home), stage = consumerStage(home, stageId);
+  parents(home, staging, true, tightenedPaths);
+  fs.mkdirSync(stage, { mode: 0o700 });
+  const stageIdentity = directory(stage, true);
+  try {
+    write(join(stage, 'app.tar.gz'), appBytes);
+    write(join(stage, 'package.tgz'), cliBytes);
+    if (envelope) {
+      write(join(stage, 'manifest.json'), Buffer.from(envelope.manifestText));
+      write(join(stage, 'manifest.sig'), Buffer.from(envelope.signature));
+    }
+    let source: ReturnType<ConsumerTransaction['inspectLocalApp']> | undefined;
+    if (includeAppTree) {
+      const appStage = join(stage, 'app');
+      fs.mkdirSync(appStage, { mode: 0o700 });
+      const appRoot = extractSignedAppArchive(appBytes, appStage);
+      source = helper.inspectLocalApp(appRoot, m.app.signer, io);
+      need(source.inventory === m.app.inventorySha256, 'app-artifact');
+      verifyUpdateBundleRecord(ioRead(appRoot), m);
+    }
+    if (includePackageTree) {
+      const pkgStage = join(stage, 'package');
+      fs.mkdirSync(pkgStage, { mode: 0o700 });
+      extractPinnedRuntimeArchive(archive, pkgStage);
+    }
+    fsyncDirectory(stage);
+    fsyncDirectory(staging);
+    const pins: PinnedRuntimeArchiveOptions = {
+      artifactPath: join(stage, 'package.tgz'),
+      sha256: m.cli.sha256,
+      revision: m.source.revision,
+      version: m.version,
+      identityProfile: 'canonical-v2',
+    };
+    return { stage, pins, source };
+  } catch (error) {
+    try {
+      const current = directory(stage, true);
+      const protectedFiles = [requestFile, signedFile, attemptFile, approvalClosedFile, 'resident-terminal.json', 'approval-lock', 'consumer-lock'];
+      if (current.dev === stageIdentity.dev && current.ino === stageIdentity.ino &&
+          protectedFiles.every(name => !fs.existsSync(join(stage, name)))) {
+        fs.rmSync(stage, { recursive: true, force: true });
+        fsyncDirectory(staging);
+      }
+    } catch { /* Preserve uncertain ownership. */ }
+    throw error;
+  }
+}
 /** Inspection writes only private staged public artifacts. Admission cannot be serialized or replayed. */
 export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDependencies,options:ConsumerUpgradeOptions):Promise<ConsumerUpgradeResult> {
   const deps=Object.freeze({...input,trust:Object.freeze({...input.trust,repository:Object.freeze({...input.trust.repository})})}),r=initial(options.mode);
   const tightenedPaths=options.apply?[] as string[]:undefined;
   if(tightenedPaths)r.tightenedPaths=tightenedPaths;
+  let cacheLease: CacheLease | undefined;
+  let cleanupTemp: (() => void) | undefined;
   try {
     need(deps.platform==='darwin'&&deps.architecture==='arm64','unsupported-platform');deps.assertRunning();
     const helper=await deps.transaction(),io=helper.createLocalAppTransactionIo({home:deps.home,packageRoot:deps.packageRoot});io.log=()=>{};
@@ -237,40 +699,34 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
         }
         return reportApprovalRequest(r,request,askReason as string,ownedUpdate?.post);
       }
-      const downloaded=await Promise.all([deps.download(m.app.url,m.app.bytes),deps.download(m.cli.url,m.cli.bytes)]);
-      for(const [i,artifact] of [m.app,m.cli].entries()) {
-        try {need(downloaded[i]!.length===artifact.bytes&&sha(downloaded[i]!)===artifact.sha256,'artifact-mismatch');verifyMinisign(downloaded[i]!,artifact.signature,deps.trust.publicKey);}catch {throw new Held('artifact-mismatch');}
-      }
-      fs.mkdirSync(stage,{mode:0o700});
-      write(join(stage,'app.tar.gz'),downloaded[0]!);write(join(stage,'package.tgz'),downloaded[1]!);
-      try {
-        const appStage=join(stage,'app');fs.mkdirSync(appStage,{mode:0o700});const appRoot=extractSignedAppArchive(downloaded[0]!,appStage);
-        const source=helper.inspectLocalApp(appRoot,m.app.signer,io);
-        need(source.inventory===m.app.inventorySha256,'app-artifact');verifyUpdateBundleRecord(ioRead(appRoot),m);a.source=source;
-      }catch {throw new Held('app-artifact');}
-      const pins:PinnedRuntimeArchiveOptions={artifactPath:join(stage,'package.tgz'),sha256:m.cli.sha256,revision:m.source.revision,version:m.version,identityProfile:'canonical-v2'};
-      const archive=await readPinnedRuntimeArchive(pins),pkg=order===0?before.target:join(stage,'package');
-      if(order>0){fs.mkdirSync(pkg,{mode:0o700});extractPinnedRuntimeArchive(archive,pkg);}
-      await packageReady(pkg,{pins,manifest:m});
-      need(regular(join(pkg,'bin/ashlr'),65536).data.equals(regular(join(deps.packageRoot,'bin/ashlr'),65536).data),'launcher-identity');a.pins=pins;a.manifest=m;a.envelope={manifestText:latest.phantom.manifestText,signature:latest.phantom.signature};
+      const acquired = await acquireVerifiedPublicArtifacts({deps, helper, io, manifest: m, digest, tightenedPaths, now});
+      cacheLease = acquired.lease;
+      cleanupTemp = acquired.artifacts.cleanupTemp;
+      const {appBytes, cliBytes, source, pins, archive, pkgDir} = acquired.artifacts;
+      const pkg = order===0 ? before.target : pkgDir;
+      if (order===0) await packageReady(pkg,{pins,manifest:m});
+      need(regular(join(pkg,'bin/ashlr'),65536).data.equals(regular(join(deps.packageRoot,'bin/ashlr'),65536).data),'launcher-identity');
+      a.source=source; a.pins=pins; a.manifest=m; a.envelope={manifestText:latest.phantom.manifestText,signature:latest.phantom.signature};
+      a.stageMaterializer = ({envelope, includeAppTree, includePackageTree}) => materializeConsumerStage({
+        home: deps.home, stageId, tightenedPaths, appBytes, cliBytes, archive, manifest: m,
+        envelope, includeAppTree, includePackageTree, helper, io,
+      });
       if(r.app.state==='current')verifyUpdateBundleRecord(io.readBoundedFile(join(a.selected!.path,'Contents/Resources/phantom-release.json'),8192),m);
       if(order===0&&r.app.state==='current'){r.state='current';r.reason='already-current';return freeze(r);}
       touchId(r,before.target,m.authoritySurfaceDigest,true);
       if (ownedDeps && a.selected && r.app.state === 'update-available') {
         if (host?.state === 'unsupported') r.daemon.restart.reason='drain-interlock-unsupported';
         if (auto) {
-          write(join(stage,'manifest.json'),Buffer.from(latest.phantom.manifestText));
-          write(join(stage,'manifest.sig'),Buffer.from(latest.phantom.signature));
-          fsyncDirectory(stage); fsyncDirectory(staging);
+          if (askReason) need(authority && authoritySnapshot!==undefined,'update-grant-unavailable');
+          a.stageMaterializer({envelope: a.envelope, includeAppTree: false, includePackageTree: order > 0});
           if (askReason) {
-            need(authority && authoritySnapshot!==undefined,'update-grant-unavailable');
-            const grant = await authority.draft(m.authoritySurfaceDigest,now);
+            const grant = await authority!.draft(m.authoritySurfaceDigest,now);
             const request:ConsumerApprovalRequest = {
               binding:{transaction:stageId, releaseDigest:digest, surfaceDigest:m.authoritySurfaceDigest,
                 expiresAtMs:Math.min(expiresAtMs,grantExpiryMs(grant.expiresAt))},
-              previous:before.target, authority:authoritySnapshot, grant, app:a.selected,
+              previous:before.target, authority:authoritySnapshot!, grant, app:a.selected,
             };
-            need(authority.snapshot()===authoritySnapshot && verifyConsumerApprovalStage(ownedDeps,request),'update-stage-unverified');
+            need(authority!.snapshot()===authoritySnapshot && verifyConsumerApprovalStage(ownedDeps,request),'update-stage-unverified');
             write(join(stage,requestFile),Buffer.from(canonicalJson(request)));fsyncDirectory(stage);
             return reportApprovalRequest(r,request,askReason,ownedUpdate?.post);
           }
@@ -316,9 +772,21 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
     }
     return await manualPlan(a,r,options);
   }catch(error){r.reason=heldReason(error,r)??'inspection-unavailable';if(r.reason==='not-installed')r.steps=['phm desktop install'];return freeze(r);}
+  finally {
+    cleanupTemp?.();
+    cacheLease?.release();
+  }
 }
 async function manualPlan(a:Admission,r:ConsumerUpgradeResult,options:ConsumerUpgradeOptions):Promise<ConsumerUpgradeResult> {
   try {await quiescence(a,r,options.apply);}catch(error) {if(options.apply)throw error;}
+  if (a.stageMaterializer) {
+    const materialized = a.stageMaterializer({
+      includeAppTree: r.app.state === 'update-available',
+      includePackageTree: a.destination !== a.before.target,
+    });
+    a.pins = materialized.pins;
+    if (materialized.source) a.source = materialized.source;
+  }
   r.steps=['phm authority stop','Close Phantom normally and drain work','phm authority resident stop','Switch managed CLI release; keep previous release'];
   if(r.app.state==='update-available')r.steps.push('Install the paired signed Phantom.app');
   if(r.daemon.restart.touchId===true)r.steps.push('phm authority grant (Touch ID)');

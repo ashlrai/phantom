@@ -3,6 +3,11 @@ import { cmdFleetUsageAttention } from '../src/cli/fleet-usage-attention.js';
 import { poolUsageSeries, USAGE_HISTORY_SCHEMA, type UsageHistoryV1 } from '../src/core/fleet/usage-history.js';
 
 const now = Date.parse('2026-12-16T12:00:00Z');
+const resetAt = new Date(now + 10 * 3600000).toISOString();
+const measuredOnPace = (pool: string) => poolUsageSeries(pool, [
+  { pool, used_pct: 94.5, observed_at: new Date(now - 3600000).toISOString(), reset_at: resetAt, source: null },
+  { pool, used_pct: 95, observed_at: new Date(now).toISOString(), reset_at: resetAt, source: null },
+], now);
 const cases = [
   ['stale', 'latest reading is stale', 'latest_reading_stale'],
   ['one', 'only one reading', 'only_one_reading'],
@@ -28,8 +33,7 @@ it('projects only bounded reasons in JSON and text without changing counts or ex
   dry.runway.verdict = 'runs dry early';
   dry.runway.reason = 'private-marker';
   pools.push(dry);
-  const onPace = poolUsageSeries('healthy', [], now);
-  onPace.runway.verdict = 'on pace';
+  const onPace = measuredOnPace('healthy');
   pools.push(onPace);
   const history: UsageHistoryV1 = { schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(now).toISOString(), source_state: 'healthy', pools };
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});

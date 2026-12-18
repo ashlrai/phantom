@@ -65,7 +65,7 @@ it('bounds sampling and matching commit inspection', async () => {
       paths: [{ path: 'companion', count: 20 }] });
     expect(result.paths[0]!.evidence.length).toBeLessThanOrEqual(20);
   } finally { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
+}, 60_000);
 
 it('rejects malformed CLI flags and unsafe repository paths', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});

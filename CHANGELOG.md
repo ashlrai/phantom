@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.10 |
-| Latest dated changelog release (2026-12-17) | 4.0.10 |
+| Source package | 4.0.12 |
+| Latest dated changelog release (2026-12-18) | 4.0.12 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -21,6 +21,8 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 ### Documentation
 
 - Link `docs/CODE-MODE.md` (`phm codemode status|compile|replay|savings|candidates`, shipped in 4.0.5) from the docs index, where it was reachable only through the generated `docs/llms.txt`.
+- Correct `docs/ROUTINES.md` examples to use the canonical `phm routines` spelling throughout the user-facing guide.
+- Add front-door pointers for `phm node readiness --json`, `phm fleet replay --json`, and voice command mode (`⌃⌥⇧V`) so README and the docs index match current commands and desktop behavior.
 
 ### Since v4.0.7
 
@@ -226,6 +228,50 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.12] - 2026-12-18
+
+
+### Features
+
+* **desktop:** measured pace and Duet cap countdown on the provider Resources rows ([#14552](https://github.com/ashlrai/phantom/issues/14552)) ([4a76c01](https://github.com/ashlrai/phantom/commit/4a76c01e6e859b9ec189457a63c01030c7e3fc08))
+
+
+### Fixes
+
+* **desktop:** bound duplicate disk use via content-addressed public artifact cache ([#14545](https://github.com/ashlrai/phantom/issues/14545)) ([b44f8dc](https://github.com/ashlrai/phantom/commit/b44f8dccc30b2feb3669fe4f2b555a75176d3a3a))
+* **mac-tests:** load subscription_window helper and make owner qualification test hermetic ([#14551](https://github.com/ashlrai/phantom/issues/14551)) ([3f25691](https://github.com/ashlrai/phantom/commit/3f25691362cef37b3c0c09604af4baa484a5798c))
+
+
+### Changes
+
+* **FIXUP-CI-phantom-phm-dev-release-fres-461006:** FIXUP-CI-phantom-phm-dev-release-fres-461006 ([#14539](https://github.com/ashlrai/phantom/issues/14539)) ([cb1e912](https://github.com/ashlrai/phantom/commit/cb1e912b297e8c9f5887850ce03d0c330ebf0a77))
+* **RQ-DOT-PHX-4-WIN-NODE-BOOTSTRAP-RECUT-1210:** Windows standalone node storage bootstrap ([#14549](https://github.com/ashlrai/phantom/issues/14549)) ([2e219f9](https://github.com/ashlrai/phantom/commit/2e219f9d1e5ecc8204d88304cb838708cc5c5ed2))
+* **RQ-DOT-PHX-4-WIN-NODE-HEARTBEAT-1210:** RQ-DOT-PHX-4-WIN-NODE-HEARTBEAT-1210 ([#14533](https://github.com/ashlrai/phantom/issues/14533)) ([9f4930f](https://github.com/ashlrai/phantom/commit/9f4930fad23a292ba637acddf118288e9cf4de99))
+* **RQ-FETCHDEDUPQ8:** RQ-FETCHDEDUPQ8 ([#14540](https://github.com/ashlrai/phantom/issues/14540)) ([75a209e](https://github.com/ashlrai/phantom/commit/75a209eecfe80e9986c73e3ba5468fa089caa65c))
+* **RQ-FETCHREDUCEQ8:** RQ-FETCHREDUCEQ8 ([#14548](https://github.com/ashlrai/phantom/issues/14548)) ([1a0b990](https://github.com/ashlrai/phantom/commit/1a0b990c7f65b427c838fd667d7f98bdb772c0b6))
+* **RQ-LANEFAILOVERQ8:** RQ-LANEFAILOVERQ8 ([#14542](https://github.com/ashlrai/phantom/issues/14542)) ([af58f1d](https://github.com/ashlrai/phantom/commit/af58f1dc2eb34986266b1fd25da8490748830c78))
+* **RQ-LANEREROUTEQ8:** RQ-LANEREROUTEQ8 ([#14541](https://github.com/ashlrai/phantom/issues/14541)) ([44d7ea5](https://github.com/ashlrai/phantom/commit/44d7ea53a285f42da9b6d15ec2c04c5890c00c7c))
+* **RQ-LF-DOCSTRUTH-PHANTOM-1217011273:** BRIDGE_NOTES — RQ-LF-DOCSTRUTH-PHANTOM-1217011273 ([#14534](https://github.com/ashlrai/phantom/issues/14534)) ([fb600ba](https://github.com/ashlrai/phantom/commit/fb600babd1e1207f08671d4bb5ecd92fae1b6fb8))
+* **RQ-LF-TESTGAP-PHANTOM-1217213580:** RQ-LF-TESTGAP-PHANTOM-1217213580 — testgap ([#14553](https://github.com/ashlrai/phantom/issues/14553)) ([a5b5e87](https://github.com/ashlrai/phantom/commit/a5b5e87433a8612ac8202de72f2b9fd629d0a8fd))
+* **RQ-PHX-POOLWASTETELLC1511:** RQ-PHX-POOLWASTETELLC1511 ([#14538](https://github.com/ashlrai/phantom/issues/14538)) ([d325fdf](https://github.com/ashlrai/phantom/commit/d325fdf967a3a3adc726cd6e7e9e38137a2206f4))
+* **RQ-PHX-READINGSSELECTBIND1217S10:** BRIDGE_NOTES — RQ-PHX-READINGSSELECTBIND1217S10 ([#14532](https://github.com/ashlrai/phantom/issues/14532)) ([3aa2fa7](https://github.com/ashlrai/phantom/commit/3aa2fa7ef7408e6b04d4df6b8f2406931a13c6c5))
+* **RQ-RECONCILERECUTQ8:** RQ-RECONCILERECUTQ8 ([#14547](https://github.com/ashlrai/phantom/issues/14547)) ([f347893](https://github.com/ashlrai/phantom/commit/f34789331cf7f105b7e1d5196170a6a9f904e508))
+* **RQ-RECUTRECOVERQ8:** RQ-RECUTRECOVERQ8 ([#14536](https://github.com/ashlrai/phantom/issues/14536)) ([cec1cf6](https://github.com/ashlrai/phantom/commit/cec1cf6f1ca04d8e0fe37642f8304c45fb33f0d7))
+
+
+### Documentation
+
+* **grok:** Grok Bot shares the weekly pool with Grok Build on The X Subscription ([#14555](https://github.com/ashlrai/phantom/issues/14555)) ([d5a8ea0](https://github.com/ashlrai/phantom/commit/d5a8ea044aafbdd5b7db06dc87d69f2d283f9ac9))
+
+## [4.0.11] - 2026-12-17
+
+
+### Changes
+
+* RQ-PHX-BRIEFSNAPSHOT1216S59 ([#14474](https://github.com/ashlrai/phantom/issues/14474)) ([0cf205a](https://github.com/ashlrai/phantom/commit/0cf205a909a37c4197d853d49ac7cde726827382))
+* RQ-PHX-COSTASKATTENTIONC1505 ([#14472](https://github.com/ashlrai/phantom/issues/14472)) ([37fb13c](https://github.com/ashlrai/phantom/commit/37fb13ccb37ad9aebe84a669a622c420691a96b2))
+* **RQ-PHX-HISTORYSNAPSHOT1217S2:** RQ-PHX-HISTORYSNAPSHOT1217S2 ([#14485](https://github.com/ashlrai/phantom/issues/14485)) ([88eef38](https://github.com/ashlrai/phantom/commit/88eef38556ce46d372c8e2bd78c4ae9a421bf8b6))
 
 ## [4.0.10] - 2026-12-17
 

@@ -125,10 +125,10 @@ describe('M298 Part 2 — grok engine entry', () => {
     expect(BUILTIN_ENGINE_REGISTRY['grok']!.tier).toBe('mid');
   });
 
-  it('grok api points to xAI (https://api.x.ai/v1)', () => {
+  it('grok api points to xAI (https://api.grok.com/v1)', () => {
     const api = BUILTIN_ENGINE_REGISTRY['grok']!.api;
     expect(api).toBeDefined();
-    expect(api!.defaultBaseUrl).toBe('https://api.x.ai/v1');
+    expect(api!.defaultBaseUrl).toBe('https://api.grok.com/v1');
   });
 
   it('grok envKey is XAI_API_KEY (primary xAI key)', () => {
@@ -242,7 +242,7 @@ describe('M298 Part 2b — applyGrokConfig promotion', () => {
     const result = applyGrokConfig(spec, cfg);
     expect(result.tier).toBe('frontier');
     // api config preserved
-    expect(result.api?.defaultBaseUrl).toBe('https://api.x.ai/v1');
+    expect(result.api?.defaultBaseUrl).toBe('https://api.grok.com/v1');
     expect(result.api?.envKey).toBe('XAI_API_KEY');
   });
 

@@ -69,7 +69,7 @@ import {
   hasExpansiveMode,
 } from '../context-math.js';
 import { cliVersionFromExecutable, compareCliVersions, legacyModelOptionFallback } from '../model-windows.js';
-import { claudeRetryWatchdogEnv } from '../../resources/pool-cli-versions.js';
+import { claudeAutoCompactWindowEnv, claudeRetryWatchdogEnv, nearestResetWindowMs } from '../../resources/pool-cli-versions.js';
 import { loadVersePreferences } from '../preferences.js';
 import {
   VERSE_DEFAULT_CONTEXT_WINDOWS,
@@ -1523,24 +1523,6 @@ export const CLAUDE_CODE_GATEWAY_MODEL_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1',
 };
 
-/**
- * The nearest future reset across a seat's provider windows, in ms — the
- * horizon a usage-limit wait may legitimately span. No windows, no reset
- * times, or only lapsed resets → null: never invent a horizon the seat did
- * not report.
- */
-export function nearestResetWindowMs(windows: readonly { resetsAt: string | null }[], nowMs: number): number | null {
-  let nearest: number | null = null;
-  for (const window of windows) {
-    if (window.resetsAt === null) continue;
-    const delta = Date.parse(window.resetsAt) - nowMs;
-    if (!Number.isFinite(delta) || delta <= 0) continue;
-    if (nearest === null || delta < nearest) nearest = delta;
-  }
-  return nearest;
-}
-
-
 function buildClaudeLaunch(session: VerseSession, text: string, launch: VerseSeatLaunch): VerseTurnLaunch {
   if (!session.nativeSessionId) {
     throw new Error('claude session is missing its native session id');
@@ -1625,6 +1607,11 @@ function buildClaudeLaunch(session: VerseSession, text: string, launch: VerseSea
   // sleeping through it.
   const watchdogEnv = isLocal ? {} : claudeRetryWatchdogEnv(pinnedClaudeVersion(launch),
     nearestResetWindowMs(launch.seat?.health?.windows ?? [], Date.now()) ?? 0);
+  const autoCompactEnv = isLocal ? {} : claudeAutoCompactWindowEnv({
+    cliVersion: pinnedClaudeVersion(launch),
+    promptBytes: Buffer.byteLength(text, 'utf8'),
+    memoryBytes: memory ? Buffer.byteLength(memory.block, 'utf8') : 0,
+  });
   const env: Record<string, string> = isLocal
     ? {
       PATH: harness!.path,
@@ -1642,7 +1629,7 @@ function buildClaudeLaunch(session: VerseSession, text: string, launch: VerseSea
       // (`_TOKENS`), so the engine's env filter passes it through.
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(localContextWindow(session, launch)),
     }
-    : { ...watchdogEnv, ...(firstPartyClaudeModelId(session.model) ? {} : CLAUDE_CODE_GATEWAY_MODEL_ENV) };
+    : { ...watchdogEnv, ...autoCompactEnv, ...(firstPartyClaudeModelId(session.model) ? {} : CLAUDE_CODE_GATEWAY_MODEL_ENV) };
   return { argv, cwd: session.projectPath, env, stdin: null };
 }
 

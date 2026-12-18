@@ -337,6 +337,7 @@
 /test/cleanup-lock-identity.test.ts @masonwyatt23
 /test/cli-devin-signals.test.ts @masonwyatt23
 /test/cli-json-first-run.test.ts @masonwyatt23
+/test/cli-manager.test.ts @masonwyatt23
 /test/cli-mirror-args.test.ts @masonwyatt23
 /test/cloud-api-scheduler.test.ts @masonwyatt23
 /test/cloud-budget.test.ts @masonwyatt23
@@ -550,6 +551,7 @@
 /test/fleet-sticky-loop.test.ts @masonwyatt23
 /test/fleet-stray-slots-gate-sole3.test.ts @masonwyatt23
 /test/fleet-superseded-read.test.ts @masonwyatt23
+/test/fleet-usage-history-age-budget-1217s6.test.ts @masonwyatt23
 /test/fleet-vitals-leader-liveness.test.ts @masonwyatt23
 /test/fleet-vitals-local-gate.test.ts @masonwyatt23
 /test/fleet-write-budget-cli.test.ts @masonwyatt23

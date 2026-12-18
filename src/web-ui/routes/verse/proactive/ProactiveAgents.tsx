@@ -28,7 +28,7 @@ function SetupHelp({ provider }: { provider: ProactiveProvider }) {
       : provider === 'meta-muse' ? 'A supported personal-Muse connection has not been verified. Meta Model API funding does not connect your personal Muse.'
         : 'Record your existing agent identity. A supported account connection and result path are needed before Phantom can send work.';
   return <div className={styles.setup}><p>{guidance}</p>{link ? <a href={link.href} target="_blank" rel="noopener noreferrer">{link.label} ↗</a> : null}
-    {provider === 'grok-bot' ? <p>Grok Bot's weekly allowance is separate from Grok Build's consumer allowance. Verify its billing account, balance, reset and on-demand billing separately. Cursor and SuperGrok eligibility does not identify the account behind this meter. <a href="https://cursor.com/help/grok-bot/plans" target="_blank" rel="noopener noreferrer">Bot usage and billing ↗</a></p> : null}
+    {provider === 'grok-bot' ? <p>On The X Subscription, Grok Bot draws from the same weekly usage pool as Grok Build and the Grok apps; legacy Grok Build plans meter Grok Bot on the Grok Build account. Verify its billing account, balance, reset and on-demand billing. Plan eligibility does not identify the account behind this meter. <a href="https://cursor.com/help/grok-bot/plans" target="_blank" rel="noopener noreferrer">Bot usage and billing ↗</a></p> : null}
   </div>;
 }
 type Draft = Required<Pick<ProactiveProfileInput, 'identity' | 'displayName' | 'avatar' | 'responsibility' | 'computer' | 'services' | 'enabled'>> & { capabilityIds: string; priority: number; maxConcurrent: number; projectBindingIds: string; fundingKind: 'unknown' | 'subscription' | 'promotional-api'; poolId: string };
@@ -134,7 +134,7 @@ export function ProactiveAgents() {
     {read.status !== 'error' ? <ul className={styles.list}>{profiles.map(profile => <li key={profile.id} className={styles.row}>
       <div className={styles.identity}><Avatar avatar={profile.avatar} /><div><h3>{profile.displayName}</h3><p>{PROVIDERS[profile.identity.provider] ?? profile.identity.provider}</p></div></div>
       <p className={styles.responsibility}>{profile.responsibility || 'No responsibility added yet.'}</p>
-      {profile.identity.provider === 'grok-bot' ? <p className={styles.note}>Bot allowance and reset unknown · separate from Grok Build.</p> : null}
+      {profile.identity.provider === 'grok-bot' ? <p className={styles.note}>Bot allowance and reset unknown · may share Grok Build's weekly pool.</p> : null}
       <div className={styles.rowActions}><span className={styles.state}>{profile.enabled ? 'Planning preference on' : 'Planning preference off'}</span>
         <Button size="sm" variant="subtle" onClick={() => open(profile)} disabled={busy}>Edit {profile.displayName}</Button></div>
       <details className={styles.evidence}><summary>Connection and capabilities</summary>

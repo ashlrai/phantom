@@ -593,7 +593,7 @@ export interface VerseEngineOptions {
  *
  *   claude / codex / grok — a Verse engine id IS the registry engine id, so
  *     `enginePermitted` classifies it directly (cli-agent → cloud for claude and
- *     codex, api-model at api.x.ai → cloud for grok).
+ *     codex, api-model at api.grok.com → cloud for grok).
  *
  *   local — a local seat is discovered from a serving runtime and has no
  *     registry engine to name, so the ENDPOINT it dispatches to is the truth
