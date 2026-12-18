@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.12 |
-| Latest dated changelog release (2026-12-18) | 4.0.12 |
+| Source package | 4.0.13 |
+| Latest dated changelog release (2026-12-18) | 4.0.13 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -228,6 +228,44 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.13] - 2026-12-18
+
+
+### Fixes
+
+* **desktop:** move to Tauri 2.13 so the lockfile resolves glib 0.22 ([#14550](https://github.com/ashlrai/phantom/issues/14550)) ([80c387a](https://github.com/ashlrai/phantom/commit/80c387ac1180cfc0f2bd1e491b07ff1335bf2b01))
+
+
+### Changes
+
+* **FIXUP-MAIN-phantom-1a0b990-r2:** FIXUP-MAIN-phantom-1a0b990-r2 ([#14560](https://github.com/ashlrai/phantom/issues/14560)) ([27d1fef](https://github.com/ashlrai/phantom/commit/27d1fef884eebeb2d5743b78132a09b579b82d04))
+* **RQ-LF-CONSOLIDATE-PHANTOM-1216065446:** BRIDGE_NOTES ([#14563](https://github.com/ashlrai/phantom/issues/14563)) ([0025cf5](https://github.com/ashlrai/phantom/commit/0025cf58bc11a02c646e24a98f6df8fea94268bb))
+* **RQ-LF-CONSOLIDATE-PHANTOM-1217230194:** BRIDGE_NOTES — RQ-LF-CONSOLIDATE-PHANTOM-1217230194 ([#14570](https://github.com/ashlrai/phantom/issues/14570)) ([eefc355](https://github.com/ashlrai/phantom/commit/eefc3553f3b40b972d489c4d822fc6ab2765f050))
+* **RQ-LF-PERF-PHANTOM-1217220687:** BRIDGE_NOTES — RQ-LF-PERF-PHANTOM-1217220687 (phantom: perf) ([#14561](https://github.com/ashlrai/phantom/issues/14561)) ([98f0c37](https://github.com/ashlrai/phantom/commit/98f0c3740d2efa9fb2e946768bfdd0f9e77f1a7f))
+* RQ-PHX-ATTENTIONINVALIDPACE1216S61 ([#14483](https://github.com/ashlrai/phantom/issues/14483)) ([d27e98a](https://github.com/ashlrai/phantom/commit/d27e98a03a7b1acdbeee86e459a680c0870ae695))
+* **RQ-PHX-BRIDGESTATUSPROOF1217S25:** Bridge status qualification ([#14562](https://github.com/ashlrai/phantom/issues/14562)) ([fe8b8ab](https://github.com/ashlrai/phantom/commit/fe8b8abf01b7e75c6f04f51f83429586f0f6863e))
+* **RQ-PHX-DOTFRESHBLOCK1218S2:** BRIDGE_NOTES ([#14574](https://github.com/ashlrai/phantom/issues/14574)) ([3a12547](https://github.com/ashlrai/phantom/commit/3a12547e95bc780b878192b95d91122dbb2c8f06))
+* RQ-PHX-HISTORYAGEBUDGET1217S6 ([#14522](https://github.com/ashlrai/phantom/issues/14522)) ([49ef83d](https://github.com/ashlrai/phantom/commit/49ef83d5bd537df1f55ead6f2c0756495031d4ee))
+* **RQ-PHX-HISTORYPARTIALDAMAGE1216S30R2:** RQ-PHX-HISTORYPARTIALDAMAGE1216S30R2 ([#14566](https://github.com/ashlrai/phantom/issues/14566)) ([4f6086d](https://github.com/ashlrai/phantom/commit/4f6086ded2bb93bd9dbf4f9f1b9c0a064391cb2e))
+* RQ-PHX-IDENTITYREQUIREFRESH1217S23 ([#14554](https://github.com/ashlrai/phantom/issues/14554)) ([fbdbc6d](https://github.com/ashlrai/phantom/commit/fbdbc6ddae4f21ae6523aab41cb97b3ae7a832e2))
+* RQ-PHX-IDLEADMISSIONUNKNOWN1217S20 ([#14544](https://github.com/ashlrai/phantom/issues/14544)) ([34a94c6](https://github.com/ashlrai/phantom/commit/34a94c6c13a3c77c177448b85631ba24c0e2085a))
+* RQ-PHX-IDLESLOTFRESH1217S16 ([#14537](https://github.com/ashlrai/phantom/issues/14537)) ([5c9d8e3](https://github.com/ashlrai/phantom/commit/5c9d8e33213bf4c7bd1a75d3df902daaaf20b678))
+* RQ-PHX-IDLESNAPSHOTROOT1217S14 ([#14543](https://github.com/ashlrai/phantom/issues/14543)) ([ea26249](https://github.com/ashlrai/phantom/commit/ea262495e9f7d80b5ac43c849505575ad51f44be))
+* RQ-PHX-LANEIDLESELECT1217S17R2 ([#14565](https://github.com/ashlrai/phantom/issues/14565)) ([7af5741](https://github.com/ashlrai/phantom/commit/7af574135b42053f088d4c265daf0b7addb829b9))
+* **RQ-PHX-LAUNCHABLELANE1217S15:** BRIDGE_NOTES — RQ-PHX-LAUNCHABLELANE1217S15 ([#14527](https://github.com/ashlrai/phantom/issues/14527)) ([955ce66](https://github.com/ashlrai/phantom/commit/955ce66f8e859c4a4e1ea2620fe682b083239c73))
+* RQ-PHX-LAUNCHABLEUNMEASURED1217S19 ([#14546](https://github.com/ashlrai/phantom/issues/14546)) ([2f5e989](https://github.com/ashlrai/phantom/commit/2f5e989f5189f6d0b9928cab59e73a764afabd2b))
+* **RQ-PHX-LEDGERDEGRADEDEXIT1216S49:** Bridge notes: RQ-PHX-LEDGERDEGRADEDEXIT1216S49 ([#14411](https://github.com/ashlrai/phantom/issues/14411)) ([d41c540](https://github.com/ashlrai/phantom/commit/d41c540933105cb3ae97c152bad1d744b5ccf16c))
+* **RQ-PHX-MCPRUNTIMEDEADLINE1218S1:** BRIDGE_NOTES — RQ-PHX-MCPRUNTIMEDEADLINE1218S1 ([#14573](https://github.com/ashlrai/phantom/issues/14573)) ([503a1e9](https://github.com/ashlrai/phantom/commit/503a1e95ed036bb81a56bcd221bc80796be4e667))
+* RQ-PHX-RUNTIMEFRESHREQUIRE1217S26 ([#14567](https://github.com/ashlrai/phantom/issues/14567)) ([5159ecc](https://github.com/ashlrai/phantom/commit/5159ecc621e11dbf9d86f9a2f735d002ea608ca0))
+* RQ-PHX-SPENDSTDINDEADLINE1217S8 ([#14526](https://github.com/ashlrai/phantom/issues/14526)) ([ec3f038](https://github.com/ashlrai/phantom/commit/ec3f038ff8f3327eb809c58ce13e961526128e88))
+* RQ-PHX-STARVEDUNKNOWN1217S18 ([#14535](https://github.com/ashlrai/phantom/issues/14535)) ([4f37914](https://github.com/ashlrai/phantom/commit/4f3791498044600abd51f83aea07d47fcbd02577))
+* RQ-PHX-STARVESUPPRESSED1217S24 ([#14556](https://github.com/ashlrai/phantom/issues/14556)) ([96a6c22](https://github.com/ashlrai/phantom/commit/96a6c22e915e2a2c25bb4e0f223902c9a7384ec6))
+
+
+### Tests
+
+* **fleet:** include admission cap/running in bridge status fixture ([#14569](https://github.com/ashlrai/phantom/issues/14569)) ([3859c90](https://github.com/ashlrai/phantom/commit/3859c90edfbd5af62c6467825024e68345d52372))
 
 ## [4.0.12] - 2026-12-18
 
