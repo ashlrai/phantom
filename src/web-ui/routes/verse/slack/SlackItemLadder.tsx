@@ -2,7 +2,9 @@ import { useQuery } from '../../../data/hooks.js';
 import { workBoardQuery } from '../fleet-board/work-board-section.js';
 import { returnsQuery } from '../fleet-board/returns-query.js';
 import { formatRelative } from '../autonomy/format.js';
+import { openInterjectDialog } from '../fleet/interject-dialog-store.js';
 import styles from '../fleet-channels/fleet-channels.module.css';
+import { slackRowNeedsTell, slackRowTellPrefill } from './slack-ladder-tell.js';
 import { slackItemLadder, type LadderClaim, type LadderReturn, type LadderRow, type LadderThread } from './slack-item-ladder.js';
 
 export const LADDER_MAX_ROWS = 20;
@@ -45,12 +47,15 @@ export function SlackItemLadderTable({ rows, nowMs, returnsKnown = true }: { row
   const shown = rows.slice(0, LADDER_MAX_ROWS);
   return <div data-testid="slack-item-ladder">
     <table aria-label="Slack work items">
-      <thead><tr><th>Thread</th><th>State</th><th>Owner</th><th>Evidence</th><th>As of</th></tr></thead>
+      <thead><tr><th>Thread</th><th>State</th><th>Owner</th><th>Evidence</th><th>As of</th><th>Action</th></tr></thead>
       <tbody>{shown.map(r => <tr key={r.threadLabel}>
         <td>{r.threadLabel}</td>
         <td><span className={styles.healthBadge}>{r.state}</span></td>
         <td>{r.owner}</td><td>{r.evidence}</td>
         <td><time dateTime={r.asOf}>{formatRelative(r.asOf, nowMs)}</time>{r.stale ? ' stale' : ''}</td>
+        <td>{slackRowNeedsTell(r) && !(r.state === 'RECEIVED' && !returnsKnown)
+          ? <button type="button" className={styles.message} aria-label={`Tell the leaders about Slack thread ${r.threadLabel}`}
+            onClick={() => openInterjectDialog({ prefill: slackRowTellPrefill(r, nowMs) })}>Tell the leaders</button> : null}</td>
       </tr>)}</tbody>
     </table>
     {rows.length > shown.length && <p className={styles.message}>+{rows.length - shown.length} more</p>}
