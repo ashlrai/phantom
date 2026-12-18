@@ -170,7 +170,7 @@ export const GROK_CLI_JUDGE_ENGINE = 'grok-cli';
 
 /**
  * A Grok model id as the grok-a seat's own catalog spells it
- * (`<GROK_HOME>/models_cache.json` on 0.2.118: grok-4.7, grok-4.7-build-fast,
+ * (`<GROK_HOME>/models_cache.json` on 0.2.118: grok-4.7,
  * grok-4.6, grok-4.5). Anything else under the grok-cli prefix is refused.
  */
 const GROK_JUDGE_MODEL_RE = /^grok-\d+(?:\.\d+)*(?:-[a-z0-9]+)*$/;
