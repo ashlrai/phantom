@@ -10,6 +10,26 @@ export interface SlackDotEvidenceReplyDeps {
   ownerLookupTimeoutMs?: number;
   scheduleTimeout?: typeof globalThis.setTimeout;
   cancelTimeout?: typeof globalThis.clearTimeout;
+  completionNow?: () => Date;
+}
+
+const readDateMs = (value: Date): number | null => {
+  const ms = value.getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+function resolveCompletionInstant(requestNow: Date, deps: SlackDotEvidenceReplyDeps): Date {
+  const requestMs = readDateMs(requestNow) ?? readDateMs(new Date()) ?? 0;
+  const sampleClock = (read: (() => Date) | undefined): number | null => {
+    try {
+      if (read === undefined) return readDateMs(new Date());
+      return readDateMs(read());
+    } catch {
+      return null;
+    }
+  };
+  const completionMs = sampleClock(deps.completionNow) ?? sampleClock(undefined) ?? requestMs;
+  return new Date(Math.max(requestMs, completionMs));
 }
 
 async function resolveOwnerWithDeadline(deps: SlackDotEvidenceReplyDeps): Promise<string | null> {
@@ -40,9 +60,10 @@ export async function composeSlackDotEvidenceReply(
   now: Date,
   deps: SlackDotEvidenceReplyDeps,
 ): Promise<string> {
+  const owner = await resolveOwnerWithDeadline(deps);
   const packet = buildDotEvidencePacket({
-    ...deps.packetDeps(await resolveOwnerWithDeadline(deps)),
-    now: () => now,
+    ...deps.packetDeps(owner),
+    now: () => resolveCompletionInstant(now, deps),
   });
   return formatDotEvidenceReply(packet);
 }
