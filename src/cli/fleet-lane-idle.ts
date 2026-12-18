@@ -15,7 +15,7 @@ A lane is blocked by the global cap when it has queued work, is under its launch
 The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.`;
 
 export type LaneIdleReader = (path: string) => Promise<string>;
-export type LaneIdleReason = 'held' | 'nothing queued' | 'admission closed' | 'blocked by the global cap' | 'queued work not launching';
+export type LaneIdleReason = 'held' | 'nothing queued' | 'admission closed' | 'blocked by the global cap' | 'global admission cap or running unknown' | 'queued work not launching';
 export interface IdleLane {
   lane: string;
   running: number;
@@ -52,6 +52,7 @@ export function explainIdleLanes(value: unknown): IdleLane[] {
     const reason = lane.held ? 'held' : queued === 0 ? 'nothing queued'
       : nonCapClosed ? 'admission closed'
       : atCap ? 'blocked by the global cap'
+      : cap === null || fleetRunning === null ? 'global admission cap or running unknown'
       : 'queued work not launching';
     const gate_reason = reason === 'admission closed' ? gate : null;
     const label = plain(name);
@@ -111,6 +112,6 @@ export async function cmdFleetLaneIdle(
   // A stale or untimestamped snapshot cannot support a live verdict: the
   // reasons above are the dispatcher's last published state, so exit 2 the
   // same way fleet starved, unfed, launchable, lane-share and idle-lanes do.
-  if (statusFresh !== true) return 2;
+  if (statusFresh !== true || lanes.some(lane => lane.reason === 'global admission cap or running unknown')) return 2;
   return 0;
 }
