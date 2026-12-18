@@ -65,9 +65,9 @@ file path or `.json` suffix) instead takes the learned-placement path below.
 
 ## Learned placement
 
-`phantom routines run <routine.json>` executes one routine using the existing
+`phm routines run <routine.json>` executes one routine using the existing
 sandboxed engine. A scheduler can invoke the same command for watchdog, manager,
-health, queue triage and status work. `phantom routines explain <id>` shows every
+health, queue triage and status work. `phm routines explain <id>` shows every
 retained execution receipt, including all candidate scores, exclusions, learned
 quality, latency, reserved cost and the selected provider/model.
 
@@ -123,10 +123,10 @@ completion alone does not. Operational routines measure successful completion.
 
 ## Portable placement registry
 
-`phantom routines import routines.json` merges a portable document, preserving
+`phm routines import routines.json` merges a portable document, preserving
 IDs and ledger state. Conflicting IDs refuse the entire import. Re-importing the
-same document is safe. `phantom routines export` exports it;
-`phantom routines rebalance` re-places every saved routine and prints the document.
+same document is safe. `phm routines export` exports it;
+`phm routines rebalance` re-places every saved routine and prints the document.
 
 ```json
 {"schema":"phantom-routines.v1","routines":[{"id":"morning-summary","schedule":"FREQ=DAILY;BYHOUR=8;BYMINUTE=0","prompt":"Summarize engineering progress.","capabilities":["report"],"last_ledger_state":null}]}

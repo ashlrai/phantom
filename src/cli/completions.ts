@@ -209,7 +209,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'mission', 'needs', 'needs-answer', 'needs-resolve', 'needs-you', 'notify-route', 'notify-rules', 'open-prs', 'orchestrate', 'orchestration-read', 'order-notices', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
     'output-eval', 'outside-outcomes', 'owner-history', 'owner-live', 'owner-pair', 'owner-pull', 'owner-thread', 'pace', 'path-cochanges', 'path-history', 'peer-inbox', 'peer-ledger', 'pool-reach', 'pools', 'processes', 'profile', 'proof',
     'publication-evidence', 'pulse', 'queue-age', 'queue-counts', 'queue-latency', 'queue-lint', 'queue-parked', 'queue-repeats',
-    'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-candidate', 'release-chain', 'repin-queue',
+    'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-candidate', 'release-chain', 'repin-queue', 'replay',
     'reply-state', 'republish', 'resources', 'restock', 'returns-check', 'review-pick', 'roster', 'router-weights',
     'running', 'runtime', 'runtime-identity', 'seat-handoffs', 'seat-message', 'self-tick', 'send-owner', 'session-handoffs', 'slack', 'slack-evidence', 'slack-trace', 'starved', 'status-api',
     'stranded', 'stray-slots', 'stray-stop', 'stuck',

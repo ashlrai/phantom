@@ -93,9 +93,10 @@ for scoped peer work and local delivery evidence.
 
 One line per goal. Add `--json` for typed output; `phm commands` lists every command for your installed release.
 
-- **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`
+- **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`, `phm fleet replay --json`
 - **Learn from failures:** `phm failures scan`, `phm failures propose`, `phm failures verify`
 - **Steer work:** `phm plan check <file>`, `phm plan dup "<bet>"`, `phm recut plan`, `phm pr resolve-conflicts`, `phm subagent list --parent <id>`, `phm role status`
+- **Check node readiness:** `phm node readiness --json`, `phm node join --owner <scope> --watch --json`
 - **Review spend and allowance:** `phm spend`, `phm pools`
 - **Read Leader updates:** `phm needs-you`, `phm asks`, `phm decisions`, `phm mason thread`
 - **Check release readiness:** `phm releases`, `phm release status --json`
