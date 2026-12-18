@@ -19,15 +19,26 @@ export interface StoredUsageBriefHistory extends UsageHistoryV1 {
   readOnly: true;
 }
 
+type StoredSnapshot = { schema: typeof USAGE_HISTORY_SCHEMA; rows: unknown[] };
+
 type StoredHistoryRead =
   | { state: 'absent' }
   | { state: 'unreadable' }
   | { state: 'malformed' }
   | { state: 'wrong-schema' }
-  | { state: 'readable'; raw: unknown };
+  | { state: 'readable'; raw: StoredSnapshot };
 
-const ownSchema = (raw: unknown): boolean => raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+const ownSchema = (raw: unknown): raw is StoredSnapshot => raw !== null && typeof raw === 'object' && !Array.isArray(raw)
   && (raw as Record<string, unknown>).schema === USAGE_HISTORY_SCHEMA && Array.isArray((raw as Record<string, unknown>).rows);
+
+/** Validate each row at its own observation time, independent of retention and row caps. */
+function hasMalformedRows(snapshot: StoredSnapshot): boolean {
+  return snapshot.rows.some(row => {
+    const observedAt = (row as { observed_at?: unknown } | null)?.observed_at;
+    return typeof observedAt !== 'string'
+      || parseUsageHistory({ schema: snapshot.schema, rows: [row] }, Date.parse(observedAt)).length === 0;
+  });
+}
 
 /** Classify the stored file without throwing; absence is evidence missing, every damaged shape is degraded. */
 async function readStoredHistoryFile(path: string): Promise<StoredHistoryRead> {
@@ -67,8 +78,9 @@ export async function readStoredUsageBrief(opts: { runsDir?: string; now?: () =>
     result.source_state = stored.state === 'absent' ? 'missing' : 'degraded';
     return result;
   }
+  const damaged = hasMalformedRows(stored.raw);
   const rows = parseUsageHistory(stored.raw, nowMs);
   result.pools = projectUsageHistory(rows, nowMs).filter(pool => opts.pool === undefined || pool.pool === opts.pool);
-  result.source_state = rows.length ? 'healthy' : 'missing';
+  result.source_state = damaged ? 'degraded' : rows.length ? 'healthy' : 'missing';
   return result;
 }
