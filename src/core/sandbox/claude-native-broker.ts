@@ -7,6 +7,7 @@ import type { NativeSeatLaunch } from '../resources/native-profile.js';
 import { workerEnvironment } from '../resources/worker.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { validateClaudeToolCall, type ClaudeToolCall } from './claude-broker-tool-worker.js';
+import { isRecord } from '../util/is-record.js';
 
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_REQUEST = 1024 * 1024;
@@ -31,7 +32,7 @@ export function formatClaudeBrokerToolResult(call: ClaudeToolCall, text: string)
       if (depth === 1 && ['sha256', 'snapshot'].includes(key) && typeof value === 'string' && HASH.test(value)) return value;
       if (typeof value === 'string') return scrubSecrets(value);
       if (Array.isArray(value)) return value.map(item => clean(item, '', depth + 1));
-      if (record(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clean(item, key, depth + 1)]));
+      if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clean(item, key, depth + 1)]));
       return value;
     };
     const output = JSON.stringify(clean(JSON.parse(text)));
@@ -99,9 +100,7 @@ export interface ClaudeBrokerHandle {
   capability: string;
   close(): Promise<void>;
 }
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+
 function credentialMatches(raw: string | undefined, capability: string): boolean {
   // HTTP permits Latin-1 header bytes. Equal JS character counts do not prove
   // equal UTF-8 byte counts; timingSafeEqual throws on mismatched buffers.
@@ -160,7 +159,7 @@ export async function startClaudeNativeBroker(options: ClaudeBrokerOptions): Pro
     res.on('close', () => { if (!res.writableEnded) controller.abort(); });
     const request = (async () => {
       const input = await body(req);
-      if (!record(input) || input.jsonrpc !== '2.0' || typeof input.method !== 'string' || !current()) {
+      if (!isRecord(input) || input.jsonrpc !== '2.0' || typeof input.method !== 'string' || !current()) {
         answer(403, { error: 'tool authority unavailable' }); return;
       }
       if (input.id === undefined && input.method === 'notifications/initialized') {
@@ -173,7 +172,7 @@ export async function startClaudeNativeBroker(options: ClaudeBrokerOptions): Pro
       const rpcError = (code: number, message: string) => answer(200, {jsonrpc:'2.0',id:input.id,error:{code,message}});
       if (input.method === 'ping') { result({}); return; }
       if (input.method === 'initialize') {
-        const version = record(input.params) ? input.params.protocolVersion : null;
+        const version = isRecord(input.params) ? input.params.protocolVersion : null;
         if (typeof version !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(version)) { rpcError(-32602,'Invalid initialization parameters'); return; }
         const negotiated = ['2024-11-05', '2025-03-26', '2025-06-18'].includes(version) ? version : '2025-06-18';
         result({ protocolVersion: negotiated, capabilities: { tools: {} }, serverInfo: { name: 'ashlr-fleet-broker', version: '0.1.0' } }); return;
@@ -191,7 +190,7 @@ export async function startClaudeNativeBroker(options: ClaudeBrokerOptions): Pro
       const params = input.params;
       let toolCall: ClaudeToolCall;
       try {
-        if (!record(params) || !record(params.arguments)) throw new Error();
+        if (!isRecord(params) || !isRecord(params.arguments)) throw new Error();
         toolCall = validateClaudeToolCall({ ...params.arguments, name: params.name }, false);
         if (Object.hasOwn(params.arguments, 'name')) throw new Error();
       } catch { rpcError(-32602,'Unsupported tool parameters'); return; }

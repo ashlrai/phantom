@@ -39,6 +39,8 @@ import {
   readDetachedPostMergeVerificationCohorts,
   type DetachedPostMergeVerificationReadResult,
 } from './detached-post-merge-verification.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^[a-f0-9]{40}$/;
@@ -254,17 +256,6 @@ function equalDigest(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function canonicalRepo(value: unknown): string | null {
   if (typeof value !== 'string' || !isAbsolute(value) || value.length > 4_096) return null;
   try {
@@ -344,7 +335,7 @@ function ticketPayload(
 function parseWorkTicket(value: unknown, key: Buffer): DetachedPostMergeWorkTicketV1 | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  if (!exactKeys(row, TICKET_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!hasExactKeys(row, TICKET_KEYS) || row['schemaVersion'] !== 1 ||
     row['recordType'] !== 'detached-post-merge-work-ticket' ||
     row['authority'] !== 'observation-only' || row['policyEligible'] !== false ||
     row['executionPermitted'] !== false || row['mergePermitted'] !== false ||
@@ -444,7 +435,7 @@ function parseDenominator(
 ): DetachedPostMergeDenominatorReceiptV1 | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  if (!exactKeys(row, DENOMINATOR_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!hasExactKeys(row, DENOMINATOR_KEYS) || row['schemaVersion'] !== 1 ||
     row['recordType'] !== 'detached-post-merge-denominator' ||
     row['authority'] !== 'observation-only' || row['policyEligible'] !== false ||
     row['mergePermitted'] !== false || row['rollbackPermitted'] !== false ||
@@ -681,7 +672,7 @@ function parsePointer(
 ): DetachedPostMergeDenominatorPointerV1 | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
-  if (!exactKeys(row, POINTER_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!hasExactKeys(row, POINTER_KEYS) || row['schemaVersion'] !== 1 ||
     row['recordType'] !== 'detached-post-merge-denominator-current' ||
     row['authority'] !== 'observation-only' || row['policyEligible'] !== false ||
     row['mergePermitted'] !== false || row['rollbackPermitted'] !== false ||

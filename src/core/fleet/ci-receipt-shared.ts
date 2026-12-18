@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { GitRunner, GitRunResult } from '../verse/git-ops.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { isAwaitMs } from './needs-mason-answer-await.js';
+import { isRecord } from '../util/is-record.js';
 
 export const CI_RUNNER_TIMEOUT_MS = 30_000;
 export const CI_META_MAX_BYTES = 1024 * 1024;
@@ -36,12 +37,8 @@ export function failCiResume(message: string): never {
   throw new CiResumeInputsError(message);
 }
 
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 export function asRecord(value: unknown): Record<string, unknown> | null {
-  return isPlainRecord(value) ? value : null;
+  return isRecord(value) ? value : null;
 }
 
 export function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -96,7 +93,7 @@ export function isValidCiReceiptIdentity(
 
 /** Validate a standalone `{repo, run, attempt, artifactName}` target object with no extra keys. */
 export function isValidCiReceiptTarget(value: unknown): value is CiReceiptTargetIdentity {
-  return isPlainRecord(value)
+  return isRecord(value)
     && hasExactKeys(value, TARGET_KEYS)
     && isValidCiReceiptIdentity(value);
 }
@@ -245,3 +242,5 @@ export async function readBoundedUtf8Input(
     return { ok: false, reason: 'input_unreadable' };
   }
 }
+
+export { isRecord as isPlainRecord } from '../util/is-record.js';

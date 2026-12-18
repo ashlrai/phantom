@@ -28,6 +28,9 @@ import {
   type MissionObservationReceiptInput,
   type MissionObservationSourceInput,
 } from './mission-receipt.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const REVISION_RE = /^[a-f0-9]{40}$/;
@@ -190,11 +193,6 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   return prototype === Object.prototype || prototype === null ? value as Record<string, unknown> : null;
 }
 
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
 function canonicalJson(value: Canonical): string | null {
   try {
     const json = JSON.stringify(value);
@@ -207,10 +205,6 @@ function canonicalJson(value: Canonical): string | null {
 function digest(domain: string, value: Canonical): string | null {
   const canonical = canonicalJson(value);
   return canonical === null ? null : createHash('sha256').update(domain).update('\0').update(canonical).digest('hex');
-}
-
-function codeUnitCompare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function collectionDigest(
@@ -227,15 +221,6 @@ function boundedString(value: unknown, maxBytes = MAX_IDENTIFIER_BYTES): value i
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= maxBytes;
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (!boundedString(value) || !Number.isFinite(Date.parse(value))) return false;
-  try {
-    return new Date(value).toISOString() === value;
-  } catch {
-    return false;
-  }
-}
-
 function canonicalRepo(value: unknown): value is string {
   return boundedString(value, MAX_REPO_BYTES) && isAbsolute(value) && resolve(value) === value;
 }
@@ -246,7 +231,7 @@ function validCount(value: unknown): value is number {
 
 function briefingQualityHealthy(value: unknown): value is MissionBriefingSourceQuality {
   const source = recordOf(value);
-  return source !== null && exactKeys(source, BRIEFING_QUALITY_KEYS) && source['sourceState'] === 'healthy' &&
+  return source !== null && hasExactKeys(source, BRIEFING_QUALITY_KEYS) && source['sourceState'] === 'healthy' &&
     source['sourcePresent'] === true && source['complete'] === true;
 }
 
@@ -431,7 +416,7 @@ export function captureMissionObservation(
     if (!detached.ok) return { ok: false, reason: 'invalid-input' };
     const input = detached.value as unknown as MissionObservationCaptureInput;
     const inputRecord = recordOf(input);
-    if (inputRecord === null || !exactKeys(inputRecord, CAPTURE_KEYS)) return { ok: false, reason: 'invalid-input' };
+    if (inputRecord === null || !hasExactKeys(inputRecord, CAPTURE_KEYS)) return { ok: false, reason: 'invalid-input' };
     if (!canonicalTimestamp(input.recordedAt)) return { ok: false, reason: 'invalid-recorded-at' };
     if (validateEcosystemMissionGraph(input.graph).length > 0) return { ok: false, reason: 'invalid-graph' };
     const briefingDigest = missionObservationBriefingDigest(input.briefing);

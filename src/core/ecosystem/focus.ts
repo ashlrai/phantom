@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isRecord } from '../util/is-record.js';
 
 export type StrategicTier = 'core-fleet' | 'force-multiplier' | 'supporting' | 'inventory';
 
@@ -39,10 +40,6 @@ interface EcosystemIndexShape {
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
 const UNICODE_DASH_RE = /[\u2010-\u2015]/g;
-
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
 
 export function normalizeUnicodeDashes(value: string, replacement = '-'): string {
   return value.replace(UNICODE_DASH_RE, replacement);
@@ -149,7 +146,7 @@ function stringArray(value: unknown): string[] {
 function externalCandidates(value: unknown): EcosystemFocus['externalCoreCandidates'] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
-    if (!isPlainRecord(entry)) return [];
+    if (!isRecord(entry)) return [];
     if (typeof entry['id'] !== 'string' || typeof entry['status'] !== 'string') return [];
     return [{
       id: entry['id'],
@@ -250,3 +247,5 @@ export function strategicRepoMultiplier(repo: string): number {
 export function compareReposByStrategicFocus(a: string, b: string): number {
   return STRATEGIC_TIER_RANK[strategicTierOfRepo(a)] - STRATEGIC_TIER_RANK[strategicTierOfRepo(b)];
 }
+
+export { isRecord as isPlainRecord } from '../util/is-record.js';

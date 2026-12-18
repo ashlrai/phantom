@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { isVerifyProcessGroupLifecycle, runVerifySubprocessAsync, type VerifyProcessGroupLifecycle } from '../run/verify-commands.js';
 import { inspectPrivateDirectory } from '../universe/artifacts.js';
 import { workerEnvironment } from './worker.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export interface ClaudeAccountStatusOptions {
   /** Explicit trusted native executable/wrapper prefix; never model-generated input. */
@@ -37,17 +38,14 @@ export interface ClaudeAccountStatusResult {
 
 const MAX_OUTPUT = 32 * 1024;
 const PLAN_TYPES = new Set(['free', 'pro', 'max', 'team', 'enterprise']);
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
+
 function text(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 4096 &&
     [...value].every((character) => { const code = character.charCodeAt(0); return code >= 32 && (code < 127 || code > 159); });
 }
 export function validateClaudeAccountStatusOptions(options: ClaudeAccountStatusOptions) {
   const invalid = (): never => { throw new Error('Invalid Claude account status configuration'); };
-  if (!record(options)) return invalid();
+  if (!isPlainObjectRecord(options)) return invalid();
   const keys = Reflect.ownKeys(options);
   if (!['command', 'cwd'].every((key) => keys.includes(key)) ||
     !keys.every((key) => typeof key === 'string' && ['command', 'cwd', 'timeoutMs', 'signal', 'processGroupLifecycle'].includes(key) &&
@@ -113,7 +111,7 @@ export async function probeClaudeAccountStatus(options: ClaudeAccountStatusOptio
     if (executed.error || executed.signal || ![0, 1].includes(executed.exitCode!)) return result('failed', 'status-process-failed');
     let value: unknown;
     try { value = JSON.parse(executed.stdout); } catch { return result('failed', 'status-output-invalid'); }
-    if (!record(value) || typeof value.loggedIn !== 'boolean' ||
+    if (!isPlainObjectRecord(value) || typeof value.loggedIn !== 'boolean' ||
       executed.exitCode !== (value.loggedIn ? 0 : 1)) return result('failed', 'status-output-invalid');
     // Native Claude authStatus emits these exact strings — verified on 2.1.257
     // and again on 2.1.280 (2026-09-23: `{loggedIn, authMethod: 'claude.ai',

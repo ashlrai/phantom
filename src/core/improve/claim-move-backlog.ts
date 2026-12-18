@@ -125,6 +125,7 @@ import {
   type ClaimMoveOutcomeTally,
 } from '../router/claim-move-outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { round, rateText, coverageText } from './backlog-shared.js';
 
 export {
   CLAIM_MOVE_OUTCOMES_MAX_CELLS,
@@ -271,26 +272,6 @@ const NO_CHANGE = 'If the window has rolled forward, the move cohort\'s recorded
 const EVIDENCE = 'The evidence is the append-only jobs ledger metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR) folded by src/core/router/outcomes.ts into one router.outcome.v1 record per job over the retained tail window. The newest claim/batch_claim row\'s recorded lane_hint (the lane the launch left), lane_override (the recorded move reason — the work market\'s resource_fit / unknown_preference / preferred_lane_fallback chooser verdicts or batch_session) and lane (the lane the job actually ran) stand together under the newest-claim-stands rule: a later on-hint claim clears the pair. foldClaimMoveOutcomes (src/core/router/claim-move-outcomes.ts) keys one cell per recorded (lane_hint → lane) pair — merged/reverted join from the merge-events, reward-signal, authority and revert-outcomes ledgers, empty from the finish row\'s recorded no-diff verdict, market_matched/market_diverged from the market\'s newest recorded route_decision pair.';
 
 const REPRO = 'Reproduce the fold read-only with `phm router outcomes --json` (or --runs-dir <dir>): it returns the claim_moves block — one cell per recorded (lane_hint → lane) pair with jobs, resolved, held, reverted, merge_rate, ci_first_pass, cost_usd, wall_s, empty, the nested reasons tally and the market_matched/market_diverged counts — plus the per-job lane_hint=/lane_override= labels; group the records by (lane_hint, lane) and tally each pair\'s recorded verdicts, every rate over its own recorded denominator, unknown staying unknown.';
-
-/** Ledger health worth naming in a prompt: a degraded side ledger means the quoted tallies are recorded floors. */
-function coverageText(read: RouterOutcomeRead): string {
-  const parts: string[] = [];
-  if (read.spend_state !== 'read') parts.push(`the spend ledger is ${read.spend_state}, so cost_usd tallies are unrecorded`);
-  if (read.merge_events_state !== 'read') parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-verdict tallies are unrecorded`);
-  if (read.reward_state !== 'read') parts.push(`the reward-signal ledger is ${read.reward_state}, so reward-joined merge/cost evidence is unrecorded`);
-  if (read.revert_ledger_state !== 'read') parts.push(`the revert-outcomes ledger is ${read.revert_ledger_state}, so scan-detected reverts are unrecorded`);
-  if (read.authority_state !== 'read' && read.authority_state !== 'skipped') parts.push(`the authority ledger is ${read.authority_state}, so authority-joined reverts are unrecorded`);
-  return parts.length === 0 ? '' : ` Coverage: ${parts.join('; ')}.`;
-}
-
-function round(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
-}
-
-/** `rate=share(known)` over a recorded rate; 'unknown' when the fold recorded no denominator — never a guessed zero. */
-function rateText(rate: number | null, known: number, label: string): string {
-  return rate === null ? `${label}=unknown` : `${label}=${rate}(${known} known)`;
-}
 
 /** The recorded (lane_hint → lane) pair as prompt text — null halves named as unrecorded, never guessed. */
 function pairText(hint: string | null, lane: string | null): string {

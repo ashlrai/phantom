@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { semanticDedupe } from './semantic-dedupe.js';
+import { sleepSync } from '../util/sleep-sync.js';
 
 export interface DedupeRepeat { id: string; repeatOf: string; repo: string; file: string; match: 'acceptance' | 'quoted' | 'semantic-goal'; reason?: 'semantic-goal-overlap'; jaccard?: number; }
 export interface DedupeReport { schema: 'queue.dedupe.v1'; count: number; repeats: DedupeRepeat[]; unknown: { id: string | null; line: number; reason: string }[]; applied: boolean; }
@@ -75,7 +76,6 @@ export function replaceQueueText(path: string, before: string, after: string): v
 // Native Windows CI runs test/queue-replace-text.test.ts and test/queue-order.test.ts against this path.
 const PORTABLE_LOCK_WAIT_MS = 5000;
 const PORTABLE_LOCK_STALE_MS = 30000;
-function pause(ms: number): void { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 
 /** Cross-platform compare-and-swap: an O_EXCL lockfile (a stale one is broken after 30s), a lstat regular-file
  * check, a byte-exact compare against `before`, then a same-directory temp file renamed over the queue. */
@@ -89,7 +89,7 @@ export function replaceQueueTextPortable(path: string, before: string, after: st
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new Error('Could not update queue; it may be locked or have changed');
       try { if (Date.now() - statSync(lockPath).mtimeMs > PORTABLE_LOCK_STALE_MS) { unlinkSync(lockPath); continue; } } catch { continue; }
       if (Date.now() >= deadline) throw new Error('Could not update queue; it may be locked or have changed');
-      pause(25);
+      sleepSync(25);
     }
   }
   const temp = `${path}.${randomUUID()}.tmp`;

@@ -65,7 +65,8 @@ import {
   type PassKReport,
   type PassKStoreOptions,
 } from '../eval/passk.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; alert identities are bounded upstream but unbounded in practice. */
 export const PASSK_ALERT_MAX_ITEMS = 8;
@@ -84,8 +85,7 @@ export const PASSK_ALERT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 export const PASSK_ALERT_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded identity fields are unbounded; flatten and cap before they reach a prompt. */
-const MAX_FIELD_CHARS = 96;
+
 /** Float slack when re-checking a recorded rate against the alert floor. */
 const RATE_EPS = 1e-9;
 const ALERT_KINDS: ReadonlySet<string> = new Set(['task-regressed', 'passk-drop', 'dimension-drop']);
@@ -102,11 +102,6 @@ export interface PasskAlertItemsOptions {
   limit?: number;
   /** Clock for the recency window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const pct = (rate: number): string => `${(rate * 100).toFixed(1)}%`;
@@ -211,17 +206,17 @@ interface AlertCandidate {
 
 /** Kind-specific evidence clause quoted into the prompt, rates as recorded. */
 function candidateDetail(c: AlertCandidate): string {
-  const lane = fieldText(c.alert.lane);
-  const model = fieldText(c.alert.model);
+  const lane = fieldText(c.alert.lane, 96);
+  const model = fieldText(c.alert.model, 96);
   const pair = `${lane}/${model}`;
   if (c.alert.kind === 'task-regressed') {
-    const task = fieldText(c.alert.taskId ?? '');
+    const task = fieldText(c.alert.taskId ?? '', 96);
     return `task '${task}' on ${pair} passed in an earlier eval report and recorded zero passes — pass@1 ${pct(c.alert.before)} → ${pct(c.alert.after)}`;
   }
   if (c.alert.kind === 'passk-drop') {
     return `mean pass^k on ${pair} fell ${pct(c.alert.before)} → ${pct(c.alert.after)}`;
   }
-  const task = fieldText(c.alert.taskId ?? '');
+  const task = fieldText(c.alert.taskId ?? '', 96);
   const dim = c.alert.dimension ?? '';
   return `${dim} rate on task '${task}' for ${pair} fell ${pct(c.alert.before)} → ${pct(c.alert.after)}`;
 }
@@ -238,8 +233,8 @@ function alertTitle(c: AlertCandidate): string {
 
 function passkAlertItem(c: AlertCandidate, repo: string): CloudBacklogItem {
   const id = `passk-alert-${createHash('sha256').update(c.identity).digest('hex').slice(0, 16)}`;
-  const lane = fieldText(c.alert.lane);
-  const model = fieldText(c.alert.model);
+  const lane = fieldText(c.alert.lane, 96);
+  const model = fieldText(c.alert.model, 96);
   const corroboration = c.corroboration === 'still'
     ? 'The newest persisted eval report still shows this regression.'
     : c.corroboration === 'cleared'

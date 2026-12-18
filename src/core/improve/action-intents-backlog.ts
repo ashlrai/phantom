@@ -90,8 +90,9 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the six-verb vocabulary plus the volume cell stays well under this. */
 export const FLEET_ACT_MAX_ITEMS = 8;
@@ -140,11 +141,6 @@ export interface ActionIntentsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

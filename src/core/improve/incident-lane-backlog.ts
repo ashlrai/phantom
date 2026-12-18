@@ -95,7 +95,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell set is prefixes × kinds, capped here. */
 export const INCIDENT_LANE_BACKLOG_MAX_ITEMS = 8;
@@ -115,8 +116,6 @@ export const INCIDENT_LANE_MIN_DAYS = 2;
 const INCIDENT_LANE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 120;
 
 /**
  * The writer's lane-key shape (incident_lane.py slug()): detector prefix
@@ -249,11 +248,6 @@ export interface IncidentLaneFold {
   prefixes: Map<string, IncidentLanePrefixTotals>;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const PROMPT_SAMPLES_MAX = 4;
 
 function emptyTotals(): IncidentLanePrefixTotals {
@@ -302,7 +296,7 @@ export function foldIncidentLaneEvidence(
     cell.lastAtMs = Math.max(cell.lastAtMs, row.atMs);
   };
   const addSample = (cell: IncidentLaneCell, detail: string): void => {
-    const cleaned = fieldText(detail);
+    const cleaned = fieldText(detail, 120);
     if (cleaned === '') return;
     if (cell.samples.includes(cleaned)) return;
     if (cell.samples.length >= PROMPT_SAMPLES_MAX) { cell.sampleOverflow = true; return; }
@@ -363,13 +357,6 @@ export function foldIncidentLaneEvidence(
 const EVIDENCE = 'The evidence is ledger/incident-lane.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR) — one {ts, key, event, detail} row per INCIDENT-LANE-1 state transition appended by incident_lane.py (imported by the live dispatchd once per tick; ops-side machinery, not this repository). The lane queues SELF-AWARE-1 incidents still open under queue/incidents/, launches them as INC-<key> jobs on codex-personal or claude inside the one-slot incident reserve, and records queued/launched/done/ended/requeued/closed/report per key. incident_lane.py\'s own per-tick state reload is the journal\'s only consumer; nothing else folds it.';
 
 const NO_CHANGE = 'If the window has rolled forward, the named INC-* jobs have since produced PRs or the incidents stayed closed, the endings were a one-off burst the lane absorbed, or the cause is owner-side or pinned ops machinery (the installed dispatchd/incident_lane.py, the sha-pinned prompt templates, launchd jobs outside this repository, credentials, billing, host resources) — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: number): string {
   const notes: string[] = [];

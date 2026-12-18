@@ -66,6 +66,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { DISCOVERY_PASS_JOURNAL_RELATIVE } from './discovery-pass-journal.js';
+import { ageText } from './backlog-shared.js';
 
 /** Staleness bound: well past the worst healthy pass cadence (~8h). */
 export const DISCOVERY_CADENCE_SILENCE_HOURS = 12;
@@ -179,12 +180,6 @@ export async function unattendedHoldGate(): Promise<boolean> {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-discovery.jsonl — appendDiscoveryPass in src/core/improve/discovery-pass-journal.ts writes one {v:1, at, added, errors[]} row per pass that ran discovery, appended by autoDiscover (src/core/improve/discover.ts) only after discoverBacklog returns and appendUserBacklogItems records the items; the append itself is best-effort and swallows write failures. autoDiscover paces passes to AUTO_DISCOVER_EVERY_MS (6h) while the backlog has items and AUTO_DISCOVER_EMPTY_EVERY_MS (30min) once dry on the cloud scheduler\'s hourly improve tick (CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts), so the newest healthy row is never more than ~8h old. Until this feed nothing folded the rows\' cadence: discovery-errors-backlog.ts reads the errors[] content of in-window rows, and a journal that simply stopped recording passes looked identical to a healthy one.';
 
 const NO_CHANGE = 'If self-improvement is disabled in the cloud budget, Phantom is paused or the kill switch is armed, the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the scheduler process than for this read — a moved dir reads as a missing journal, a clean empty source), or unattended discovery was never enabled on this install and this evaluation came from a manual `phm improve discover`, the stale journal is expected silence — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function stalePrompt(stats: {
   newestMs: number;

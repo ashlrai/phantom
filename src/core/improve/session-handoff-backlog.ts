@@ -90,7 +90,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, seenText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by distinct lane+signal pairs and lanes. */
 export const SESSION_HANDOFF_BACKLOG_MAX_ITEMS = 8;
@@ -117,8 +118,7 @@ export const SESSION_HANDOFF_UNREADABLE_MIN = 2;
 const SESSION_HANDOFF_MAX_JOURNALS = 256;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded lane/job text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Stranded job ids quoted per prompt; the count stays exact. */
 const STRANDED_JOB_SAMPLE = 8;
 
@@ -269,22 +269,10 @@ export function foldSessionHandoffCells(
   return { pressure, stranded, inWindowRows };
 }
 
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** The evidence pointers every prompt shares; the write-only-checkpoint gap is named so the session can reproduce the fold. */
 const EVIDENCE = 'The evidence is <runs>/handffs/<job>.jsonl — the runs dir resolves as $ASHLR_RUNS_DIR, then ~/.ashlr-runs. checkpointSession (src/core/agents/session-handoff.ts) atomically rewrites each job\'s journal with its full session-handoff.v1 revision history on every `phm checkpoint handoff save`; handoffPressure (src/core/agents/session-handoff-schema.ts) marks rate-limit, quota-exhausted and budget-at-or-under-threshold signals as failover requests, and planSessionResume refuses checkpoints older than 24 hours. Until this feed the journals\' only readers were point-in-time surfaces — `phm checkpoint handoff list|show`, the fleet_session_handoffs MCP tool, unified-inbox, bus-status and bus-work-mine — each answering what one checkpoint says now, never what keeps happening.';
 
 const NO_CHANGE = 'If the window has rolled forward, the pressure was a one-off burst an operator action or provider reset already absorbed, the stranded checkpoints belong to jobs that were superseded or retired through another path, the cause is pinned ops machinery or owner-side state this repo does not own (provider quota and rate-limit policy, lane capacity, the runs store on this host, Security GATES v3 files under contrib/mac), or the cause is owner-only — report no-change and name the evidence.';
-
-function seenText(firstSeen: string | null, lastSeen: string | null): string {
-  if (firstSeen === null || lastSeen === null) return '';
-  return firstSeen === lastSeen
-    ? ` Recorded ${firstSeen}.`
-    : ` Recorded ${firstSeen} through ${lastSeen}.`;
-}
 
 function boundText(lowerBound: boolean): string {
   return lowerBound ? ' The bounded journal scan did not cover every file, so these counts are a lower bound.' : '';
@@ -301,7 +289,7 @@ const SIGNAL_TEXT: Record<SessionHandoffPressureCell['signal'], string> = {
 };
 
 function pressurePrompt(cell: SessionHandoffPressureCell, inWindowRows: number, unreadable: number): string {
-  const lane = fieldText(cell.lane);
+  const lane = fieldText(cell.lane, 160);
   return [
     `Phantom's session-handoff journals keep recording failover pressure on lane '${lane}' — ${cell.rows} ${SIGNAL_TEXT[cell.signal]} revision(s) across ${cell.jobs.size} job(s) and ${cell.days.size} UTC day(s) inside the window, the self-improvement work this backlog exists for.`,
     '',
@@ -314,8 +302,8 @@ function pressurePrompt(cell: SessionHandoffPressureCell, inWindowRows: number, 
 }
 
 function strandedPrompt(cell: SessionHandoffStrandedCell, unreadable: number, truncated: boolean): string {
-  const lane = fieldText(cell.lane);
-  const sample = cell.jobIds.map(id => fieldText(id)).join(', ');
+  const lane = fieldText(cell.lane, 160);
+  const sample = cell.jobIds.map(id => fieldText(id, 160)).join(', ');
   return [
     `Phantom's session-handoff journals show ${cell.jobs} job(s) on lane '${lane}' whose latest checkpoint is still open but older than the 24-hour resume expiry — they can never resume and still list 'open', the self-improvement work this backlog exists for.`,
     '',
@@ -341,7 +329,7 @@ function unreadablePrompt(count: number, truncated: boolean): string {
 
 function pressureItem(cell: SessionHandoffPressureCell, repo: string, inWindowRows: number, unreadable: number): CloudBacklogItem {
   const id = `session-handoff-${createHash('sha256').update(`session-handoff:pressure:${cell.lane}:${cell.signal}`).digest('hex').slice(0, 16)}`;
-  const lane = fieldText(cell.lane);
+  const lane = fieldText(cell.lane, 160);
   const display = lane.length > 120 ? `${lane.slice(0, 119)}…` : lane;
   const title = `Session failovers on lane '${display}' keep recording ${SIGNAL_TEXT[cell.signal]}`;
   return {
@@ -356,7 +344,7 @@ function pressureItem(cell: SessionHandoffPressureCell, repo: string, inWindowRo
 
 function strandedItem(cell: SessionHandoffStrandedCell, repo: string, unreadable: number, truncated: boolean): CloudBacklogItem {
   const id = `session-handoff-${createHash('sha256').update(`session-handoff:stranded:${cell.lane}`).digest('hex').slice(0, 16)}`;
-  const lane = fieldText(cell.lane);
+  const lane = fieldText(cell.lane, 160);
   const display = lane.length > 120 ? `${lane.slice(0, 119)}…` : lane;
   const title = `Lane '${display}' keeps stranding session checkpoints past the resume window`;
   return {

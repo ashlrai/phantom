@@ -74,8 +74,9 @@ import { learnDir } from '../config.js';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the bucket set is closed at four. */
 export const EVAL_GATE_BACKLOG_MAX_ITEMS = 4;
@@ -97,8 +98,7 @@ export const EVAL_GATE_MIN_ADVERSE = 3;
 export const EVAL_GATE_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded candidate ids are unbounded text; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Journal-recorded candidate and task ids are capped at 200 chars by the writer. */
 const MAX_LEDGER_ID_CHARS = 200;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
@@ -145,11 +145,6 @@ export interface EvalGateItemsOptions {
    * null means missing, matching the read's own 'missing' state.
    */
   evalGateText?: string | null;
-}
-
-/** Journal-recorded ids and kinds are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -440,7 +435,7 @@ function contextText(fold: EvalGateFold, windowDays: number, lowerBound: boolean
 }
 
 function idExamples(cell: EvalGateCell): string {
-  const shown = cell.ids.slice(0, MAX_PROMPT_IDS).map((id) => `'${fieldText(id)}'`);
+  const shown = cell.ids.slice(0, MAX_PROMPT_IDS).map((id) => `'${fieldText(id, 96)}'`);
   const rest = cell.ids.length - shown.length;
   return shown.length === 0 ? '' : ` Candidate ids: ${shown.join('; ')}${rest > 0 ? `, and ${rest} more` : ''}.`;
 }

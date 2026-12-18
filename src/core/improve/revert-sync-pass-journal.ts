@@ -107,6 +107,7 @@ import { dirname, join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
 import type { RevertOutcomeSyncResult } from './revert-sync.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-revert-syncs.jsonl. */
 export const REVERT_SYNC_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-revert-syncs.jsonl');
@@ -229,10 +230,6 @@ export interface RevertSyncPassJournalRow {
   signals: string[];
   /** Scrubbed compact summary; '' when the pass carried no detail. */
   detail: string;
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendRevertSyncRow(

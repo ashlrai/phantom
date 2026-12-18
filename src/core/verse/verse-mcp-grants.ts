@@ -46,6 +46,7 @@ import {
   type VerseMcpConfirmAnswer,
   type VerseMcpScope,
 } from './verse-mcp-types.js';
+import { isoTimestamp } from '../util/iso-time.js';
 
 /** A turn token nobody revoked stops working after this long (the longest turn is a 4 h Devin cloud wait). */
 export const VERSE_MCP_TOKEN_MAX_AGE_MS = 5 * 60 * 60 * 1000;
@@ -116,10 +117,6 @@ function chatFor(sessionId: string): ChatState {
 
 function digestOf(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
-}
-
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
 }
 
 // ---------------------------------------------------------------------------
@@ -398,10 +395,10 @@ export function onTabTakeover(listener: (tabId: string) => void): () => void {
 /** Every agent-controlled tab, for the Terminal pane (optionally only these ids). */
 export function agentTabInfos(tabIds?: readonly string[]): VerseAgentTabInfo[] {
   const out: VerseAgentTabInfo[] = [];
-  for (const [tabId, sessionId] of agentTabs) out.push({ tabId, sessionId, kind: 'agent', takenOverAt: takenOver.has(tabId) ? iso(takenOver.get(tabId)!) : null });
+  for (const [tabId, sessionId] of agentTabs) out.push({ tabId, sessionId, kind: 'agent', takenOverAt: takenOver.has(tabId) ? isoTimestamp(takenOver.get(tabId)!) : null });
   for (const [sessionId, state] of chats) {
     if (state.grant.terminal !== 'shared') continue;
-    for (const tabId of state.sharedTabs) out.push({ tabId, sessionId, kind: 'shared', takenOverAt: takenOver.has(tabId) ? iso(takenOver.get(tabId)!) : null });
+    for (const tabId of state.sharedTabs) out.push({ tabId, sessionId, kind: 'shared', takenOverAt: takenOver.has(tabId) ? isoTimestamp(takenOver.get(tabId)!) : null });
   }
   return tabIds ? out.filter((t) => tabIds.includes(t.tabId)) : out;
 }
@@ -439,8 +436,8 @@ export function requestAgentConfirmation(
   const info: VerseAgentPendingConfirmation = {
     id,
     sessionId,
-    at: iso(now),
-    expiresAt: iso(now + timeoutMs),
+    at: isoTimestamp(now),
+    expiresAt: isoTimestamp(now + timeoutMs),
     tool: req.tool.slice(0, 60),
     rule: req.rule.slice(0, 200),
     reason: req.reason.slice(0, 300),
@@ -489,7 +486,7 @@ export function pendingConfirmations(sessionId: string): VerseAgentPendingConfir
 export function recordAgentAction(sessionId: string, action: Omit<VerseAgentAction, 'id' | 'at'>): string {
   const state = chatFor(sessionId);
   const id = `aa_${randomBytes(6).toString('hex')}`;
-  state.actions.unshift({ ...action, id, at: iso(clock()), summary: action.summary.slice(0, 300) });
+  state.actions.unshift({ ...action, id, at: isoTimestamp(clock()), summary: action.summary.slice(0, 300) });
   if (state.actions.length > MAX_ACTIONS) state.actions.length = MAX_ACTIONS;
   return id;
 }

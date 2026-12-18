@@ -28,6 +28,7 @@ import {
 } from '../core/fleet/automerge-canary-store.js';
 import { deriveAutoMergeCanaryCandidateBindings } from '../core/fleet/automerge-canary-observer.js';
 import { assurePrivateStoragePath } from '../core/util/private-storage.js';
+import { sameIdentity } from '../core/util/fs-identity.js';
 
 export const AUTOMERGE_CANARY_MAX_ACTIVATION_INPUT_BYTES = 16 * 1024;
 
@@ -283,12 +284,8 @@ interface JsonFileError {
   reason: string;
 }
 
-function sameFile(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
-  return sameFile(left, right) && left.size === right.size && left.mtimeNs === right.mtimeNs &&
+  return sameIdentity(left, right) && left.size === right.size && left.mtimeNs === right.mtimeNs &&
     left.ctimeNs === right.ctimeNs && left.mode === right.mode && left.uid === right.uid &&
     left.gid === right.gid && left.nlink === right.nlink;
 }

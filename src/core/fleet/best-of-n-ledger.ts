@@ -26,6 +26,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameNode, isPrivateFileStat, isPrivateDirectoryStat } from '../util/fs-identity.js';
 
 const DATE_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DEFAULT_EVENT_LIMIT = 10_000;
@@ -176,29 +177,14 @@ function lockPath(): string {
   return join(bestOfNDir(), '.best-of-n.lock');
 }
 
-
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function migratableDirectory(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022) === 0);
 }
 
-function privateFile(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function migratableFile(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o022) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 interface DirectoryState {
@@ -213,7 +199,7 @@ function createPrivateDirectory(path: string): Stats {
   if (!migratableDirectory(before)) throw new Error('unsafe best-of-N directory');
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (!privateDirectory(after) || !sameNode(before, after)) throw new Error('best-of-N directory changed');
+  if (!isPrivateDirectoryStat(after) || !sameNode(before, after)) throw new Error('best-of-N directory changed');
   if (created) {
     let fd: number | undefined;
     try {
@@ -231,7 +217,7 @@ function ensurePrivateDirectories(): DirectoryState {
   const root = createPrivateDirectory(rootPath);
   const ledger = createPrivateDirectory(bestOfNDir());
   const rootAfter = lstatSync(rootPath);
-  if (!privateDirectory(rootAfter) || !sameNode(root, rootAfter)) throw new Error('best-of-N root changed');
+  if (!isPrivateDirectoryStat(rootAfter) || !sameNode(root, rootAfter)) throw new Error('best-of-N root changed');
   return { root: rootAfter, ledger };
 }
 
@@ -246,7 +232,7 @@ function existingPrivateDirectories(): DirectoryState | undefined {
   chmodSync(dir, 0o700);
   const privateRoot = lstatSync(rootPath);
   const privateLedger = lstatSync(dir);
-  if (!privateDirectory(privateRoot) || !privateDirectory(privateLedger) ||
+  if (!isPrivateDirectoryStat(privateRoot) || !isPrivateDirectoryStat(privateLedger) ||
     !sameNode(root, privateRoot) || !sameNode(ledger, privateLedger)) throw new Error('best-of-N directory changed');
   return { root: privateRoot, ledger: privateLedger };
 }
@@ -257,7 +243,7 @@ function inspectPrivateDirectories(): DirectoryState | undefined {
   if (!existsSync(rootPath) || !existsSync(dir)) return undefined;
   const root = lstatSync(rootPath);
   const ledger = lstatSync(dir);
-  if (!privateDirectory(root) || !privateDirectory(ledger)) throw new Error('unsafe best-of-N directory');
+  if (!isPrivateDirectoryStat(root) || !isPrivateDirectoryStat(ledger)) throw new Error('unsafe best-of-N directory');
   return { root, ledger };
 }
 
@@ -265,7 +251,7 @@ function verifyDirectories(expected: DirectoryState): void {
   const root = lstatSync(storageRoot());
   const ledger = lstatSync(bestOfNDir());
   if (
-    !privateDirectory(root) || !privateDirectory(ledger) ||
+    !isPrivateDirectoryStat(root) || !isPrivateDirectoryStat(ledger) ||
     !sameNode(root, expected.root) || !sameNode(ledger, expected.ledger)
   ) throw new Error('best-of-N directory replaced');
 }
@@ -575,7 +561,7 @@ function appendRecord(record: BestOfNRecord): void {
     if (!migratableFile(opened) || (before && !sameNode(before, opened))) return;
     fchmodSync(fd, 0o600);
     opened = fstatSync(fd);
-    if (!privateFile(opened)) return;
+    if (!isPrivateFileStat(opened)) return;
     if (opened.size > MAX_FILE_BYTES) return;
     let separator = '';
     if (opened.size > 0) {
@@ -587,13 +573,13 @@ function appendRecord(record: BestOfNRecord): void {
     if (bytes.length > MAX_ROW_BYTES || opened.size + bytes.length > MAX_FILE_BYTES) return;
     verifyDirectories(directories);
     const authoritative = lstatSync(path);
-    if (!privateFile(authoritative) || !sameNode(opened, authoritative)) return;
+    if (!isPrivateFileStat(authoritative) || !sameNode(opened, authoritative)) return;
     writeAll(fd, bytes);
     fsyncSync(fd);
     const persisted = fstatSync(fd);
     const pathAfter = lstatSync(path);
     if (
-      !privateFile(persisted) || !privateFile(pathAfter) || !sameNode(opened, persisted) ||
+      !isPrivateFileStat(persisted) || !isPrivateFileStat(pathAfter) || !sameNode(opened, persisted) ||
       !sameNode(persisted, pathAfter) || persisted.size !== opened.size + bytes.length
     ) return;
     verifyDirectories(directories);
@@ -602,7 +588,7 @@ function appendRecord(record: BestOfNRecord): void {
       try {
         dirFd = openSync(bestOfNDir(), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
         const openedDir = fstatSync(dirFd);
-        if (!privateDirectory(openedDir) || !sameNode(openedDir, directories.ledger)) return;
+        if (!isPrivateDirectoryStat(openedDir) || !sameNode(openedDir, directories.ledger)) return;
         fsyncSync(dirFd);
       } finally {
         if (dirFd !== undefined) closeSync(dirFd);
@@ -679,24 +665,24 @@ function readPrivateFile(
   let fd: number | undefined;
   try {
     const pathBefore = lstatSync(path);
-    if (inspectionOnly ? !privateFile(pathBefore) : !migratableFile(pathBefore)) return 'io-error';
+    if (inspectionOnly ? !isPrivateFileStat(pathBefore) : !migratableFile(pathBefore)) return 'io-error';
     if (pathBefore.size > maxBytes) return 'byte-limit';
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     let opened = fstatSync(fd);
-    if ((inspectionOnly ? !privateFile(opened) : !migratableFile(opened)) ||
+    if ((inspectionOnly ? !isPrivateFileStat(opened) : !migratableFile(opened)) ||
       !sameNode(pathBefore, opened) || opened.size > maxBytes) {
       return opened.size > maxBytes ? 'byte-limit' : 'io-error';
     }
     if (!inspectionOnly) {
       fchmodSync(fd, 0o600);
       opened = fstatSync(fd);
-      if (!privateFile(opened)) return 'io-error';
+      if (!isPrivateFileStat(opened)) return 'io-error';
     }
     const bytes = readAll(fd, opened.size);
     const after = fstatSync(fd);
     const pathAfter = lstatSync(path);
     if (
-      !privateFile(after) || !privateFile(pathAfter) || !sameNode(opened, after) ||
+      !isPrivateFileStat(after) || !isPrivateFileStat(pathAfter) || !sameNode(opened, after) ||
       !sameNode(after, pathAfter) || after.size !== opened.size
     ) return 'io-error';
     return { text: bytes.toString('utf8'), bytes: bytes.length };
@@ -823,7 +809,7 @@ export function readBestOfNRecordsDetailed(
     }
     const directoryAfter = lstatSync(bestOfNDir());
     if (
-      !privateDirectory(directoryAfter) || !sameNode(directorySnapshot, directoryAfter) ||
+      !isPrivateDirectoryStat(directoryAfter) || !sameNode(directorySnapshot, directoryAfter) ||
       directorySnapshot.mtimeMs !== directoryAfter.mtimeMs || directorySnapshot.ctimeMs !== directoryAfter.ctimeMs
     ) {
       pushReason(result.stopReasons, 'io-error');

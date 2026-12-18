@@ -7,7 +7,7 @@
  * (repo, pr), so a verdict can only ever apply to the SHA it was taken at.
  */
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs';
-import { homedir } from 'node:os';
+
 import { isAbsolute, join } from 'node:path';
 
 import { defaultHostMergeDeps, readPr, readRequiredChecks, readHeadChecks } from './host-merge.js';
@@ -36,14 +36,10 @@ import {
   type SensitiveScan,
 } from './cross-review.js';
 import { assessTier1, type Tier1Assessment } from './tier1-verify.js';
+import { ashlrHome } from '../util/ashlr-home.js';
 
 /** Hard ceiling on any file this module reads (diffs, CODEOWNERS, policy, log). */
 const MAX_READ_BYTES = 8 * 1024 * 1024;
-
-function ashlrHome(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured) ? configured : join(homedir(), '.ashlr');
-}
 
 export function crossReviewPolicyPath(): string {
   return join(ashlrHome(), 'cross-review.json');

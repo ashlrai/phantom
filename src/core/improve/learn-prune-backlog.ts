@@ -82,7 +82,8 @@ import {
   type LearnPruneJournalRead,
   type LearnPruneJournalRow,
 } from '../learn/retro/store.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump, tallyOf, type UsageTally } from './backlog-shared.js';
 
 /** The fold's window: drops older than this are outside the recurrence horizon. */
 export const LEARN_PRUNE_WINDOW_MS = 7 * 86_400_000;
@@ -95,8 +96,7 @@ export const LEARN_PRUNE_MAX_ITEMS = 2;
 export const LEARN_PRUNE_ITEM_HARD_MAX = 4;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Example record snippets quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_EXAMPLES = 4;
 /** End-kind / repo / source tallies quoted inside one prompt. */
@@ -115,11 +115,6 @@ export interface LearnPruneItemsOptions {
   now?: Date;
   /** Most items one call emits (default LEARN_PRUNE_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -195,10 +190,6 @@ function newCell(kind: 'pending-notes' | 'retros'): CellAccum {
     days: new Set(), firstSeenMs: Infinity, lastSeenMs: -Infinity,
     records: [], endKinds: new Map(), repos: new Map(), sources: new Map(),
   };
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function itemToRow(item: LearnPruneItem): PrunedRecordRow {
@@ -286,18 +277,6 @@ const EVIDENCE = 'The evidence is ~/.ashlr/learn/pruned.jsonl — one learn.prun
 const REPRO = 'Reproduce the fold by reading ~/.ashlr/learn/pruned.jsonl as JSONL and validating each line as a learn.pruned.v1 row ({v:1, at, kind inside [retros, notes], dropped positive safe integer, items bounded, notes rows pending+rejected===dropped}), then summing pending (notes) and dropped (retros) inside the window. The writers and contracts this repository owns are src/core/learn/retro/store.ts (recordLearnPrune, readLearnPruned, pruneNotes inside updateKnowledge, pruneRetros, MAX_RETROS/MAX_NOTES), src/core/learn/retro/knowledge.ts (enqueueCandidates — the pending inflow — and decideKnowledge — the drain), src/core/learn/retro/sweep.ts (the sweep that calls pruneRetros and enqueues candidates) and src/core/learn/retro/extract.ts (the candidate producer whose output volume sets the inflow).';
 
 const NO_CHANGE = 'If the journal shows the loss was a bounded burst the store has since absorbed (no prune rows since — the corpora sit under their caps again), the pending drops were low-value duplicates the owner would have rejected anyway (check the quoted snippets\' seen counts — a note seen once is weaker evidence than one re-suggested across retros), or the right fix is an owner-only act (reviewing the pending queue faster is a Verse decision only the owner takes; raising a retention cap is a deliberate capacity choice, not a bug) — report no-change and name the evidence.';
-
-interface UsageTally {
-  text: string;
-  count: number;
-}
-
-function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
-  return [...map.entries()]
-    .map(([text, count]) => ({ text, count }))
-    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
-    .slice(0, max);
-}
 
 const tallyText = (tallies: readonly UsageTally[]): string =>
   tallies.map((t) => `'${t.text}' ×${t.count}`).join(', ');

@@ -90,7 +90,8 @@ import {
   type SkillCardCorpusReadResult,
 } from '../fleet/skill-records.js';
 import type { SkillCard } from '../types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-card rows are bounded upstream but unbounded in practice. */
 export const SKILL_JOBS_MAX_ITEMS = 8;
@@ -99,8 +100,6 @@ const SKILL_JOBS_ITEM_HARD_MAX = 25;
 const MAX_TITLE_CHARS = 200;
 /** Card statuses that still describe a live revision; deprecated/revoked cards were already handled. */
 const LIVE_STATUSES = new Set<SkillCard['status']>(['candidate', 'verified']);
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
 
 export interface SkillJobsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -120,11 +119,6 @@ export interface SkillJobsItemsOptions {
    * carries no tallies.
    */
   jobsEvidence?: SkillJobsEvidenceRead;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** Newest revision per skillId, mirroring the recency rule skill-list applies. */
@@ -154,10 +148,10 @@ function collapseText(tally: SkillJobsTally): string {
 }
 
 function skillJobsPrompt(card: SkillCard, tally: SkillJobsTally, revision: number, truncated: boolean): string {
-  const name = fieldText(card.name) || fieldText(card.skillId, 160);
+  const name = fieldText(card.name, 96) || fieldText(card.skillId, 160);
   const skillId = fieldText(card.skillId, 160);
   const trigger = typeof card.trigger === 'string' && card.trigger.trim() !== ''
-    ? ` Trigger recorded on the card: '${fieldText(card.trigger)}'.`
+    ? ` Trigger recorded on the card: '${fieldText(card.trigger, 96)}'.`
     : '';
   return [
     `Phantom's jobs-ledger evidence fold recorded that every merge verdict the learned skill '${name}' (${skillId} revision ${revision}, status ${card.status}, source ${card.source}) cites has come back reverted or broken the default branch (${collapseText(tally)}) — none of its cited merges still holds a clean ship, the self-improvement work this backlog exists for.`,
@@ -171,7 +165,7 @@ function skillJobsPrompt(card: SkillCard, tally: SkillJobsTally, revision: numbe
 }
 
 function skillJobsItem(card: SkillCard, tally: SkillJobsTally, repo: string, truncated: boolean): CloudBacklogItem {
-  const name = fieldText(card.name) || fieldText(card.skillId, 160);
+  const name = fieldText(card.name, 96) || fieldText(card.skillId, 160);
   const displayName = name.length > 120 ? `${name.slice(0, 119)}…` : name;
   const title = `Learned skill '${displayName}' rev ${card.revision} cites no held merges — ${collapseText(tally)}`;
   const id = `skill-jobs-${createHash('sha256').update(`skill-jobs:${card.skillId}:${card.revision}`).digest('hex').slice(0, 16)}`;

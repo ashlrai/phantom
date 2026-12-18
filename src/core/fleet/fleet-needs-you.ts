@@ -21,6 +21,7 @@ import type { NeedsYouItem } from '../verse/workbench-types.js';
 import type { LedgerEntry, LedgerReadOptions } from '../authority/types.js';
 import { VERSE_FLEET_LIVE_PATH, type RepoHold, type RepoHoldKind } from './fleet-types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isoTimestamp } from '../util/iso-time.js';
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -49,10 +50,6 @@ export const FLEET_NEEDS_YOU_LEDGER_WINDOW_MS = 30 * DAY_MS;
 function clip(text: string, max: number): string {
   const clean = scrubSecrets(text).replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
-}
-
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
 }
 
 function msOf(at: string | null | undefined): number {
@@ -136,7 +133,7 @@ export function needsYouFrom(holds: readonly RepoHold[], rows: readonly LedgerEn
       title: clip(`A fleet merge on ${r.repo} was reverted (revert PR #${r.prNumber})`, 120),
       detail: why ? clip(why, 400) : null,
       since: r.landedAt,
-      expiresAt: iso(at + REVERT_NEEDS_YOU_MS),
+      expiresAt: isoTimestamp(at + REVERT_NEEDS_YOU_MS),
       subject: subject(r.repo, r.prNumber),
       target: { kind: 'url', url: prUrl(r.repo, r.prNumber) },
       actions: [],

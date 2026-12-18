@@ -72,7 +72,9 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { SESSION_POOL_SCHEMA } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isoMs } from '../util/iso-time.js';
 
 /** Items one call may emit: one fleet cell plus the per-job cells below. */
 export const SESSION_LEASE_BACKLOG_MAX_ITEMS = 6;
@@ -95,8 +97,7 @@ export const SESSION_LEASE_JOB_MAX_ITEMS = 4;
 const FLEET_REPO = 'ashlrai/phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded job ids are unbounded text; flatten, scrub and cap before prompt use. */
-const FIELD_MAX = 120;
+
 /** `ready:<job>:<attempt>` — the node-pool logical queue id shape ready-bridge assigns. */
 const READY_JOB_ID = /^ready:(.+):(\d+)$/;
 
@@ -139,17 +140,6 @@ export interface SessionLeaseFold {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-function isoMs(value: unknown): number | null {
-  if (typeof value !== 'string' || value.trim() === '') return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** Journal-recorded ids are unbounded text; flatten, scrub and cap before prompt use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /**
  * The logical job a lease-expiry belongs to: `ready:<job>:<attempt>`
@@ -275,7 +265,7 @@ const daysText = (days: readonly string[]): string => days.slice().sort().join('
 function cellTitle(cell: SessionLeaseCell): string {
   return cell.kind === 'pool'
     ? 'Fleet session-pool tasks keep losing their claim lease mid-run'
-    : `Session-pool job '${fieldText(cell.job ?? '')}' keeps losing its claim lease mid-run`;
+    : `Session-pool job '${fieldText(cell.job ?? '', 120)}' keeps losing its claim lease mid-run`;
 }
 
 function poolPrompt(cell: SessionLeaseCell): string {
@@ -291,7 +281,7 @@ function poolPrompt(cell: SessionLeaseCell): string {
 }
 
 function jobPrompt(cell: SessionLeaseCell): string {
-  const name = fieldText(cell.job ?? '');
+  const name = fieldText(cell.job ?? '', 120);
   const bound = cell.lowerBound ? ' The jobs.jsonl tail was truncated, so every count here is a lower bound.' : '';
   return [
     `Phantom's session pool recorded ${cell.expiries} lease-expiry finish(es) for the same logical job — '${name}' — across ${cell.days.length} distinct UTC day(s) (${daysText(cell.days)}), inside a window of ${cell.finishes} session finish(es) on ${cell.sessions} session(s). Each expiry means an attempt ended with the claim unresolved and the work requeued; the same job failing this way repeatedly is a poison pill, not pool noise.`,

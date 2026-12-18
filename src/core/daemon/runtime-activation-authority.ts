@@ -51,7 +51,7 @@ import {
 import { parseUnsignedRuntimeReleaseManifest } from './runtime-release-manifest.js';
 import { evaluateRuntimeReleaseCanaryRollbackEvidence } from './runtime-release-canary-rollback-evidence.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
-import { ownedByCurrentUser, readStableRegularFile } from '../util/stable-file-read.js';
+import { readStableRegularFile, ownedOnPosix } from '../util/stable-file-read.js';
 
 export const RUNTIME_ACTIVATION_AUTHORITY_TRUST_ROOT_DOMAIN_V1 =
   'ashlr:runtime-activation-authority-trust-root:v1' as const;
@@ -558,10 +558,6 @@ export function signRuntimeActivationManifest(
   manifest.signature = cryptoSign(null, signatureBytes(manifest), privateKey).toString('base64url');
   const parsed = parseSignedRuntimeActivationManifest(canonicalJson(manifest));
   return { manifest: parsed.manifest, canonicalJson: parsed.canonicalJson };
-}
-
-function ownedOnPosix(stat: BigIntStats): boolean {
-  return process.platform === 'win32' || ownedByCurrentUser(stat.uid);
 }
 
 function exactPrivateDirectory(stat: BigIntStats): boolean {

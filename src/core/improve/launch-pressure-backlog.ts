@@ -115,6 +115,7 @@ import {
   type RouterOutcomeRead,
 } from '../router/outcomes.js';
 import { MEMORY_GUARD } from '../resources/lane-autopilot.js';
+import { round, rateText, coverageText } from './backlog-shared.js';
 
 /** Items one call may emit; the cohort pair is bounded by construction. */
 export const LAUNCH_PRESSURE_BACKLOG_MAX_ITEMS = 4;
@@ -346,26 +347,6 @@ const NO_CHANGE = 'If the window has rolled forward, the pressured cohort\'s rec
 const EVIDENCE = 'The evidence is the append-only jobs ledger metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR) folded by src/core/router/outcomes.ts into one router.outcome.v1 record per job over the retained tail window. contrib/mac/dispatchd.py\'s mem() reads the dispatching Mac\'s memory_pressure free percentage and vm.swapusage figure once per tick, and the claim loop stamps both on every `launch` receipt it writes after a successful spawn — `launch_mem_free_pct`/`launch_swap_gb` on the outcome are the newest launch row\'s bounded readings (free inside [0,100], swap non-negative; a launch whose readings came back unmeasured clears an earlier launch\'s figures). The severe legs are the same lines src/core/resources/lane-autopilot.ts\'s MEMORY_GUARD/memoryAllowsRaise enforces: free below lowFreePct or swap above swapBackstopGb. `merged`/`reverted`/`ci_first_pass`/`empty`/`exit_code`/`cost_usd`/`wall_s` are the standing verdicts and finish measures the same fold records for every other consumer.';
 
 const REPRO = 'Reproduce the fold read-only with `phm router outcomes --json` (or --runs-dir <dir>): it returns one router.outcome.v1 record per job carrying `launch_mem_free_pct`/`launch_swap_gb`; split the records into pressured (a recorded free reading below the MEMORY_GUARD low line or a recorded swap reading above the backstop), unpressured (recorded vitals, no severe leg) and unrecorded (both null), then tally jobs, resolved (merged non-null), held (merged true, reverted not true), reverted (merged true, reverted true), the recorded empty and exit_code verdicts and the CI/cost/wall measures per cohort — every rate over its own recorded denominator, unknown staying unknown.';
-
-/** Ledger health worth naming in a prompt: a degraded side ledger means the quoted tallies are recorded floors. */
-function coverageText(read: RouterOutcomeRead): string {
-  const parts: string[] = [];
-  if (read.spend_state !== 'read') parts.push(`the spend ledger is ${read.spend_state}, so cost_usd tallies are unrecorded`);
-  if (read.merge_events_state !== 'read') parts.push(`the merge-events ledger is ${read.merge_events_state}, so merge-verdict tallies are unrecorded`);
-  if (read.reward_state !== 'read') parts.push(`the reward-signal ledger is ${read.reward_state}, so reward-joined merge/cost evidence is unrecorded`);
-  if (read.revert_ledger_state !== 'read') parts.push(`the revert-outcomes ledger is ${read.revert_ledger_state}, so scan-detected reverts are unrecorded`);
-  if (read.authority_state !== 'read' && read.authority_state !== 'skipped') parts.push(`the authority ledger is ${read.authority_state}, so authority-joined reverts are unrecorded`);
-  return parts.length === 0 ? '' : ` Coverage: ${parts.join('; ')}.`;
-}
-
-function round(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
-}
-
-/** `rate=share(known)` over a recorded rate; 'unknown' when the fold recorded no denominator — never a guessed zero. */
-function rateText(rate: number | null, known: number, label: string): string {
-  return rate === null ? `${label}=unknown` : `${label}=${rate}(${known} known)`;
-}
 
 /** One cohort's recorded tallies in a compact line every prompt quotes — denominators named, unknowns never zero-filled. */
 function talliesText(cell: LaunchPressureTally): string {

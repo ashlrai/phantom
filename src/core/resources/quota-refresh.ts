@@ -14,6 +14,8 @@ import { captureResourceCommissioningObservation } from './pool-commissioning-ev
 import { resourceQuotaBuckets, expandResourceQuotaDenials } from './quota-scope.js';
 import { RESOURCE_QUOTA_REFRESH_INTERVAL_MS, RESOURCE_QUOTA_REFRESH_TTL_MS, validateResourceQuotaRefreshConfig,
   type ResourceQuotaRefreshConfig, type ResourceQuotaRefreshWorker } from './quota-refresh-config.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 export { RESOURCE_QUOTA_REFRESH_INTERVAL_MS, RESOURCE_QUOTA_REFRESH_TTL_MS, validateResourceQuotaRefreshConfig } from './quota-refresh-config.js';
 export type { ResourceQuotaRefreshConfig, ResourceQuotaRefreshWorker } from './quota-refresh-config.js';
 
@@ -91,19 +93,10 @@ export interface ResourceQuotaRefresher {
   close(): Promise<void>;
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function immutable<T>(value: T): T {
   if (value && typeof value === 'object') { for (const nested of Object.values(value)) immutable(nested); Object.freeze(value); }
   return value;
 }
-function iso(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
-
 
 interface ManagedWorker {
   config: ResourceQuotaRefreshWorker;
@@ -200,9 +193,9 @@ function createRefresher(options: ReturnType<typeof checkedOptions>, once: boole
   }
 
   function checkedObservation(result: CodexResourceProbeResult, row: ManagedWorker, attemptAt: string): ResourceObservation | null {
-    if (!object(result) || result.schemaVersion !== 1 || result.scope !== 'codex-native-metadata' ||
+    if (!isPlainObjectRecord(result) || result.schemaVersion !== 1 || result.scope !== 'codex-native-metadata' ||
       result.workerId !== row.config.workerId || result.poolDigest !== config.poolDigest || result.status !== 'observed' ||
-      result.accountHint !== row.config.accountHint || !iso(result.startedAt) || !iso(result.finishedAt) ||
+      result.accountHint !== row.config.accountHint || !canonicalTimestamp(result.startedAt) || !canonicalTimestamp(result.finishedAt) ||
       result.startedAt < attemptAt || result.finishedAt < result.startedAt || Date.parse(result.finishedAt) > Date.now() ||
       result.observation === null) return null;
     try {
@@ -254,7 +247,7 @@ function createRefresher(options: ReturnType<typeof checkedOptions>, once: boole
             signal: controller.signal, ...(processGroupLifecycle ? { processGroupLifecycle: withNativeMetadataAdmission(processGroupLifecycle, () => {
               if (!owns() || controller.signal.aborted || canonical(captureResourceCommissioningObservation(cwd, pool, bindings, config, row.config.workerId)) !== canonical(beforeCommissioning)) throw new Error('Metadata quota admission changed');
             }) } : {}) });
-          const status = object(result) ? Object.getOwnPropertyDescriptor(result, 'status') : undefined;
+          const status = isPlainObjectRecord(result) ? Object.getOwnPropertyDescriptor(result, 'status') : undefined;
           if (!status || !('value' in status) || typeof status.value !== 'string' ||
             !['observed', 'failed', 'timed-out', 'cancelled', 'uncertain'].includes(status.value)) throw new Error('Native quota settlement unavailable');
           if (status.value === 'uncertain') { unsettled(); return result; }
@@ -276,7 +269,7 @@ function createRefresher(options: ReturnType<typeof checkedOptions>, once: boole
       const result = coordinator ? await coordinator.run(collect, (value) => value.status !== 'uncertain') : await collect();
       // Unconfirmed process ownership is terminal, even if cancellation raced
       // the result. Never start another process or claim a clean owner shutdown.
-      if (object(result) && result.status === 'uncertain') {
+      if (isPlainObjectRecord(result) && result.status === 'uncertain') {
         terminationUncertain = true; row.status = 'uncertain'; row.reason = 'managed-quota-uncertain';
         void close().catch(() => {}); return;
       }
@@ -287,7 +280,7 @@ function createRefresher(options: ReturnType<typeof checkedOptions>, once: boole
         row.status = 'observed'; row.reason = 'managed-quota-observed'; row.lastSuccessAt = result.finishedAt;
         row.failures = 0; succeeded = true;
       } else {
-        row.status = object(result) && typeof result.status === 'string' &&
+        row.status = isPlainObjectRecord(result) && typeof result.status === 'string' &&
           ['failed', 'timed-out', 'cancelled', 'uncertain'].includes(result.status) ? result.status as ManagedWorker['status'] : 'failed';
         row.reason = `managed-quota-${row.status}`;
       }

@@ -106,13 +106,14 @@
  *    escape.
  */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
+
 import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, ashlrRoot } from './backlog-shared.js';
 
 /** Items one call may emit; the cell vocabulary is fixed at ten. */
 export const PRODUCER_MAINTENANCE_MAX_ITEMS = 8;
@@ -170,17 +171,6 @@ export interface ProducerMaintenanceItemsOptions {
   limit?: number;
   /** Clock anchoring the evidence window (default: now). */
   now?: Date;
-}
-
-/** ASHLR root the daemon state file lives under: explicit override, else ~/.ashlr — daemonStatePath()'s own resolution (ASHLR_HOME is NOT consulted for daemon.json). */
-function ashlrRoot(rootDir: string | undefined): string {
-  if (rootDir !== undefined && rootDir.trim() !== '') return rootDir;
-  return join(homedir(), '.ashlr');
-}
-
-/** Recorded strings are unbounded text; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 // ---------------------------------------------------------------------------

@@ -59,6 +59,7 @@ import {
   type TaskArmPace,
   type TaskArmsPolicy,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 /**
  * The engines a seat can belong to (mirrors `VerseEngine`, kept local so this
@@ -234,7 +235,7 @@ const TASK_ARM_NAME_RE = BUDGET_SEAT_ID_RE;
 
 /** Validity of an arm's optional pacing spec. A malformed pace drops the whole arm, never just the spec. */
 export function isTaskArmPace(raw: unknown): raw is TaskArmPace {
-  if (!isObject(raw)) return false;
+  if (!isRecord(raw)) return false;
   if (!Number.isSafeInteger(raw['windowMs']) || (raw['windowMs'] as number) < 1
       || (raw['windowMs'] as number) > TASK_ARM_PACE_MAX_WINDOW_MS) return false;
   if (!Number.isSafeInteger(raw['budgetTokens']) || (raw['budgetTokens'] as number) < 1
@@ -250,7 +251,7 @@ export function isTaskArmPace(raw: unknown): raw is TaskArmPace {
  * (skips it), so a hand-built policy and a stored file behave identically.
  */
 export function isTaskArm(raw: unknown): raw is TaskArm {
-  if (!isObject(raw)) return false;
+  if (!isRecord(raw)) return false;
   if (typeof raw['engine'] !== 'string' || !(BUDGET_ENGINES as readonly string[]).includes(raw['engine'])) return false;
   const model = raw['model'];
   if (model !== null && model !== undefined && (typeof model !== 'string' || !TASK_ARM_NAME_RE.test(model))) return false;
@@ -302,10 +303,10 @@ export function cloneTaskArmsPolicy(taskArms: TaskArmsPolicy): TaskArmsPolicy {
  * what survives is exactly what the router can act on.
  */
 export function sanitizeTaskArmsPolicy(raw: unknown): TaskArmsPolicy | null {
-  if (!isObject(raw) || typeof raw['enabled'] !== 'boolean') return null;
+  if (!isRecord(raw) || typeof raw['enabled'] !== 'boolean') return null;
   const classes: TaskArmsPolicy['classes'] = {};
   const rawClasses = raw['classes'];
-  if (isObject(rawClasses)) {
+  if (isRecord(rawClasses)) {
     for (const task of ROUTING_TASKS) {
       const arms = taskArmsFor({ enabled: true, classes: { [task]: rawClasses[task] } }, task);
       if (arms.length > 0) classes[task] = arms;
@@ -324,10 +325,6 @@ export function defaultBudgetPolicy(): BudgetPolicy {
 // ---------------------------------------------------------------------------
 // Validation (shared by the store's lenient load and the API's strict update)
 // ---------------------------------------------------------------------------
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isPercent(value: unknown, low = 0): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= 100;
@@ -354,7 +351,7 @@ function cents(value: number): number {
  * back to the mode default, the conservative outcome.
  */
 export function sanitizeSeatPolicy(seatId: string, raw: unknown): SeatBudgetPolicy | null {
-  if (!BUDGET_SEAT_ID_RE.test(seatId) || !isObject(raw)) return null;
+  if (!BUDGET_SEAT_ID_RE.test(seatId) || !isRecord(raw)) return null;
   if (typeof raw['enabled'] !== 'boolean' || !isPercent(raw['reservePercent'])) return null;
   const out: SeatBudgetPolicy = {
     seatId,
@@ -372,9 +369,9 @@ export function sanitizeSeatPolicy(seatId: string, raw: unknown): SeatBudgetPoli
 /** Field-by-field salvage of a whole stored policy. Never throws. */
 export function sanitizeBudgetPolicy(raw: unknown): BudgetPolicy {
   const out = defaultBudgetPolicy();
-  if (!isObject(raw)) return out;
+  if (!isRecord(raw)) return out;
   if (isBudgetMode(raw['mode'])) out.mode = raw['mode'];
-  if (isObject(raw['resetSpending']) && sameKeys(raw['resetSpending'], ['enabled']) && typeof raw['resetSpending']['enabled'] === 'boolean') {
+  if (isRecord(raw['resetSpending']) && sameKeys(raw['resetSpending'], ['enabled']) && typeof raw['resetSpending']['enabled'] === 'boolean') {
     out.resetSpending = { enabled: raw['resetSpending']['enabled'] };
   }
   const updatedAt = raw['updatedAt'];
@@ -386,7 +383,7 @@ export function sanitizeBudgetPolicy(raw: unknown): BudgetPolicy {
     if (taskArms) out.taskArms = taskArms;
   }
   const seats = raw['seats'];
-  if (isObject(seats)) {
+  if (isRecord(seats)) {
     for (const seatId of Object.keys(seats).sort()) {
       const entry = sanitizeSeatPolicy(seatId, seats[seatId]);
       if (!entry) continue;
@@ -447,11 +444,11 @@ function sameKeys(value: Record<string, unknown>, keys: readonly string[]): bool
  * change nothing).
  */
 export function parseBudgetUpdate(value: unknown): ParsedBudgetUpdate {
-  if (!isObject(value)) throw new BudgetPolicyError('VERSE_INVALID', 'budget update must be a JSON object');
+  if (!isRecord(value)) throw new BudgetPolicyError('VERSE_INVALID', 'budget update must be a JSON object');
 
   if (sameKeys(value, ['resetSpending'])) {
     const preference = value['resetSpending'];
-    if (!isObject(preference) || !sameKeys(preference, ['enabled']) || typeof preference['enabled'] !== 'boolean') {
+    if (!isRecord(preference) || !sameKeys(preference, ['enabled']) || typeof preference['enabled'] !== 'boolean') {
       throw new BudgetPolicyError('VERSE_INVALID', 'resetSpending must contain exactly one boolean enabled field');
     }
     return { kind: 'reset-spending', enabled: preference['enabled'] };
@@ -470,7 +467,7 @@ export function parseBudgetUpdate(value: unknown): ParsedBudgetUpdate {
       throw new BudgetPolicyError('VERSE_INVALID', 'seatId must be a seat id');
     }
     const policy = value['policy'];
-    if (!isObject(policy)) throw new BudgetPolicyError('VERSE_INVALID', 'policy must be an object');
+    if (!isRecord(policy)) throw new BudgetPolicyError('VERSE_INVALID', 'policy must be an object');
     const keys = Object.keys(policy);
     if (keys.length === 0) throw new BudgetPolicyError('VERSE_INVALID', 'policy must change at least one field');
     for (const key of keys) {

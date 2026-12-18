@@ -80,6 +80,7 @@ import {
   readPolicyAssignmentReceipts,
   type PolicyAssignmentReceiptReadResult,
 } from '../learning/policy-assignment-receipts.js';
+import { asNonNegativeInteger } from '../util/is-finite-number.js';
 
 // ---------------------------------------------------------------------------
 // M155: Re-export cascade routing API from router.ts for discoverability.
@@ -211,7 +212,6 @@ export function codexArmPriors(
 export function codexModelForTier(tier: ModelRoutingTier): string {
   return MODEL_DEFAULTS_BY_TIER.codex[tier === 'computer' ? 'work' : tier];
 }
-
 
 // ---------------------------------------------------------------------------
 // Codex-tier routing helpers (moved from router.ts to co-locate with
@@ -483,11 +483,6 @@ function clampRate(value: unknown, fallback: number): number {
     : fallback;
 }
 
-function nonNegativeInteger(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(value));
-}
-
 function hasActionCountSignal(counts: RunActionCounts | undefined): counts is RunActionCounts {
   if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return false;
   return [
@@ -495,13 +490,13 @@ function hasActionCountSignal(counts: RunActionCounts | undefined): counts is Ru
     counts.completenessGateRuns,
     counts.verifyRepairAttempts,
     counts.proposalBlocked,
-  ].some((value) => nonNegativeInteger(value) !== undefined);
+  ].some((value) => asNonNegativeInteger(value) !== undefined);
 }
 
 function isProposalDisabledDispatchEvent(event: DispatchProductionEvent): boolean {
   if (isCaptureMissingDispatchEvent(event)) return false;
   return event.outcome === 'proposal-disabled' ||
-    (nonNegativeInteger(event.runEventSummary?.actionCounts?.proposalDisabled) ?? 0) > 0;
+    (asNonNegativeInteger(event.runEventSummary?.actionCounts?.proposalDisabled) ?? 0) > 0;
 }
 
 function isCaptureMissingDispatchEvent(event: DispatchProductionEvent): boolean {
@@ -589,15 +584,15 @@ function dispatchYieldForBackend(
     const counts = event.runEventSummary?.actionCounts;
     if (hasActionCountSignal(counts)) {
       actionSamples++;
-      const diffFiles = nonNegativeInteger(counts.diffFiles);
+      const diffFiles = asNonNegativeInteger(counts.diffFiles);
       if (diffFiles !== undefined) {
         diffFileSamples++;
         diffFilesTotal += diffFiles;
         if (diffFiles === 0 && event.outcome === 'empty-diff') noDiffAttempts++;
       }
-      completenessGateRuns += nonNegativeInteger(counts.completenessGateRuns) ?? 0;
-      verifyRepairAttempts += nonNegativeInteger(counts.verifyRepairAttempts) ?? 0;
-      proposalBlocked += nonNegativeInteger(counts.proposalBlocked) ?? 0;
+      completenessGateRuns += asNonNegativeInteger(counts.completenessGateRuns) ?? 0;
+      verifyRepairAttempts += asNonNegativeInteger(counts.verifyRepairAttempts) ?? 0;
+      proposalBlocked += asNonNegativeInteger(counts.proposalBlocked) ?? 0;
     }
   }
   const avgDiffFiles = diffFileSamples > 0 ? diffFilesTotal / diffFileSamples : 0;

@@ -111,8 +111,9 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the closed cell set bounds the total well under this. */
 export const SELFHEAL_BACKLOG_MAX_ITEMS = 12;
@@ -139,8 +140,7 @@ export const SELFHEAL_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.log';
 export const SELFHEAL_LAUNCHD_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.launchd.log';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded values quoted inside one prompt before the remainder is summarized. */
 const PROMPT_VALUES_MAX = 4;
 /** The launchd job label the KICK/STOPPED bodies pin. */
@@ -167,11 +167,6 @@ export interface SelfhealItemsOptions {
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 // ---------------------------------------------------------------------------
 // Parse — the writer's pinned line grammar, both journals
@@ -395,7 +390,7 @@ function noteAge(cell: SelfhealCell, ageS: number | null): void {
 }
 
 function addSample(cell: SelfhealCell, text: string): void {
-  const cleaned = fieldText(text);
+  const cleaned = fieldText(text, 160);
   if (cleaned === '') return;
   if (cell.samples.includes(cleaned)) return;
   if (cell.samples.length >= PROMPT_VALUES_MAX) { cell.sampleOverflow = true; return; }

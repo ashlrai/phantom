@@ -84,7 +84,8 @@ import { CRASH_THRESHOLD, HOUR_MS, SAMPLE_GAP_MS } from '../autofix/types.js';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, seenText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by distinct launchd labels. */
 export const LAUNCHD_RUNS_BACKLOG_MAX_ITEMS = 8;
@@ -106,8 +107,7 @@ export const LAUNCHD_RUNS_MIN_DAYS = 2;
 export const LAUNCHD_RUNS_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded label text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The writer's launchd-label contract (LABEL_RE in src/core/autofix/launchd.ts). */
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 
@@ -224,11 +224,6 @@ export function parseLaunchdRunJournal(text: string): { rows: LaunchdRunSample[]
   return { rows, invalidRows };
 }
 
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const inWindow = (atMs: number, windowStartMs: number, nowMs: number): boolean =>
   atMs >= windowStartMs && atMs <= nowMs + LAUNCHD_RUNS_FUTURE_SKEW_MS;
 
@@ -333,13 +328,6 @@ const EVIDENCE = 'The evidence is <runs>/ledger/launchd-runs.jsonl — the runs 
 
 const NO_CHANGE = 'If the window has rolled forward, the samples were a one-off burst an operator restart or plist edit already absorbed, the nonzero exits or churn trace to pinned ops machinery or host state this repo does not own (the LaunchAgent plist, launchd itself, the job\'s own script under ~/.ashlr-runs/bin, Security GATES v3 files under contrib/mac), the job was since disabled or its plist retired, or the cause is owner-only — report no-change and name the evidence.';
 
-function seenText(firstSeen: string | null, lastSeen: string | null): string {
-  if (firstSeen === null || lastSeen === null) return '';
-  return firstSeen === lastSeen
-    ? ` Recorded ${firstSeen}.`
-    : ` Recorded ${firstSeen} through ${lastSeen}.`;
-}
-
 function boundText(lowerBound: boolean): string {
   return lowerBound ? ' A bounded journal tail was truncated, so these counts are a lower bound.' : '';
 }
@@ -353,7 +341,7 @@ function exitCodeText(codes: readonly { code: number; count: number }[]): string
 }
 
 function launchdPrompt(cell: LaunchdRunCell, invalidRows: number): string {
-  const label = fieldText(cell.label);
+  const label = fieldText(cell.label, 160);
   const adverse = cell.exitRows + cell.churnRows;
   const adverseDays = new Set([...cell.exitDays, ...cell.churnDays]).size;
   const parts: string[] = [];
@@ -374,7 +362,7 @@ function launchdPrompt(cell: LaunchdRunCell, invalidRows: number): string {
 
 function launchdItem(cell: LaunchdRunCell, repo: string, invalidRows: number): CloudBacklogItem {
   const id = `launchd-runs-${createHash('sha256').update(`launchd-runs:${cell.label}`).digest('hex').slice(0, 16)}`;
-  const label = fieldText(cell.label);
+  const label = fieldText(cell.label, 160);
   const display = label.length > 120 ? `${label.slice(0, 119)}…` : label;
   const title = `Launchd job '${display}' keeps flaking below the autofix bar`;
   return {

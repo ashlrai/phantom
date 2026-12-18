@@ -15,13 +15,14 @@ import {
   unlinkSync,
   type BigIntStats,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { fsyncDirectory } from './durability.js';
 import { writePrivateFileAtomically } from './private-file-write.js';
 import { assurePrivateStoragePath } from './private-storage.js';
 import { ownedByCurrentUser } from './stable-file-read.js';
+import { sameIdentity, nestedWithin } from './fs-identity.js';
 
 const PRIVATE_DIRECTORY_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -172,13 +173,6 @@ interface DirectoryEntryIdentity {
   ctimeNs: bigint;
 }
 
-function nestedWithin(anchor: string, target: string): boolean {
-  const nested = relative(anchor, target);
-  return nested === '' ||
-    (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
-}
-
-
 function exactPrivateDirectory(stat: BigIntStats): boolean {
   return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(PRIVATE_DIRECTORY_MODE));
@@ -188,13 +182,6 @@ function exactPrivateFile(stat: BigIntStats, expectedLinks: number): boolean {
   return stat.isFile() && !stat.isSymbolicLink() &&
     stat.nlink === BigInt(expectedLinks) && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(PRIVATE_FILE_MODE));
-}
-
-function sameIdentity(
-  left: Pick<BigIntStats, 'dev' | 'ino'>,
-  right: Pick<BigIntStats, 'dev' | 'ino'>,
-): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function safePathComponent(value: string): boolean {

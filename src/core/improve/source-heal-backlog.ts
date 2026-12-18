@@ -76,8 +76,9 @@ import { createHash } from 'node:crypto';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { findSource, realProbe, repairLogPath, type WorktreeProbe } from '../worktree-doctor.js';
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; only three event kinds can ever recur, so the cap is slack. */
 export const SOURCE_HEAL_BACKLOG_MAX_ITEMS = 6;
@@ -99,8 +100,7 @@ export const SOURCE_HEAL_MIN_DAYS = 2;
 export const SOURCE_HEAL_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The writer's reasons are short constants (one carries an errno code); bound anyway. */
 const MAX_REASON_CHARS = 512;
 /** The writer's schema stamp (HEAL_SCHEMA in scripts/bridge-heal.mjs). */
@@ -213,11 +213,6 @@ export interface SourceHealCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /**
  * Pure: fold validated rows into per-kind tallies. 'probe' rows are
  * the healthy baseline — counted for context, never a cell — while
@@ -292,13 +287,6 @@ const KIND_FIND: Record<SourceHealCellKind, string> = {
     'Find what keeps the heal from running: a killed npm ci leaves bridge-source-repair.lock behind and every later heal waits out the ten-minute lock window before recording \'another repair has held the lock\' — check whether the lock or stamp files under the source\'s .git are stale, and whether \'already repaired within the last hour\' rows mean the source breaks again inside every repair interval (chronic breakage the cap can never catch up with) versus a wedged lock.',
 };
 
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
-
 function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: number): string {
   const notes: string[] = [];
   if (truncated) notes.push('the bounded tail dropped older rows, so every count is a lower bound');
@@ -310,7 +298,7 @@ function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: nu
 /** The cell's reason tallies as prompt text: top reasons by count, each scrubbed and capped. */
 function reasonText(cell: SourceHealCell): string {
   const ranked = [...cell.reasons.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const shown = ranked.slice(0, 4).map(([reason, count]) => `'${fieldText(reason)}' ×${count}`);
+  const shown = ranked.slice(0, 4).map(([reason, count]) => `'${fieldText(reason, 160)}' ×${count}`);
   const rest = ranked.length - shown.length;
   return rest > 0 ? `${shown.join(', ')} and ${rest} more distinct reason(s)` : shown.join(', ');
 }

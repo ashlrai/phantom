@@ -73,6 +73,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { frictionFeedbackPath } from '../verse/feedback-queue.js';
+import { spanText, coverageNote } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended surface set. */
 export const FRICTION_FLAG_BACKLOG_MAX_ITEMS = 10;
@@ -239,20 +240,6 @@ export function foldFrictionFlagEvidence(
 const EVIDENCE = 'The evidence is ~/.ashlr/router/feedback.jsonl — the writer\'s own default path (frictionFeedbackPath() in src/core/verse/feedback-queue.ts resolves it through homedir(), honoring $HOME but deliberately not $ASHLR_HOME) — one append-only JSONL file with no rotation and no TTL. enqueueFrictionFlag is called only from handleFrictionFeedback inside src/core/verse/feedback-api.ts, the POST /api/verse/feedback handler the console\'s Improve this screen / Just flag it action (FrictionFeedback.tsx in src/web-ui/routes/verse/feedback/, rendered with surface={ui.section} in VerseApp.tsx) reaches after the mutation-token and dispatch gates. Each row is one deliberate authenticated user report; queue-writer.mjs under contrib/router only re-exports the writer for local integrations, and until this feed nothing read the file — the reports were write-only evidence.';
 
 const NO_CHANGE = 'If the reports describe behavior already fixed on master, a renamed or removed surface, pinned ops machinery this repo must not rewrite, or something outside this repository — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
-
-function coverageNote(truncated: boolean, invalidRows: number): string {
-  const notes: string[] = [];
-  if (truncated) notes.push('the bounded tail dropped older rows, so every count is a lower bound');
-  if (invalidRows > 0) notes.push(`${invalidRows} malformed or off-contract lines dropped`);
-  return notes.length === 0 ? '' : ` ${notes.join('; ')}.`;
-}
 
 function samplesText(cell: FrictionFlagCell): string {
   if (cell.samples.length === 0) return 'no usable description text was recorded';

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { MAX_RESOURCE_OBSERVATION_AGE_MS, MAX_RESOURCE_OBSERVATION_WINDOWS,
   RESOURCE_OBSERVATION_OVERFLOW, type ResourceObservation } from './pool-policy.js';
+import { isoTimestamp } from '../util/iso-time.js';
 
 /**
  * Pure adapters for documented native-provider metadata; no auth, IO or polling.
@@ -28,17 +29,16 @@ function validTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME_MS;
 }
 
-function iso(value: number): string { return new Date(value).toISOString(); }
 function isoTime(value: unknown): number | null {
   if (typeof value !== 'string' || value.length !== 24) return null;
   const ms = Date.parse(value);
-  return validTime(ms) && iso(ms) === value ? ms : null;
+  return validTime(ms) && isoTimestamp(ms) === value ? ms : null;
 }
 
 function epoch(value: unknown): string | null | undefined {
   if (value === undefined || value === null) return null;
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_EPOCH_SECONDS
-    ? iso(value * 1000) : undefined;
+    ? isoTimestamp(value * 1000) : undefined;
 }
 
 function optionsValid(workerId: unknown, options: unknown): options is ResourceObservationOptions {
@@ -48,8 +48,8 @@ function optionsValid(workerId: unknown, options: unknown): options is ResourceO
 }
 
 function observation(workerId: string, options: ResourceObservationOptions, windows: Window[]): ResourceObservation {
-  return { workerId, observedAt: iso(options.nowMs), expiresAt: iso(options.nowMs + options.ttlMs),
-    updatedAt: iso(options.nowMs), health: 'ready', windows, retryAfter: null };
+  return { workerId, observedAt: isoTimestamp(options.nowMs), expiresAt: isoTimestamp(options.nowMs + options.ttlMs),
+    updatedAt: isoTimestamp(options.nowMs), health: 'ready', windows, retryAfter: null };
 }
 
 function codexWindowId(bucket: string, window: 'primary' | 'secondary'): string {
@@ -201,7 +201,7 @@ export function mergeClaudeResourceObservation(
       // Earliest local capture keeps expiresAt > observedAt for stale mixtures.
       if (retained.length > 0 || retainedCurrent || overflow) {
         result.observedAt = previous.observedAt;
-        result.expiresAt = iso(Math.min(Date.parse(previous.expiresAt), options.nowMs + options.ttlMs));
+        result.expiresAt = isoTimestamp(Math.min(Date.parse(previous.expiresAt), options.nowMs + options.ttlMs));
         result.health = previous.health;
       }
       result.retryAfter = previous.retryAfter;

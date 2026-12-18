@@ -42,11 +42,11 @@
  * prints where to grant it.
  */
 import { hubRepositoryEffectRefusal } from '../authority/github-repository-admission.js';
-import { createHash } from 'node:crypto';
 
 import { scrubSecrets } from '../util/scrub.js';
 import type { FleetMergeStateV1, FleetPrMemo } from './fleet-merge-state.js';
 import type { GithubCall, GithubReply, HostMergeDeps } from './host-merge.js';
+import { sha256Hex } from '../util/sha256.js';
 
 /** The check-run name rulesets require and G7 demands on local-enforcement repos. */
 export const ASHLR_VERIFY_CHECK_NAME = 'ashlr/verify';
@@ -106,10 +106,6 @@ export type VerifyCheckResult =
 
 type Deps = Pick<HostMergeDeps, 'transport' | 'token' | 'nowMs'> & { beforeDispatch?: () => void };
 
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
 function obj(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -136,7 +132,7 @@ export function normalizeVerifyCommands(commands: readonly { kind?: unknown; cmd
 
 /** Digest of everything the decision depends on besides the (immutable) head commit itself. */
 function verifyCheckInputsDigest(headSha: string, verified: VerifiedBinding): string {
-  return sha256(`ashlr:verify-check:v1\0${JSON.stringify({
+  return sha256Hex(`ashlr:verify-check:v1\0${JSON.stringify({
     headSha,
     g3: verified.g3 ? { verdict: verified.g3.verdict, code: verified.g3.code } : null,
     verifyDigest: verified.verifyDigest,

@@ -31,6 +31,7 @@ import {
   MAX_GOVERNED_OUTPUT_TOKENS,
   supportsGovernedModelCalls,
 } from '../run/model-call-authority.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -86,10 +87,6 @@ Rules:
 // ---------------------------------------------------------------------------
 // Parsing helpers
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * Extract a JSON object from model output that may contain prose or markdown

@@ -5,6 +5,7 @@ import { canonical, digest } from '../universe/artifacts.js';
 import { MAX_RESOURCE_OBSERVATION_AGE_MS, validateResourceObservations,
   validateResourcePool, type ResourceObservation, type ResourcePool } from './pool-policy.js';
 import { validateResourceBindings, type ResourceBinding } from './worker.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export const RESOURCE_LOCAL_MODEL_REFRESH_TTL_MS = Math.min(60_000, MAX_RESOURCE_OBSERVATION_AGE_MS);
 export type ResourceLocalModelWorker = { workerId: string; modelDigest: string } | { workerId: string; runtime: 'lm-studio' };
@@ -24,10 +25,6 @@ export interface ResourceLocalModelRefreshResult {
   unavailableWorkerIds: string[];
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Reflect.ownKeys(value);
   return actual.length === keys.length && actual.every((key) => typeof key === 'string' && keys.includes(key) &&
@@ -45,12 +42,12 @@ export function validateResourceLocalModelConfig(value: unknown, poolValue: Reso
   bindingsValue: ResourceBinding[]): ResourceLocalModelConfig {
   const pool = validateResourcePool(poolValue); const bindings = validateResourceBindings(bindingsValue, pool);
   const invalid = (): never => { throw new Error('Invalid resource local model configuration'); };
-  if (!object(value) || !exact(value, ['schemaVersion', 'poolDigest', 'workers']) || value.schemaVersion !== 1 ||
+  if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'poolDigest', 'workers']) || value.schemaVersion !== 1 ||
     typeof value.poolDigest !== 'string' || !/^[a-f0-9]{64}$/.test(value.poolDigest) ||
     value.poolDigest !== digest(canonical({ pool, bindings })) || !roster(value.workers, pool.workers.length)) return invalid();
   const seen = new Set<string>(); const workers: ResourceLocalModelWorker[] = [];
   for (const row of value.workers) {
-    if (!object(row) || typeof Object.getOwnPropertyDescriptor(row, 'workerId')?.value !== 'string' ||
+    if (!isPlainObjectRecord(row) || typeof Object.getOwnPropertyDescriptor(row, 'workerId')?.value !== 'string' ||
       typeof row.workerId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(row.workerId) || seen.has(row.workerId)) return invalid();
     const enrollment: ResourceLocalModelWorker | null = exact(row, ['workerId', 'runtime']) && row.runtime === 'lm-studio'
       ? { workerId: row.workerId, runtime: row.runtime }

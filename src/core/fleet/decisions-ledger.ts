@@ -44,6 +44,8 @@ import {
   normalizeJudgeDecisionVerdict,
 } from './judge-decision-metadata.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameNode } from '../util/fs-identity.js';
+import { asFiniteNumber } from '../util/is-finite-number.js';
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -117,10 +119,6 @@ export interface DecisionsReadResult extends DecisionSourceQuality {
 
 function isDecisionAction(value: unknown): value is DecisionEntry['action'] {
   return typeof value === 'string' && DECISION_ACTIONS.has(value as DecisionEntry['action']);
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function optionalBoolean(value: unknown): boolean | undefined {
@@ -211,10 +209,10 @@ function sanitizeDecisionEntry(entry: DecisionEntry, remintSemanticOccurrence = 
       ? { judgeAttestationIssuedAt: optionalScrubbedText(entry.judgeAttestationIssuedAt) }
       : {}),
     ...(entry.judgeAttestationIntent === 'would-merge' ? { judgeAttestationIntent: 'would-merge' } : {}),
-    ...(finiteNumber(entry.costUsd) !== undefined ? { costUsd: finiteNumber(entry.costUsd) } : {}),
-    ...(finiteNumber(entry.tokensIn) !== undefined ? { tokensIn: finiteNumber(entry.tokensIn) } : {}),
-    ...(finiteNumber(entry.tokensOut) !== undefined ? { tokensOut: finiteNumber(entry.tokensOut) } : {}),
-    ...(finiteNumber(entry.durationMs) !== undefined ? { durationMs: finiteNumber(entry.durationMs) } : {}),
+    ...(asFiniteNumber(entry.costUsd) !== undefined ? { costUsd: asFiniteNumber(entry.costUsd) } : {}),
+    ...(asFiniteNumber(entry.tokensIn) !== undefined ? { tokensIn: asFiniteNumber(entry.tokensIn) } : {}),
+    ...(asFiniteNumber(entry.tokensOut) !== undefined ? { tokensOut: asFiniteNumber(entry.tokensOut) } : {}),
+    ...(asFiniteNumber(entry.durationMs) !== undefined ? { durationMs: asFiniteNumber(entry.durationMs) } : {}),
     ...(optionalBoolean(entry.cacheHit) !== undefined ? { cacheHit: optionalBoolean(entry.cacheHit) } : {}),
   };
   return normalizeDecisionLearningFields(clean);
@@ -270,7 +268,7 @@ function appendDecisionLine(path: string, line: string): void {
       0o600,
     );
     const opened = fstatSync(fd);
-    if (!isSafeDecisionAuthorityFile(opened) || (pathBefore && !sameFile(pathBefore, opened))) {
+    if (!isSafeDecisionAuthorityFile(opened) || (pathBefore && !sameNode(pathBefore, opened))) {
       throw new Error('decisions ledger is not a safe regular file');
     }
     if (opened.size > 0) {
@@ -281,7 +279,7 @@ function appendDecisionLine(path: string, line: string): void {
     }
     writeAll(fd, Buffer.from(line, 'utf8'));
     const pathAfter = lstatSync(path);
-    if (!isSafeDecisionAuthorityFile(pathAfter) || !sameFile(opened, pathAfter)) {
+    if (!isSafeDecisionAuthorityFile(pathAfter) || !sameNode(opened, pathAfter)) {
       throw new Error('decisions ledger path changed during append');
     }
   } finally {
@@ -342,11 +340,6 @@ function pushStopReason(reasons: DecisionReadStopReason[], reason: DecisionReadS
   if (!reasons.includes(reason)) reasons.push(reason);
 }
 
-function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-
 export function isSafeDecisionAuthorityFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
@@ -367,7 +360,7 @@ function sameDirectorySnapshot(
   left: ReturnType<typeof fstatSync>,
   right: ReturnType<typeof fstatSync>,
 ): boolean {
-  return sameFile(left, right) && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+  return sameNode(left, right) && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
 function readDecisionFile(
@@ -383,7 +376,7 @@ function readDecisionFile(
     if (pathBefore.size > maxBytes) return { ok: false, reason: 'byte-limit' };
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const before = fstatSync(fd);
-    if (!isSafeDecisionAuthorityFile(before) || !sameFile(pathBefore, before)) {
+    if (!isSafeDecisionAuthorityFile(before) || !sameNode(pathBefore, before)) {
       return { ok: false, reason: 'io-error' };
     }
     if (before.size > maxBytes) return { ok: false, reason: 'byte-limit' };
@@ -396,8 +389,8 @@ function readDecisionFile(
       !pathAfter.isFile() ||
       !after.isFile() ||
       !isSafeDecisionAuthorityFile(after) ||
-      !sameFile(before, after) ||
-      !sameFile(after, pathAfter) ||
+      !sameNode(before, after) ||
+      !sameNode(after, pathAfter) ||
       after.size !== before.size ||
       bytesRead !== before.size
     ) return { ok: false, reason: 'io-error' };

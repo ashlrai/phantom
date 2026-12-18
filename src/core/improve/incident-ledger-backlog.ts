@@ -85,7 +85,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the repo's bucket set is closed at three. */
 export const INCIDENT_LEDGER_MAX_ITEMS = 8;
@@ -120,8 +121,7 @@ export const INCIDENT_LEDGER_UNPARSED_MIN = 3;
 const MAX_TITLE_CHARS = 200;
 /** Incident rows quoted inside one prompt before the remainder is summarized. */
 const PROMPT_ROWS_MAX = 6;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 120;
+
 /** The ledger's path inside the fleet runs dir (pipeline.ts defaultDir() + filename). */
 const INCIDENT_LEDGER_RELATIVE = join('incidents', 'incidents.v1.json');
 const LEDGER_SCHEMA = 'incident.v1';
@@ -164,11 +164,6 @@ export interface IncidentLedgerRow {
   lastSeenMs: number;
   count: number;
   receiptedAtMs: number | null;
-}
-
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const parseMs = (value: unknown): number | null => {
@@ -345,7 +340,7 @@ const EVIDENCE = 'The evidence is incidents/incidents.v1.json under the fleet ru
 
 /** One row's prompt fragment: scrubbed fields only, never raw ledger text. */
 function rowText(row: IncidentLedgerRow): string {
-  return `'${fieldText(row.title)}' (job ${fieldText(row.jobId, 40)}, ${row.severity}/${row.kind}, attempt ${row.attempt}, seen ${row.count}x over ${daySpan(row.firstSeenMs, row.lastSeenMs)} day(s), source ${fieldText(row.source, 60)})`;
+  return `'${fieldText(row.title, 120)}' (job ${fieldText(row.jobId, 40)}, ${row.severity}/${row.kind}, attempt ${row.attempt}, seen ${row.count}x over ${daySpan(row.firstSeenMs, row.lastSeenMs)} day(s), source ${fieldText(row.source, 60)})`;
 }
 
 function regressedPrompt(fold: IncidentLedgerFold, repo: string): string {

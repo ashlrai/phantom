@@ -112,6 +112,7 @@ import type { BacklogOutcomeSync } from './backlog-sync.js';
 import type { OutcomeObservationSync } from './observe-sync.js';
 import type { ImproveMeasureSync } from './measure-sync.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-outcome-syncs.jsonl. */
 export const OUTCOME_SYNC_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-outcome-syncs.jsonl');
@@ -194,10 +195,6 @@ export interface OutcomeSyncPassJournalRow {
   intact: boolean | null;
   /** Ledger events the pass appended; null on error rows and never-appending passes is still a recorded 0. */
   appended: number | null;
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendOutcomeSyncRow(

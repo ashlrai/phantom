@@ -75,6 +75,7 @@ import type {
 } from '../../../../core/verse/local-models.js';
 import type { DailyUsage as CoreDailyUsage } from '../../../../core/types.js';
 import { projectPeriod, type WindowPeriod } from './window-period.js';
+import { asRecord } from '../../../../core/util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Seam contract — compile-time only, zero runtime cost.
@@ -459,12 +460,6 @@ export interface LocalModelsSnapshot {
 // Narrowing helpers
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function str(source: Record<string, unknown>, key: string): string | null {
   const v = source[key];
   return typeof v === 'string' && v.length > 0 ? v : null;
@@ -512,11 +507,11 @@ function clampPercent(value: number | null): number | null {
 export type { WindowPeriod };
 
 function projectWindow(raw: unknown): AccountWindow | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const id = str(r, 'id') ?? str(r, 'label');
   if (id === null) return null;
-  const native = record(r['nativeReport']);
+  const native = asRecord(r['nativeReport']);
   const limitReached = bool(r, 'limitReached') || bool(r, 'rateLimitReached');
   const measuredRaw = r['measured'];
   const period = projectPeriod(r['resetProvenance'], str(r, 'resetsAt') ?? str(r, 'resets_at'));
@@ -538,7 +533,7 @@ function projectWindow(raw: unknown): AccountWindow | null {
 }
 
 function projectCredits(raw: unknown): AccountCredits | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const balance = str(r, 'balance');
   const parsed = balance === null ? num(r, 'balance') : Number.parseFloat(balance);
@@ -554,7 +549,7 @@ function projectCredits(raw: unknown): AccountCredits | null {
 const PROVIDERS: readonly string[] = ['claude', 'codex', 'grok'];
 
 function projectAccount(raw: unknown): Account | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const id = str(r, 'id');
   const provider = str(r, 'provider');
@@ -566,7 +561,7 @@ function projectAccount(raw: unknown): Account | null {
 
   const state = str(r, 'state');
   const auth = str(r, 'authentication');
-  const unsupportedRaw = record(r['unsupported']);
+  const unsupportedRaw = asRecord(r['unsupported']);
 
   return {
     id,
@@ -625,7 +620,7 @@ function projectUnsupported(
 function projectCollectorNote(root: Record<string, unknown>): string | null {
   const flat = str(root, 'collectorNote');
   if (flat) return flat;
-  const collector = record(root['collector']);
+  const collector = asRecord(root['collector']);
   if (!collector) return null;
   if (str(collector, 'owner') !== 'another-collector') return null;
   return (
@@ -635,7 +630,7 @@ function projectCollectorNote(root: Record<string, unknown>): string | null {
 }
 
 export function projectAccountsSnapshot(raw: unknown): AccountsSnapshot | null {
-  const root = record(raw);
+  const root = asRecord(raw);
   if (!root) return null;
   const rawAccounts = Array.isArray(root['accounts']) ? root['accounts'] : Array.isArray(raw) ? raw : null;
   if (rawAccounts === null) return null;
@@ -648,7 +643,7 @@ export function projectAccountsSnapshot(raw: unknown): AccountsSnapshot | null {
 }
 
 function projectDay(raw: unknown): DailyUsage | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const day = str(r, 'day');
   if (day === null || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
@@ -673,7 +668,7 @@ function projectDay(raw: unknown): DailyUsage | null {
  * rendered series instead of a dead panel.
  */
 export function projectUsageSeries(raw: unknown, requested: SeriesWindow): UsageSeries | null {
-  const root = record(raw);
+  const root = asRecord(raw);
   const rawDays = root
     ? Array.isArray(root['byDay'])
       ? root['byDay']
@@ -701,7 +696,7 @@ export function projectUsageSeries(raw: unknown, requested: SeriesWindow): Usage
 }
 
 function projectLocalModel(raw: unknown, runtime: LocalModel['runtime']): LocalModel | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   // `label`/`id` are owner T's spellings; `name`/`model` are the Ollama-native
   // ones a differently-shaped server might send.
@@ -751,7 +746,7 @@ function projectRuntimeReport(
   raw: unknown,
   runtime: NonNullable<LocalModel['runtime']>,
 ): { status: LocalRuntimeStatus; models: LocalModel[] } | null {
-  const r = record(raw);
+  const r = asRecord(raw);
   if (!r) return null;
   const rawModels = Array.isArray(r['models']) ? r['models'] : null;
   if (rawModels === null) return null;
@@ -759,7 +754,7 @@ function projectRuntimeReport(
     .map((m) => projectLocalModel(m, runtime))
     .filter((m): m is LocalModel => m !== null);
   const stale = bool(r, 'stale');
-  const inspection = record(r['detailInspection']);
+  const inspection = asRecord(r['detailInspection']);
   const attempted = inspection ? num(inspection, 'attempted') : null;
   const pending = inspection ? num(inspection, 'pending') : null;
   const detailInspection = attempted !== null && pending !== null && Number.isInteger(attempted) && Number.isInteger(pending) && attempted >= 0 && pending > 0 && attempted + pending === models.length ? { attempted, pending } : undefined;
@@ -780,7 +775,7 @@ function projectRuntimeReport(
 }
 
 function projectHostCpu(raw: unknown): LocalModelsSnapshot['cpu'] {
-  const value = record(raw);
+  const value = asRecord(raw);
   if (!value) return null;
   const usedPercent = num(value, 'usedPercent'), intervalMs = num(value, 'intervalMs');
   return usedPercent !== null && usedPercent >= 0 && usedPercent <= 100 && intervalMs !== null && intervalMs > 0
@@ -801,7 +796,7 @@ function projectHostCpu(raw: unknown): LocalModelsSnapshot['cpu'] {
  * older or differently-shaped server degrades rather than rendering nothing.
  */
 export function projectLocalModels(raw: unknown): LocalModelsSnapshot | null {
-  const root = record(raw);
+  const root = asRecord(raw);
   if (!root) return null;
 
   const ollama = projectRuntimeReport(root['ollama'], 'ollama');
@@ -810,7 +805,7 @@ export function projectLocalModels(raw: unknown): LocalModelsSnapshot | null {
   if (ollama !== null || lmStudio !== null) {
     const reports = [ollama, lmStudio].filter((x): x is NonNullable<typeof x> => x !== null);
     const reachable = reports.some((x) => x.status.reachable);
-    const machine = record(root['machine']);
+    const machine = asRecord(root['machine']);
     return {
       reachable,
       models: reports.flatMap((x) => x.models),

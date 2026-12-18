@@ -56,6 +56,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { isRecord } from '../util/is-record.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
 
 /** Items one call may emit; the cell kinds are bounded by series count. */
 export const GROWTH_MAX_ITEMS = 8;
@@ -145,10 +146,6 @@ export interface GrowthSeriesFold {
   invalidRows: number;
 }
 
-function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 /** ISO-string timestamp from the growth row's own keys; null when none parse. */
 function growthStamp(row: Record<string, unknown>): number | null {
   for (const key of GROWTH_TS_KEYS) {
@@ -165,7 +162,7 @@ function isPullFact(row: Record<string, unknown>): boolean {
   return typeof row['repo'] === 'string' && typeof row['createdAt'] === 'string' && typeof row['number'] === 'number';
 }
 function isPullCount(row: Record<string, unknown>): boolean {
-  return finite(row['opened']) !== null || finite(row['merged']) !== null;
+  return finiteNumberOrNull(row['opened']) !== null || finiteNumberOrNull(row['merged']) !== null;
 }
 
 /**
@@ -206,7 +203,7 @@ export function foldGrowthSeries(
       if (atMs === null) { fold.invalidRows += 1; continue; }
       fold.costRows += 1;
       const usdRaw = row['costPerMergedPrUsd'];
-      const usd = usdRaw === null ? null : finite(usdRaw);
+      const usd = usdRaw === null ? null : finiteNumberOrNull(usdRaw);
       if (usd === null) continue; // a null/invalid usd is a non-reading, not a dark row
       if (!inWindow(atMs)) continue;
       fold.cost.push({ atMs, usd, utcDay: dayOfMs(atMs) });
@@ -240,7 +237,7 @@ export function foldGrowthSeries(
       if (!inWindow(atMs)) continue;
       pending.push({
         atMs, shape: 'count',
-        opened: finite(row['opened']), merged: finite(row['merged']),
+        opened: finiteNumberOrNull(row['opened']), merged: finiteNumberOrNull(row['merged']),
         utcDay: dayOfMs(atMs),
       });
     }

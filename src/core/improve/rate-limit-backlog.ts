@@ -60,7 +60,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { CLAUDE_RATE_LIMIT_EVENTS_MAX_BYTES, claudeRateLimitEventsPath, parseClaudeRateLimitEventLine } from '../fabric/claude-rate-limit-event.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, tallyOf, type UsageTally } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is small closed vocabularies. */
 export const RATE_LIMIT_BACKLOG_MAX_ITEMS = 12;
@@ -103,11 +104,6 @@ export interface RateLimitItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -212,12 +208,6 @@ export function foldRateLimitEvents(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface UsageTally {
-  /** Sanitized recorded text (a status label). */
-  text: string;
-  count: number;
-}
-
 export interface RateLimitCell {
   kind: 'rate-limit-window';
   rateLimitType: string;
@@ -238,13 +228,6 @@ export interface RateLimitCell {
   lastSeen: string | null;
   /** True when the bounded tail cut older bytes: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
-  return [...map.entries()]
-    .map(([text, count]) => ({ text, count }))
-    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
-    .slice(0, max);
 }
 
 const recurring = (rows: number, days: Set<string>, windows: Set<number>): boolean =>
@@ -372,3 +355,5 @@ export async function rateLimitBacklogItems(opts: RateLimitItemsOptions): Promis
     return [];
   }
 }
+
+export type { UsageTally } from './backlog-shared.js';

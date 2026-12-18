@@ -93,6 +93,7 @@ import type { ScorecardWindow } from '../fleet/scorecard.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { scorecardSeries } from './scorecard-trend-backlog.js';
 import { isRecord } from '../util/is-record.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** Records requested per read — the same depth the trend fold uses (~80 days per window). */
 export const SCORECARD_SOURCE_READ_LIMIT = 160;
@@ -200,10 +201,6 @@ const REASON_BY_KEY = new Map(SOURCE_REASONS.map((spec) => [spec.reason, spec]))
  * stop reasons the sibling folds own) never match.
  */
 const UPSTREAM_PREFIX = /^(?:decisions|proposals):/;
-
-function utcDay(tsMs: number): string {
-  return new Date(tsMs).toISOString().slice(0, 10);
-}
 
 // ---------------------------------------------------------------------------
 // Fold — degradation cells derived from one bounded read

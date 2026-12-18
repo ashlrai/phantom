@@ -16,6 +16,7 @@ import {
 } from '../core/fleet/queued-path-claims.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { gitJobProbe, resolveJobPrecheckRef } from './fleet-job-precheck.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const usage = 'Usage: ashlr fleet draft-check --stdin [--json] [--queued] [--fail-on-collision]';
 const REF = 'origin/master';
@@ -49,10 +50,6 @@ async function readInput(source: AsyncIterable<Uint8Array>): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Line 1 is everything before the first LF; the CR of a CRLF terminator is
  * consumed by the ending, not the line — the same split job-precheck.ts and
@@ -72,7 +69,7 @@ function parseDrafts(input: string): Draft[] {
   } catch {
     throw new Error('stdin is not one JSON object {"drafts":[{"name","markdown"}]}');
   }
-  if (!isObject(value) || Object.keys(value).join(',') !== 'drafts') {
+  if (!isRecord(value) || Object.keys(value).join(',') !== 'drafts') {
     throw new Error('stdin must be one JSON object with a "drafts" field and no other fields');
   }
   const list = value.drafts;
@@ -82,7 +79,7 @@ function parseDrafts(input: string): Draft[] {
   const seen = new Set<string>();
   return list.map((entry, i) => {
     const where = `drafts[${i}]`;
-    if (!isObject(entry) || Object.keys(entry).sort().join(',') !== 'markdown,name') {
+    if (!isRecord(entry) || Object.keys(entry).sort().join(',') !== 'markdown,name') {
       throw new Error(`${where} must have exactly the "name" and "markdown" fields`);
     }
     const { name, markdown } = entry;

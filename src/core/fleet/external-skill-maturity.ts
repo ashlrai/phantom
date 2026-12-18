@@ -9,6 +9,7 @@ import {
   type SkillRoutingCalibrationReasonV1,
   type SkillRoutingCalibrationSnapshotV1,
 } from './skill-routing-calibration.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const PROTOCOL = 'external-skill-maturity-projection-v1' as const;
 const MAX_AUDIT_REPORT_BYTES = 1024 * 1024;
@@ -225,12 +226,6 @@ function snapshotExactPlainRecord(
     snapshot[key] = descriptor.value;
   }
   return snapshot;
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function copyBytes(value: unknown, maximum: number): Buffer | null {

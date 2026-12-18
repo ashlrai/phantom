@@ -19,7 +19,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { ServiceStatusResult } from './service.js';
 import { serviceActivity } from './service-activity.js';
 import {
@@ -52,6 +52,7 @@ import {
 } from '../foundry/provenance.js';
 import type { DaemonState } from '../types.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { nestedWithin } from '../util/fs-identity.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/u;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -560,7 +561,6 @@ function equalDigest(left: string, right: string): boolean {
   return timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
 }
 
-
 function safePrivateFile(stat: BigIntStats, allowedLinks: readonly bigint[] = [1n]): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && allowedLinks.includes(stat.nlink) && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077n) === 0n);
@@ -631,11 +631,6 @@ function validBoundedPlanWindow(createdAt: unknown, expiresAt: unknown): boolean
   const expires = Date.parse(expiresAt);
   return Number.isFinite(created) && Number.isFinite(expires) &&
     expires > created && expires - created <= PLAN_TTL_MS;
-}
-
-function nestedWithin(anchor: string, target: string): boolean {
-  const nested = relative(anchor, target);
-  return nested === '' || (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
 }
 
 function ensurePrivateDirectory(path: string): void {

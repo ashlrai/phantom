@@ -47,6 +47,7 @@ import {
   type AgentOsReadModelVerifierV1,
 } from './agent-os-read-model.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const PROTOCOL = 'agent-os-snapshot-envelope-v1' as const;
 const CHECKPOINT_PROTOCOL = 'agent-os-snapshot-tip-v1' as const;
@@ -328,12 +329,6 @@ function lineageDigest(value: unknown): value is Digest {
   return typeof value === 'string' && LINEAGE_DIGEST_RE.test(value);
 }
 
-function timestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
 function sequence(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= MAX_SEQUENCE;
 }
@@ -430,7 +425,7 @@ function buildEnvelope(
       !ATTEMPT_ID_RE.test(input.producerAttemptId) ||
       !lineageDigest(input.kernelCycleDigest) || !lineageDigest(input.capabilityProjectionDigest) ||
       !lineageDigest(input.portfolioDigest) || !sequence(sequenceNumber) ||
-      !digest(previousEnvelopeDigest) || !timestamp(observedAt) ||
+      !digest(previousEnvelopeDigest) || !canonicalTimestamp(observedAt) ||
       !digest(signer.producerIdentityDigest) || !digest(signer.keyId)) return null;
     const payload = { snapshot: input.snapshot, snapshotDigest: input.snapshotDigest };
     const payloadDigest = sha('ashlr:agent-os-snapshot:payload:v1', payload);
@@ -471,7 +466,7 @@ function structurallyValidEnvelope(value: unknown): AgentOsSnapshotEnvelopeV1 | 
     envelope['proposalAuthority'] !== false || envelope['mergeAuthority'] !== false ||
     envelope['deployAuthority'] !== false || envelope['publicationAuthority'] !== false ||
     envelope['externalMutationAuthority'] !== false || !sequence(envelope['sequence']) ||
-    !digest(envelope['previousEnvelopeDigest']) || !timestamp(envelope['observedAt']) ||
+    !digest(envelope['previousEnvelopeDigest']) || !canonicalTimestamp(envelope['observedAt']) ||
     !digest(envelope['producerIdentityDigest']) || !digest(envelope['keyId']) ||
     !lineageDigest(envelope['sourceDigest']) || typeof envelope['producerAttemptId'] !== 'string' ||
     !ATTEMPT_ID_RE.test(envelope['producerAttemptId']) || !lineageDigest(envelope['kernelCycleDigest']) ||
@@ -700,7 +695,6 @@ function readPrivateJson(path: string, anchorPath: string, maxBytes: number): un
     if (fd !== undefined) try { closeSync(fd); } catch { /* best effort */ }
   }
 }
-
 
 function exactPrivateFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid) &&
@@ -1080,7 +1074,7 @@ export function appendAgentOsSnapshotV1(
     let now: Date;
     try { now = dependencies.clock(); } catch { return appendResult('rejected', 'invalid-input', null, before.current); }
     const observedAt = now instanceof Date && Number.isFinite(now.getTime()) ? now.toISOString() : '';
-    if (!timestamp(observedAt)) return appendResult('rejected', 'invalid-input', null, before.current);
+    if (!canonicalTimestamp(observedAt)) return appendResult('rejected', 'invalid-input', null, before.current);
     if (before.current && Date.parse(observedAt) <= Date.parse(before.current.observedAt)) {
       return appendResult('rejected', 'clock-rollback', null, before.current);
     }

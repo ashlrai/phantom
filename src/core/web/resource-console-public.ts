@@ -5,6 +5,7 @@ import type { ResourceTaskReceipt, resourcePoolStatus } from '../resources/pool-
 import { buildResourcePerformance, resourceUsageScopeForProvider, validateResourcePerformanceReport,
   validResourceExecutionMeasurement, validateResourceConfigurationDigests } from '../resources/performance.js';
 import { validResourceNativeProcessForReceipt } from '../resources/native-diagnostics.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const MAX_RESOURCE_CONSOLE_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_RESOURCE_CONSOLE_RECENT_ATTEMPTS = 100;
@@ -35,12 +36,9 @@ function array(value: unknown, max: number): asserts value is unknown[] {
 function count(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= max;
 }
-function iso(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 function equal(left: unknown, right: unknown): boolean { return JSON.stringify(left) === JSON.stringify(right); }
-function nullableTime(value: unknown): boolean { return value === null || iso(value); }
+function nullableTime(value: unknown): boolean { return value === null || canonicalTimestamp(value); }
 function safeSum(values: number[]): number | null {
   let total = 0;
   for (const value of values) { total += value; if (!count(total)) return null; }
@@ -76,7 +74,7 @@ function configuration(pool: ResourcePool, bindings: ResourceBinding[]): {
 
 /** Fixed unavailable evidence, never raw source errors or a fabricated empty history. */
 export function degradedResourceConsoleEvidence(pool: ResourcePool, bindings: ResourceBinding[], sampledAt: string): ResourceConsoleEvidence {
-  if (!iso(sampledAt)) invalid();
+  if (!canonicalTimestamp(sampledAt)) invalid();
   return { schemaVersion: 1, mode: 'resource-pool', authority: 'local-evidence', sampledAt, sourceState: 'degraded',
     reasons: ['resource-evidence-unavailable'], ...configuration(pool, bindings), plan: null, observations: [],
     activeAttempts: [], recentAttempts: [], counts: { total: null, active: null, completed: null, failed: null,
@@ -146,7 +144,7 @@ function validateReceipt(value: unknown, pool: ResourceConsoleEvidence['pool']):
   const worker = pool.workers.find((row) => row.id === value.workerId);
   if (value.schemaVersion !== 1 || typeof value.id !== 'string' || !ID.test(value.id) ||
     !worker || worker.capacityKey !== value.capacityKey || typeof value.status !== 'string' || !STATUSES.includes(value.status) ||
-    !iso(value.startedAt) || !nullableTime(value.finishedAt) || typeof value.taskDigest !== 'string' || !HASH.test(value.taskDigest) ||
+    !canonicalTimestamp(value.startedAt) || !nullableTime(value.finishedAt) || typeof value.taskDigest !== 'string' || !HASH.test(value.taskDigest) ||
     typeof value.poolDigest !== 'string' || !HASH.test(value.poolDigest) ||
     !(value.outputDigest === null || typeof value.outputDigest === 'string' && HASH.test(value.outputDigest)) ||
     !((value.inputTokens === null && value.outputTokens === null) ||
@@ -157,7 +155,7 @@ function validateReceipt(value: unknown, pool: ResourceConsoleEvidence['pool']):
   if (hasNativeProcess && !validResourceNativeProcessForReceipt(value.nativeProcess, value.status, worker.provider)) invalid();
   if (value.status === 'reserved') {
     if (value.finishedAt !== null || value.inputTokens !== null || value.outputDigest !== null) invalid();
-  } else if (!iso(value.finishedAt) || value.finishedAt < value.startedAt || value.status === 'completed' && value.outputDigest === null) invalid();
+  } else if (!canonicalTimestamp(value.finishedAt) || value.finishedAt < value.startedAt || value.status === 'completed' && value.outputDigest === null) invalid();
 }
 
 function validatePlan(value: unknown, pool: ResourceConsoleEvidence['pool'], sampledAt: string): asserts value is ResourceAssignmentPlan {
@@ -204,7 +202,7 @@ export function validateResourceConsoleResponse(value: unknown, pool: ResourcePo
     'observations', 'activeAttempts', 'recentAttempts', 'counts', 'usage', ...(hasPerformance ? ['performance'] : []),
     ...(hasConfigurations ? ['configurationDigests'] : [])]);
   if (parsed.schemaVersion !== 1 || parsed.mode !== 'resource-pool' || parsed.authority !== 'local-evidence' ||
-    !iso(parsed.sampledAt) || !['missing', 'healthy', 'degraded'].includes(parsed.sourceState as string)) invalid();
+    !canonicalTimestamp(parsed.sampledAt) || !['missing', 'healthy', 'degraded'].includes(parsed.sourceState as string)) invalid();
   const expected = configuration(pool, bindings);
   const configurationDigests = hasConfigurations ? validateResourceConfigurationDigests(parsed.configurationDigests) : undefined;
   if (hasConfigurations && parsed.sourceState !== 'healthy') invalid();

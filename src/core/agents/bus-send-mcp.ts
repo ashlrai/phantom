@@ -39,7 +39,8 @@ import {
   postChannelHeartbeat, postChannelMessage, postLabelMessage, sendDirectMessage, sendHandoff,
   sendWakeRequest, type UnifiedSendResult,
 } from './bus-unified.js';
-import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
+
+import { invalid, optString, reqString, optEnum, optRefs, sendCommon } from './bus-mcp-args.js';
 
 /** The `op` values `ashlr_agent_bus_send` accepts — the conversational send verbs, bare names. */
 export const AGENT_BUS_SEND_OPS = ['dm', 'post', 'channel-post', 'channel-heartbeat', 'handoff', 'wake'] as const;
@@ -76,94 +77,6 @@ const OP_KEYS: Record<AgentBusSendOp, readonly string[]> = {
 const BODY_KINDS = ['note', 'context'] as const;
 /** The presence states `channel <name> heartbeat --state` takes — the CLI's flag grammar. */
 const PRESENCE_STATES = ['online', 'offline'] as const;
-/** The v2 body's own refs bound (noteFields) — checked here so a bad list is a call error like the CLI's flag grammar, not a send verdict. */
-const REFS_MAX = 32;
-const REF_MAX = 256;
-
-function invalid(message: string): never {
-  throw new Error(message);
-}
-
-function optString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') invalid(`${key} must be a string.`);
-  return value;
-}
-
-function reqString(args: Record<string, unknown>, key: string): string {
-  const value = optString(args, key);
-  if (value === undefined || value.length === 0) invalid(`${key} is required.`);
-  return value;
-}
-
-function optInteger(args: Record<string, unknown>, key: string): number | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) invalid(`${key} must be an integer.`);
-  return value;
-}
-
-function optBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') invalid(`${key} must be a boolean.`);
-  return value;
-}
-
-function optEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
-  return value as T;
-}
-
-/** The sender ref: the `from` argument wins, PHM_AGENT_ID is the fallback — the CLI's `actor('--from')`. */
-function fromLabel(args: Record<string, unknown>): string {
-  const value = optString(args, 'from');
-  if (value !== undefined && value.length > 0) return value;
-  const self = process.env['PHM_AGENT_ID'];
-  if (self !== undefined && self.length > 0) return self;
-  return invalid('from is required when PHM_AGENT_ID is not set.');
-}
-
-/** The addressed routing ref or label: required on every op but `channel-post`, whose room the `channel`/`topic` pair names. */
-function optTo(args: Record<string, unknown>): string | undefined {
-  const value = optString(args, 'to');
-  return value !== undefined && value.length > 0 ? value : undefined;
-}
-
-/**
- * The body's `refs` list: the CLI's repeated `--ref` flag as one array —
- * up to 32 strings of at most 256 chars, the bound `noteFields` enforces,
- * checked here so an over-long list is a call error rather than a generic
- * 'invalid' send result.
- */
-function optRefs(args: Record<string, unknown>): string[] | undefined {
-  const value = args['refs'];
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some(entry => typeof entry !== 'string')) {
-    invalid('refs must be an array of strings.');
-  }
-  if (value.length > REFS_MAX || value.some(entry => entry.length < 1 || entry.length > REF_MAX)) {
-    invalid(`refs takes at most ${REFS_MAX} strings of 1-${REF_MAX} chars.`);
-  }
-  return value as string[];
-}
-
-/** The send-envelope fields every op shares, mapped onto SendCommon (`ttlMs` is the wire name for the core's `ttl` milliseconds). */
-function sendCommon(args: Record<string, unknown>): {
-  from: string; to?: string; id?: string; priority?: BusPriority; ttl?: number; wake?: boolean;
-} {
-  return {
-    from: fromLabel(args),
-    to: optTo(args),
-    id: optString(args, 'id'),
-    priority: optEnum(args, 'priority', BUS_PRIORITIES),
-    ttl: optInteger(args, 'ttlMs'),
-    wake: optBoolean(args, 'wake'),
-  };
-}
 
 /** The note/context body fields the three message ops share. */
 function noteFields(args: Record<string, unknown>): {

@@ -17,6 +17,7 @@ import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerLane, ledgerPhase } fro
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerLifecycleEvent, ledgerOutcomeState, TERMINATION_ROW_EVENT } from '../fleet/jobs-ledger-dialect.js';
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
 import type { MergeQueueEvidence } from '../router/outcomes.js';
+import { pullRequestKey } from '../util/github-pull-url.js';
 
 export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 
@@ -501,8 +502,7 @@ const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
 const BATCH_RETRY_OUTCOMES: ReadonlySet<string> = new Set(['failed', 'deferred', 'unreported']);
 /** PR URL spellings the jobs ledger and its reconciler rows carry (router/outcomes.ts reads the same set). */
 const PR_URL_KEYS = ['url', 'pr_url', 'prUrl', 'pr'] as const;
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit (same grammar router/outcomes.ts applies). */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
+
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 const STAMP = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) (\S+)(?: (.*))?$/;
 const RESOURCE_WORDS: Readonly<Record<string, string>> = {
@@ -1010,12 +1010,6 @@ function rowPrUrl(row: Record<string, unknown>): string | null {
     if (typeof value === 'string' && value.trim()) return value.trim();
   }
   return null;
-}
-
-/** `owner/repo#n` (lowercase repo) for a pull URL; null when the URL is not that shape. */
-function pullRequestKey(url: string): string | null {
-  const match = GITHUB_PULL_URL.exec(url);
-  return match ? `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}` : null;
 }
 
 /**

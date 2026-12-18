@@ -127,6 +127,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isNonNegativeInt, isNonNegative } from '../util/is-finite-number.js';
 
 /** Items one call may emit; cells are bounded by unit × axis × key. */
 export const DISK_MAINT_MAX_ITEMS = 8;
@@ -301,16 +302,6 @@ export interface DiskMaintCell {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A non-negative finite number, the shape every recorded byte/GB figure takes. */
-function nonNegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-}
-
-/** A non-negative safe integer, the shape every recorded count takes. */
-function nonNegativeInt(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
 /** A bounded non-empty string, scrubbed, printable-only, flattened and capped — journal text is untrusted. */
 function fieldText(value: unknown, max = FIELD_MAX): string {
   if (typeof value !== 'string') return '';
@@ -323,7 +314,7 @@ function reasonCounts(value: unknown): Record<string, number> | null {
   const out: Record<string, number> = {};
   let keys = 0;
   for (const [key, count] of Object.entries(value)) {
-    if (keys >= 64 || key.length > 64 || !nonNegativeInt(count)) return null;
+    if (keys >= 64 || key.length > 64 || !isNonNegativeInt(count)) return null;
     out[key] = count;
     keys += 1;
   }
@@ -333,13 +324,13 @@ function reasonCounts(value: unknown): Record<string, number> | null {
 /** Optional count field: an absent key reads null; a present-but-invalid value reads undefined so the caller rejects the document. */
 function optCount(value: unknown): number | null | undefined {
   if (value === undefined) return null;
-  return nonNegativeInt(value) ? value : undefined;
+  return isNonNegativeInt(value) ? value : undefined;
 }
 
 /** Optional byte figure: an absent key or explicit null reads null; a present-but-invalid value reads undefined so the caller rejects the document. */
 function optBytes(value: unknown): number | null | undefined {
   if (value === null || value === undefined) return null;
-  return nonNegative(value) ? value : undefined;
+  return isNonNegative(value) ? value : undefined;
 }
 
 /**
@@ -360,11 +351,11 @@ export function parseDiskMaintDoc(value: unknown): DiskMaintRunDoc | null {
   const rawFreeGb = value['freeGb'];
   let freeGb: number | null = null;
   if (rawFreeGb !== null) {
-    if (!nonNegative(rawFreeGb)) return null;
+    if (!isNonNegative(rawFreeGb)) return null;
     freeGb = rawFreeGb;
   }
   const diskguardReuseOnlyGb = value['diskguardReuseOnlyGb'];
-  if (!nonNegative(diskguardReuseOnlyGb)) return null;
+  if (!isNonNegative(diskguardReuseOnlyGb)) return null;
   const jobsSource = value['jobsSource'];
   if (typeof jobsSource !== 'string' || !SOURCE_STATES.has(jobsSource)) return null;
   const rawClasses = value['classes'];
@@ -383,12 +374,12 @@ export function parseDiskMaintDoc(value: unknown): DiskMaintRunDoc | null {
     for (const candidate of rawCandidates) {
       if (!isRecord(candidate) || typeof candidate['path'] !== 'string'
         || typeof candidate['action'] !== 'string' || !ACTION_VOCABULARY.has(candidate['action'])
-        || !nonNegative(candidate['bytes']) || typeof candidate['reason'] !== 'string'
-        || (candidate['ageDays'] !== null && !nonNegative(candidate['ageDays']))
-        || (candidate['mtimeMs'] !== null && !nonNegative(candidate['mtimeMs']))) return null;
+        || !isNonNegative(candidate['bytes']) || typeof candidate['reason'] !== 'string'
+        || (candidate['ageDays'] !== null && !isNonNegative(candidate['ageDays']))
+        || (candidate['mtimeMs'] !== null && !isNonNegative(candidate['mtimeMs']))) return null;
     }
     const bytes = raw['bytes'];
-    if (!nonNegative(bytes)) return null;
+    if (!isNonNegative(bytes)) return null;
     const scanned = optCount(raw['scanned']);
     const reapable = optCount(raw['reapable']);
     const protectedCount = optCount(raw['protected']);
@@ -416,13 +407,13 @@ export function parseDiskMaintDoc(value: unknown): DiskMaintRunDoc | null {
   const candidatesTotal = rawTotals['candidates'];
   const bytesTotal = rawTotals['bytes'];
   const completeTotal = rawTotals['complete'];
-  if (!nonNegativeInt(candidatesTotal) || !nonNegative(bytesTotal) || typeof completeTotal !== 'boolean') return null;
+  if (!isNonNegativeInt(candidatesTotal) || !isNonNegative(bytesTotal) || typeof completeTotal !== 'boolean') return null;
   let totalsFreedBytes: number | null = null;
   let totalsFailures: number | null = null;
   if (apply) {
     const freed = rawTotals['freedBytes'];
     const failed = rawTotals['failures'];
-    if (!nonNegative(freed) || !nonNegativeInt(failed)) return null;
+    if (!isNonNegative(freed) || !isNonNegativeInt(failed)) return null;
     totalsFreedBytes = freed;
     totalsFailures = failed;
   }
@@ -465,14 +456,14 @@ export function parseDiskMaintDoc(value: unknown): DiskMaintRunDoc | null {
       const classFailures = raw['failures'];
       const refusals = raw['refusals'];
       const classFreed = raw['freedBytes'];
-      if (!nonNegativeInt(classFailures) || !nonNegativeInt(refusals) || !nonNegative(classFreed)) return null;
+      if (!isNonNegativeInt(classFailures) || !isNonNegativeInt(refusals) || !isNonNegative(classFreed)) return null;
       const rawItems = raw['results'];
       if (!Array.isArray(rawItems)) return null;
       for (const item of rawItems) {
         if (!isRecord(item) || typeof item['path'] !== 'string'
           || typeof item['action'] !== 'string' || !ACTION_VOCABULARY.has(item['action'])
           || typeof item['status'] !== 'string' || !APPLY_STATUS_VOCABULARY.has(item['status'])
-          || !nonNegative(item['freedBytes'])) return null;
+          || !isNonNegative(item['freedBytes'])) return null;
         if (item['detail'] !== undefined && typeof item['detail'] !== 'string') return null;
       }
       applyClasses.push({ id, failures: classFailures, refusals, freedBytes: classFreed });

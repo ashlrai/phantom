@@ -44,6 +44,7 @@ import {
   type RegisterAgentResult,
 } from './bus-identity.js';
 import { PROVIDERS } from './bus-v2-schema.js';
+import { invalid, optString, reqString, optEnum } from './bus-mcp-args.js';
 
 /** The `op` values `ashlr_agent_bus_join` accepts — the registry write verbs, kebab-cased. */
 export const AGENT_BUS_JOIN_OPS = [
@@ -71,23 +72,6 @@ const OP_KEYS: Record<AgentBusJoinOp, readonly string[]> = {
   'channel-leave': ['op', 'channel', 'agent'],
 };
 
-function invalid(message: string): never {
-  throw new Error(message);
-}
-
-function optString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') invalid(`${key} must be a string.`);
-  return value;
-}
-
-function reqString(args: Record<string, unknown>, key: string): string {
-  const value = optString(args, key);
-  if (value === undefined || value.length === 0) invalid(`${key} is required.`);
-  return value;
-}
-
 /** A repeated CLI flag as one array — `aliases` on register, `members` on channel-create. */
 function optStringList(args: Record<string, unknown>, key: string): string[] | undefined {
   const value = args[key];
@@ -96,13 +80,6 @@ function optStringList(args: Record<string, unknown>, key: string): string[] | u
     invalid(`${key} must be an array of strings.`);
   }
   return value as string[];
-}
-
-function optEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
-  return value as T;
 }
 
 /**

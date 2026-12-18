@@ -101,7 +101,7 @@ import { createHash } from 'node:crypto';
 
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import {
   outcomesLedgerPath,
   readLedger,
@@ -109,6 +109,7 @@ import {
   type LedgerRead,
   type LedgerRecord,
 } from './outcomes.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal set is four fixed umbrellas. */
 export const PROPOSAL_OUTCOME_BACKLOG_MAX_ITEMS = 8;
@@ -157,11 +158,6 @@ export interface ProposalOutcomeItemsOptions {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 interface MeasuredEvent { atMs: number; value: number | null; reason: string | null }
 interface ProposalFold {

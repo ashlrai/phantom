@@ -114,6 +114,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isNonNegativeInt } from '../util/is-finite-number.js';
 
 /** Items one call may emit; the axes are two singletons. */
 export const IDEATION_TICK_MAX_ITEMS = 4;
@@ -224,11 +225,6 @@ export type IdeationTickCell =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A non-negative safe integer, the shape every recorded count takes. */
-function nonNegativeInt(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
 /**
  * Pure: validate one parsed ideation.jsonl line against the shape
  * runIdeation returns and the CLI prints — the session id contract,
@@ -259,7 +255,7 @@ export function parseIdeationTickDoc(value: unknown): IdeationTickDoc | null {
   const merged = quality['merged'];
   const died = quality['died'];
   const unresolved = quality['unresolved'];
-  if (!nonNegativeInt(merged) || !nonNegativeInt(died) || !nonNegativeInt(unresolved)) return null;
+  if (!isNonNegativeInt(merged) || !isNonNegativeInt(died) || !isNonNegativeInt(unresolved)) return null;
   const winRate = quality['winRate'];
   if (winRate !== null && (typeof winRate !== 'number' || !Number.isFinite(winRate) || winRate < 0 || winRate > 1)) return null;
   const outcomes = quality['outcomes'];

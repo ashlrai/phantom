@@ -51,6 +51,7 @@ import {
   validateHarnessHypothesis,
 } from './harness-registry.js';
 import type { HarnessConfigPatch, HarnessConfigV1, HarnessEffort, HarnessHypothesis, HarnessTarget } from './harness-types.js';
+import { GITHUB_PULL_URL } from '../util/github-pull-url.js';
 
 export const PROPOSE_SCHEMA = 'learn.propose.v1';
 export const PROPOSE_WINDOW_DAYS = 7;
@@ -204,8 +205,6 @@ const REVERT_NAMES: ReadonlySet<string> = new Set(['revert', 'reverted']);
 const REVERT_TS_KEYS = ['reverted_at', 'revertedAt'] as const;
 /** Batch session wrappers carry aggregate telemetry; members keep their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 
 /** Ledger lane / pool names → the fleet engine that runs them; null when a lane names none. */
 export function laneEngine(lane: string | null): FleetEngine | null {

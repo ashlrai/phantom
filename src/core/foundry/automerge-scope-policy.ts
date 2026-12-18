@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { asRecord } from '../util/is-record.js';
 
 export const AUTOMERGE_SCOPE_POLICY_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_AUTOMERGE_MAX_FILES = 4;
@@ -31,12 +32,6 @@ export type AutoMergeScopePolicyResolution =
   | { ok: true; policy: AutoMergeScopePolicy; reasons: [] }
   | { ok: false; policy: null; reasons: AutoMergeScopePolicyInvalidReason[] };
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 function digestPolicy(
   maxFiles: number,
   maxLines: number,
@@ -65,7 +60,7 @@ function digestPolicy(
  * malformed or over-policy explicit values are invalid and must fail closed.
  */
 export function resolveAutoMergeScopePolicy(autoMerge: unknown): AutoMergeScopePolicyResolution {
-  const value = record(autoMerge);
+  const value = asRecord(autoMerge);
   const rawFiles = value?.['maxAutomergeFiles'];
   const rawLines = value?.['maxAutomergeLines'];
   const explicitFiles = rawFiles !== undefined;

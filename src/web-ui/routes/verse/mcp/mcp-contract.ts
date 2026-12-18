@@ -33,6 +33,7 @@ import type {
   VerseAccountCliHealth,
   VerseCliHealthSnapshot,
 } from '../../../../core/verse/mcp-cli-health.js';
+import { asRecord } from '../../../../core/util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Seam contract — compile-time only, zero runtime cost.
@@ -173,12 +174,6 @@ export interface CliHealthSnapshot {
 // Narrowers
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function text(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
@@ -199,14 +194,14 @@ function flag(value: unknown): boolean {
  * secret printer, and it costs one map over at most a handful of keys.
  */
 export function narrowServer(raw: unknown): McpServer | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   const name = text(row[WIRE_SERVER_KEYS.name]);
   const command = text(row[WIRE_SERVER_KEYS.command]);
   if (name === null || command === null) return null;
 
   let env: Record<string, string> | null = null;
-  const rawEnv = record(row[WIRE_SERVER_KEYS.env]);
+  const rawEnv = asRecord(row[WIRE_SERVER_KEYS.env]);
   if (rawEnv !== null) {
     const keys = Object.keys(rawEnv);
     if (keys.length > 0) {
@@ -225,7 +220,7 @@ export function narrowServer(raw: unknown): McpServer | null {
 }
 
 function narrowSeat(raw: unknown): McpSeat | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   const seatId = text(row[WIRE_SEAT_KEYS.seatId]);
   if (seatId === null) return null;
@@ -246,7 +241,7 @@ function narrowSeat(raw: unknown): McpSeat | null {
 }
 
 function narrowScope(raw: unknown): McpScope | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   return {
     available: flag(row[WIRE_SCOPE_KEYS.available]),
@@ -263,11 +258,11 @@ function narrowScope(raw: unknown): McpScope | null {
 
 /** Narrow GET /api/verse/mcp. Null when the body is not this shape at all. */
 export function projectMcpSnapshot(raw: unknown): McpSnapshot | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   if (!Array.isArray(row[WIRE_SNAPSHOT_KEYS.seats])) return null;
 
-  const machine = record(row[WIRE_SNAPSHOT_KEYS.machine]);
+  const machine = asRecord(row[WIRE_SNAPSHOT_KEYS.machine]);
   const machineServers = machine !== null && Array.isArray(machine[WIRE_MACHINE_KEYS.servers])
     ? (machine[WIRE_MACHINE_KEYS.servers] as unknown[]).map(narrowServer).filter((s): s is McpServer => s !== null)
     : [];
@@ -288,7 +283,7 @@ export function projectMcpSnapshot(raw: unknown): McpSnapshot | null {
 }
 
 function narrowHealthRow(raw: unknown): CliHealthRow | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   const accountId = text(row[WIRE_HEALTH_KEYS.accountId]);
   if (accountId === null) return null;
@@ -312,7 +307,7 @@ function narrowHealthRow(raw: unknown): CliHealthRow | null {
 
 /** Narrow GET /api/verse/mcp/cli-health. */
 export function projectCliHealth(raw: unknown): CliHealthSnapshot | null {
-  const row = record(raw);
+  const row = asRecord(raw);
   if (row === null) return null;
   if (!Array.isArray(row[WIRE_HEALTH_SNAPSHOT_KEYS.accounts])) return null;
   const accounts = (row[WIRE_HEALTH_SNAPSHOT_KEYS.accounts] as unknown[])

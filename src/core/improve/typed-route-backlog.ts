@@ -94,7 +94,8 @@ import {
   TYPED_DECISIONS_LEDGER_RELATIVE,
   TYPED_DECISIONS_ROW_SCHEMA,
 } from '../router/typed-decisions.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; one unavailable cell plus three degradation codes stay well under this. */
 export const TYPED_ROUTE_MAX_ITEMS = 8;
@@ -159,11 +160,6 @@ export interface TypedRouteItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now, ms epoch). */
   now?: number;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

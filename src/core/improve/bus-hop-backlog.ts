@@ -66,7 +66,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { BUS_HOPLOG_MAX_BYTES, type BusHop } from '../fleet/bus-hoplog.js';
 import { readBusHopsDetailed, type BusHopReadResult } from '../fleet/bus-hoplog-reader.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by distinct senders and pairs in the retained tail. */
 export const BUS_HOP_MAX_ITEMS = 8;
@@ -93,8 +94,6 @@ export const BUS_HOP_MIN_MEASURED_HOPS = 20;
 const BUS_HOP_READ_MAX_ROWS = 10_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded participant ids are unbounded text; flatten and cap before they reach a prompt. */
-const MAX_FIELD_CHARS = 96;
 
 export interface BusHopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -107,11 +106,6 @@ export interface BusHopItemsOptions {
   maxRows?: number;
   /** Most items one call emits (default BUS_HOP_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const pct = (share: number): string => `${(share * 100).toFixed(1)}%`;
@@ -238,7 +232,7 @@ const EVIDENCE = 'The evidence is fleet/bus/hops.jsonl under the Phantom state d
 const NO_CHANGE = 'If the retained tail has rolled forward and the pattern cleared, the unmeasured hops came from a transport that legitimately reports no usage (a local or file transport with nothing to meter), the concentrated pair is warranted heavy coordination between two busy seats, or the cause is owner-only or pinned ops machinery — report no-change and name the evidence.';
 
 function unmeasuredPrompt(cell: Extract<BusHopCell, { kind: 'unmeasured' }>, result: BusHopReadResult): string {
-  const sender = fieldText(cell.sender);
+  const sender = fieldText(cell.sender, 96);
   const share = cell.unmeasured / cell.hops;
   return [
     `Agent bus sender '${sender}' recorded ${cell.unmeasured} of its ${cell.hops} retained hop(s) without full token counts (${pct(share)}) — the self-improvement work this backlog exists for.`,
@@ -252,8 +246,8 @@ function unmeasuredPrompt(cell: Extract<BusHopCell, { kind: 'unmeasured' }>, res
 }
 
 function concentratedPrompt(cell: Extract<BusHopCell, { kind: 'concentrated' }>, result: BusHopReadResult, reportedHops: number): string {
-  const from = fieldText(cell.from);
-  const to = fieldText(cell.to);
+  const from = fieldText(cell.from, 96);
+  const to = fieldText(cell.to, 96);
   return [
     `Agent bus pair '${from}' → '${to}' accounts for ${pct(cell.share)} of the ${int(cell.tokens)} recorded hop token(s) across its ${cell.hops} retained hop(s) — the self-improvement work this backlog exists for.`,
     '',

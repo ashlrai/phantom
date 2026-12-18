@@ -37,6 +37,7 @@ import {
   isKeptWorktree, measureWorktreeBytes,
   type KeptWorktrees, type WorktreeMeasurement,
 } from '../core/worktree-retention.js';
+import { displayDir } from '../core/util/display-dir.js';
 
 export { parseJobLedger };
 
@@ -323,15 +324,6 @@ export async function readDiskPlan(deps: DiskPlanDeps = {}): Promise<DiskPlanRep
     trend = diskTrend([], HOST_DISK_FLOOR_GB, nowMs);
   }
   return buildDiskPlanReport(records, trend, { nowMs, minAgeHours: deps.minAgeHours, gaps });
-}
-
-/** Collapse the operator's home to `~` for display; the JSON side uses sanitizePublicJson. */
-function displayDir(path: string): string {
-  try {
-    const home = homedir().replace(/[/\\]+$/, '');
-    if (home.length > 1 && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
-  } catch { /* no resolvable home — print the path as given */ }
-  return path;
 }
 
 /** Decimal GB like the fleet disk views; a measured 0-byte folder stays "0". */

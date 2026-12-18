@@ -15,6 +15,7 @@ import type { HostMergeDeps, GithubReply } from './host-merge.js';
 import { ASHLR_VERIFY_CHECK_NAME } from './verify-check-run.js';
 import { needsMaintainerCargo, type MaintainerCargoReceipt } from './maintainer-cargo-dependencies.js';
 import { needsMaintainerNode, type MaintainerNodeReceipt } from './maintainer-node-dependencies.js';
+import { asRecord } from '../util/is-record.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -85,10 +86,6 @@ export type MaintainerVerificationResult =
   | { ok: true; receipt: MaintainerVerificationReceipt; check: { id: number; appId: number; headSha: string }; action: 'created' | 'unchanged' }
   | { ok: false; reason: string; receipt?: MaintainerVerificationReceipt };
 
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 export function maintainerEvidenceDigest(value: unknown): string {
   return createHash('sha256').update(canonicalizeDaemonActivationValue(value)).digest('hex');
 }
@@ -127,48 +124,48 @@ async function read(deps: MaintainerVerificationDeps, repo: string, suffix: stri
 interface Observation { source: MaintainerPrPins; rulesSha256: string; appId: number }
 
 async function observe(repo: string, pr: number, actor: string, deps: MaintainerVerificationDeps): Promise<Observation> {
-  const repoBody = object(await read(deps, repo, ''));
+  const repoBody = asRecord(await read(deps, repo, ''));
   if (isHubRepositoryLabel(repo)) requireHubRepositoryMetadata(repo, repoBody);
   const defaultBranch = repoBody?.['default_branch'];
   if (repoBody?.['full_name'] !== repo || typeof defaultBranch !== 'string' || !defaultBranch || defaultBranch.length > 200) {
     throw new Error('repository identity or protected base is unavailable');
   }
-  const permission = object(await read(deps, repo, `/collaborators/${encodeURIComponent(actor)}/permission`));
-  if (object(permission?.['user'])?.['login'] !== actor || !['admin', 'maintain', 'write'].includes(String(permission?.['permission']))) {
+  const permission = asRecord(await read(deps, repo, `/collaborators/${encodeURIComponent(actor)}/permission`));
+  if (asRecord(permission?.['user'])?.['login'] !== actor || !['admin', 'maintain', 'write'].includes(String(permission?.['permission']))) {
     throw new Error('authenticated GitHub account is not a repository maintainer');
   }
-  const pull = object(await read(deps, repo, `/pulls/${pr}`));
-  const base = object(pull?.['base']);
-  const head = object(pull?.['head']);
+  const pull = asRecord(await read(deps, repo, `/pulls/${pr}`));
+  const base = asRecord(pull?.['base']);
+  const head = asRecord(pull?.['head']);
   if (isHubRepositoryLabel(repo)) requireHubRepositoryReference(repo, base?.['repo']);
   if (pull?.['number'] !== pr || pull?.['state'] !== 'open' || base?.['ref'] !== defaultBranch ||
-      object(base?.['repo'])?.['full_name'] !== repo || typeof head?.['sha'] !== 'string' || !SHA.test(head['sha'])) {
+      asRecord(base?.['repo'])?.['full_name'] !== repo || typeof head?.['sha'] !== 'string' || !SHA.test(head['sha'])) {
     throw new Error('PR is not open against this repository default branch');
   }
-  const branch = object(await read(deps, repo, `/branches/${encodeURIComponent(defaultBranch)}`));
-  const baseSha = object(branch?.['commit'])?.['sha'];
+  const branch = asRecord(await read(deps, repo, `/branches/${encodeURIComponent(defaultBranch)}`));
+  const baseSha = asRecord(branch?.['commit'])?.['sha'];
   if (branch?.['protected'] !== true || typeof baseSha !== 'string' || !SHA.test(baseSha) || base?.['sha'] !== baseSha) {
     throw new Error('current protected base does not match the PR base');
   }
   const headSha = head['sha'];
-  const commit = object(await read(deps, repo, `/git/commits/${headSha}`));
-  const treeSha = object(commit?.['tree'])?.['sha'];
+  const commit = asRecord(await read(deps, repo, `/git/commits/${headSha}`));
+  const treeSha = asRecord(commit?.['tree'])?.['sha'];
   if (commit?.['sha'] !== headSha || typeof treeSha !== 'string' || !SHA.test(treeSha)) throw new Error('head commit/tree is unavailable');
-  const comparison = object(await read(deps, repo, `/compare/${baseSha}...${headSha}?per_page=1`));
-  const mergeBaseSha = object(comparison?.['merge_base_commit'])?.['sha'];
-  if (object(comparison?.['base_commit'])?.['sha'] !== baseSha || mergeBaseSha !== baseSha ||
+  const comparison = asRecord(await read(deps, repo, `/compare/${baseSha}...${headSha}?per_page=1`));
+  const mergeBaseSha = asRecord(comparison?.['merge_base_commit'])?.['sha'];
+  if (asRecord(comparison?.['base_commit'])?.['sha'] !== baseSha || mergeBaseSha !== baseSha ||
       !['ahead', 'identical'].includes(String(comparison?.['status']))) {
     throw new Error('PR must contain the current protected base before verification');
   }
   const rules = await read(deps, repo, `/rules/branches/${encodeURIComponent(defaultBranch)}`);
   if (!Array.isArray(rules)) throw new Error('active branch rules are unavailable');
   const appIds = rules.flatMap((rule) => {
-    const entry = object(rule);
+    const entry = asRecord(rule);
     if (entry?.['type'] !== 'required_status_checks') return [];
-    const checks = object(entry['parameters'])?.['required_status_checks'];
+    const checks = asRecord(entry['parameters'])?.['required_status_checks'];
     if (!Array.isArray(checks)) throw new Error('required checks are malformed');
-    return checks.filter((check) => object(check)?.['context'] === ASHLR_VERIFY_CHECK_NAME)
-      .map((check) => object(check)?.['integration_id']);
+    return checks.filter((check) => asRecord(check)?.['context'] === ASHLR_VERIFY_CHECK_NAME)
+      .map((check) => asRecord(check)?.['integration_id']);
   });
   const appId = appIds[0];
   if (!Number.isSafeInteger(appId) || Number(appId) <= 0 || appIds.some((id) => id !== appId)) {
@@ -256,7 +253,7 @@ export async function verifyMaintainerPr(input: { repo: string; pr: number; conf
       }
       // Replay is recognized only after this invocation actually verified and
       // rechecked the exact pins; a saved JSON receipt cannot reach this path.
-      const checks = object(await read(deps, input.repo, `/commits/${input.confirmHead}/check-runs?check_name=${encodeURIComponent(ASHLR_VERIFY_CHECK_NAME)}&per_page=100`))?.['check_runs'];
+      const checks = asRecord(await read(deps, input.repo, `/commits/${input.confirmHead}/check-runs?check_name=${encodeURIComponent(ASHLR_VERIFY_CHECK_NAME)}&per_page=100`))?.['check_runs'];
       if (!Array.isArray(checks)) throw new Error('existing check runs are unavailable');
       const assertPublicationActive = (): void => {
         if (!deps.publicationFenceHeld() || policyDigest(requirePolicy(input.repo, deps)) !== authority.policySha256 || deps.killEpoch() !== authority.killEpoch) {
@@ -276,12 +273,12 @@ export async function verifyMaintainerPr(input: { repo: string; pr: number; conf
           ({ recipe, manager, sourceTree, lockSha256, packageCount, nodeModulesSha256 })) } : {}),
       })}`;
       const prior = checks.find((item) => {
-        const check = object(item);
+        const check = asRecord(item);
         return check?.['external_id'] === externalId && check['head_sha'] === input.confirmHead && check['name'] === ASHLR_VERIFY_CHECK_NAME &&
-          check['conclusion'] === 'success' && check['status'] === 'completed' && object(check['app'])?.['id'] === authority.appId &&
+          check['conclusion'] === 'success' && check['status'] === 'completed' && asRecord(check['app'])?.['id'] === authority.appId &&
           Number.isSafeInteger(check['id']) && Number(check['id']) > 0;
       });
-      if (prior) return { ok: true, receipt: receipt!, action: 'unchanged', check: { id: Number(object(prior)!['id']), appId: authority.appId, headSha: input.confirmHead } };
+      if (prior) return { ok: true, receipt: receipt!, action: 'unchanged', check: { id: Number(asRecord(prior)!['id']), appId: authority.appId, headSha: input.confirmHead } };
       // Recheck Stop/authority after the final awaited read, immediately before
       // the outward request. The host fence remains held through that request.
       assertPublicationActive();
@@ -295,10 +292,10 @@ export async function verifyMaintainerPr(input: { repo: string; pr: number; conf
           text: [`Head: \`${input.confirmHead}\``, `Tree: \`${run.treeSha}\``, `Base/merge base: \`${run.baseSha}\``, `Diff: \`${run.diffSha256}\``, `Contract: \`${run.contractSha256}\``, `Receipt: \`${receipt!.receiptSha256}\``, '', 'Commands executed in a private confined worktree:', ...lines].join('\n').slice(0, 60_000),
         },
       }, assertPublicationActive);
-      const check = object(reply.body);
+      const check = asRecord(reply.body);
       if (![200, 201].includes(reply.status) || check?.['name'] !== ASHLR_VERIFY_CHECK_NAME || check['head_sha'] !== input.confirmHead ||
           check['external_id'] !== externalId || check['conclusion'] !== 'success' || check['status'] !== 'completed' ||
-          object(check['app'])?.['id'] !== authority.appId || !Number.isSafeInteger(check['id']) || Number(check['id']) <= 0) {
+          asRecord(check['app'])?.['id'] !== authority.appId || !Number.isSafeInteger(check['id']) || Number(check['id']) <= 0) {
         throw new Error('GitHub did not confirm the exact check from the ruleset-bound App');
       }
       return { ok: true, receipt: receipt!, action: 'created', check: { id: Number(check['id']), appId: authority.appId, headSha: input.confirmHead } };

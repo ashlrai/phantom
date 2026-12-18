@@ -30,6 +30,7 @@ import {
 import { appendQueueVisits, compactQueueVisits, queueJournalPath, readQueueVisits } from './journal.js';
 import { isPlainRecord, nonEmptyString, parseReadyLineEnq } from './schema.js';
 import { isQueueVisit, queueVisitKey, type QueueVisit } from './stats.js';
+import { pullRequestKey } from '../util/github-pull-url.js';
 
 export const VISIT_SYNC_SCHEMA = 'queue.visits-sync.v1';
 
@@ -67,15 +68,6 @@ interface LedgerEvent {
 const KNOWN_EVENTS = new Set<string>([
   'enqueue', 'queued', 'launch', 'finish', 'publish', 'launch_failed', 'launch_terminal', 'ci_start', 'ci_complete',
 ]);
-
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
-
-/** `owner/repo#n` (lowercase repo) for a pull URL; null when the URL is not that shape. */
-function pullRequestKey(url: string): string | null {
-  const m = GITHUB_PULL_URL.exec(url);
-  return m ? `${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}#${m[3]}` : null;
-}
 
 export type MergeCheckConclusion = 'pending' | 'failure' | 'success';
 

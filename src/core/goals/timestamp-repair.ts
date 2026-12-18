@@ -51,6 +51,7 @@ import {
   isValidGoalRecordForTimestampRepair,
 } from './store.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameIdentity } from '../util/fs-identity.js';
 
 const SCHEMA_VERSION = 1 as const;
 const REPAIR_ROOT = '.timestamp-repair-artifacts';
@@ -156,11 +157,6 @@ type TimestampRepairArtifact = StoredPlan | StoredRawBackup | StoredReceipt;
 function digest(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
-
-function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 
 function assertSupportedCustodyPlatform(): void {
   if (process.platform !== 'linux' && process.platform !== 'darwin') {

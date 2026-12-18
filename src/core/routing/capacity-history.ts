@@ -74,6 +74,8 @@ import type {
 } from './capacity-history-types.js';
 import { classifyWindow, type CapacityWindow, type SeatCapacity, type SeatWindowClass } from './headroom.js';
 import { BUDGET_SEAT_ID_RE, DEVIN_SEAT_ID } from './policy.js';
+import { isRecord } from '../util/is-record.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
 
 export const CAPACITY_HISTORY_FILE = 'capacity-history.jsonl';
 
@@ -168,14 +170,6 @@ function isoSeconds(ms: number): string {
   return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
 // ---------------------------------------------------------------------------
 // Rows
 // ---------------------------------------------------------------------------
@@ -254,7 +248,7 @@ export function historyRowsFromSeats(
 ): CapacityHistoryRow[] {
   const rows: CapacityHistoryRow[] = [];
   for (const seat of seats.slice(0, MAX_SEATS)) {
-    if (!isObject(seat) || seat.free || typeof seat.seatId !== 'string' || !BUDGET_SEAT_ID_RE.test(seat.seatId)) continue;
+    if (!isRecord(seat) || seat.free || typeof seat.seatId !== 'string' || !BUDGET_SEAT_ID_RE.test(seat.seatId)) continue;
     if (!Array.isArray(seat.windows)) continue;
     // No timestamp, no row: an undated reading cannot be placed on a chart.
     const observed = typeof seat.observedAt === 'string' ? Date.parse(seat.observedAt) : NaN;
@@ -314,7 +308,7 @@ export function historyRowsFromSamples(
 ): CapacityHistoryRow[] {
   const rows: CapacityHistoryRow[] = [];
   for (const sample of samples.slice(0, MAX_SEATS)) {
-    if (!isObject(sample) || typeof sample.pool !== 'string' || !BUDGET_SEAT_ID_RE.test(sample.pool)) continue;
+    if (!isRecord(sample) || typeof sample.pool !== 'string' || !BUDGET_SEAT_ID_RE.test(sample.pool)) continue;
     if (!WINDOWS.includes(sample.window)) continue;
     const used = sample.usedPct;
     if (typeof used !== 'number' || !Number.isFinite(used)) continue;
@@ -369,13 +363,13 @@ export function parseHistoryLine(line: string): CapacityHistoryRow | null {
   } catch {
     return null;
   }
-  if (!isObject(raw)) return null;
+  if (!isRecord(raw)) return null;
   const { ts, seat, window, usedPct, resetsAt, source } = raw;
-  if (!isIso(ts)) return null;
+  if (!isIsoTimestamp(ts)) return null;
   if (typeof seat !== 'string' || !BUDGET_SEAT_ID_RE.test(seat)) return null;
   if (typeof window !== 'string' || !(WINDOWS as readonly string[]).includes(window)) return null;
   if (typeof usedPct !== 'number' || !Number.isFinite(usedPct) || usedPct < 0 || usedPct > 100) return null;
-  if (resetsAt !== undefined && resetsAt !== null && !isIso(resetsAt)) return null;
+  if (resetsAt !== undefined && resetsAt !== null && !isIsoTimestamp(resetsAt)) return null;
   if (typeof source !== 'string' || !(SOURCES as readonly string[]).includes(source)) return null;
   return {
     ts,

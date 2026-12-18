@@ -79,7 +79,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by class diversity (ten classes, three kinds each). */
 export const SELF_AWARE_WORK_MAX_ITEMS = 8;
@@ -243,11 +244,6 @@ export interface SelfAwareWorkCell {
 
 /** The emit kinds; each is its own backlog item per class. */
 export type SelfAwareWorkKind = 'empty-outcome' | 'churn' | 'unlaunched';
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const textOrNull = (v: unknown, max = MAX_FIELD_CHARS): string | null =>
   typeof v === 'string' && v.trim() !== '' ? fieldText(v, max) : null;

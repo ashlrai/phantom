@@ -103,7 +103,8 @@ import {
   type OutsidePrScanJournalRow,
 } from '../fleet/outside-pr-outcome-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Repo cells one call may emit; bounded by fleet-repo count (MAX_REPOS = 10 upstream). */
 export const OUTSIDE_PR_CLOSED_MAX_ITEMS = 6;
@@ -199,11 +200,6 @@ export interface OutsidePrClosedBacklogCell {
   /** ISO bounds of the closures' closedAt; null when none carried a parseable one. */
   firstClosed: string | null;
   lastClosed: string | null;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const closedMs = (row: OutsidePrClosedJournalRow): number => Date.parse(row.closedAt);

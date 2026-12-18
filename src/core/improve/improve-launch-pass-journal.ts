@@ -75,6 +75,7 @@ import { dirname, join } from 'node:path';
 
 import type { CloudImproveResponse, CloudLaunchFailureCode } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-launch-passes.jsonl. */
 export const IMPROVE_LAUNCH_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-launch-passes.jsonl');
@@ -192,10 +193,6 @@ export interface ImproveLaunchPassJournalRow {
   launched: number | null;
   /** Backlog items skipped this pick, whatever the reason; null on error rows. */
   skipped: number | null;
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendImproveLaunchRow(

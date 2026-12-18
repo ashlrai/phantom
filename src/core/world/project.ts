@@ -12,6 +12,8 @@ import type { UsageSensorReport } from '../usage/sensor-reading.js';
 import type { RepoHeadline } from '../observe/types.js';
 import { GROWTH_FIELD_NEEDS, type GrowthSeriesId, type GrowthSnapshot } from '../growth/series.js';
 import { stableFieldId, WORLD_CACHE_TTL_MS, WORLD_SCHEMA, type BlindSpot, type Field, type Freshness, type WorldModel } from './types.js';
+import { isoTimestamp } from '../util/iso-time.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
 
 /** Bound on per-directive stale blind spots. The stale count stays exact. */
 export const MAX_STALE_INTENT_SPOTS = 20;
@@ -59,10 +61,6 @@ export interface IntentWorldReading {
   staleItems: ReadonlyArray<{ id: string }>;
 }
 
-function iso(nowMs: number): string {
-  return new Date(nowMs).toISOString();
-}
-
 function reading<T>(value: T | null, source: string | null, observedAt: string | null, freshness: Freshness): Field<T> {
   if (freshness !== 'fresh') return { value: null, source, observedAt, freshness };
   return { value, source, observedAt, freshness };
@@ -72,17 +70,13 @@ function unknown<T>(source: string | null = null): Field<T> {
   return { value: null, source, observedAt: null, freshness: 'unknown' };
 }
 
-function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 function pace(rows: readonly unknown[] | undefined, lane: string, key: string): number | null {
   if (!rows) return null;
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const record = row as Record<string, unknown>;
     if (record['lane'] !== lane) continue;
-    return finite(record[key]);
+    return finiteNumberOrNull(record[key]);
   }
   return null;
 }
@@ -156,7 +150,7 @@ export function blindSpotsFrom(model: Omit<WorldModel, 'blindSpots'>): { spots: 
 }
 
 export function projectWorldModel(input: WorldProjectInput): WorldModel {
-  const now = iso(input.nowMs);
+  const now = isoTimestamp(input.nowMs);
   const lanes: WorldModel['sensors']['lanes'] = (input.sensors?.lanes ?? []).map((lane) => {
     const source = lane.source;
     const observedAt = lane.observedAt;
@@ -200,7 +194,7 @@ export function projectWorldModel(input: WorldProjectInput): WorldModel {
   if (input.fablePlan) {
     const plan = input.fablePlan;
     const percent = (value: number | null): Field<number> => value === null ? unknown('claude-usage')
-      : reading(value, 'claude-usage', plan.observedAtMs === null ? null : iso(plan.observedAtMs), 'fresh');
+      : reading(value, 'claude-usage', plan.observedAtMs === null ? null : isoTimestamp(plan.observedAtMs), 'fresh');
     lanes.push({ lane: 'claude:fable', model: FABLE_ORCHESTRATOR_MODEL, role: 'planning-orchestration',
       claudeWeeklyUsedPercent: percent(plan.claudeWeeklyUsedPercent),
       fableOverallWeeklyUsedPercent: percent(plan.fableOverallWeeklyUsedPercent),
@@ -210,7 +204,6 @@ export function projectWorldModel(input: WorldProjectInput): WorldModel {
       headroom: unknown('claude-usage'), burnRate: unknown('claude-usage'), idleIncludedWastedPerWeek: unknown(),
       pacePerHour: unknown(), requiredPacePerHour: unknown(), runwayHours: unknown() });
   }
-
 
   const knownSources = input.roster?.sources.filter((source) => source.availability === 'known') ?? [];
   const sessionCount = input.roster === null ? unknown<number>('agent-roster.v1')

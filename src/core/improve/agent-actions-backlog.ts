@@ -101,6 +101,7 @@ import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '.
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { flatText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended action cells. */
 export const AGENT_ACTIONS_BACKLOG_MAX_ITEMS = 12;
@@ -208,11 +209,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
-function flatText(value: string): string {
-  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-}
 
 /**
  * Pure: validate one parsed journal line against the writer's event
@@ -416,13 +412,6 @@ export function foldAgentActionEvidence(
 const EVIDENCE = 'The evidence is <ashlr>/agent-actions/<UTC-date>.jsonl under the Phantom state directory ($ASHLR_HOME when absolute, else ~/.ashlr — agentActionsDir() in src/core/fleet/agent-action-ledger.ts) — one append-only partition per UTC day named for the row\'s own timestamp, never rotated or deleted. recordAgentAction appends one sanitized AgentActionEvent per fleet action — actor, kind, outcome, action code, reason, backend, source, tier, bounded repo/item/run ids, tags and counts — written by the daemon loop\'s tick/selection/dispatch/repair records (src/core/daemon/loop.ts), the sandboxed engine\'s per-run telemetry (src/core/run/sandboxed-engine.ts), leader-seat role completions (src/core/vision/leader-seat.ts) and the merge/judge surfaces; find a cell\'s call sites with a grep for the action literal under src/. Its only readers until this feed were the web workspace card and control recent-actions list, the verse outcome-task context and fleet-live projections, and the autonomy attempt/trajectory record folds — bounded recent-window views for display or per-run reconstruction, never a recurrence fold.';
 
 const NO_CHANGE = 'If the window has rolled forward, the records were a one-off burst the later rows recovered from, or the cause is owner-side or pinned ops machinery (credentials, billing, host resources, the installed schedules, the Security-reviewed files under contrib/mac and ~/.ashlr-runs/bin) — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncatedFiles: number, invalidRows: number, unreadableFiles: number, outsideWindow: number): string {
   const notes: string[] = [];

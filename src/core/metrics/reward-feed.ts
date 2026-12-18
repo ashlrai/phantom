@@ -74,6 +74,7 @@ import {
   latestRewardSignals, REWARD_JOB_ID_PATTERN, REWARD_POOL_PATTERN, REWARD_REPO_PATTERN,
   rewardSignalPath, writeRewardSignals, type RewardSignalInput,
 } from './reward-signal.js';
+import { pullRequestKey } from '../util/github-pull-url.js';
 
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;
 // Terminal timestamps belong to the matching verdict. Generic receipt timestamps
@@ -85,8 +86,6 @@ const REVERTED_AT_KEYS = ['revertedAt', 'reverted_at'] as const;
 
 /** Batch session wrappers carry aggregate telemetry. Members have their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 
 /** Rows that record a dispatch (the launch that produced later outcomes). */
 const DISPATCH_EVENTS: ReadonlySet<string> = new Set(['claim', 'batch_claim', 'launch']);
@@ -141,12 +140,6 @@ function repoOf(row: Record<string, unknown>, prKeys: readonly string[]): string
   if (repos.size === 1) return [...repos][0];
   const repo = firstLedgerString(row, ['repo']);
   return repo !== null && REWARD_REPO_PATTERN.test(repo) ? repo.toLowerCase() : undefined;
-}
-
-/** `owner/repo#n` (lowercase repo) for a pull URL; null when the URL is not that shape. */
-function pullRequestKey(url: string): string | null {
-  const match = GITHUB_PULL_URL.exec(url);
-  return match ? `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}` : null;
 }
 
 /**

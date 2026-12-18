@@ -68,6 +68,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerLane } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** Items one call may emit; cells are bounded by lane x closed-vocabulary diversity. */
 export const POOL_DETECT_MAX_ITEMS = 10;
@@ -149,10 +150,6 @@ export interface PoolDetectCell {
   lastSeen: string | null;
 }
 
-function dayOf(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
 interface PoolRow {
   lane: string;
   kind: string;
@@ -226,7 +223,7 @@ export function foldPoolDetectCells(text: string, nowMs: number, windowMs: numbe
     }
     cell.rows += 1;
     cell.jobIds.add(parsed.job);
-    cell.days.add(dayOf(ms));
+    cell.days.add(utcDay(ms));
     if (parsed.mem !== null) {
       cell.memRows += 1;
       cell.memMin = cell.memMin === null ? parsed.mem : Math.min(cell.memMin, parsed.mem);

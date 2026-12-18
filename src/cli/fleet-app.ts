@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { isRecord } from '../core/util/is-record.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -64,10 +65,6 @@ export function findInstalledAppControlScript(root: string): string | null {
   } catch {
     return null;
   }
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** One short line for humans; --json callers get the script's raw output instead. */
@@ -137,7 +134,7 @@ export async function cmdFleetApp(args: string[], deps: FleetAppDeps = {}): Prom
   }
   let parsed: unknown;
   try { parsed = JSON.parse(stdout); } catch { parsed = undefined; }
-  if (!record(parsed)) {
+  if (!isRecord(parsed)) {
     // The contract is one JSON object; child stderr may carry host detail and
     // is never echoed.
     console.error('error: fleet app: app control failed without a readable result');

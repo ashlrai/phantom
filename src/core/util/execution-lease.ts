@@ -16,7 +16,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+
 import { join } from 'node:path';
 
 import {
@@ -27,6 +27,7 @@ import {
 } from '../fleet/local-store-lock.js';
 import { assurePrivateStoragePath } from './private-storage.js';
 import { ownedByCurrentUser } from './stable-file-read.js';
+import { stateRoot } from './state-root.js';
 
 const SCHEMA_VERSION = 1 as const;
 const DOMAIN = 'ashlr:execution-authority:v1';
@@ -59,11 +60,6 @@ export interface ExecutionAuthority {
 export type ExecutionAuthorityAcquireResult =
   | { ok: true; authority: ExecutionAuthority }
   | { ok: false; reason: ExecutionAuthorityFailureReason };
-
-
-function stateRoot(): string {
-  return join(homedir(), '.ashlr');
-}
 
 export function executionAuthorityDirectory(): string {
   return join(stateRoot(), 'execution-leases');

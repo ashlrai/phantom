@@ -109,7 +109,8 @@ import {
   type NodeCapacityRow,
 } from '../metrics/loop.js';
 import { minutesText, STAGE_NAMES, stageWords, type StageName } from '../metrics/loop-stages.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the evidence yields at most one constraint and one stage item. */
 export const LOOP_HINTS_BACKLOG_MAX_ITEMS = 4;
@@ -149,8 +150,6 @@ const ACTIONABLE_CONSTRAINTS: ReadonlySet<string> = new Set([
 const SAFE_STAGE_ID = /^[a-z0-9_]{1,60}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-produced strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 200;
 
 export interface LoopHintsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -304,11 +303,6 @@ export function foldLoopConstraints(
   };
 }
 
-/** Journal-produced strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** Per-constraint pointers at the in-repo machinery the verdict measures; quoted inside the prompt. */
 const CONSTRAINT_HINTS: Record<string, string> = {
   merge: 'the merge path — merge-queue waits, required-check conclusions and review latency recorded in metrics/merge-events.jsonl and the jobs ledger\'s outcome rows',
@@ -324,7 +318,7 @@ const EVIDENCE = 'The evidence is metrics/loop-YYYYMMDD.json under the fleet run
 const NO_CHANGE = 'If the window has rolled forward, the newest report names a different constraint or none, the recurring verdict was correct measurements of a transient window, the cause is host- or GitHub-side state this repository does not own (runner capacity, credentials, merge-queue rules, a sleeping Mac, pinned contrib/mac machinery), or the constraint already has an open fix — report no-change and name the evidence.';
 
 function loopConstraintPrompt(cell: LoopConstraintCell): string {
-  const evidence = fieldText(cell.evidence);
+  const evidence = fieldText(cell.evidence, 200);
   const hint = CONSTRAINT_HINTS[cell.name] ?? 'the machinery its evidence sentence names';
   return [
     `The self-awareness loop keeps naming '${cell.name}' as the fleet's binding constraint — the self-improvement work this backlog exists for.`,
@@ -360,7 +354,7 @@ function loopWaitPrompt(stage: string, p50Minutes: number, since: string | null,
   return [
     `The self-awareness loop measures '${label}' as the fleet pipeline's slowest stage — the self-improvement work this backlog exists for.`,
     '',
-    `loop_wait.slowest in metrics/selection-hints.json (written by \`phm metrics loop\`, ${hintsAgeHours}h old at read time) records p50 ${minutesText(p50Minutes)}${since === null ? '' : ` over jobs finished since ${fieldText(since)}`} — a median across every job finished in the report's window, so the wait is measured, not anecdotal.${jobsTruncated === true ? ' The jobs.jsonl tail was cut at the read cap, so the stage times cover only the newest bytes.' : jobsTruncated === false ? '' : ' The report did not say whether the jobs.jsonl tail was cut.'}`,
+    `loop_wait.slowest in metrics/selection-hints.json (written by \`phm metrics loop\`, ${hintsAgeHours}h old at read time) records p50 ${minutesText(p50Minutes)}${since === null ? '' : ` over jobs finished since ${fieldText(since, 200)}`} — a median across every job finished in the report's window, so the wait is measured, not anecdotal.${jobsTruncated === true ? ' The jobs.jsonl tail was cut at the read cap, so the stage times cover only the newest bytes.' : jobsTruncated === false ? '' : ' The report did not say whether the jobs.jsonl tail was cut.'}`,
     '',
     `Profile that stage's ledger boundaries — the timestamps buildLoopStages (src/core/metrics/loop-stages.ts) joins per finished job: enqueue/launch/finish rows in the jobs ledger dialect, publish/opened and merged/closed outcome rows, and the release tag time for merged-to-released — and remove the largest wait. ` + EVIDENCE,
     '',

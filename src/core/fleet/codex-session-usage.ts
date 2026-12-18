@@ -70,6 +70,8 @@ import {
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -271,10 +273,6 @@ let lastPublishAttemptMs = 0;
 // Small validators (the allowlist)
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /**
  * Bounded printable-ASCII text. A value the canonical scrubber would redact
  * (api keys, bearer tokens, PEM bodies, long hex, JWT segments, ...) is
@@ -288,10 +286,6 @@ function boundedText(value: unknown, max = 128): string | null {
     if (code < 32 || code >= 127) return null;
   }
   return scrubSecrets(value) === value ? value : null;
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function windowMinutes(value: unknown): number | null {
@@ -312,8 +306,8 @@ function isoString(value: unknown): string | null {
 
 /** A rate-limit window, field by field; a non-object yields null. */
 function parseWindow(value: unknown): CodexSessionWindow | null {
-  if (!record(value)) return null;
-  const usedPercent = finiteNumber(value['used_percent']);
+  if (!isRecord(value)) return null;
+  const usedPercent = finiteNumberOrNull(value['used_percent']);
   if (usedPercent === null || usedPercent < 0 || usedPercent > 1_000_000) return null;
   return {
     usedPercent,
@@ -324,7 +318,7 @@ function parseWindow(value: unknown): CodexSessionWindow | null {
 
 /** Native credits, same strictness as normalizeCodexCredits. */
 function parseCredits(value: unknown): CodexSessionCredits | null {
-  if (!record(value)) return null;
+  if (!isRecord(value)) return null;
   const hasCredits = value['has_credits'];
   const unlimited = value['unlimited'];
   const balance = value['balance'];
@@ -351,7 +345,7 @@ export interface CodexParsedRateLimits {
 
 /** The allowlisted leaves of one rate_limits object. Returns null when nothing usable. */
 function parseRateLimits(value: unknown): CodexParsedRateLimits | null {
-  if (!record(value)) return null;
+  if (!isRecord(value)) return null;
   const out: CodexParsedRateLimits = {
     limitId: null, limitName: null, normalModelSlug: null,
     primary: null, secondary: null, credits: null, individualLimit: null,
@@ -365,8 +359,8 @@ function parseRateLimits(value: unknown): CodexParsedRateLimits | null {
   out.secondary = parseWindow(value['secondary']);
   out.credits = parseCredits(value['credits']);
   const individual = value['individual_limit'];
-  if (record(individual)) {
-    const remaining = finiteNumber(individual['remaining_percent']);
+  if (isRecord(individual)) {
+    const remaining = finiteNumberOrNull(individual['remaining_percent']);
     if (remaining !== null && remaining >= 0 && remaining <= 100) {
       out.individualLimit = { remainingPercent: remaining, resetsAt: epochSeconds(individual['resets_at']) };
     }
@@ -403,21 +397,21 @@ function parseCodexSessionLine(line: string, state: CodexSessionParseState): voi
   } catch {
     return;
   }
-  if (!record(obj)) return;
+  if (!isRecord(obj)) return;
   const rowTs = isoString(obj['timestamp']);
   const type = obj['type'];
   const payload = obj['payload'];
-  if (type === 'session_meta' && record(payload)) {
+  if (type === 'session_meta' && isRecord(payload)) {
     if (state.originator === null) state.originator = boundedText(payload['originator']);
     if (state.cliVersion === null) state.cliVersion = boundedText(payload['cli_version']);
     return;
   }
-  if (type === 'turn_context' && record(payload)) {
+  if (type === 'turn_context' && isRecord(payload)) {
     const model = boundedText(payload['model']);
     if (model) state.model = model;
     return;
   }
-  if (type !== 'event_msg' || !record(payload)) return;
+  if (type !== 'event_msg' || !isRecord(payload)) return;
   const inner = payload['type'];
   if (inner === 'session_configured') {
     const model = boundedText(payload['model']);
@@ -706,8 +700,8 @@ export function collectCodexSessionUsages(opts?: {
 
 /** Re-validate a stored camelCase window (hand-built usage input). */
 function validStoredWindow(value: unknown): CodexSessionWindow | null {
-  if (!record(value)) return null;
-  const usedPercent = finiteNumber(value['usedPercent']);
+  if (!isRecord(value)) return null;
+  const usedPercent = finiteNumberOrNull(value['usedPercent']);
   if (usedPercent === null || usedPercent < 0 || usedPercent > 1_000_000) return null;
   return {
     usedPercent,
@@ -718,7 +712,7 @@ function validStoredWindow(value: unknown): CodexSessionWindow | null {
 
 /** Re-validate a stored camelCase credits object. */
 function validStoredCredits(value: unknown): CodexSessionCredits | null {
-  if (!record(value)) return null;
+  if (!isRecord(value)) return null;
   const hasCredits = value['hasCredits'];
   const unlimited = value['unlimited'];
   const balance = value['balance'];
@@ -731,7 +725,7 @@ function validStoredCredits(value: unknown): CodexSessionCredits | null {
 
 /** Re-validate the stored individual-limit percent. */
 function validRemainingPercent(value: unknown): number | null {
-  if (!record(value)) return null;
+  if (!isRecord(value)) return null;
   const percent = value['remainingPercent'];
   return typeof percent === 'number' && Number.isFinite(percent) && percent >= 0 && percent <= 100
     ? percent : null;
@@ -745,7 +739,7 @@ function windowKind(window: CodexSessionWindow, id: 'primary' | 'secondary', obs
 }
 
 function validSample(value: unknown): value is CodexUsageSample {
-  if (!record(value)) return false;
+  if (!isRecord(value)) return false;
   const account = value['account'];
   const window = value['window'];
   const at = value['at'];
@@ -926,10 +920,10 @@ function checkedFleetPath(file: string): string {
 /** Read the codexUsage extension out of an existing fleet document. */
 function parseFleetDocument(text: string): { document: Record<string, unknown>; readings: CodexUsageSample[] } {
   const doc: unknown = JSON.parse(text);
-  if (!record(doc)) throw new Error('Invalid fleet document');
+  if (!isRecord(doc)) throw new Error('Invalid fleet document');
   if (!Object.hasOwn(doc, CODEX_FLEET_USAGE_KEY)) return { document: doc, readings: [] };
   const extension = doc[CODEX_FLEET_USAGE_KEY];
-  if (!record(extension) || extension['v'] !== 1 || !Array.isArray(extension['readings']) ||
+  if (!isRecord(extension) || extension['v'] !== 1 || !Array.isArray(extension['readings']) ||
     extension['readings'].length > CODEX_USAGE_MAX_SAMPLES ||
     !extension['readings'].every(validSample)) {
     throw new Error('Invalid codex usage history');
@@ -1048,7 +1042,7 @@ export function publishCodexFleetUsage(opts?: {
       const readings = merged.slice(-CODEX_USAGE_MAX_SAMPLES);
       const next: CodexFleetUsageExtension = { v: 1, report: report(usages, readings), readings };
       const previous = document[CODEX_FLEET_USAGE_KEY];
-      if (merged.length === stored.length && record(previous) &&
+      if (merged.length === stored.length && isRecord(previous) &&
         JSON.stringify(previous.report) === JSON.stringify(next.report)) {
         lastPublishAttemptMs = nowMs;
         return { state: 'unchanged', path: file, report: next.report };
@@ -1085,7 +1079,7 @@ export function readCodexFleetUsage(filePath?: string): CodexFleetUsageExtension
     if (!read.ok) return null;
     const doc = JSON.parse(read.text) as Record<string, unknown>;
     const extension = doc[CODEX_FLEET_USAGE_KEY];
-    if (!record(extension) || extension['v'] !== 1 || !record(extension['report']) ||
+    if (!isRecord(extension) || extension['v'] !== 1 || !isRecord(extension['report']) ||
       extension['report']['v'] !== CODEX_RESOURCE_SCHEMA ||
       !Array.isArray(extension['readings']) || !extension['readings'].every(validSample)) return null;
     return extension as unknown as CodexFleetUsageExtension;

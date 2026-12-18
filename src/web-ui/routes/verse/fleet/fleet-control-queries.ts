@@ -27,6 +27,7 @@ import type {
   FleetControlStateV1,
   FleetRunLogV1,
 } from '../../../../core/fleet/fleet-control-types.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const FLEET_CONTROL_PATH = '/api/verse/fleet/control';
 export const FLEET_CONTROL_QUEUE_PATH = '/api/verse/fleet/control/queue';
@@ -36,10 +37,6 @@ export const FLEET_CONTROL_KEYS = Object.freeze({
   state: 'verse-fleet-control',
   queue: 'verse-fleet-control-queue',
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 export function narrowFleetControl(raw: unknown): FleetControlStateV1 | null {
   return isRecord(raw) && raw['v'] === 1 && typeof raw['state'] === 'string' && typeof raw['headline'] === 'string'

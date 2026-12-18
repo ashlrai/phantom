@@ -78,15 +78,15 @@ import type { KnowledgeNoteV1 } from '../learn/retro/types.js';
 import { pairRepeatedVerifiedFailures, readBestOfNRecordsDetailed, type BestOfNRecord, type RepeatedFailureClass } from '../fleet/best-of-n-ledger.js';
 import { lessonHoldoutFraction, lessonTrial, type LessonEffect, type LessonTrialReport } from './lesson-trial.js';
 import { revertedPrKeys } from './reverted.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-note rows are bounded by the approved-note count. */
 export const LESSON_TRIAL_MAX_ITEMS = 8;
 const LESSON_TRIAL_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Scope id for the all-notes effect row; byNote rows always carry a note id. */
 const OVERALL_SCOPE = 'all';
 
@@ -116,11 +116,6 @@ export interface FailureLessonItemsOptions {
   minOccurrences?: number;
   limit?: number;
   holdout?: number;
-}
-
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /**
@@ -163,7 +158,7 @@ const EVIDENCE = 'The evidence is the cloud lesson holdout trial (src/core/impro
 const NO_CHANGE = 'If the note was already edited or rejected since this evidence, the task store has rolled forward past these runs, or the right fix is an owner-only act (approving, editing or rejecting a lesson note is a Verse decision only the owner takes) — report no-change and name the evidence.';
 
 function notePrompt(e: LessonEffect, note: KnowledgeNoteV1): string {
-  const snippet = fieldText(note.text) || fieldText(e.scope, 160);
+  const snippet = fieldText(note.text, 96) || fieldText(e.scope, 160);
   return [
     `Phantom's cloud lesson holdout trial measured this approved knowledge note hurting landing rates: among finished cloud tasks where it was in the applicable lessons set, runs served the lessons block landed measurably worse than the randomized holdout that ran the identical prompt without lessons.`,
     '',
@@ -192,7 +187,7 @@ function itemId(scope: string): string {
 }
 
 function noteItem(e: LessonEffect, note: KnowledgeNoteV1, repo: string): CloudBacklogItem {
-  const snippet = fieldText(note.text) || fieldText(e.scope, 160);
+  const snippet = fieldText(note.text, 96) || fieldText(e.scope, 160);
   const display = snippet.length > 120 ? `${snippet.slice(0, 119)}…` : snippet;
   return {
     id: itemId(e.scope),

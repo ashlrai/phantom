@@ -97,7 +97,9 @@ import {
   readCutoffObservationCheckpointsSnapshot,
   type CutoffObservationCheckpointReadResult,
 } from '../fleet/cutoff-observation-checkpoints.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { parseIsoMs } from '../util/iso-time.js';
 
 /** Items one call may emit: one state-damage cell plus the recurring-evidence cells. */
 export const CUTOFF_CAPTURE_MAX_ITEMS = 6;
@@ -139,22 +141,9 @@ export interface CutoffCaptureItemsOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Mirrors the writer's canonicalTimestamp: a short string Date.parse accepts. */
-function parseIsoMs(value: unknown): number | null {
-  if (typeof value !== 'string' || value.length > 40) return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
-}
-
 /** UTC calendar day key for a parseable instant. */
 function dayKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
-}
-
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: unknown, max: number): string {
-  return scrubSecrets(typeof value === 'string' ? value : String(value ?? ''))
-    .replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 // ---------------------------------------------------------------------------

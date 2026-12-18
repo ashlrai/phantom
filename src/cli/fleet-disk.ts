@@ -31,6 +31,7 @@ import { isAbsolute, join } from 'node:path';
 import { liveOverride } from '../core/fleet/dynconfig.js';
 import { localTimestamp, readSource, type Source } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { displayDir } from '../core/util/display-dir.js';
 
 export const FLEET_DISK_WINDOW_HOURS = 12;
 export const FLEET_DISK_TARGET_FREE_GB = 150;
@@ -266,15 +267,6 @@ export async function readFleetDisk(deps: FleetDiskDeps = {}): Promise<FleetDisk
     largestSubdirs = null;
   }
   return buildFleetDisk({ runsDir, nowMs, source: events.state, overridesSource: overrides.state, samples, laneLines, largestSubdirs });
-}
-
-/** Collapse the operator's home to `~` for display; the JSON side uses sanitizePublicJson. */
-function displayDir(path: string): string {
-  try {
-    const home = homedir().replace(/[/\\]+$/, '');
-    if (home.length > 1 && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
-  } catch { /* no resolvable home — print the path as given */ }
-  return path;
 }
 
 /** Plain words, one line per fact. Pure — unit-testable without I/O. */

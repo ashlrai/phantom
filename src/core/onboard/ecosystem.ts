@@ -8,6 +8,7 @@ import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { parse as parseYaml } from 'yaml';
 import { assertMetadata, safePath } from '../connectors/profile.js';
+import { asRecord } from '../util/is-record.js';
 
 export type CapabilityKind = 'subscription' | 'api-key' | 'local-model' | 'vault' | 'locus' | 'lexicon' | 'mcp' | 'service' | 'plugin' | 'markdown' | 'import';
 export interface EcosystemCapability {
@@ -61,9 +62,7 @@ export async function readMetadataFile(path: string): Promise<string | null> {
     return bytesRead > MAX_BYTES ? null : buffer.subarray(0, bytesRead).toString('utf8');
   } catch { return null; } finally { await file?.close(); }
 }
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
+
 function json(raw: string): unknown { try { return JSON.parse(raw); } catch { return null; } }
 
 /** Only absolute PATH entries; discover every distinct provider installation. No login probes. */
@@ -127,7 +126,7 @@ export async function detectEcosystem(options: EcosystemOptions = {}): Promise<E
     const text = await read(file);
     if (!text) continue;
     for (const name of API_NAMES) if (new RegExp(`(?:^|[\\s"'])${name}["']?\\s*[:=]`, 'm').test(text)) keyNames.add(name);
-    const parsed = object(json(text));
+    const parsed = asRecord(json(text));
     if (parsed && (Object.hasOwn(parsed, 'apiKey') || Object.hasOwn(parsed, 'api_key'))) {
       if (file.includes('/grok/')) keyNames.add('XAI_API_KEY');
       if (file.includes('/devin/')) keyNames.add('DEVIN_API_KEY');
@@ -143,14 +142,14 @@ export async function detectEcosystem(options: EcosystemOptions = {}): Promise<E
   let secretNames: string[] = [];
   if (vaultBin) {
     const status = await run(vaultBin, ['status', '--json']);
-    const metadata = object(json(status.stdout));
+    const metadata = asRecord(json(status.stdout));
     if (status.code === 0 && metadata?.schema_version === 1 && metadata.initialized === true) {
       const result = await run(vaultBin, ['list', '--json']);
       const entries = json(result.stdout);
       // Warnings may mark a partial keychain-only inventory. It cannot prove emptiness.
       if (/vault locked|locked file vault|covers only the OS keychain/i.test(result.stderr)) vaultState = 'locked';
-      else if (result.code === 0 && !result.stderr.trim() && Array.isArray(entries) && entries.every(entry => metadataName(object(entry)?.name))) {
-        secretNames = namesOnly(entries.map(entry => object(entry)!.name));
+      else if (result.code === 0 && !result.stderr.trim() && Array.isArray(entries) && entries.every(entry => metadataName(asRecord(entry)?.name))) {
+        secretNames = namesOnly(entries.map(entry => asRecord(entry)!.name));
         vaultState = entries.length ? 'populated' : 'empty';
       }
     }
@@ -163,8 +162,8 @@ export async function detectEcosystem(options: EcosystemOptions = {}): Promise<E
   if (locusBin) {
     const result = await run(locusBin, ['binding', 'list', '--json']);
     const bindings = json(result.stdout);
-    if (result.code === 0 && Array.isArray(bindings) && bindings.every(binding => metadataName(object(binding)?.alias))) {
-      bindingNames = namesOnly(bindings.map(binding => object(binding)!.alias));
+    if (result.code === 0 && Array.isArray(bindings) && bindings.every(binding => metadataName(asRecord(binding)?.alias))) {
+      bindingNames = namesOnly(bindings.map(binding => asRecord(binding)!.alias));
       locusState = 'detected';
     }
   }
@@ -175,8 +174,8 @@ export async function detectEcosystem(options: EcosystemOptions = {}): Promise<E
     const text = await read(path);
     if (!text) continue;
     try {
-      const vocabulary = object(parseYaml(text));
-      if (Array.isArray(vocabulary?.terms)) for (const term of vocabulary.terms) if (metadataName(object(term)?.canonical)) terms.push(object(term)!.canonical as string);
+      const vocabulary = asRecord(parseYaml(text));
+      if (Array.isArray(vocabulary?.terms)) for (const term of vocabulary.terms) if (metadataName(asRecord(term)?.canonical)) terms.push(asRecord(term)!.canonical as string);
     } catch { /* unsupported vocabulary remains unreported */ }
   }
   add('lexicon', 'Lexicon project vocabulary', 'lexicon', bins.has('lexicon') ? 'detected' : 'missing', terms, 'seed');
@@ -184,7 +183,7 @@ export async function detectEcosystem(options: EcosystemOptions = {}): Promise<E
   const mcpNames: string[] = [];
   for (const path of [join(cwd, '.mcp.json'), join(home, '.claude.json'), join(home, '.cursor', 'mcp.json'), join(home, '.ashlr', 'settings.json')]) {
     const text = await read(path);
-    const servers = text ? object(object(json(text))?.mcpServers) : null;
+    const servers = text ? asRecord(asRecord(json(text))?.mcpServers) : null;
     if (servers) mcpNames.push(...Object.keys(servers));
   }
   // Never read the default Codex home or auth files. Only lane-owned config metadata.
@@ -193,7 +192,7 @@ export async function detectEcosystem(options: EcosystemOptions = {}): Promise<E
       const path = join(env.CODEX_HOME, 'config.toml');
       await safePath(path, home);
       const text = await read(path);
-      if (text) mcpNames.push(...Object.keys(object(parseToml(text).mcp_servers) ?? {}));
+      if (text) mcpNames.push(...Object.keys(asRecord(parseToml(text).mcp_servers) ?? {}));
     } catch { /* refused or unknown lane config */ }
   }
   add('connected-mcps', 'Connected MCP servers', 'mcp', mcpNames.length ? 'detected' : 'missing', mcpNames, 'register');

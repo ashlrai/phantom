@@ -36,6 +36,7 @@ import {
 } from 'node:fs';
 import type { FleetScorecard, ScorecardWindow } from './scorecard.js';
 import { bundledIntoSingleFileBinary } from '../resources/probe-helper-invocation.js';
+import { sameIdentity } from '../util/fs-identity.js';
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -111,10 +112,6 @@ export function setScorecardHistoryTestHooksForTests(hooks?: ScorecardHistoryTes
 // Write
 // ---------------------------------------------------------------------------
 
-function sameFile(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 interface ScorecardDirectoryGuard {
   rootPath: string;
   directoryPath: string;
@@ -185,7 +182,7 @@ function openScorecardRoot(create: boolean): ScorecardDirectoryGuard | undefined
     expectedRootIno: String(rootSnapshot.ino),
     assertRootStable: () => {
       const rootNow = inspectPrivateDirectory(rootPath);
-      if (!sameFile(rootSnapshot, rootNow) || realpathSync(rootPath) !== realRoot) {
+      if (!sameIdentity(rootSnapshot, rootNow) || realpathSync(rootPath) !== realRoot) {
         throw new Error('scorecard history root identity changed');
       }
     },

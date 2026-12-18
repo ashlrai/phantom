@@ -22,6 +22,7 @@ import type { ServingRuntimeSnapshot, VerseSeat } from '../../../data/api-types.
 import { accountStatus, accountStatusRank, hasCurrentUsage, type AccountStatusKind, type CapacityRow } from '../usage/capacity-strip-model.js';
 import { modelNameInText, type LocalModelRow } from '../usage/local-model.js';
 import { formatContextWindow } from '../verse-model.js';
+import { finiteNumberOrNull } from '../../../../core/util/is-finite-number.js';
 
 /** Original local observation time, never cache refresh time or inferred freshness. */
 export function localObservationAge(at: string | null | undefined, now: number): string {
@@ -100,10 +101,6 @@ function rec(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
@@ -115,9 +112,9 @@ export function projectCloudCredits(raw: unknown): CloudCreditsView | null {
   const root = rec(raw) as Partial<Record<keyof CloudOverviewResponse, unknown>> | null;
   const budget = rec(root?.budget);
   if (!root || !budget) return null;
-  const total = num(budget['creditsTotalUsd']);
-  const spent = num(budget['estimatedSpentUsd']);
-  const remainingRaw = num(budget['estimatedRemainingUsd']);
+  const total = finiteNumberOrNull(budget['creditsTotalUsd']);
+  const spent = finiteNumberOrNull(budget['estimatedSpentUsd']);
+  const remainingRaw = finiteNumberOrNull(budget['estimatedRemainingUsd']);
   if (total === null || (spent === null && remainingRaw === null)) return null;
   const remaining = Math.max(0, remainingRaw ?? total - (spent ?? 0));
   const seat = rec(root.seat);
@@ -129,9 +126,9 @@ export function projectCloudCredits(raw: unknown): CloudCreditsView | null {
     spentUsd: spent ?? Math.max(0, total - remaining),
     remainingUsd: remaining,
     remainingPercent: total > 0 ? Math.max(0, Math.min(100, (remaining / total) * 100)) : 0,
-    running: Math.max(0, num(budget['running']) ?? 0),
-    sessionsToday: Math.max(0, num(budget['sessionsToday']) ?? 0),
-    maxSessionsPerDay: num(policy?.['maxSessionsPerDay']),
+    running: Math.max(0, finiteNumberOrNull(budget['running']) ?? 0),
+    sessionsToday: Math.max(0, finiteNumberOrNull(budget['sessionsToday']) ?? 0),
+    maxSessionsPerDay: finiteNumberOrNull(policy?.['maxSessionsPerDay']),
     seatReady: seat?.['ready'] !== false,
     seatReason: text(seat?.['reason']),
     canLaunch: gate?.['ok'] !== false,

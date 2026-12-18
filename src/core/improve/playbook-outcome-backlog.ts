@@ -88,7 +88,8 @@ import type { RetroV1 } from '../learn/retro/types.js';
 import { listLatestPlaybooks } from '../playbooks/store.js';
 import { countPlaybookOutcomes } from '../playbooks/stats.js';
 import { PLAYBOOK_ID_PATTERN, type PlaybookOutcomeCounts, type PlaybookV1 } from '../playbooks/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-version rows are bounded by playbook count × versions in use. */
 export const PLAYBOOK_OUTCOME_MAX_ITEMS = 8;
@@ -120,8 +121,7 @@ export const PLAYBOOK_OUTCOME_WINDOW_HOURS = 24 * 7;
 export const PLAYBOOK_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** End kinds countPlaybookOutcomes buckets as `failed`; reverted is the other adverse side. */
 const ADVERSE_END_KINDS: ReadonlySet<string> = new Set(['reverted', 'verify-failed', 'failed', 'expired']);
 
@@ -147,11 +147,6 @@ export interface PlaybookOutcomeItemsOptions {
   playbooks?: readonly PlaybookV1[];
 }
 
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** UTC day bucket for an endedAt stamp; null when the stamp does not parse. */
 function utcDay(endedAt: string): string | null {
   const ms = Date.parse(endedAt);
@@ -172,7 +167,7 @@ const NO_CHANGE = 'If the version was superseded and nothing still pins it, the 
 const EVIDENCE = 'The evidence is the learn/retro store\'s ended-run records (~/.ashlr/learn/retro/retros/rt_*.json, read through listRetros — the newest 500 bounded) folded by countPlaybookOutcomes (src/core/playbooks/stats.ts) into the per-version {merged, refused, reverted, failed, total} buckets — the same tallies `phm playbook show` prints per version and the playbooks API serves. playbookRef lands on a retro two ways: fleet dispatches record runId → playbook@version in ~/.ashlr/playbooks/uses.jsonl (recordPlaybookUse, joined by the retro sweep\'s lane:key lookup in src/core/learn/retro/sweep.ts) and cloud/Devin task records carry playbookRef from playbookForLaunch (src/core/playbooks/lanes.ts). Until this feed those tallies only reached `phm playbook show` and the playbook detail payload — reports someone had to run and read — so a version whose runs kept being reverted or failing never became work.';
 
 function playbookPrompt(c: Candidate, windowHours: number): string {
-  const name = fieldText(c.playbook.meta.name) || fieldText(c.playbook.meta.id, 160);
+  const name = fieldText(c.playbook.meta.name, 96) || fieldText(c.playbook.meta.id, 160);
   const macro = fieldText(c.playbook.meta.macro, 48);
   const macroText = macro !== '' ? `, ${macro}` : '';
   const bound = c.windowTruncated
@@ -190,7 +185,7 @@ function playbookPrompt(c: Candidate, windowHours: number): string {
 }
 
 function playbookItem(c: Candidate, repo: string, windowHours: number): CloudBacklogItem {
-  const name = fieldText(c.playbook.meta.name) || fieldText(c.playbook.meta.id, 160);
+  const name = fieldText(c.playbook.meta.name, 96) || fieldText(c.playbook.meta.id, 160);
   const display = name.length > 80 ? `${name.slice(0, 79)}…` : name;
   const title = `Playbook '${display}' v${c.version} keeps landing reverted or failed runs`;
   return {

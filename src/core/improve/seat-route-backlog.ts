@@ -98,8 +98,9 @@ import { decisionsLogPath } from '../routing/budget-store.js';
 import { BUDGET_SEAT_ID_RE } from '../routing/policy.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { BUDGET_MODES, ROUTING_TASKS } from '../routing/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells stay well under this on a real fleet. */
 export const SEAT_ROUTE_BACKLOG_MAX_ITEMS = 10;
@@ -186,11 +187,6 @@ export interface SeatRouteItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

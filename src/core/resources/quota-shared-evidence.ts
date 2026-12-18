@@ -11,6 +11,7 @@ import { RESOURCE_QUOTA_REFRESH_TTL_MS, validateResourceQuotaRefreshConfig, type
 import { inspectResourceQuotaRefreshOwner, type ResourceQuotaRefreshLease } from './quota-refresh-lease.js';
 import { captureResourceCommissioningObservations } from './pool-commissioning-evidence.js';
 import { expandResourceQuotaDenials, resourceQuotaBuckets } from './quota-scope.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const RESOURCE_SHARED_QUOTA_EVIDENCE_TTL_MS = 5_000;
 export const RESOURCE_SHARED_QUOTA_EVIDENCE_FILENAME = '.resource-quota-shared-evidence.json';
@@ -28,10 +29,7 @@ function scope(options: SharedQuotaScope) {
   const config = validateResourceQuotaRefreshConfig(options.config, pool, bindings);
   return { root: options.root, pool, bindings, config };
 }
-function iso(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 function timedEvidence(value: unknown, checked: ReturnType<typeof scope>, now: number): SharedQuotaEvidence {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
   const input = value as SharedQuotaEvidence;
@@ -133,7 +131,7 @@ export function readSharedQuotaEvidence(options: SharedQuotaScope & { expectedOw
     const now = Date.now();
     if (Object.keys(row).length !== keys.length || !keys.every((key) => Object.hasOwn(row, key)) || row.schemaVersion !== 1 ||
       row.scope !== 'codex-native-metadata' || row.poolDigest !== checked.config.poolDigest || row.configDigest !== digest(canonical(checked.config)) ||
-      canonical(row.owner) !== canonical(before) || row.state !== 'running' || !iso(row.publishedAt) || !iso(row.expiresAt) ||
+      canonical(row.owner) !== canonical(before) || row.state !== 'running' || !canonicalTimestamp(row.publishedAt) || !canonicalTimestamp(row.expiresAt) ||
       Date.parse(row.publishedAt) > now || Date.parse(row.expiresAt) <= now ||
       Date.parse(row.expiresAt) - Date.parse(row.publishedAt) !== RESOURCE_SHARED_QUOTA_EVIDENCE_TTL_MS) throw new Error();
     const evidence = checkedEvidence(row, checked, now);

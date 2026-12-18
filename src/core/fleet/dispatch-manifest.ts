@@ -31,6 +31,7 @@ import { canonicalFilesystemPathIdentity } from '../sandbox/policy.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameNode } from '../util/fs-identity.js';
 
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DEFAULT_READ_MAX_FILES = 32;
@@ -372,11 +373,6 @@ function isDispatchManifestEvent(value: unknown): value is DispatchManifestEvent
     value['unassigned'].length <= unassigned;
 }
 
-function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-
 function unsafeFile(stat: ReturnType<typeof fstatSync>): boolean {
   return Number(stat.nlink) !== 1 || !ownedByCurrentUser(stat.uid) ||
     (process.platform !== 'win32' && (Number(stat.mode) & 0o077) !== 0);
@@ -406,7 +402,7 @@ function secureDirectory(path: string, create: boolean): ReturnType<typeof lstat
   if (!migratableDirectory(before)) throw new Error('unsafe manifest directory');
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (unsafeDirectory(after) || !sameFile(before, after)) throw new Error('manifest directory changed');
+  if (unsafeDirectory(after) || !sameNode(before, after)) throw new Error('manifest directory changed');
   return after;
 }
 
@@ -420,7 +416,7 @@ function inspectPrivateDirectory(path: string): ReturnType<typeof lstatSync> | u
 }
 
 function sameDirectorySnapshot(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof fstatSync>): boolean {
-  return sameFile(left, right) && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+  return sameNode(left, right) && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
 function writeAll(fd: number, bytes: Buffer): void {
@@ -441,7 +437,7 @@ function appendManifestLine(
   let fd: number | undefined;
   try {
     const directoryBefore = lstatSync(dir);
-    if (!sameFile(directorySnapshot, directoryBefore) || unsafeDirectory(directoryBefore)) throw new Error('manifest directory changed');
+    if (!sameNode(directorySnapshot, directoryBefore) || unsafeDirectory(directoryBefore)) throw new Error('manifest directory changed');
     let pathBefore: NonNullable<ReturnType<typeof lstatSync>> | undefined;
     try {
       pathBefore = lstatSync(path);
@@ -452,7 +448,7 @@ function appendManifestLine(
     fd = openSync(path, fsConstants.O_APPEND | fsConstants.O_RDWR | fsConstants.O_NOFOLLOW |
       (pathBefore !== undefined ? 0 : fsConstants.O_CREAT | fsConstants.O_EXCL), 0o600);
     let opened = fstatSync(fd);
-    if (!opened.isFile() || !migratableFile(opened) || (pathBefore !== undefined && !sameFile(pathBefore, opened))) throw new Error('unsafe manifest file');
+    if (!opened.isFile() || !migratableFile(opened) || (pathBefore !== undefined && !sameNode(pathBefore, opened))) throw new Error('unsafe manifest file');
     fchmodSync(fd, 0o600);
     opened = fstatSync(fd);
     if (unsafeFile(opened)) throw new Error('manifest mode migration failed');
@@ -471,8 +467,8 @@ function appendManifestLine(
     const after = fstatSync(fd);
     const pathAfter = lstatSync(path);
     const directoryAfter = lstatSync(dir);
-    if (!after.isFile() || unsafeFile(after) || !sameFile(opened, after) || pathAfter.isSymbolicLink() ||
-      !pathAfter.isFile() || !sameFile(after, pathAfter) || !sameFile(directorySnapshot, directoryAfter) ||
+    if (!after.isFile() || unsafeFile(after) || !sameNode(opened, after) || pathAfter.isSymbolicLink() ||
+      !pathAfter.isFile() || !sameNode(after, pathAfter) || !sameNode(directorySnapshot, directoryAfter) ||
       unsafeDirectory(directoryAfter) || after.size !== opened.size + bytes.length) {
       throw new Error('manifest append identity changed');
     }
@@ -515,13 +511,13 @@ export function recordDispatchManifest(eventOrEvents: DispatchManifestEvent | Di
     }
     for (let index = 0; index < events.length; index++) {
       const parentBefore = lstatSync(parentDir);
-      if (unsafeDirectory(parentBefore) || !sameFile(parentSnapshot, parentBefore)) {
+      if (unsafeDirectory(parentBefore) || !sameNode(parentSnapshot, parentBefore)) {
         throw new Error('manifest parent replaced');
       }
       appendManifestLine(join(dir, `${eventDateString(events[index]!.ts)}.jsonl`), lines[index]!, dir, directorySnapshot);
     }
     const parentAfter = lstatSync(parentDir);
-    if (unsafeDirectory(parentAfter) || !sameFile(parentSnapshot, parentAfter)) throw new Error('manifest parent replaced');
+    if (unsafeDirectory(parentAfter) || !sameNode(parentSnapshot, parentAfter)) throw new Error('manifest parent replaced');
     if (directoryCreated) {
       fsyncDirectory(parentDir);
       if (parentCreated) fsyncDirectory(dirname(parentDir));
@@ -569,7 +565,7 @@ function readManifestFile(
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     let before = fstatSync(fd);
     if (!before.isFile() || (inspectionOnly ? unsafeFile(before) : !migratableFile(before)) ||
-      !sameFile(pathBefore, before)) return { ok: false, reason: 'io-error' };
+      !sameNode(pathBefore, before)) return { ok: false, reason: 'io-error' };
     if (before.size > maxBytes) return { ok: false, reason: 'byte-limit' };
     if (!inspectionOnly) {
       fchmodSync(fd, 0o600);
@@ -581,7 +577,7 @@ function readManifestFile(
     const after = fstatSync(fd);
     const pathAfter = lstatSync(path);
     if (pathAfter.isSymbolicLink() || !pathAfter.isFile() || !after.isFile() || unsafeFile(after) ||
-      !sameFile(before, after) || !sameFile(after, pathAfter) || after.size !== before.size || bytesRead !== before.size) {
+      !sameNode(before, after) || !sameNode(after, pathAfter) || after.size !== before.size || bytesRead !== before.size) {
       return { ok: false, reason: 'io-error' };
     }
     return { ok: true, text: buffer.toString('utf8'), bytesRead };
@@ -638,7 +634,7 @@ export function readDispatchManifestEventsDetailed(opts: ReadDispatchManifestEve
       const directoryAfter = lstatSync(dir);
       const parentAfter = lstatSync(dispatchManifestRoot());
       return invalidPartition || unsafeDirectory(directoryAfter) || !sameDirectorySnapshot(directorySnapshot, directoryAfter) ||
-        unsafeDirectory(parentAfter) || !sameFile(parentSnapshot, parentAfter)
+        unsafeDirectory(parentAfter) || !sameNode(parentSnapshot, parentAfter)
         ? emptyRead('degraded', { sourcePresent: true, complete: false, stopReasons: ['io-error'], unreadableFiles: 1 })
         : emptyRead('healthy', { sourcePresent: true });
     }
@@ -702,7 +698,7 @@ export function readDispatchManifestEventsDetailed(opts: ReadDispatchManifestEve
       const parentAfter = lstatSync(dispatchManifestRoot());
       directoryChanged = directoryAfter.isSymbolicLink() || !directoryAfter.isDirectory() || unsafeDirectory(directoryAfter) ||
         !sameDirectorySnapshot(directorySnapshot, directoryAfter) || unsafeDirectory(parentAfter) ||
-        !sameFile(parentSnapshot, parentAfter);
+        !sameNode(parentSnapshot, parentAfter);
     } catch { directoryChanged = true; }
     if (directoryChanged) {
       pushStopReason(result.stopReasons, 'io-error'); result.complete = false; result.unreadableFiles++;

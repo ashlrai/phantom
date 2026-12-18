@@ -99,7 +99,8 @@ import {
   type ReadDecisionsOptions,
 } from '../fleet/decisions-ledger.js';
 import type { DecisionEntry } from '../types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Failure-kind cells one call may emit; engine diversity is small but unbounded in principle. */
 export const DECISIONS_BACKLOG_MAX_ITEMS = 8;
@@ -116,8 +117,7 @@ export const DECISIONS_MIN_DAYS = 2;
 export const DECISIONS_MIN_PROPOSALS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded engine/model labels are unbounded text; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
@@ -185,11 +185,6 @@ export interface JudgeFailureCell {
   lastSeen: string | null;
 }
 
-/** Ledger-recorded engine/model labels are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -219,7 +214,7 @@ export function classifyEscalatedReason(reason: string | undefined): 'judge-unav
  * classify their reason through the closed producer vocabulary.
  */
 export function classifyDecisionFailure(entry: DecisionEntry): { kind: JudgeFailureKind; engine: string } | null {
-  const engine = fieldText(entry.model ?? '') || fieldText(entry.engine ?? '') || 'unknown';
+  const engine = fieldText(entry.model ?? '', 96) || fieldText(entry.engine ?? '', 96) || 'unknown';
   if (entry.action === 'judged' && typeof entry.judgeReasonCode === 'string' &&
     JUDGE_FAILURE_REASON_CODES.has(entry.judgeReasonCode)) {
     return { kind: entry.judgeReasonCode as JudgeFailureKind, engine };
@@ -350,7 +345,7 @@ const seenText = (cell: JudgeFailureCell): string => {
 
 function failurePrompt(cell: JudgeFailureCell, windowDays: number): string {
   const cls = KIND_TEXT[cell.kind];
-  const engine = fieldText(cell.engine) || 'unknown';
+  const engine = fieldText(cell.engine, 96) || 'unknown';
   const unattributed = cell.engine === 'unknown'
     ? ' Rows that carry no engine/model label — the Gate-7 fail-closed escalation records none — fold into this unattributed cell.'
     : '';
@@ -369,7 +364,7 @@ function failurePrompt(cell: JudgeFailureCell, windowDays: number): string {
 
 function failureItem(cell: JudgeFailureCell, repo: string, windowDays: number): CloudBacklogItem {
   const id = `fleet-decisions-${sha(`judge-failure:${cell.kind}:${cell.engine}`)}`;
-  const engine = fieldText(cell.engine) || 'unknown';
+  const engine = fieldText(cell.engine, 96) || 'unknown';
   const display = engine === 'unknown' ? '' : ` '${engine.length > 60 ? `${engine.slice(0, 59)}…` : engine}'`;
   const title = `Judge infrastructure: ${KIND_TEXT[cell.kind].title}${display}`.slice(0, MAX_TITLE_CHARS);
   return {

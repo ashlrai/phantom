@@ -1,14 +1,12 @@
 import type { UniversePortfolioControllerView } from '../../core/web/universe-console-types.js';
 import { PORTFOLIO_CONTROLLER_DIAGNOSTIC_CODES } from '../../core/universe/portfolio-controller-types.js';
 import { apiGet } from './client.js';
+import { isRecord } from '../../core/util/is-record.js';
 
 export function isControllerId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 function timestamp(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) && Number.isFinite(Date.parse(value)) &&
     new Date(value).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value);
@@ -20,7 +18,7 @@ function code(value: unknown): value is string {
 /** Validate identity and bounded public fields before rendering any evidence. */
 export function validateControllerStatus(value: unknown, controllerId: string): UniversePortfolioControllerView {
   const invalid = () => new Error('Controller evidence could not be validated.');
-  if (!isControllerId(controllerId) || !record(value) || value.schemaVersion !== 1 || value.controllerId !== controllerId ||
+  if (!isControllerId(controllerId) || !isRecord(value) || value.schemaVersion !== 1 || value.controllerId !== controllerId ||
     typeof value.sourceState !== 'string' || !['healthy', 'missing', 'degraded'].includes(value.sourceState) ||
     typeof value.status !== 'string' || !['completed', 'incomplete', 'cancelled', 'timed-out', 'unavailable', 'draining', 'drained'].includes(value.status) ||
     !(value.createdAt === null || timestamp(value.createdAt)) || !(value.deadlineAt === null || timestamp(value.deadlineAt)) ||
@@ -28,7 +26,7 @@ export function validateControllerStatus(value: unknown, controllerId: string): 
     !Array.isArray(value.outcomes) || value.outcomes.length > 64) throw invalid();
   const seen = new Set<string>();
   const outcomes = value.outcomes.map((row: unknown) => {
-    if (!record(row) || typeof row.campaignId !== 'string' || !isControllerId(row.campaignId) || seen.has(row.campaignId) ||
+    if (!isRecord(row) || typeof row.campaignId !== 'string' || !isControllerId(row.campaignId) || seen.has(row.campaignId) ||
       typeof row.state !== 'string' || !['pending', 'in-flight', 'completed', 'held'].includes(row.state) || typeof row.attempted !== 'boolean' || !code(row.reasonCode)) throw invalid();
     seen.add(row.campaignId);
     return { campaignId: row.campaignId, state: row.state, attempted: row.attempted, reasonCode: row.reasonCode };
@@ -38,7 +36,7 @@ export function validateControllerStatus(value: unknown, controllerId: string): 
     if (!Array.isArray(value.topology) || value.topology.length > 64 || value.topology.length !== outcomes.length) throw invalid();
     const topologyIds = new Set<string>();
     topology = value.topology.map((node: unknown) => {
-      if (!record(node) || !isControllerId(node.campaignId) || !seen.has(node.campaignId) || topologyIds.has(node.campaignId)) throw invalid();
+      if (!isRecord(node) || !isControllerId(node.campaignId) || !seen.has(node.campaignId) || topologyIds.has(node.campaignId)) throw invalid();
       topologyIds.add(node.campaignId);
       const references = (input: unknown): string[] => {
         if (!Array.isArray(input) || input.length > 63 || !input.every((id) => isControllerId(id) && seen.has(id) && id !== node.campaignId) ||
@@ -74,7 +72,7 @@ export function validateControllerStatus(value: unknown, controllerId: string): 
     if (!Array.isArray(value.diagnostics) || value.diagnostics.length > outcomes.length) throw invalid();
     const diagnosed = new Set<string>();
     diagnostics = value.diagnostics.map((row: unknown) => {
-      if (!record(row) || !isControllerId(row.campaignId) || !seen.has(row.campaignId) || diagnosed.has(row.campaignId) ||
+      if (!isRecord(row) || !isControllerId(row.campaignId) || !seen.has(row.campaignId) || diagnosed.has(row.campaignId) ||
           outcomes.find(outcome => outcome.campaignId === row.campaignId)?.state === 'pending' ||
           typeof row.phase !== 'string' || !Object.hasOwn(PORTFOLIO_CONTROLLER_DIAGNOSTIC_CODES, row.phase) ||
           typeof row.code !== 'string' || !timestamp(row.at)) throw invalid();
@@ -86,7 +84,7 @@ export function validateControllerStatus(value: unknown, controllerId: string): 
   }
   if (value.control !== undefined) {
     const current = value.control;
-    if (!record(current) || typeof current.mode !== 'string' || !['open', 'drain'].includes(current.mode) || !Number.isInteger(current.sequence) ||
+    if (!isRecord(current) || typeof current.mode !== 'string' || !['open', 'drain'].includes(current.mode) || !Number.isInteger(current.sequence) ||
       (current.sequence as number) < 1 || (current.sequence as number) > 511 || !timestamp(current.requestedAt) ||
       !(current.acknowledgedAt === null || timestamp(current.acknowledgedAt))) throw invalid();
     control = { mode: current.mode as 'open' | 'drain', sequence: current.sequence as number,

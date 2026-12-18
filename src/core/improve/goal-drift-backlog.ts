@@ -70,9 +70,10 @@ import {
 import { planGoalDriftIdeas, type DriftGoal, type GoalDriftIdea } from '../fleet/goal-drift-ideas.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { defaultRouterRunsDir, readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { listGoals } from '../goals/store.js';
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Merge ledger tail bound — merge-events.jsonl is a small per-PR journal; 4 MiB covers months of queue traffic. */
 export const GOAL_DRIFT_MERGE_EVENTS_TAIL_BYTES = 4 * 1024 * 1024;
@@ -194,11 +195,6 @@ function defaultOpenGoals(): Array<{ id: string; objective: string; status: stri
   } catch {
     return [];
   }
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = 96): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const NO_CHANGE = 'If the window has rolled forward, merge velocity has recovered, the goal completed or was archived since, or the recorded merges trace to a bounded-tail edge or pinned ops machinery outside this repository — report no-change and name the evidence.';

@@ -241,7 +241,8 @@ import {
   EXPERIMENT_PASS_MAX_SIGNALS,
   experimentPassJournalPath,
 } from './experiment-pass-journal.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; event cells are bounded by kind × outcome, stalled cells by live experiments. */
 export const EXPERIMENT_BACKLOG_MAX_ITEMS = 8;
@@ -323,11 +324,6 @@ export interface ExperimentBacklogItemsOptions {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /**
  * Pure: classify one journal row's from→to transition into an adverse
@@ -475,7 +471,7 @@ export function foldStalledExperiments(
     if (!Number.isFinite(atMs) || atMs > nowMs + EXPERIMENT_FUTURE_SKEW_MS) continue;
     if (nowMs - atMs < stalledMs) continue;
     const reason = typeof row.record.outcome.reason === 'string' && row.record.outcome.reason !== ''
-      ? fieldText(row.record.outcome.reason)
+      ? fieldText(row.record.outcome.reason, 160)
       : null;
     out.push({ id: row.id, state: row.to, kind: row.record.kind, lastMs: atMs, reason });
   }

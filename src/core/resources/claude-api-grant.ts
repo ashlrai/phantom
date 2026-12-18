@@ -12,6 +12,7 @@ import type {
   ClaudeApiGrantHoldReason, ClaudeApiGrantObservationV1, ClaudeApiGrantRecordedObservation, ClaudeApiGrantReservation,
   ClaudeApiGrantResult, ClaudeApiGrantView, FreshClaudeApiGrantProof, ReadFreshClaudeApiGrantProof,
 } from './claude-api-grant-types.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const CLAUDE_API_GRANT_OBSERVATIONS_FILE = 'claude-api-grants.json';
 export const CLAUDE_API_GRANT_LEDGER_FILE = 'claude-api-grant-ledger.json';
@@ -32,9 +33,7 @@ function exact(value: unknown, keys: string[]): value is Row {
 }
 function text(value: unknown, expression: RegExp): value is string { return typeof value === 'string' && expression.test(value); }
 function money(value: unknown): value is string { return text(value, MONEY); }
-function iso(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 function date(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     Number.isFinite(Date.parse(`${value}T00:00:00.000Z`)) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
@@ -72,7 +71,7 @@ export function claudeApiGrantCutoff(value: unknown): { at: string; policy: 'exp
     if (value.precision === 'unknown') return null;
     if (!date(value.date) || value.timezone !== 'UTC') return null;
     if (value.precision === 'date' && value.instant === null) return { at: `${value.date}T00:00:00.000Z`, policy: 'expiry-day-start/v1' };
-    if (value.precision === 'instant' && iso(value.instant) && value.instant.slice(0, 10) === value.date) {
+    if (value.precision === 'instant' && canonicalTimestamp(value.instant) && value.instant.slice(0, 10) === value.date) {
       return { at: value.instant, policy: 'verified-instant/v1' };
     }
     return null;
@@ -84,7 +83,7 @@ export function parseClaudeApiGrantObservation(value: unknown, nowMs: number): C
       'totalUsdMicros', 'capturedAt', 'expiry', 'evidenceDigest']) || value.v !== 1 || value.kind !== 'claude-api-promotion' ||
       !text(value.observationId, ID) || !text(value.cycleId, ID) || !binding(value.binding) ||
       !(value.remainingUsdMicros === null || money(value.remainingUsdMicros)) || !(value.totalUsdMicros === null || money(value.totalUsdMicros)) ||
-      !iso(value.capturedAt) || Date.parse(value.capturedAt) > nowMs || !text(value.evidenceDigest, HASH) ||
+      !canonicalTimestamp(value.capturedAt) || Date.parse(value.capturedAt) > nowMs || !text(value.evidenceDigest, HASH) ||
       !exact(value.expiry, ['precision', 'date', 'timezone', 'instant'])) return null;
     const expiry = value.expiry;
     if (expiry.precision === 'unknown') {
@@ -102,7 +101,7 @@ export function parseClaudeApiGrantRecordedObservation(value: unknown, nowMs: nu
       'totalUsdMicros', 'capturedAt', 'expiry', 'evidenceDigest']) || value.v !== 1 || value.kind !== 'claude-api-promotion-history' ||
       value.binding !== null || value.cycleId !== null || !text(value.observationId, ID) ||
       !(value.remainingUsdMicros === null || money(value.remainingUsdMicros)) || !(value.totalUsdMicros === null || money(value.totalUsdMicros)) ||
-      !iso(value.capturedAt) || Date.parse(value.capturedAt) > nowMs || !text(value.evidenceDigest, HASH) ||
+      !canonicalTimestamp(value.capturedAt) || Date.parse(value.capturedAt) > nowMs || !text(value.evidenceDigest, HASH) ||
       !exact(value.expiry, ['precision', 'date', 'timezone', 'instant'])) return null;
     if (value.expiry.precision === 'unknown') {
       if (value.expiry.date !== null || value.expiry.timezone !== null || value.expiry.instant !== null) return null;
@@ -134,7 +133,7 @@ function validLedger(raw: unknown): raw is Ledger {
     const viaGateway = !!row && typeof row === 'object' && Object.prototype.hasOwnProperty.call(row, 'gateway');
     if (!exact(row, viaGateway ? [...ROW_KEYS, 'gateway'] : ROW_KEYS) || (viaGateway && !gatewayVia(row.gateway)) ||
       !text(row.id, ID) || ids.has(row.id) || !text(row.cycleId, ID) || !binding(row.binding) || !text(row.pricingDigest, HASH) ||
-      !money(row.maxUsdMicros) || BigInt(row.maxUsdMicros) === 0n || !money(row.heldUsdMicros) || !iso(row.createdAt) ||
+      !money(row.maxUsdMicros) || BigInt(row.maxUsdMicros) === 0n || !money(row.heldUsdMicros) || !canonicalTimestamp(row.createdAt) ||
       !['reserved', 'sent', 'unknown', 'settled', 'released'].includes(String(row.state)) ||
       !(row.providerRequestId === null || text(row.providerRequestId, MESSAGE_ID)) || !(row.actualUsdMicros === null || money(row.actualUsdMicros))) return false;
     if (row.state === 'settled' && (row.providerRequestId === null || row.actualUsdMicros === null || row.heldUsdMicros !== '0' || BigInt(row.actualUsdMicros) > BigInt(row.maxUsdMicros)) ||
@@ -144,7 +143,7 @@ function validLedger(raw: unknown): raw is Ledger {
     ids.add(row.id);
   }
   for (const row of raw.ceilings) {
-    if (!exact(row, ['organizationDigest', 'cycleId', 'usdMicros', 'cutoff']) || !text(row.organizationDigest, HASH) || !text(row.cycleId, ID) || !money(row.usdMicros) || !iso(row.cutoff)) return false;
+    if (!exact(row, ['organizationDigest', 'cycleId', 'usdMicros', 'cutoff']) || !text(row.organizationDigest, HASH) || !text(row.cycleId, ID) || !money(row.usdMicros) || !canonicalTimestamp(row.cutoff)) return false;
     const key = `${row.organizationDigest}:${row.cycleId}`; if (ceilings.has(key)) return false; ceilings.add(key);
   }
   return raw.rows.every(row => (raw.ceilings as Ledger['ceilings']).some(c => c.organizationDigest === (row as LedgerRow).binding.organizationDigest && c.cycleId === (row as LedgerRow).cycleId));
@@ -273,7 +272,7 @@ function proof(reader: ReadFreshClaudeApiGrantProof | undefined, nowMs: number):
   if (!reader) fail('proof-missing');
   let raw: unknown; try { raw = reader(); } catch { fail('proof-missing'); }
   if (!exact(raw, ['observation', 'observedAt', 'validUntil', 'funding', 'authority']) ||
-    !iso(raw.observedAt) || !iso(raw.validUntil) || !Number.isFinite(nowMs)) fail('proof-invalid');
+    !canonicalTimestamp(raw.observedAt) || !canonicalTimestamp(raw.validUntil) || !Number.isFinite(nowMs)) fail('proof-invalid');
   const row = parseClaudeApiGrantObservation(raw.observation, nowMs); if (!row) fail('proof-invalid');
   if (Date.parse(raw.observedAt) > nowMs || Date.parse(raw.validUntil) <= nowMs ||
     Date.parse(raw.validUntil) - Date.parse(raw.observedAt) > 60_000 || Date.parse(raw.validUntil) <= Date.parse(raw.observedAt) ||

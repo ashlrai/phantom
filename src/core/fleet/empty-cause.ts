@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readSource } from './runs-parked-queue.js';
+import { median } from '../util/median.js';
 
 export const EMPTY_CAUSES = ['sandbox_denied', 'no_candidate', 'precheck_skip', 'tool_missing', 'timeout', 'model_error', 'unknown'] as const;
 export type EmptyCause = (typeof EMPTY_CAUSES)[number];
@@ -211,12 +212,6 @@ export function emptyFinishes(ledger: string, now: number, hours: number): Empty
     });
   }
   return [...jobs.values()];
-}
-
-function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 /** Pure: classify and group. Top lines rank (lane, cause) pairs by count. */

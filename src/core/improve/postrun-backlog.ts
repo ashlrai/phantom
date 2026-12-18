@@ -116,7 +116,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
 export const POSTRUN_MAX_ITEMS = 8;
@@ -145,8 +146,7 @@ export const POSTRUN_MIN_DAYS = 2;
 export const POSTRUN_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded detail strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 3;
 /** Job ids are dispatchd's own JID shape (contrib/mac/dispatchd.py). */
@@ -187,11 +187,6 @@ export interface PostrunItemsOptions {
 
 const LINE_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$/;
 const JOB_TOKEN_RE = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:\s+(.*))?$/s;
-
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
@@ -260,7 +255,7 @@ export function parsePostrunLog(text: string): PostrunRow[] {
       utcDay: utcDayOf(stamp.ms),
       job,
       kind,
-      detail: detail !== null && detail.trim() !== '' ? fieldText(detail) : null,
+      detail: detail !== null && detail.trim() !== '' ? fieldText(detail, 160) : null,
     });
   }
   return rows;
@@ -298,7 +293,7 @@ function trackRow(track: PostrunTrack, row: PostrunRow): void {
   track.lastMs = Math.max(track.lastMs, row.atMs);
   track.jobs.add(row.job);
   if (row.detail !== null) {
-    const text = fieldText(row.detail);
+    const text = fieldText(row.detail, 160);
     if (text !== '' && !track.details.includes(text) && track.details.length < PROMPT_DETAILS_MAX) {
       track.details.push(text);
     }

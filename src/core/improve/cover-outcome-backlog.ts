@@ -122,6 +122,7 @@ import {
   type CoverOutcomeTally,
 } from '../router/cover-outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { rateText } from './backlog-shared.js';
 
 export {
   COVER_OUTCOMES_MAX_CELLS,
@@ -269,11 +270,6 @@ function coverageText(read: RouterOutcomeRead): string {
   if (read.revert_ledger_state !== 'read') parts.push(`the revert-outcomes ledger is ${read.revert_ledger_state}, so scan-detected reverts are unrecorded — a reverted cover can read held`);
   if (read.authority_state !== 'read' && read.authority_state !== 'skipped') parts.push(`the authority ledger is ${read.authority_state}, so authority-joined reverts are unrecorded`);
   return parts.length === 0 ? '' : ` Coverage: ${parts.join('; ')}.`;
-}
-
-/** `rate=share(known)` over a recorded rate; 'unknown' when the fold recorded no denominator — never a guessed zero. */
-function rateText(rate: number | null, known: number, label: string): string {
-  return rate === null ? `${label}=unknown` : `${label}=${rate}(${known} known)`;
 }
 
 /** The recorded reason label as prompt text — scrubbed and flattened, never quoted raw across lines. */

@@ -81,7 +81,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, eventMs } from './backlog-shared.js';
 
 /** Most items one discovery pass emits from this feed (hard cap below). */
 export const PUBLISH_DRIP_BACKLOG_MAX_ITEMS = 6;
@@ -116,8 +117,7 @@ export const PUBLISH_DRIP_EVENTS_MIN_DAYS = 2;
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Job ids quoted inside one prompt; the count stays exact. */
 const SAMPLE_JOBS = 8;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
@@ -127,7 +127,7 @@ const FUTURE_SKEW_MS = 60_000;
 
 // The runs-root journal's own line grammar — the same stamps remap-backlog reads as UTC.
 const EVENT = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([A-Z][A-Z0-9_-]{0,63})(?: (.*))?$/;
-const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
+
 /** `PHANTOM_DRIP hold <job> open_prs=<n|None>` — the only body dispatchd's drip branch writes. */
 const DRIP_BODY = /^hold ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) open_prs=(\d+|None)$/;
 
@@ -209,17 +209,6 @@ export interface PublishDripOpenPrs {
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-/**
- * The log's local wall-time stamps carry no zone; reading them as UTC
- * keeps every row on one clock — the same convention remap-backlog and
- * lane-empty-streak apply to this journal.
- */
-function eventMs(date: string, clock: string): number {
-  if (!CLOCK.test(clock)) return NaN;
-  const ms = Date.parse(date + 'T' + clock + 'Z');
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
-}
 
 /**
  * Pure: fold one journal tail into the PHANTOM_DRIP cell. Only lines
@@ -320,13 +309,8 @@ export function parseOpenPrsCache(text: string): PublishDripOpenPrs | null {
   return { count, epochMs };
 }
 
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function sampleJobs(jobs: readonly string[]): string {
-  const safe = jobs.filter(job => SAFE_JOB_ID.test(job)).map(job => fieldText(job)).slice(0, SAMPLE_JOBS);
+  const safe = jobs.filter(job => SAFE_JOB_ID.test(job)).map(job => fieldText(job, 160)).slice(0, SAMPLE_JOBS);
   return safe.join(', ');
 }
 

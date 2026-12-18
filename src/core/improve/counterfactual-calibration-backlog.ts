@@ -82,7 +82,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import { loadConfigReadOnly } from '../config.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are per judge engine / work source plus a handful of machinery states. */
 export const COUNTERFACTUAL_BACKLOG_MAX_ITEMS = 8;
@@ -114,8 +115,6 @@ export const COUNTERFACTUAL_SOURCE_ACCURACY_POOR = 0.5;
 const COUNTERFACTUAL_MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Report-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 96;
 
 export interface CounterfactualCalibrationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -131,12 +130,6 @@ export interface CounterfactualCalibrationItemsOptions {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-/** Report-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null | undefined, max = FIELD_MAX): string {
-  if (value === null || value === undefined) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const isNum = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isObj = (value: unknown): value is Record<string, unknown> =>
@@ -371,7 +364,7 @@ function reportStaleSignal(report: CalibrationReport, ageDays: number): Signal {
 }
 
 function judgeDegradedSignal(report: CalibrationReport, cell: ReportJudge): Signal {
-  const engine = fieldText(cell.engine) || 'unknown';
+  const engine = fieldText(cell.engine, 96) || 'unknown';
   const display = engine.length > 80 ? `${engine.slice(0, 79)}…` : engine;
   const agreementsText = cell.agreements === null ? '' : ` (${cell.agreements} agreement(s))`;
   return {
@@ -395,7 +388,7 @@ function judgeDegradedSignal(report: CalibrationReport, cell: ReportJudge): Sign
 }
 
 function sourceDegradedSignal(report: CalibrationReport, cell: ReportSource): Signal {
-  const source = fieldText(cell.source) || 'unknown';
+  const source = fieldText(cell.source, 96) || 'unknown';
   const display = source.length > 80 ? `${source.slice(0, 79)}…` : source;
   const agreementsText = cell.agreements === null ? '' : ` (${cell.agreements} agreement(s))`;
   return {

@@ -96,7 +96,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; channel cells are bounded by channel diversity. */
 export const ORDER_NOTICE_MAX_ITEMS = 8;
@@ -170,11 +171,6 @@ export interface OrderNoticeCell {
   lastSeen: string | null;
   /** True when the source ledger's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const inWindow = (atMs: number, cutoffMs: number, nowMs: number): boolean =>

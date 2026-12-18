@@ -87,6 +87,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerLane } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { bump } from './backlog-shared.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** Items one call may emit; cells are bounded by action x reason diversity. */
 export const LAUNCH_RETRY_MAX_ITEMS = 10;
@@ -172,10 +174,6 @@ export interface LaunchRetryCell {
   lastSeen: string | null;
 }
 
-function dayOf(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
 interface LaunchRetryRow {
   kind: LaunchRetryKind;
   reason: string;
@@ -212,10 +210,6 @@ function parseLaunchRetryRow(row: Record<string, unknown>): LaunchRetryRow | nul
   const failureClass = typeof failureClassRaw === 'string' && LAUNCH_RETRY_CLASSES.has(failureClassRaw)
     ? failureClassRaw : 'unrecorded';
   return { kind, reason, lane, failureClass, attempt: boundedInt(row['attempt']), job };
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>): LaunchRetryTally[] {
@@ -271,7 +265,7 @@ export function foldLaunchRetryCells(text: string, nowMs: number, windowMs: numb
     }
     cell.rows += 1;
     cell.jobIds.add(parsed.job);
-    cell.days.add(dayOf(ms));
+    cell.days.add(utcDay(ms));
     bump(cell.lanes, parsed.lane);
     bump(cell.classes, parsed.failureClass);
     if (parsed.attempt !== null) cell.maxAttempt = cell.maxAttempt === null ? parsed.attempt : Math.max(cell.maxAttempt, parsed.attempt);

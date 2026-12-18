@@ -80,12 +80,13 @@
 import { createHash } from 'node:crypto';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import {
   readDispatchManifestEventsDetailed,
   type DispatchManifestEvent,
 } from '../fleet/dispatch-manifest.js';
 import { isRecord } from '../util/is-record.js';
+import { fieldText, seenText } from './backlog-shared.js';
 
 /** Evidence window: one week of dated partitions, matching sibling feeds. */
 export const DISPATCH_MANIFEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -197,11 +198,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 const inWindow = (atMs: number, windowStartMs: number, nowMs: number): boolean =>
   atMs >= windowStartMs && atMs <= nowMs + DISPATCH_MANIFEST_FUTURE_SKEW_MS;
-
-/** Ledger-adjacent text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 /**
  * Parse a WorkItem id `${repo}:${source}:${rest}` → {repo, source}.
@@ -514,13 +510,6 @@ const NO_CHANGE = 'If the window has rolled forward, the unplaced work was a tra
 function daysText(days: readonly string[]): string {
   const shown = days.slice(0, MAX_PROMPT_DAYS).join(', ');
   return days.length > MAX_PROMPT_DAYS ? `${shown} (+${days.length - MAX_PROMPT_DAYS} more)` : shown;
-}
-
-function seenText(firstSeen: string | null, lastSeen: string | null): string {
-  if (firstSeen === null || lastSeen === null) return '';
-  return firstSeen === lastSeen
-    ? ` Recorded ${firstSeen}.`
-    : ` Recorded ${firstSeen} through ${lastSeen}.`;
 }
 
 function boundText(cell: { lowerBound: boolean }, coverage: DispatchManifestCoverage): string {

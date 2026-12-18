@@ -15,6 +15,7 @@ import type {
 } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { optionalBoolean } from './policy-assignment-identity.js';
+import { asFiniteNumber } from '../util/is-finite-number.js';
 
 export const ROUTER_POLICY_VERSION = 'fleet-router-v1';
 
@@ -65,23 +66,19 @@ function boundedText(value: unknown, max: number): string | undefined {
   return text.length > max ? `${text.slice(0, max - 3)}...` : text;
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
 function nonNegativeNumber(value: unknown): number | undefined {
-  const n = finiteNumber(value);
+  const n = asFiniteNumber(value);
   return n !== undefined && n >= 0 ? n : undefined;
 }
 
 function nonNegativeInteger(value: unknown): number | undefined {
-  const n = finiteNumber(value);
+  const n = asFiniteNumber(value);
   if (n === undefined) return undefined;
   return Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.trunc(n)));
 }
 
 function ratio(value: unknown): number | undefined {
-  const n = finiteNumber(value);
+  const n = asFiniteNumber(value);
   if (n === undefined) return undefined;
   return Math.max(0, Math.min(1, Math.round(n * 1_000) / 1_000));
 }
@@ -251,12 +248,12 @@ export function runEventSummary(input: RunEventSummary | undefined): RunEventSum
   const status = boundedText(input.status, 80);
   const outcome = boundedText(input.outcome, 80);
   const proposalId = boundedText(input.proposalId, MAX_ID);
-  const diffFiles = finiteNumber(input.diffFiles);
-  const diffLines = finiteNumber(input.diffLines);
-  const tokensIn = finiteNumber(input.tokensIn);
-  const tokensOut = finiteNumber(input.tokensOut);
-  const costUsd = finiteNumber(input.costUsd);
-  const durationMs = finiteNumber(input.durationMs);
+  const diffFiles = asFiniteNumber(input.diffFiles);
+  const diffLines = asFiniteNumber(input.diffLines);
+  const tokensIn = asFiniteNumber(input.tokensIn);
+  const tokensOut = asFiniteNumber(input.tokensOut);
+  const costUsd = asFiniteNumber(input.costUsd);
+  const durationMs = asFiniteNumber(input.durationMs);
   const proposalCreated = optionalBoolean(input.proposalCreated);
   const cacheHit = optionalBoolean(input.cacheHit);
   const contextSummary = runContextSummary(input.contextSummary);
@@ -291,7 +288,7 @@ export function evidenceOutcomeSummary(
   const riskClass = boundedText(input.riskClass, 40);
   const policyAction = boundedText(input.policyAction, 80);
   const policyTier = boundedText(input.policyTier, 80);
-  const gateCount = finiteNumber(input.gateCount);
+  const gateCount = asFiniteNumber(input.gateCount);
   const verificationPassed = optionalBoolean(input.verificationPassed);
   const policyAllowed = optionalBoolean(input.policyAllowed);
   return {

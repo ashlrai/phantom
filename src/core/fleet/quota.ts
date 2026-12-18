@@ -51,6 +51,7 @@ import {
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameIdentity } from '../util/fs-identity.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -235,14 +236,6 @@ export function fleetQuotaReservationLockPath(): string {
 
 function freshQuota(): FleetQuota {
   return { events: [] };
-}
-
-
-function sameIdentity(
-  left: Pick<BigIntStats, 'dev' | 'ino'>,
-  right: Pick<BigIntStats, 'dev' | 'ino'>,
-): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function safeQuotaDirectory(stat: BigIntStats): boolean {

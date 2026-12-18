@@ -8,6 +8,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSyn
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { asRecord } from '../util/is-record.js';
 
 // The hosted workflow executes this file directly with Node's type stripping.
 function readEnvironmentCredential(envKey: string): string | undefined {
@@ -166,7 +167,7 @@ export function finalizeRunsQuery(now: string, page: number): string {
 }
 
 function finalizeRunRecord(row: unknown): FinalizeRunRecord {
-  const item = record(row);
+  const item = asRecord(row);
   const identity = finalizeRunIdentity(text(item?.display_title) ?? text(item?.name));
   return {
     status: text(item?.status) ?? '',
@@ -181,7 +182,7 @@ function finalizeRunRecord(row: unknown): FinalizeRunRecord {
 export async function listFinalizeRuns(read: (path: string) => Promise<unknown>, now: string): Promise<FinalizeRunRecord[]> {
   const runs: FinalizeRunRecord[] = [];
   for (let page = 1; page <= FINALIZE_RUN_PAGE_CAP; page += 1) {
-    const listed = record(await read(finalizeRunsQuery(now, page)));
+    const listed = asRecord(await read(finalizeRunsQuery(now, page)));
     if (!listed || !Array.isArray(listed.workflow_runs)) throw new Error('incomplete finalize run inventory');
     const rows = listed.workflow_runs;
     runs.push(...rows.map(finalizeRunRecord));
@@ -361,7 +362,7 @@ function releaseTrainStopRecord(value: unknown): value is {
   at: string;
   variableWasOn: boolean | null;
 } {
-  const row = record(value);
+  const row = asRecord(value);
   if (!row) return false;
   return row['schema'] === RELEASE_TRAIN_STOP_SCHEMA
     && typeof row['at'] === 'string' && Number.isFinite(Date.parse(row['at']))
@@ -601,30 +602,30 @@ export async function containsActiveMajorNomination(
   if (!VERSION.test(masterVersion) || !parts.every(Number.isSafeInteger) || !isNextCanonicalMajor(masterVersion, version)) return false;
   const baseline = currentTagPresent ? masterVersion : parts[2]! > 0 ? `${parts[0]}.${parts[1]}.${parts[2]! - 1}` : null;
   if (!baseline || headTag !== `v${baseline}`) return false;
-  const compare = record(await read(`${base}/compare/${tagSha}...${masterSha}`));
+  const compare = asRecord(await read(`${base}/compare/${tagSha}...${masterSha}`));
   const aheadBy = compare?.ahead_by;
   if (compare?.status !== 'ahead' || typeof aheadBy !== 'number' || !Number.isSafeInteger(aheadBy) || aheadBy <= 0) return false;
   const commits: unknown[] = Array.isArray(compare.commits) && compare.commits.length >= aheadBy ? compare.commits : [];
   if (commits.length === 0) {
     for (let page = 1; page <= 10; page += 1) {
-      const batch = record(await read(`${base}/compare/${tagSha}...${masterSha}?per_page=100&page=${page}`));
+      const batch = asRecord(await read(`${base}/compare/${tagSha}...${masterSha}?per_page=100&page=${page}`));
       if (!Array.isArray(batch?.commits) || batch.commits.length === 0) break;
       commits.push(...batch.commits);
       if (commits.length >= aheadBy || batch.commits.length < 100) break;
     }
   }
-  if (commits.length !== aheadBy || record(commits.at(-1))?.sha !== masterSha) return false;
+  if (commits.length !== aheadBy || asRecord(commits.at(-1))?.sha !== masterSha) return false;
   const shas = new Set<string>();
   let nomination: { version: string; sha: string } | null = null;
   for (const raw of commits) {
-    const row = record(raw), sha = text(row?.sha), message = text(record(row?.commit)?.message);
+    const row = asRecord(raw), sha = text(row?.sha), message = text(asRecord(row?.commit)?.message);
     if (!sha || !SHA.test(sha) || shas.has(sha) || message === null) return false;
     shas.add(sha);
     const matches = [...message.matchAll(/^\s*Release-As:\s*v?([^\s]+)\s*$/gim)].map(match => match[1]!);
     if (matches.length > 0) nomination = new Set(matches).size === 1 ? { version: matches[0]!, sha } : null;
   }
   if (nomination?.version !== version) return false;
-  const included = record(await read(`${base}/compare/${nomination.sha}...${prSha}`));
+  const included = asRecord(await read(`${base}/compare/${nomination.sha}...${prSha}`));
   return included?.status === 'ahead' || included?.status === 'identical';
 }
 
@@ -1103,10 +1104,6 @@ export function markWritesApplied(state: TrainState): TrainState {
   return { ...state, steps, next: state.advance ? 'release-pr' : next };
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 function text(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
@@ -1127,9 +1124,9 @@ function isPendingRunStatus(status: unknown): boolean {
 }
 
 async function readPackageVersionAt(read: (path: string) => Promise<unknown>, sha: string): Promise<string | null> {
-  const content = record(await read(`repos/${REPOSITORY}/contents/package.json?ref=${sha}`));
+  const content = asRecord(await read(`repos/${REPOSITORY}/contents/package.json?ref=${sha}`));
   if (content?.encoding !== 'base64' || typeof content.content !== 'string') return null;
-  const pkg = record(JSON.parse(Buffer.from(content.content.replace(/\s/g, ''), 'base64').toString('utf8')));
+  const pkg = asRecord(JSON.parse(Buffer.from(content.content.replace(/\s/g, ''), 'base64').toString('utf8')));
   if (pkg?.name !== '@ashlr/phantom' || typeof pkg.version !== 'string' || !VERSION.test(pkg.version)) return null;
   return pkg.version;
 }
@@ -1149,19 +1146,19 @@ async function listLatestActionsCheckRuns(
   const collected: { name: string; status: string; conclusion: string | null; appId: number }[] = [];
   let total: number | null = null;
   for (let page = 1; page <= 10; page += 1) {
-    const listed = record(await read(`repos/${REPOSITORY}/commits/${sha}/check-runs?filter=latest&app_id=${ACTIONS_APP_ID}&per_page=100&page=${page}`));
+    const listed = asRecord(await read(`repos/${REPOSITORY}/commits/${sha}/check-runs?filter=latest&app_id=${ACTIONS_APP_ID}&per_page=100&page=${page}`));
     const batch = listed && Array.isArray(listed.check_runs) ? listed.check_runs : null;
     const pageTotal = listed && Number.isInteger(listed.total_count) ? Number(listed.total_count) : null;
     if (!batch || pageTotal === null || pageTotal < 0) return null;
     if (total === null) total = pageTotal;
     else if (pageTotal !== total) return null;
     for (const row of batch) {
-      const item = record(row);
+      const item = asRecord(row);
       collected.push({
         name: text(item?.name) ?? '',
         status: text(item?.status) ?? '',
         conclusion: text(item?.conclusion),
-        appId: Number(record(item?.app)?.id),
+        appId: Number(asRecord(item?.app)?.id),
       });
     }
     if (batch.length < 100) break;
@@ -1185,7 +1182,7 @@ async function ancestorReleaseMessage(read: (path: string) => Promise<unknown>, 
   const rows = await read(`repos/${REPOSITORY}/commits?sha=${tag.sha}&per_page=30`);
   if (!Array.isArray(rows)) return null;
   for (const row of rows) {
-    const message = text(record(record(row)?.commit)?.message) ?? '';
+    const message = text(asRecord(asRecord(row)?.commit)?.message) ?? '';
     if (isReleasePleaseCommit(message, version)) return message;
   }
   return null;
@@ -1209,9 +1206,9 @@ const RELEASE_PR_EJECTION = 'query($id:ID!){node(id:$id){... on PullRequest{head
 
 function graphqlNode(call: (method: string, path: string, body?: unknown) => string, query: string, nodeId: string): Record<string, unknown> | null {
   const payload: unknown = JSON.parse(call('POST', 'graphql', { query, variables: { id: nodeId } }));
-  const errors = record(payload)?.errors;
+  const errors = asRecord(payload)?.errors;
   if (Array.isArray(errors) && errors.length > 0) throw new Error('release queue state unavailable');
-  return record(record(record(payload)?.data)?.node);
+  return asRecord(asRecord(asRecord(payload)?.data)?.node);
 }
 
 /**
@@ -1234,11 +1231,11 @@ export async function releasePrMergeQueueState(
   let headCommittedAt: string | null = null;
   try {
     const detail = graphqlNode(call, RELEASE_PR_EJECTION, nodeId);
-    const items = record(detail?.timelineItems)?.nodes;
-    const events = Array.isArray(items) ? items.map(record) : [];
-    const last = record(events.at(-1));
+    const items = asRecord(detail?.timelineItems)?.nodes;
+    const events = Array.isArray(items) ? items.map(asRecord) : [];
+    const last = asRecord(events.at(-1));
     ejectedAt = last?.__typename === 'RemovedFromMergeQueueEvent' ? text(last.createdAt) : null;
-    headCommittedAt = text(record(record(detail?.headRef)?.target)?.committedDate);
+    headCommittedAt = text(asRecord(asRecord(detail?.headRef)?.target)?.committedDate);
   } catch {
     ejectedAt = null;
     headCommittedAt = null;
@@ -1264,9 +1261,9 @@ export async function observeTrain(
   },
   mergeQueueLookup: (nodeId: string) => Promise<ReleasePrQueueState> = releasePrMergeQueueState,
 ): Promise<TrainObservation> {
-  const repo = record(await read(`repos/${REPOSITORY}`));
+  const repo = asRecord(await read(`repos/${REPOSITORY}`));
   if (repo?.id !== REPOSITORY_ID || repo.full_name !== REPOSITORY) throw new Error('unexpected repository');
-  const master = record(await read(`repos/${REPOSITORY}/commits/master`));
+  const master = asRecord(await read(`repos/${REPOSITORY}/commits/master`));
   const masterSha = text(master?.sha);
   if (!masterSha || !SHA.test(masterSha)) throw new Error('master identity unavailable');
   const masterVersion = await readPackageVersionAt(read, masterSha);
@@ -1275,21 +1272,21 @@ export async function observeTrain(
   let aheadBy = 0;
   const current = await read(`repos/${REPOSITORY}/git/ref/tags/v${masterVersion}`);
   if (current !== null) {
-    const ref = record(current);
-    const object = record(ref?.object);
+    const ref = asRecord(current);
+    const object = asRecord(ref?.object);
     if (ref?.ref !== `refs/tags/v${masterVersion}` || !object) throw new Error('current tag is not a commit');
     const tagSha = await peeledTagCommit(read, object);
-    const tagged = record(await read(`repos/${REPOSITORY}/commits/${tagSha}`));
-    lastTaggedAt = text(record(record(tagged?.commit)?.committer)?.date);
-    const compare = record(await read(`repos/${REPOSITORY}/compare/${tagSha}...${masterSha}`));
+    const tagged = asRecord(await read(`repos/${REPOSITORY}/commits/${tagSha}`));
+    lastTaggedAt = text(asRecord(asRecord(tagged?.commit)?.committer)?.date);
+    const compare = asRecord(await read(`repos/${REPOSITORY}/compare/${tagSha}...${masterSha}`));
     if (compare?.status === 'ahead' && Number.isInteger(compare.ahead_by)) aheadBy = Number(compare.ahead_by);
     else if (compare?.status === 'identical') aheadBy = 0;
     else throw new Error('current tag is not an ancestor of master');
   }
   const tagRows = await pages(read, `repos/${REPOSITORY}/tags`);
   const tags = tagRows.map((row) => {
-    const item = record(row);
-    return { name: text(item?.name) ?? '', sha: text(record(item?.commit)?.sha) ?? '' };
+    const item = asRecord(row);
+    return { name: text(item?.name) ?? '', sha: text(asRecord(item?.commit)?.sha) ?? '' };
   }).filter((tag) => TAG.test(tag.name));
   // Validate each candidate after the ancestor walk; a newer unrelated tag
   // must not hide the latest actual release.
@@ -1300,10 +1297,10 @@ export async function observeTrain(
   while (remaining.length > 0) {
     const newest = newestTag(remaining);
     if (!newest) break;
-    const commit = record(await read(`repos/${REPOSITORY}/commits/${newest.sha}`));
-    const message = text(record(commit?.commit)?.message) ?? '';
-    const committedAt = text(record(record(commit?.commit)?.committer)?.date);
-    const compare = record(await read(`repos/${REPOSITORY}/compare/${newest.sha}...${masterSha}`));
+    const commit = asRecord(await read(`repos/${REPOSITORY}/commits/${newest.sha}`));
+    const message = text(asRecord(commit?.commit)?.message) ?? '';
+    const committedAt = text(asRecord(asRecord(commit?.commit)?.committer)?.date);
+    const compare = asRecord(await read(`repos/${REPOSITORY}/compare/${newest.sha}...${masterSha}`));
     const status = text(compare?.status);
     const ancestry: Ancestry = status === 'ahead' ? 'ancestor' : status === 'identical' ? 'identical' : status === 'diverged' ? 'diverged' : status === 'behind' ? 'behind' : 'unknown';
     const candidate: NonNullable<TrainObservation['head']> = { tag: newest.name, sha: newest.sha, message, ancestry, compareStatus: status ?? 'unknown', committedAt };
@@ -1330,11 +1327,11 @@ export async function observeTrain(
   }
   const releaseRows = await pages(read, `repos/${REPOSITORY}/releases`);
   const releases: ReleaseRow[] = releaseRows.map((row) => {
-    const item = record(row);
+    const item = asRecord(row);
     const id = item?.id;
     if (!Number.isSafeInteger(id) || Number(id) <= 0) throw new Error('invalid release id');
     const assets = Array.isArray(item?.assets) ? item.assets.map((asset) => {
-      const entry = record(asset);
+      const entry = asRecord(asset);
       return { name: text(entry?.name) ?? '', created_at: text(entry?.created_at) };
     }) : [];
     return {
@@ -1348,27 +1345,27 @@ export async function observeTrain(
   if (!Array.isArray(refRows)) throw new Error('incomplete release inventory');
   const pulls: unknown[] = [];
   for (const row of refRows) {
-    const name = text(record(row)?.ref)?.replace(/^refs\/heads\//, '');
+    const name = text(asRecord(row)?.ref)?.replace(/^refs\/heads\//, '');
     if (!name?.startsWith('release-please--')) continue;
     const head = encodeURIComponent(`${REPOSITORY.split('/')[0]}:${name}`);
     pulls.push(...await pages(read, `repos/${REPOSITORY}/pulls?state=open&head=${head}`));
   }
   const candidates = pulls.filter((row) => {
-    const item = record(row);
+    const item = asRecord(row);
     const title = text(item?.title) ?? '';
-    const headRef = text(record(item?.head)?.ref) ?? '';
+    const headRef = text(asRecord(item?.head)?.ref) ?? '';
     return /^chore\([^)]+\): release \d+\.\d+\.\d+/.test(title) && headRef.startsWith('release-please--');
   });
   if (candidates.length > 1) throw new Error('multiple open release pull requests');
   let openReleasePr: TrainObservation['openReleasePr'] = null;
   let nominatedMajor: TrainObservation['nominatedMajor'];
-  const listed = record(candidates[0]);
+  const listed = asRecord(candidates[0]);
   if (listed && Number.isSafeInteger(listed.number)) {
-    const detail = record(await read(`repos/${REPOSITORY}/pulls/${Number(listed.number)}`));
+    const detail = asRecord(await read(`repos/${REPOSITORY}/pulls/${Number(listed.number)}`));
     const title = text(detail?.title) ?? '';
     const version = /^chore\([^)]+\): release (\d+\.\d+\.\d+)/.exec(title)?.[1];
-    const headRef = text(record(detail?.head)?.ref) ?? '';
-    const headSha = text(record(detail?.head)?.sha) ?? '';
+    const headRef = text(asRecord(detail?.head)?.ref) ?? '';
+    const headSha = text(asRecord(detail?.head)?.sha) ?? '';
     const nodeId = text(detail?.node_id) ?? '';
     const pullState = detail?.merged_at ? 'MERGED' : 'OPEN';
     if (!version || !headRef.startsWith('release-please--') || !SHA.test(headSha) || !PULL_NODE.test(nodeId)) throw new Error('invalid release pull request');
@@ -1379,8 +1376,8 @@ export async function observeTrain(
     if (detail && detail.state === 'open' && detail.draft === false && detail.merged_at === null
       && title === `chore(master): release ${version}` && isNextCanonicalMajor(masterVersion, version)
       && headRef === 'release-please--branches--master--components--phantom'
-      && record(record(detail.head)?.repo)?.full_name === REPOSITORY
-      && record(record(detail.base)?.repo)?.full_name === REPOSITORY && record(detail.base)?.ref === 'master') {
+      && asRecord(asRecord(detail.head)?.repo)?.full_name === REPOSITORY
+      && asRecord(asRecord(detail.base)?.repo)?.full_name === REPOSITORY && asRecord(detail.base)?.ref === 'master') {
       // Major nomination belongs to the hosted checkout. Installed CLI consumers
       // can inspect train state without activating the hosted scheduler's policy.
       const scheduler = new URL('../../../.github/scripts/release-cadence.mjs', import.meta.url);
@@ -1419,7 +1416,7 @@ export async function observeTrain(
       // defers writes to this PR rather than enqueueing stale evidence or
       // planning a blind sync, while the rest of the observation completes.
       try {
-        const compare = record(await read(`repos/${REPOSITORY}/compare/${masterSha}...${openReleasePr.headSha}`));
+        const compare = asRecord(await read(`repos/${REPOSITORY}/compare/${masterSha}...${openReleasePr.headSha}`));
         const status = text(compare?.status);
         if (status === 'behind' || status === 'diverged') openReleasePr.branchSyncDue = true;
         else if (status !== 'ahead' && status !== 'identical') openReleasePr.branchSyncUnknown = true;
@@ -1441,8 +1438,8 @@ export async function observeTrain(
   const audited = head ? await auditRun(read, head.sha) : { audit: null, pending: false };
   const attested = found.build ? await attestRun(read, found.build.runId, found.build.attempt) : { attest: null, pending: false };
   const npm = await read(`registry/npm/@ashlr/phantom/${version}`);
-  const npmRecord = record(npm);
-  const integrity = text(record(npmRecord?.dist)?.integrity) ?? '';
+  const npmRecord = asRecord(npm);
+  const integrity = text(asRecord(npmRecord?.dist)?.integrity) ?? '';
   let npmPublish: TrainObservation['npmPublish'] = null;
   if (SHA512_INTEGRITY.test(integrity)) {
     try {
@@ -1474,7 +1471,7 @@ export async function observeTrain(
     ...(masterCi ? { masterCi } : {}),
     attest: attested.attest, attestPending: attested.pending, audit: audited.audit, auditPending: audited.pending,
     npmPublished: npm === null ? false : npmRecord?.version === version ? true : null,
-    npmAt: text(npmRecord?.time) ?? (npmRecord && record(npmRecord.time)?.[version] ? String(record(npmRecord.time)?.[version]) : null),
+    npmAt: text(npmRecord?.time) ?? (npmRecord && asRecord(npmRecord.time)?.[version] ? String(asRecord(npmRecord.time)?.[version]) : null),
     npmPublish,
     finalizePending,
     finalizeRuns,
@@ -1490,9 +1487,9 @@ async function peeledTagCommit(read: (path: string) => Promise<unknown>, object:
     const annotation = text(current.sha) ?? '';
     if (depth >= 4 || !SHA.test(annotation) || seen.has(annotation)) throw new Error('current tag is not a commit');
     seen.add(annotation);
-    const tag = record(await read(`repos/${REPOSITORY}/git/tags/${annotation}`));
+    const tag = asRecord(await read(`repos/${REPOSITORY}/git/tags/${annotation}`));
     if (text(tag?.sha) !== annotation) throw new Error('current tag is not a commit');
-    current = record(tag?.object);
+    current = asRecord(tag?.object);
     if (!current) throw new Error('current tag is not a commit');
   }
   const sha = text(current?.sha) ?? '';
@@ -1501,7 +1498,7 @@ async function peeledTagCommit(read: (path: string) => Promise<unknown>, object:
 }
 
 function checkContext(value: unknown): string | null {
-  const name = text(record(value)?.context) ?? (typeof value === 'string' ? value : null);
+  const name = text(asRecord(value)?.context) ?? (typeof value === 'string' ? value : null);
   return name && name.length > 0 && name.length <= 128 && !name.includes('\n') ? name : null;
 }
 
@@ -1511,9 +1508,9 @@ async function requiredCheckNames(read: (path: string) => Promise<unknown>): Pro
   const rules = await read(`repos/${REPOSITORY}/rules/branches/master`);
   if (Array.isArray(rules)) {
     for (const rule of rules) {
-      const item = record(rule);
+      const item = asRecord(rule);
       if (item?.type !== 'required_status_checks') continue;
-      const checks = record(item.parameters)?.required_status_checks;
+      const checks = asRecord(item.parameters)?.required_status_checks;
       if (!Array.isArray(checks)) continue;
       for (const check of checks) {
         const name = checkContext(check);
@@ -1521,8 +1518,8 @@ async function requiredCheckNames(read: (path: string) => Promise<unknown>): Pro
       }
     }
   }
-  const branch = record(await read(`repos/${REPOSITORY}/branches/master`));
-  const contexts = record(record(branch?.protection)?.required_status_checks)?.contexts;
+  const branch = asRecord(await read(`repos/${REPOSITORY}/branches/master`));
+  const contexts = asRecord(asRecord(branch?.protection)?.required_status_checks)?.contexts;
   if (Array.isArray(contexts)) {
     for (const context of contexts) {
       const name = checkContext(context);
@@ -1541,7 +1538,7 @@ async function requiredCiOnSha(read: (path: string) => Promise<unknown>, sha: st
 async function publishedFeedVersion(read: (path: string) => Promise<unknown>, releases: ReleaseRow[], tag: string | null): Promise<string | null> {
   const row = tag ? releases.find((release) => release.tag_name === tag) : undefined;
   if (!row || row.draft) return null;
-  const body = record(await read('updater/latest.json'));
+  const body = asRecord(await read('updater/latest.json'));
   const version = text(body?.version);
   return version && VERSION.test(version) ? version : null;
 }
@@ -1549,19 +1546,19 @@ async function publishedFeedVersion(read: (path: string) => Promise<unknown>, re
 export function admitCiRun(run: Record<string, unknown>, sha: string, tag: string): boolean {
   if (run.head_sha !== sha || run.path !== '.github/workflows/ci.yml') return false;
   if (run.event !== 'workflow_dispatch' && run.event !== 'schedule') return false;
-  if (text(record(run.repository)?.full_name) !== REPOSITORY) return false;
-  if (text(record(run.head_repository)?.full_name) !== REPOSITORY) return false;
+  if (text(asRecord(run.repository)?.full_name) !== REPOSITORY) return false;
+  if (text(asRecord(run.head_repository)?.full_name) !== REPOSITORY) return false;
   return run.head_branch === 'master' || run.head_branch === tag;
 }
 
 async function successfulRun(read: (path: string) => Promise<unknown>, workflow: string, sha: string, tag: string): Promise<{ build: TrainObservation['build']; pending: boolean; pushCiRed: boolean }> {
-  const listed = record(await read(`repos/${REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${sha}&per_page=20`));
+  const listed = asRecord(await read(`repos/${REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${sha}&per_page=20`));
   const runs = Array.isArray(listed?.workflow_runs) ? listed.workflow_runs : [];
   if (!Number.isInteger(listed?.total_count) || Number(listed?.total_count) > 20 && runs.length === 20) throw new Error('incomplete build inventory');
   let pending = false;
   let pushRed = false; let pushGreen = false;
   for (const row of runs) {
-    const run = record(row);
+    const run = asRecord(row);
     if (!run || run.head_sha !== sha) continue;
     if (run.event === 'push' && run.head_branch === 'master' && run.path === '.github/workflows/ci.yml') {
       if (run.status === 'completed' && run.conclusion === 'success') pushGreen = true;
@@ -1572,11 +1569,11 @@ async function successfulRun(read: (path: string) => Promise<unknown>, workflow:
     if (run.status !== 'completed' || run.conclusion !== 'success') continue;
     const id = run.id; const attempt = run.run_attempt;
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(attempt) || Number(id) <= 0 || Number(attempt) <= 0) continue;
-    const artifacts = record(await read(`repos/${REPOSITORY}/actions/runs/${Number(id)}/artifacts?per_page=100`));
+    const artifacts = asRecord(await read(`repos/${REPOSITORY}/actions/runs/${Number(id)}/artifacts?per_page=100`));
     const rows = Array.isArray(artifacts?.artifacts) ? artifacts.artifacts : [];
     if (artifacts?.total_count !== rows.length || rows.length > 100) throw new Error('incomplete build artifact inventory');
     const name = `ashlr-build-${Number(id)}-${Number(attempt)}`;
-    const match = rows.map(record).find((artifact) => artifact?.name === name && artifact.expired !== true);
+    const match = rows.map(asRecord).find((artifact) => artifact?.name === name && artifact.expired !== true);
     if (!match || !Number.isSafeInteger(match.id)) continue;
     return { build: { runId: Number(id), attempt: Number(attempt), artifactId: Number(match.id), completedAt: text(run.updated_at) }, pending, pushCiRed: false };
   }
@@ -1589,11 +1586,11 @@ function admitAuditRun(run: Record<string, unknown> | null, sha: string): boolea
 }
 
 async function auditRun(read: (path: string) => Promise<unknown>, sha: string): Promise<{ audit: TrainObservation['audit']; pending: boolean }> {
-  const listed = record(await read(`repos/${REPOSITORY}/actions/workflows/dependency-audit.yml/runs?head_sha=${sha}&per_page=10`));
+  const listed = asRecord(await read(`repos/${REPOSITORY}/actions/workflows/dependency-audit.yml/runs?head_sha=${sha}&per_page=10`));
   const runs = Array.isArray(listed?.workflow_runs) ? listed.workflow_runs : [];
   let pending = false;
   for (const row of runs) {
-    const run = record(row);
+    const run = asRecord(row);
     if (!admitAuditRun(run, sha)) continue;
     if (isPendingRunStatus(run?.status)) pending = true;
     if (run?.status !== 'completed' || run?.conclusion !== 'success') continue;
@@ -1604,20 +1601,20 @@ async function auditRun(read: (path: string) => Promise<unknown>, sha: string): 
 }
 
 async function attestRun(read: (path: string) => Promise<unknown>, ciRun: number, ciAttempt: number): Promise<{ attest: TrainObservation['attest']; pending: boolean }> {
-  const listed = record(await read(`repos/${REPOSITORY}/actions/workflows/attest-ci-build.yml/runs?per_page=20`));
+  const listed = asRecord(await read(`repos/${REPOSITORY}/actions/workflows/attest-ci-build.yml/runs?per_page=20`));
   const runs = Array.isArray(listed?.workflow_runs) ? listed.workflow_runs : null;
   if (!runs) throw new Error('incomplete attest inventory');
   const needle = new RegExp(`^ashlr-attested-${ciRun}-${ciAttempt}-([1-9]\\d*)-([1-9]\\d*)$`);
   let pending = false;
   for (const row of runs) {
-    const run = record(row);
+    const run = asRecord(row);
     if (!run || !releaseHeadBranch(run.head_branch)) continue;
     if (isPendingRunStatus(run.status)) pending = true;
     if (run.status !== 'completed' || run.conclusion !== 'success' || !Number.isSafeInteger(run.id)) continue;
-    const artifacts = record(await read(`repos/${REPOSITORY}/actions/runs/${Number(run.id)}/artifacts?per_page=100`));
+    const artifacts = asRecord(await read(`repos/${REPOSITORY}/actions/runs/${Number(run.id)}/artifacts?per_page=100`));
     const rows = Array.isArray(artifacts?.artifacts) ? artifacts.artifacts : [];
     if (artifacts?.total_count !== rows.length || rows.length > 100) continue;
-    const match = rows.map(record).find((artifact) => needle.test(String(artifact?.name ?? '')) && artifact?.expired !== true);
+    const match = rows.map(asRecord).find((artifact) => needle.test(String(artifact?.name ?? '')) && artifact?.expired !== true);
     if (!match || !Number.isSafeInteger(match.id) || !Number.isSafeInteger(run.run_attempt)) continue;
     return { attest: { runId: Number(run.id), attempt: Number(run.run_attempt), artifactId: Number(match.id), completedAt: text(run.updated_at) }, pending };
   }
@@ -1631,7 +1628,7 @@ export function releaseStatus(state: TrainState): { schema: typeof TRAIN_SCHEMA;
 
 export function readReleaseState(path: string): TrainState {
   const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-  const state = record(parsed);
+  const state = asRecord(parsed);
   if (state?.schema !== TRAIN_SCHEMA || typeof state.stopped !== 'boolean' || !state.steps || !state.stages) {
     throw new Error('release state is invalid');
   }
@@ -1644,10 +1641,10 @@ const PUBLISH_INVOCATION = /^https:\/\/github\.com\/ashlrai\/phantom\/actions\/r
 /** Path, event and run id must all sit on this one predicate. A partial object is not a match. */
 function onePredicate(node: Record<string, unknown> | null): { runId: number; attempt: number } | null {
   if (!node) return null;
-  const build = record(node.buildDefinition);
-  const workflow = record(record(build?.externalParameters)?.workflow);
-  const github = record(record(build?.internalParameters)?.github);
-  const invocation = text(record(record(node.runDetails)?.metadata)?.invocationId);
+  const build = asRecord(node.buildDefinition);
+  const workflow = asRecord(asRecord(build?.externalParameters)?.workflow);
+  const github = asRecord(asRecord(build?.internalParameters)?.github);
+  const invocation = text(asRecord(asRecord(node.runDetails)?.metadata)?.invocationId);
   const path = text(workflow?.path);
   const event = text(github?.event_name);
   if (path !== PUBLISH_WORKFLOW || event !== 'workflow_dispatch' || !invocation) return null;
@@ -1660,17 +1657,17 @@ function onePredicate(node: Record<string, unknown> | null): { runId: number; at
 }
 
 export function publishRunFromAttestation(body: unknown): { runId: number; attempt: number } | null {
-  const rows = Array.isArray(record(body)?.attestations) ? record(body)?.attestations as unknown[] : null;
+  const rows = Array.isArray(asRecord(body)?.attestations) ? asRecord(body)?.attestations as unknown[] : null;
   if (!rows || rows.length !== 1) return null;
-  const payload = text(record(record(record(rows[0])?.bundle)?.dsseEnvelope)?.payload);
+  const payload = text(asRecord(asRecord(asRecord(rows[0])?.bundle)?.dsseEnvelope)?.payload);
   if (!payload || payload.length > 200_000) return null;
   let decoded: unknown;
   try { decoded = JSON.parse(Buffer.from(payload, 'base64').toString('utf8')); } catch { return null; }
-  const statement = record(decoded);
+  const statement = asRecord(decoded);
   if (!statement) return null;
-  const candidates = [record(statement.predicate), record(statement.buildDefinition) ? statement : null];
+  const candidates = [asRecord(statement.predicate), asRecord(statement.buildDefinition) ? statement : null];
   if (Array.isArray(statement.subject)) {
-    for (const entry of statement.subject) candidates.push(record(entry));
+    for (const entry of statement.subject) candidates.push(asRecord(entry));
   }
   const found = candidates.map(onePredicate).filter((item): item is { runId: number; attempt: number } => item !== null);
   if (found.length !== 1) return null;

@@ -8,6 +8,7 @@ import { probeClaudeAccountStatus, validateClaudeAccountStatusOptions,
   type ClaudeAccountStatusOptions, type ClaudeAccountStatusResult } from './claude-account-status.js';
 import type { ResourceConnectionQuotaWindow } from './connection-types.js';
 import { workerEnvironment } from './worker.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface ClaudeAccountUsageResult extends ClaudeAccountStatusResult {
   windows: ResourceConnectionQuotaWindow[];
@@ -29,19 +30,16 @@ const TITLES: Record<string, string> = {
 // Preserve the native display string, not an invented timestamp/year/timezone conversion.
 const DATE_ONLY_RESET = /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[1-9]|[12]\d|3[01])$/;
 const RESET = /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?:[1-9]|[12]\d|3[01]) at )?(?:[1-9]|1[0-2])(?::[0-5]\d)?(?:am|pm) \([A-Za-z_+-]+(?:\/[A-Za-z_+-]+){0,2}\)$/;
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** Accept only the tested local-command result; never parse assistant/model text as quota. */
 export function parseClaudeNativeUsage(raw: string): ResourceConnectionQuotaWindow[] | null {
   if (Buffer.byteLength(raw) > MAX_OUTPUT) return null;
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return null; }
-  if (!record(value) || value.type !== 'result' || value.subtype !== 'success' || value.is_error !== false ||
-    value.total_cost_usd !== 0 || value.duration_api_ms !== 0 || !record(value.usage) ||
+  if (!isRecord(value) || value.type !== 'result' || value.subtype !== 'success' || value.is_error !== false ||
+    value.total_cost_usd !== 0 || value.duration_api_ms !== 0 || !isRecord(value.usage) ||
     !['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].every((key) => value.usage &&
-      (value.usage as Record<string, unknown>)[key] === 0) || !record(value.modelUsage) || Object.keys(value.modelUsage).length !== 0 ||
+      (value.usage as Record<string, unknown>)[key] === 0) || !isRecord(value.modelUsage) || Object.keys(value.modelUsage).length !== 0 ||
     typeof value.result !== 'string' || !value.result.startsWith(`${INTRO}\n`)) return null;
   const windows: ResourceConnectionQuotaWindow[] = [];
   const ids = new Set<string>();
@@ -92,16 +90,16 @@ export function parseClaudeNativeUsageStream(raw: string, observedAt: string): {
   try {
     frames = raw.trim().split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
   } catch { return null; }
-  if (!frames.length || !frames.every(record)) return null;
+  if (!frames.length || !frames.every(isRecord)) return null;
   const results = frames.filter((frame) => frame.type === 'result');
   const result = results[0];
   if (results.length !== 1 || frames.at(-1) !== result || !result || result.num_turns !== 0 ||
     typeof result.session_id !== 'string' || !result.session_id || result.session_id.length > 256 ||
     result.subtype !== 'success' || result.is_error !== false || result.total_cost_usd !== 0 ||
-    result.duration_api_ms !== 0 || !record(result.usage) ||
+    result.duration_api_ms !== 0 || !isRecord(result.usage) ||
     !['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']
       .every((key) => (result.usage as Record<string, unknown>)[key] === 0) ||
-    !record(result.modelUsage) || Object.keys(result.modelUsage).length !== 0) return null;
+    !isRecord(result.modelUsage) || Object.keys(result.modelUsage).length !== 0) return null;
   const seen = new Set<string>();
   for (const frame of frames) {
     if (!['system', 'assistant', 'result'].includes(String(frame.type)) ||
@@ -124,22 +122,22 @@ export function parseClaudeNativeUsageStream(raw: string, observedAt: string): {
   if (reports.length === 0) return legacy();
   if (reports.length !== 1) return null;
   const report = reports[0]!.usage_report;
-  if (!record(report) || !record(report.session) || report.session.total_cost_usd !== 0 ||
-    report.session.total_api_duration_ms !== 0 || !record(report.session.model_usage) ||
+  if (!isRecord(report) || !isRecord(report.session) || report.session.total_cost_usd !== 0 ||
+    report.session.total_api_duration_ms !== 0 || !isRecord(report.session.model_usage) ||
     Object.keys(report.session.model_usage).length !== 0) return null;
-  if (!record(report.rate_limits) || !Array.isArray(report.rate_limits.limits) || !report.rate_limits.limits.length) return legacy();
+  if (!isRecord(report.rate_limits) || !Array.isArray(report.rate_limits.limits) || !report.rate_limits.limits.length) return legacy();
   const observed = Date.parse(observedAt);
   if (!Number.isFinite(observed)) return null;
   const windows: ResourceConnectionQuotaWindow[] = [];
   const ids = new Set<string>();
   for (const row of report.rate_limits.limits) {
-    if (!record(row) || typeof row.percent !== 'number' || !Number.isFinite(row.percent) || row.percent < 0 || row.percent > 100 ||
+    if (!isRecord(row) || typeof row.percent !== 'number' || !Number.isFinite(row.percent) || row.percent < 0 || row.percent > 100 ||
       typeof row.is_active !== 'boolean' || typeof row.severity !== 'string' || row.severity.length > 64) return null;
     let id: string;
     if (row.kind === 'session' && row.group === 'session' && row.scope == null) id = 'five_hour';
     else if (row.kind === 'weekly_all' && row.group === 'weekly' && row.scope == null) id = 'seven_day';
-    else if (row.kind === 'weekly_scoped' && row.group === 'weekly' && record(row.scope) &&
-      row.scope.surface == null && record(row.scope.model) && typeof row.scope.model.display_name === 'string') {
+    else if (row.kind === 'weekly_scoped' && row.group === 'weekly' && isRecord(row.scope) &&
+      row.scope.surface == null && isRecord(row.scope.model) && typeof row.scope.model.display_name === 'string') {
       // Classify on kind, then bind ONLY already-supported native model scopes.
       const family = row.scope.model.display_name.toLowerCase();
       if (!['sonnet', 'opus', 'fable'].includes(family)) return null;
@@ -161,7 +159,7 @@ export function parseClaudeNativeUsageStream(raw: string, observedAt: string): {
     });
   }
   const extra = report.rate_limits.extra_usage;
-  const extraUsageEnabled = record(extra) && typeof extra.is_enabled === 'boolean' ? extra.is_enabled : null;
+  const extraUsageEnabled = isRecord(extra) && typeof extra.is_enabled === 'boolean' ? extra.is_enabled : null;
   // The provider removed this account's session window on 2026-10-31; weekly-only is complete.
   return ids.has('seven_day') ? { windows, quotaFresh: true, extraUsageEnabled } : null;
 }
@@ -268,7 +266,7 @@ export async function probeClaudeAccountUsage(options: ClaudeAccountStatusOption
     return { ...report(parsed?.quotaFresh ? 'usage-native-current' : 'usage-native-reported', windows),
       ...(parsed?.quotaFresh ? { quotaFresh: true, extraUsageEnabled: parsed.extraUsageEnabled ?? null } : {}) };
   } catch (error) {
-    if (record(error) && error.scope === 'claude-native-auth-status' && Array.isArray(error.windows)) return error as unknown as ClaudeAccountUsageResult;
+    if (isRecord(error) && error.scope === 'claude-native-auth-status' && Array.isArray(error.windows)) return error as unknown as ClaudeAccountUsageResult;
     return failed(cleanupConfirmed ? 'failed' : 'uncertain', cleanupConfirmed ? 'usage-process-failed' : 'status-termination-uncertain');
   } finally {
     if (scratch && cleanupConfirmed) { try { rmdirSync(scratch); } catch { /* Keep native-created private files. */ } }

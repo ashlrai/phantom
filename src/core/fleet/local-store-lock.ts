@@ -18,12 +18,13 @@ import {
   writeSync,
   type BigIntStats,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, parse, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { endianness, homedir } from 'node:os';
 import { fsyncDirectory as fsyncDirectoryEntry } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { nestedWithin } from '../util/fs-identity.js';
 
 const INIT_GRACE_MS = 1_000;
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -105,7 +106,6 @@ function isAcquiredLock(lock: LocalStoreLock | null | undefined): lock is LocalS
   return typeof lock === 'object' && lock !== null && acquiredLocks.has(lock);
 }
 
-
 interface LockDirectory {
   readonly path: string;
   readonly dev: bigint;
@@ -129,11 +129,6 @@ function sameFile(
   right: Pick<BigIntStats, 'dev' | 'ino'>,
 ): boolean {
   return left.dev === right.dev && left.ino === right.ino;
-}
-
-function nestedWithin(anchor: string, target: string): boolean {
-  const nested = relative(anchor, target);
-  return nested === '' || (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
 }
 
 function pinTrustedAnchor(lockDirectory: string, requestedAnchor?: string): LockAnchor | null {

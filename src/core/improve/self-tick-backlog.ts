@@ -97,7 +97,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { SELF_TICK_HISTORY } from '../fleet/self-tick-last.js';
 import { SELF_TICK_STEP_ORDER } from '../fleet/self-tick.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended family cells. */
 export const SELF_TICK_BACKLOG_MAX_ITEMS = 12;
@@ -117,8 +118,7 @@ export const SELF_TICK_MIN_DAYS = 2;
 const SELF_TICK_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct sample texts quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 
@@ -303,12 +303,6 @@ interface SelfTickCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string | null, max = FIELD_MAX): string {
-  if (value === null) return '';
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function cellFor(cells: Map<string, SelfTickCell>, kind: CellKind, key: string, name: string): SelfTickCell {
   let cell = cells.get(key);
   if (cell === undefined) {
@@ -319,7 +313,7 @@ function cellFor(cells: Map<string, SelfTickCell>, kind: CellKind, key: string, 
 }
 
 function addSample(cell: SelfTickCell, text: string): void {
-  const cleaned = fieldText(text);
+  const cleaned = fieldText(text, 160);
   if (cleaned === '') return;
   if (cell.samples.includes(cleaned)) return;
   if (cell.samples.length >= PROMPT_SAMPLES_MAX) { cell.sampleOverflow = true; return; }
@@ -387,13 +381,6 @@ export function foldSelfTickEvidence(
 const EVIDENCE = 'The evidence is queue/self-tick.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR), schema fleet.self-tick-record.v1 — one record per `ashlr fleet self-tick` run appended by appendSelfTickLine in src/core/fleet/self-tick-last.ts, ran or bounced off the single-runner lock, newest 500 kept — carrying the run\'s mode, ran/busy state, failedSteps, the planner-tick intake hooks\' outcomes and any empty-family auto-stop proposals. `phm fleet self-tick --last` and `--status` read only queue/self-tick-last.json, the LAST run; nothing else folds this history.';
 
 const NO_CHANGE = 'If the window has rolled forward, the failures were a one-off burst the later records recovered from, or the cause is owner-side or pinned ops machinery (the installed launchd/systemd schedule, credentials, billing, host resources, the Security-reviewed files under contrib/mac and ~/.ashlr-runs/bin) — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: number): string {
   const notes: string[] = [];

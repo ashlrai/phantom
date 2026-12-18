@@ -87,7 +87,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { repoIdentityOfPath } from '../fleet/repo-identity.js';
 import { SELF_HEAL_CYCLE_SCHEMA } from '../fleet/self-heal.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the deferred cell plus the recurring broken repos. */
 export const SELF_HEAL_CYCLE_BACKLOG_MAX_ITEMS = 8;
@@ -108,8 +109,7 @@ export const SELF_HEAL_CYCLE_MIN_DAYS = 2;
 const SELF_HEAL_CYCLE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** A checkout path longer than this is not the writer's contract. */
 const PATH_MAX = 1024;
 
@@ -245,11 +245,6 @@ interface SelfHealCycleCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function cellFor(cells: Map<string, SelfHealCycleCell>, kind: CellKind, key: string, name: string): SelfHealCycleCell {
   let cell = cells.get(key);
   if (cell === undefined) {
@@ -309,13 +304,6 @@ export function foldSelfHealCycleEvidence(
 const EVIDENCE = 'The evidence is metrics/self-heal-cycles.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR), schema fleet.self-heal-cycle.v1 — one row per `runSelfHealCycle` enrollment rotation appended by appendSelfHealCycleRow in src/core/fleet/self-heal.ts, carrying enrolled/checked counts, the broken checkout paths, healProposed, deferred and budgetExhausted. runSelfHealCycleForRepos verification re-checks do not journal. Until now the cycle result evaporated after each tick: only checkedRepos fed the backlog refresh and `selfHeal: true` reached the tick summary, while self-heal-queue.json keeps one deduped entry per broken repo — so persistent breakage and unreached enrollment tails left no durable trace.';
 
 const NO_CHANGE = 'If the window has rolled forward, the deferred tail or the broken repo recovered on later cycles, the heal work for the named repo is already queued and landing, or the cause is enrolled-repo-side (its own build, tests or dependencies) or ops machinery rather than this repo — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncated: boolean, invalidRows: number, outsideWindow: number): string {
   const notes: string[] = [];

@@ -24,6 +24,7 @@ import type { FleetLiveSnapshotV1 } from '../../../../core/fleet/fleet-types.js'
 import type { ChartStatus } from '../../../components/charts/ChartFrame.js';
 import { asSentence } from '../autonomy/format.js';
 import { formatDateTime } from '../../../components/format/locale-format.js';
+import { localDay } from '../../../../core/util/iso-time.js';
 
 /**
  * The fleet's dark-since instant, or null when the fleet is not dark. A
@@ -34,12 +35,6 @@ export function fleetDarkSince(live: FleetLiveSnapshotV1 | null | undefined): st
   if (!live) return null;
   if (live.darkSince !== undefined) return live.darkSince;
   return live.state === 'dark' ? live.lastActivityAt : null;
-}
-
-/** The viewer's local calendar day for an instant, as `YYYY-MM-DD`. */
-function localDay(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /** "Sep 1" — the viewer's local day for `iso`. */

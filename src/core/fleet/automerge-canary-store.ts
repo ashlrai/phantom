@@ -28,6 +28,8 @@ import {
   releaseLocalStoreLock,
 } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode, isPrivateFileStat, isPrivateDirectoryStat } from '../util/fs-identity.js';
 
 const SCHEMA_VERSION = 1 as const;
 const RECORD_DOMAIN = 'ashlr:automerge-canary-revision:v1';
@@ -344,24 +346,9 @@ export function automergeCanarySigningKeyPath(): string {
   return join(automergeCanaryStoreDirectory(), SIGNING_KEY_NAME);
 }
 
-
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 function privatePublicationFile(stat: Stats, links: 1 | 2): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === links && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function sameSnapshot(left: Stats, right: Stats): boolean {
@@ -372,12 +359,6 @@ function sameSnapshot(left: Stats, right: Stats): boolean {
 
 function exactKeys(value: Record<string, unknown>, expected: string[]): boolean {
   return Object.keys(value).sort().join(',') === expected.join(',');
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function safeInteger(value: unknown, maximum: number): value is number {
@@ -702,14 +683,14 @@ function readStoreDirectory(): StoreDirectory | 'missing' | 'invalid' {
   try {
     const path = automergeCanaryStoreDirectory();
     const named = lstatSync(path);
-    if (!privateDirectory(named)) return 'invalid';
+    if (!isPrivateDirectoryStat(named)) return 'invalid';
     if (!assurePrivateStoragePath(path, 'directory', 'inspect-owned', { anchorPath: stateRoot() }).ok) {
       return 'invalid';
     }
     fd = openSync(path, fsConstants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     const opened = fstatSync(fd);
     const current = lstatSync(path);
-    if (!privateDirectory(opened) || !privateDirectory(current) || !sameNode(named, opened) ||
+    if (!isPrivateDirectoryStat(opened) || !isPrivateDirectoryStat(current) || !sameNode(named, opened) ||
       !sameNode(opened, current)) return 'invalid';
     return { path, dev: opened.dev, ino: opened.ino };
   } catch (error) {
@@ -722,7 +703,7 @@ function readStoreDirectory(): StoreDirectory | 'missing' | 'invalid' {
 function directoryStable(directory: StoreDirectory): boolean {
   try {
     const stat = lstatSync(directory.path);
-    return privateDirectory(stat) && stat.dev === directory.dev && stat.ino === directory.ino;
+    return isPrivateDirectoryStat(stat) && stat.dev === directory.dev && stat.ino === directory.ino;
   } catch { return false; }
 }
 
@@ -742,7 +723,7 @@ function recoverablePublicationPair(path: string, named: Stats, directory: Store
 }
 
 function readablePrivateFile(path: string, stat: Stats, directory: StoreDirectory): boolean {
-  return privateFile(stat) || recoverablePublicationPair(path, stat, directory);
+  return isPrivateFileStat(stat) || recoverablePublicationPair(path, stat, directory);
 }
 
 function readPrivateBytes(
@@ -1095,7 +1076,7 @@ function ensurePrivateDirectory(path: string): StoreDirectory | null {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
     const stat = lstatSync(path);
-    if (!privateDirectory(stat)) return null;
+    if (!isPrivateDirectoryStat(stat)) return null;
     const assurance = assurePrivateStoragePath(
       path,
       'directory',
@@ -1155,7 +1136,7 @@ function cleanupPublicationCandidates(directory: StoreDirectory): boolean {
       unlinkSync(candidatePath);
       if (installedPath !== undefined) {
         const installed = lstatSync(installedPath);
-        if (!privateFile(installed) || !sameNode(candidate, installed)) return false;
+        if (!isPrivateFileStat(installed) || !sameNode(candidate, installed)) return false;
       }
       changed = true;
     }
@@ -1188,7 +1169,7 @@ function publishImmutableBytes(
       0o600,
     );
     const opened = fstatSync(fd);
-    if (!privateFile(opened)) return false;
+    if (!isPrivateFileStat(opened)) return false;
     candidateIdentity = opened;
     if (!assurePrivateStoragePath(candidatePath, 'file', 'secure-created', { anchorPath: stateRoot() }).ok) {
       return false;
@@ -1203,7 +1184,7 @@ function publishImmutableBytes(
     fsyncSync(fd);
     const written = fstatSync(fd);
     const namedCandidate = lstatSync(candidatePath);
-    if (!privateFile(written) || !privateFile(namedCandidate) || !sameNode(opened, written) ||
+    if (!isPrivateFileStat(written) || !isPrivateFileStat(namedCandidate) || !sameNode(opened, written) ||
       !sameNode(written, namedCandidate) || written.size !== bytes.length || !directoryStable(directory)) {
       return false;
     }
@@ -1218,7 +1199,7 @@ function publishImmutableBytes(
     unlinkSync(candidatePath);
     candidatePath = undefined;
     const installed = lstatSync(path);
-    if (!privateFile(installed) || !sameNode(written, installed) || installed.size !== bytes.length ||
+    if (!isPrivateFileStat(installed) || !sameNode(written, installed) || installed.size !== bytes.length ||
       !directoryStable(directory) ||
       !assurePrivateStoragePath(path, 'file', 'secure-created', { anchorPath: stateRoot() }).ok) return false;
     fsyncDirectory(directory.path);

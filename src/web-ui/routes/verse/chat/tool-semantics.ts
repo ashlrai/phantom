@@ -24,6 +24,7 @@ import {
   type VerseToolAction,
 } from '../../../../core/verse/trace.js';
 import { splitLines, unifiedDiffFor } from './line-diff.js';
+import { asRecord } from '../../../../core/util/is-record.js';
 
 /** Shared with the server (core/verse/trace.ts) so a Read is a read on both sides. */
 export type ToolAction = VerseToolAction;
@@ -118,12 +119,6 @@ export function actionForName(name: string): ToolAction {
 // Payload readers
 // ---------------------------------------------------------------------------
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function str(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
@@ -209,7 +204,7 @@ interface EditPair { old: string; next: string }
 
 /** `{old_string, new_string}` under any of the spellings the tools use. */
 function editPair(value: unknown): EditPair | null {
-  const rec = record(value);
+  const rec = asRecord(value);
   if (!rec) return null;
   const old = rec.old_string ?? rec.oldString ?? rec.old_str ?? rec.old ?? rec.search ?? rec.find;
   const next = rec.new_string ?? rec.newString ?? rec.new_str ?? rec.new ?? rec.replace ?? rec.replacement;
@@ -289,7 +284,7 @@ const WROTE_NEW = /\b(?:file )?created successfully\b|\bnew file created\b/i;
 export function readToolFacts({ name, input, result }: ToolCallInput): ToolFacts {
   const base = baseToolName(name);
   let action = actionForName(name);
-  const rec = record(input);
+  const rec = asRecord(input);
   const output = result?.output ?? '';
   const pending = result === null;
 
@@ -372,7 +367,7 @@ export function readToolFacts({ name, input, result }: ToolCallInput): ToolFacts
 function fileChangeAction(rec: Record<string, unknown> | null): ToolAction | null {
   const changes = rec?.changes;
   if (!Array.isArray(changes) || changes.length === 0) return null;
-  const kinds = new Set(changes.map((c) => String(record(c)?.kind ?? '').toLowerCase()));
+  const kinds = new Set(changes.map((c) => String(asRecord(c)?.kind ?? '').toLowerCase()));
   if (kinds.size === 1 && kinds.has('add')) return 'create';
   if (kinds.size === 1 && kinds.has('delete')) return 'delete';
   return 'edit';

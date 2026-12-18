@@ -109,7 +109,8 @@ import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { attributedTestVerdicts, observedAttempts, observedCallResults, observedVerdicts, readCiReruns } from '../fleet/ci-rerun.js';
 import { JOURNAL_TEST_MAX, RECURRING_FLAKE_WINDOW_MS } from '../fleet/ci-flakes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; verdict groups are bounded by the journal's own test diversity. */
 export const CI_RERUN_MAX_ITEMS = 8;
@@ -182,11 +183,6 @@ export interface CiRerunItemsOptions {
 }
 
 type RerunEntry = ReturnType<typeof readCiReruns>['entries'][number];
-
-/** Journal-recorded test ids are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 const inWindow = (entry: RerunEntry, nowMs: number, windowMs: number): boolean => {
   const at = Date.parse(entry.at);

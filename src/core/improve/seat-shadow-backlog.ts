@@ -96,7 +96,9 @@ import {
   type ShadowDecisionRecord,
   type ShadowDecisionSource,
 } from '../routing/budget-store.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
+import { isNonEmptyString } from '../util/is-non-empty-string.js';
 
 /** Items one call may emit; (kind, source, task, pair) cells stay well under this on a real fleet. */
 export const SEAT_SHADOW_MAX_ITEMS = 10;
@@ -149,11 +151,6 @@ export interface SeatShadowItemsOptions {
   now?: number;
 }
 
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
@@ -175,10 +172,6 @@ interface SeatShadowRecord {
   actualSeat: string | null;
 }
 
-function nonEmpty(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== '';
-}
-
 /**
  * One checked-reader record as fold evidence, or null when it cannot be
  * compared honestly. The reader already enforced the v1 envelope (ISO
@@ -197,14 +190,14 @@ function seatShadowRecord(record: ShadowDecisionRecord): SeatShadowRecord | null
   const rawPick: unknown = record.decision.seatId;
   // seatId is string|null by contract; anything else is malformed evidence.
   if (rawPick !== null && typeof rawPick !== 'string') return null;
-  const pickedSeat = nonEmpty(rawPick) ? rawPick.trim() : null;
+  const pickedSeat = isNonEmptyString(rawPick) ? rawPick.trim() : null;
   const actual = record.actual;
   if (actual === null || actual === undefined || typeof actual !== 'object') return null;
   const engine: unknown = actual.engine;
-  if (!nonEmpty(engine)) return null;
+  if (!isNonEmptyString(engine)) return null;
   const rawActualSeat: unknown = actual.seatId;
   if (rawActualSeat !== null && rawActualSeat !== undefined && typeof rawActualSeat !== 'string') return null;
-  const actualSeat = nonEmpty(rawActualSeat) ? rawActualSeat.trim() : null;
+  const actualSeat = isNonEmptyString(rawActualSeat) ? rawActualSeat.trim() : null;
   const actualEngine = engine.trim();
   return {
     atMs,
@@ -269,12 +262,12 @@ function classify(rec: SeatShadowRecord, fold: SeatShadowFold): boolean {
   const ranSeat = rec.actualSeat;
   if (picked !== null && ranSeat !== null) {
     if (picked !== ranSeat) {
-      addDivergence(fold, 'seat', rec, `${fieldText(picked)}→${fieldText(ranSeat)}`);
+      addDivergence(fold, 'seat', rec, `${fieldText(picked, 60)}→${fieldText(ranSeat, 60)}`);
       return true;
     }
     // Same seat ran — but the recorded backend can still contradict its class.
     if (rec.actualEngineClass !== null && rec.pickedClass !== null && rec.actualEngineClass !== rec.pickedClass) {
-      addDivergence(fold, 'engine', rec, `${fieldText(picked)}:${rec.pickedClass}>${fieldText(rec.actualEngine)}:${rec.actualEngineClass}`);
+      addDivergence(fold, 'engine', rec, `${fieldText(picked, 60)}:${rec.pickedClass}>${fieldText(rec.actualEngine, 60)}:${rec.actualEngineClass}`);
       return true;
     }
     return false;
@@ -282,7 +275,7 @@ function classify(rec: SeatShadowRecord, fold: SeatShadowFold): boolean {
   if (picked !== null) {
     // The seat that ran is unrecorded — only the engine class can be compared.
     if (rec.actualEngineClass !== null && rec.pickedClass !== rec.actualEngineClass) {
-      addDivergence(fold, 'engine', rec, `${fieldText(picked)}:${rec.pickedClass}>${fieldText(rec.actualEngine)}:${rec.actualEngineClass}`);
+      addDivergence(fold, 'engine', rec, `${fieldText(picked, 60)}:${rec.pickedClass}>${fieldText(rec.actualEngine, 60)}:${rec.actualEngineClass}`);
       return true;
     }
     return false;
@@ -290,7 +283,7 @@ function classify(rec: SeatShadowRecord, fold: SeatShadowFold): boolean {
   // The router found no eligible seat — divergence only when a budget-class
   // engine or a recorded seat still ran (an unmapped backend is unknown, not divergence).
   if (rec.actualEngineClass !== null || ranSeat !== null) {
-    const ran = ranSeat !== null ? fieldText(ranSeat) : `${fieldText(rec.actualEngine)}:${rec.actualEngineClass}`;
+    const ran = ranSeat !== null ? fieldText(ranSeat, 60) : `${fieldText(rec.actualEngine, 60)}:${rec.actualEngineClass}`;
     addDivergence(fold, 'no-seat', rec, ran);
     return true;
   }

@@ -21,11 +21,12 @@
  * store.
  */
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BRAND_ASSET_ID, type BrandMark } from '../brand/sidebar-upload.js';
 import { isRecord } from '../util/is-record.js';
+import { runsDir } from '../util/runs-dir.js';
 
 export const UI_THEMES = ['system', 'light', 'dark', 'high-contrast'] as const;
 export const UI_DENSITIES = ['comfortable', 'compact'] as const;
@@ -151,10 +152,6 @@ export function normalizeUiAppearance(base: UiAppearance, patch: unknown): UiApp
     layout: isLayout(merged.layout) ? merged.layout : 'auto',
     motion,
   };
-}
-
-function runsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 }
 
 /** `<runs dir>/ui/appearance.json` — the ONE shared appearance record. */

@@ -12,6 +12,7 @@ import {
   TEAM_PROTOCOL_VERSION, TEAM_EVENT_TYPES, validId, validTeamId,
   type TeamActor, type TeamEvent, type TeamEventType,
 } from './protocol.js';
+import { sleepSync } from '../util/sleep-sync.js';
 
 export function teamDir(team: string): string {
   if (!validTeamId(team)) throw new Error('Invalid team id.');
@@ -31,8 +32,6 @@ export function assertNoSecrets(value: unknown): void {
   }
 }
 
-function sleep(ms: number): void { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
-
 export function withTeamLock<T>(team: string, fn: () => T): T {
   const dir = teamDir(team);
   mkdirSync(dir, { recursive: true });
@@ -42,7 +41,7 @@ export function withTeamLock<T>(team: string, fn: () => T): T {
     try { mkdirSync(lock); break; } catch {
       try { if (Date.now() - statSync(lock).mtimeMs > 10_000) { rmdirSync(lock); continue; } } catch { /* raced */ }
       if (Date.now() > deadline) throw new Error('Team log is busy; retry.');
-      sleep(15);
+      sleepSync(15);
     }
   }
   try { return fn(); } finally { try { rmdirSync(lock); } catch { /* already gone */ } }

@@ -12,6 +12,7 @@ import { validateResourceObservations, validateResourcePool, type ResourceObserv
 import { validateResourceBindings, workerEnvironment, type ResourceBinding } from './worker.js';
 import { normalizeCodexCredits, type CodexCredits } from './codex-credits.js';
 import { probeHelperArgv } from './probe-helper-invocation.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export interface CodexResourceProbeOptions {
   pool: ResourcePool;
@@ -99,10 +100,6 @@ const PROCESS_REASONS = new Set(['probe-observed', 'probe-native-unavailable', '
 const PLAN_TYPES = new Set(['free', 'go', 'plus', 'pro', 'prolite', 'team', 'self_serve_business_usage_based',
   'business', 'enterprise_cbp_usage_based', 'enterprise', 'edu', 'unknown']);
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
   const keys = Reflect.ownKeys(value);
   return required.every((key) => keys.includes(key)) && keys.every((key) => typeof key === 'string' &&
@@ -114,7 +111,7 @@ function text(value: unknown, max: number): value is string {
       !(character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159));
 }
 function configuration(options: CodexResourceProbeOptions) {
-  if (!record(options) || !exact(options, ['pool', 'bindings', 'workerId', 'cwd', 'bucketIds'],
+  if (!isPlainObjectRecord(options) || !exact(options, ['pool', 'bindings', 'workerId', 'cwd', 'bucketIds'],
     ['expectedAccountHint', 'timeoutMs', 'signal', 'processGroupLifecycle'])) throw new Error('Invalid Codex resource probe configuration');
   const lifecycle = options.processGroupLifecycle;
   if (lifecycle !== undefined && !isVerifyProcessGroupLifecycle(lifecycle)) throw new Error('Invalid Codex resource probe configuration');
@@ -151,7 +148,7 @@ function checkedOutput(output: string, pool: ResourcePool, workerId: string, sta
   expectedAccountHint: string | null): CodexProbeProcessOutput | null {
   try {
     const value: unknown = JSON.parse(output);
-    if (!record(value) || !exact(value, ['schemaVersion', 'status', 'reason', 'accountHint', 'planType', 'observation'], ['credits', 'resetDeadlines']) ||
+    if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'status', 'reason', 'accountHint', 'planType', 'observation'], ['credits', 'resetDeadlines']) ||
       value.schemaVersion !== 1 || !['observed', 'failed'].includes(String(value.status)) ||
       typeof value.reason !== 'string' || !PROCESS_REASONS.has(value.reason) ||
       (value.accountHint !== null && (typeof value.accountHint !== 'string' || !HASH.test(value.accountHint))) ||
@@ -173,7 +170,7 @@ function checkedOutput(output: string, pool: ResourcePool, workerId: string, sta
     if (value.status === 'observed' && Array.isArray(rawDeadlines) && rawDeadlines.length <= 1) {
       const observation = value.observation as ResourceObservation;
       for (const raw of rawDeadlines) {
-        if (record(raw) && exact(raw, ['windowId', 'resetProvenance']) && raw.windowId === 'codex_codex_secondary' &&
+        if (isPlainObjectRecord(raw) && exact(raw, ['windowId', 'resetProvenance']) && raw.windowId === 'codex_codex_secondary' &&
           validResetProvenance(raw.resetProvenance) && raw.resetProvenance.source === 'codex-native-rate-limits' &&
           raw.resetProvenance.plan === value.planType && observation.windows.some(w => w.id === raw.windowId && w.resetsAt === (raw.resetProvenance as ResetProvenance).at)) {
           (value.resetDeadlines as CodexResetDeadline[]).push({ windowId: raw.windowId, resetProvenance: raw.resetProvenance });

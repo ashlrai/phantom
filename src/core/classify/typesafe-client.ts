@@ -49,6 +49,7 @@ import { isAbsolute, join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
 import { resolveProviderKey } from '../integrations/secrets.js';
 import { isRecord } from '../util/is-record.js';
+import { asFiniteNumber } from '../util/is-finite-number.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -349,12 +350,8 @@ function parseRetryAfterMs(raw: string | null): number | undefined {
   return Math.min(Math.max(at - Date.now(), 0), 3_600_000);
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
 function unitInterval(value: unknown): number | undefined {
-  const n = finiteNumber(value);
+  const n = asFiniteNumber(value);
   if (n === undefined) return undefined;
   return n >= 0 && n <= 1 ? n : undefined;
 }
@@ -387,7 +384,7 @@ function parseAnswer(value: unknown): TypeSafeAnswer | undefined {
       };
     }
     case 'score': {
-      const score = finiteNumber(value['score']);
+      const score = asFiniteNumber(value['score']);
       if (score === undefined) return undefined;
       // Confidence is optional on score answers; absent means "unstated", and
       // an unstated confidence must not read as certainty — report 0 so a
@@ -406,8 +403,8 @@ function parseAnswer(value: unknown): TypeSafeAnswer | undefined {
 
 function parseUsage(value: unknown): TypeSafeUsage | undefined {
   if (!isRecord(value)) return undefined;
-  const inputTokens = finiteNumber(value['input_tokens']);
-  const outputTokens = finiteNumber(value['output_tokens']);
+  const inputTokens = asFiniteNumber(value['input_tokens']);
+  const outputTokens = asFiniteNumber(value['output_tokens']);
   if (inputTokens === undefined || outputTokens === undefined) return undefined;
   return { inputTokens, outputTokens };
 }

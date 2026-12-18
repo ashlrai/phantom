@@ -99,7 +99,9 @@ import { KILL_REASON, NO_GRANT_REASON } from '../automations/lanes.js';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
 
 /** Items one call may emit; (automationId, kind) cells are bounded by automation count × 4. */
 export const AUTOMATION_BACKLOG_MAX_ITEMS = 8;
@@ -180,16 +182,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Bounded no-control text: the writer's identity fields never carry control characters. */
-function boundedText(value: unknown, max: number): value is string {
-  if (typeof value !== 'string' || value.length < 1 || value.length > max) return false;
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 /** Nullable string field: absent-as-null or a bounded string; anything else is off-contract. */
 function nullableString(value: unknown, max = 2048): boolean {
   return value === null || value === undefined || (typeof value === 'string' && value.length <= max);
@@ -213,7 +205,7 @@ export function parseAutomationJournalEntry(value: unknown): AutomationJournalRo
   const firingId = value['firingId'];
   if (!(firingId === null || (typeof firingId === 'string' && AUTOMATION_FIRING_ID_PATTERN.test(firingId)))) return null;
   const dedupeKey = value['dedupeKey'];
-  if (!boundedText(dedupeKey, MAX_DEDUPE_CHARS)) return null;
+  if (!isBoundedString(dedupeKey, MAX_DEDUPE_CHARS)) return null;
   const repo = value['repo'];
   if (typeof repo !== 'string' || !AUTOMATION_REPO_PATTERN.test(repo)) return null;
   const state = value['state'];
@@ -292,15 +284,6 @@ export interface AutomationCell {
   lastSeen: string | null;
   /** True when a bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): AutomationTally[] {

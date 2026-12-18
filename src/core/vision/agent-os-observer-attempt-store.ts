@@ -28,6 +28,8 @@ import {
   type ImmutablePrivateRecordReadStopReason,
   type ImmutablePrivateRecordStoreConfig,
 } from '../util/immutable-private-record-store.js';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const PROTOCOL = 'agent-os-observer-attempt-v1' as const;
 const RECORD_TYPE = 'agent-os-observer-attempt' as const;
@@ -231,17 +233,6 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   }
 }
 
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
 function digest(value: unknown): value is string {
   return typeof value === 'string' && SHA256_RE.test(value);
 }
@@ -283,7 +274,7 @@ function validDependencies(value: AgentOsObserverAttemptStoreDependenciesV1): bo
 
 function validStartInput(value: unknown): value is AgentOsObserverAttemptStartInputV1 {
   const row = recordOf(value);
-  if (!row || !exactKeys(row, START_INPUT_KEYS)) return false;
+  if (!row || !hasExactKeys(row, START_INPUT_KEYS)) return false;
   const input = value as AgentOsObserverAttemptStartInputV1;
   if (!UUID_V4_RE.test(input.attemptId) || !plainDigest(input.initiatingTickDigest) ||
     !canonicalTimestamp(input.initiatingTickAt) || !canonicalTimestamp(input.startedAt) ||
@@ -321,7 +312,7 @@ function validTerminalBindings(input: AgentOsObserverAttemptTerminalInputV1): bo
 
 function validTerminalInput(value: unknown): value is AgentOsObserverAttemptTerminalInputV1 {
   const row = recordOf(value);
-  if (!row || !exactKeys(row, TERMINAL_INPUT_KEYS)) return false;
+  if (!row || !hasExactKeys(row, TERMINAL_INPUT_KEYS)) return false;
   const input = value as AgentOsObserverAttemptTerminalInputV1;
   if (!TERMINAL_OUTCOMES.has(input.outcome) || !validStartInput({
     attemptId: input.attemptId,
@@ -400,7 +391,7 @@ function seal(unsigned: UnsignedReceipt, key: Buffer): AgentOsObserverAttemptRec
 
 function reconstructWithKey(value: unknown, key: Buffer): AgentOsObserverAttemptReceiptV1 | null {
   const row = recordOf(value);
-  if (key.length !== 32 || !row || !exactKeys(row, RECEIPT_KEYS) || row['schemaVersion'] !== 1 ||
+  if (key.length !== 32 || !row || !hasExactKeys(row, RECEIPT_KEYS) || row['schemaVersion'] !== 1 ||
     row['protocol'] !== PROTOCOL || row['recordType'] !== RECORD_TYPE ||
     row['authority'] !== 'observation-only' || row['effectAuthority'] !== 'none' ||
     row['planningAuthority'] !== false || row['executionAuthority'] !== false ||

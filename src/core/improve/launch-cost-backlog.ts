@@ -79,8 +79,9 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventName, ledgerJobId } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs } from '../fleet/jobs-ledger-dialect.js';
 import { ROUTER_LAUNCH_COST_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE, readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are per-lane plus the silent file-level one. */
 export const LAUNCH_COST_BACKLOG_MAX_ITEMS = 8;
@@ -163,11 +164,6 @@ export interface LaunchCostItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

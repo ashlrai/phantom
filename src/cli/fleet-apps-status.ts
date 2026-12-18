@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { FLEET_APPS } from '../core/fleet/app-await.js';
 import { findAppControlScript, findInstalledAppControlScript, type FleetAppExec } from './fleet-app.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -31,10 +32,6 @@ export interface FleetAppsStatusDeps {
   maxConcurrent?: number;
   totalDeadline?: number;
   apps?: readonly string[];
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Minimal CLI result shape — only allowlisted fields, never raw script output. */
@@ -179,7 +176,7 @@ export async function readFleetAppsStatus(deps: FleetAppsStatusDeps = {}): Promi
         }
         if (result === null) return;
         const parsed: unknown = JSON.parse(result.stdout);
-        if (record(parsed) && parsed.ok === true && typeof parsed.running === 'boolean') {
+        if (isRecord(parsed) && parsed.ok === true && typeof parsed.running === 'boolean') {
           row.running = parsed.running;
         }
         // Malformed or missing running stays null (unknown).

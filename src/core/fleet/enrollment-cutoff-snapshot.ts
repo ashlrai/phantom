@@ -20,6 +20,8 @@ import {
   verifyAuthenticatedCutoffEnvelopeV2,
   type AuthenticatedCutoffEnvelopeV2,
 } from './authenticated-cutoff-snapshot.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { sameNode } from '../util/fs-identity.js';
 
 const MAX_ENROLLMENT_BYTES = 1024 * 1024;
 const MAX_ENROLLED_REPOS = 64;
@@ -89,12 +91,6 @@ function validGitBranch(value: string): boolean {
   return value.split('/').every((part) => Boolean(part) && !part.startsWith('.') && !part.endsWith('.lock'));
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function safeNode(stats: Stats, kind: 'file' | 'directory'): boolean {
   if (kind === 'file' ? !stats.isFile() : !stats.isDirectory()) return false;
   if (stats.isSymbolicLink()) return false;
@@ -105,10 +101,6 @@ function safeNode(stats: Stats, kind: 'file' | 'directory'): boolean {
     if ((stats.mode & 0o022) !== 0) return false;
   }
   return true;
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function degradedSource(): EnrollmentSourceRead {

@@ -63,7 +63,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
 export const NODE_CAPACITY_MAX_ITEMS = 8;
@@ -94,8 +95,7 @@ const NODE_CAPACITY_LEDGER_RELATIVE = 'ledger/node-capacity.jsonl';
 const NODE_CAPACITY_SCHEMA = 'ashlr.node-capacity/v1';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded reason strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 3;
 /** Pause-file names and cause tokens are writer-shaped identifiers; anything else never keys a cell. */
@@ -171,11 +171,6 @@ const nonNegativeOrNull = (value: unknown): number | null => {
   return n !== null && n >= 0 ? n : null;
 };
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 function hostName(value: unknown): string {
@@ -184,7 +179,7 @@ function hostName(value: unknown): string {
 
 function pausedText(value: unknown): string | null {
   if (typeof value === 'string') {
-    const text = fieldText(value);
+    const text = fieldText(value, 160);
     return text === '' ? null : text;
   }
   if (value === true) return 'true';
@@ -343,7 +338,7 @@ function touchCell(
 
 function addDetail(cell: NodeCapacityCell, detail: string | null): void {
   if (detail === null) return;
-  const text = fieldText(detail);
+  const text = fieldText(detail, 160);
   if (text !== '' && !cell.details.includes(text) && cell.details.length < PROMPT_DETAILS_MAX) {
     cell.details.push(text);
   }

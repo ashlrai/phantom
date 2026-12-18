@@ -29,6 +29,7 @@ import {
 } from '../vision/agent-os-snapshot-store.js';
 import { killSwitchOn } from '../sandbox/policy.js';
 import { loadDaemonStateStrict } from './state.js';
+import { asRecord } from '../util/is-record.js';
 
 const DEFAULT_DEADLINE_MS = 5_000;
 const MIN_DEADLINE_MS = 100;
@@ -175,12 +176,6 @@ function publishStatus(
   return scheduled;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 export function resolveAgentOsObserverConfigV1(config: AshlrConfig): ResolvedAgentOsObserverConfigV1 {
   try {
     const raw = config.daemon?.agentOsObserver;
@@ -191,7 +186,7 @@ export function resolveAgentOsObserverConfigV1(config: AshlrConfig): ResolvedAge
       raw.deadlineMs! <= MAX_DEADLINE_MS
       ? raw.deadlineMs!
       : DEFAULT_DEADLINE_MS;
-    const trustPolicy = record(raw.trustPolicy) ? raw.trustPolicy as AgentOsSourceTrustPolicyV1 : null;
+    const trustPolicy = asRecord(raw.trustPolicy) ? raw.trustPolicy as AgentOsSourceTrustPolicyV1 : null;
     const trustPolicyDigest = trustPolicy ? agentOsSourceTrustPolicyDigestV1(trustPolicy) : null;
     const valid = raw.deadlineMs === undefined || deadlineMs === raw.deadlineMs;
     return {
@@ -218,7 +213,7 @@ function canonicalize(value: unknown, ancestors = new Set<object>()): unknown {
     try { return value.map((entry) => canonicalize(entry, ancestors)); }
     finally { ancestors.delete(value); }
   }
-  const row = record(value);
+  const row = asRecord(value);
   if (!row || ancestors.has(row)) throw new Error('invalid tick field');
   ancestors.add(row);
   try {

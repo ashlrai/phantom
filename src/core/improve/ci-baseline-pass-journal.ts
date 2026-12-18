@@ -113,6 +113,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
+import { stateFor } from './backlog-shared.js';
 
 /** Journal path relative to the runs dir: metrics/improve-ci-baseline.jsonl. */
 export const CI_BASELINE_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-ci-baseline.jsonl');
@@ -368,10 +369,6 @@ function tallyDetail(input: CiBaselinePassInput): string {
   }
   if (examples.length > 0) parts.push(`top=${examples.join('|')}`);
   return parts.join(' ');
-}
-
-function stateFor(signals: readonly string[]): 'ok' | 'degraded' {
-  return signals.length === 0 ? 'ok' : 'degraded';
 }
 
 function appendCiBaselineRow(

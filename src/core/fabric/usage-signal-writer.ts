@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { privateDirectory } from '../universe/artifacts.js';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { isRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const USAGE_POOLS = ['grok-ultra', 'codex-personal', 'claude-max', 'terra'] as const;
 export type UsagePool = typeof USAGE_POOLS[number];
@@ -33,13 +35,6 @@ export interface UsageSignalResult {
   preview?: UsageReading[];
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-function timestamp(value: unknown): value is string {
-  return typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString() === value;
-}
 function percent(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 }
@@ -80,14 +75,14 @@ function readPrivate(path: string): string | null {
 }
 
 function checkedReading(value: unknown): value is UsageReading {
-  if (!object(value)) return false;
+  if (!isRecord(value)) return false;
   return (value.pool === 'codex-cmp' || USAGE_POOLS.some(pool => pool === value.pool)) && USAGE_EVENTS.includes(value.event as UsageEvent) &&
-    (value.pctUsed === null || percent(value.pctUsed)) && (value.resetAt === null || timestamp(value.resetAt)) &&
-    timestamp(value.fetchedAt) && timestamp(value.writtenAt) && value.source === source(value.pool as UsageReading['pool']) &&
+    (value.pctUsed === null || percent(value.pctUsed)) && (value.resetAt === null || canonicalTimestamp(value.resetAt)) &&
+    canonicalTimestamp(value.fetchedAt) && canonicalTimestamp(value.writtenAt) && value.source === source(value.pool as UsageReading['pool']) &&
     typeof value.cutActive === 'boolean' &&
     (value.burnRatePctPerHour === null || typeof value.burnRatePctPerHour === 'number' &&
       Number.isFinite(value.burnRatePctPerHour) && value.burnRatePctPerHour >= 0) &&
-    (value.projected100At === null || timestamp(value.projected100At)) &&
+    (value.projected100At === null || canonicalTimestamp(value.projected100At)) &&
     Object.keys(value).every(key => ['pool', 'pctUsed', 'resetAt', 'source', 'fetchedAt', 'writtenAt', 'event',
       'burnRatePctPerHour', 'projected100At', 'cutActive'].includes(key));
 }
@@ -119,8 +114,8 @@ function reading(pool: UsagePool, raw: unknown, previous: UsageReading | undefin
   const out: UsageReading = { pool, pctUsed: null, resetAt: null, source: source(pool), fetchedAt: now,
     writtenAt: now, event, burnRatePctPerHour: null, projected100At: null, cutActive: previous?.cutActive ?? false };
   // Select numeric/time fields only. Never propagate source text, errors or unknown keys.
-  if (object(raw) && raw.pool === pool && (raw.pctUsed === null || percent(raw.pctUsed)) &&
-    (raw.resetAt === null || timestamp(raw.resetAt)) && timestamp(raw.fetchedAt) &&
+  if (isRecord(raw) && raw.pool === pool && (raw.pctUsed === null || percent(raw.pctUsed)) &&
+    (raw.resetAt === null || canonicalTimestamp(raw.resetAt)) && canonicalTimestamp(raw.fetchedAt) &&
     Date.parse(raw.fetchedAt) <= Date.parse(now) && Date.parse(now) - Date.parse(raw.fetchedAt) < USAGE_DEBOUNCE_MS &&
     (raw.resetAt === null || Date.parse(raw.resetAt) > Date.parse(now))) {
     out.pctUsed = raw.pctUsed; out.resetAt = raw.resetAt; out.fetchedAt = raw.fetchedAt;
@@ -165,11 +160,11 @@ async function writeLocked(root: string, options: UsageSignalOptions): Promise<U
     const fleetRaw = readPrivate(join(root, 'fleet.json'));
     let fleet: Record<string, unknown> = {};
     if (fleetRaw !== null) {
-      try { const value: unknown = JSON.parse(fleetRaw); if (!object(value)) throw new Error(); fleet = value; }
+      try { const value: unknown = JSON.parse(fleetRaw); if (!isRecord(value)) throw new Error(); fleet = value; }
       catch { throw new Error('Usage fleet snapshot is invalid'); }
     }
-    if (fleet.readings !== undefined && !object(fleet.readings) ||
-      fleet.usageSignals !== undefined && !object(fleet.usageSignals)) throw new Error('Usage fleet snapshot is invalid');
+    if (fleet.readings !== undefined && !isRecord(fleet.readings) ||
+      fleet.usageSignals !== undefined && !isRecord(fleet.usageSignals)) throw new Error('Usage fleet snapshot is invalid');
     for (const pool of USAGE_POOLS) {
       const projected = (fleet.readings as Record<string, unknown> | undefined)?.[pool];
       // Losing/truncating the journal must not grant a fresh debounce window.

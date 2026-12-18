@@ -17,6 +17,7 @@ import {
   ownerChannelToBus,
   type OwnerChannel,
 } from './leader-mailbox.js';
+import { isRecord } from '../util/is-record.js';
 
 export const OWNER_SECRET_HANDLES = {
   telegram: 'phm_TELEGRAM_BOT_TOKEN',
@@ -83,10 +84,6 @@ export interface OwnerAdapterStatus {
 
 export function emptyOwnerSettings(): OwnerThreadSettings {
   return { owners: {}, secretHandles: {}, imessageBridge: 'off', confirmed: false, team: [] };
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Names only. A value that is not the expected handle disables that adapter and is never returned. */
@@ -248,12 +245,12 @@ export function loadOwnerThreadSettings(configDir: string): OwnerThreadSettings 
     const doc = parse(readStableRegularTextOrEmpty(join(configDir, 'comms'), 'owner-adapters.toml', 64 * 1024), { unsafeKeyBehaviour: 'throw' });
     for (const channel of Object.keys(OWNER_SECRET_HANDLES) as OwnerSecretChannel[]) {
       const section = doc[channel];
-      if (!record(section)) continue;
+      if (!isRecord(section)) continue;
       const handle = normalizeSecretHandle(channel, section.secretHandle);
       if (handle) secretHandles = { ...secretHandles, [channel]: handle };
     }
     const imessage = doc.imessage;
-    if (record(imessage) && imessage.bridge === 'loopback') imessageBridge = 'loopback';
+    if (isRecord(imessage) && imessage.bridge === 'loopback') imessageBridge = 'loopback';
   } catch {
     secretHandles = {};
     imessageBridge = 'off';

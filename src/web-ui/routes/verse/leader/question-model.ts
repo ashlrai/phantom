@@ -3,9 +3,7 @@ import { LEADER_QUESTION_REVISION_RE, LEADER_THREAD_CHANNELS, type LeaderThreadC
   type LeaderQuestionProjection, type LeaderQuestionSubmission, type SubmitLeaderQuestionResult } from './thread-types.js';
 import { parseLeaderQuestionSubmission } from '../../../../core/vision/leader-question-submission.js';
 import { narrowMessage, narrowQuestionForm } from './thread-model.js';
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export function narrowQuestionProjection(raw: unknown): LeaderQuestionProjection | null {
   if (!isRecord(raw) || typeof raw['questionId'] !== 'string' || !raw['questionId'] || typeof raw['text'] !== 'string' ||

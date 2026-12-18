@@ -18,6 +18,7 @@ import { ownedByCurrentUser, readStableRegularFile } from './util/stable-file-re
 import { assurePrivateStoragePath } from './util/private-storage.js';
 import { writePrivateFileAtomically } from './util/private-file-write.js';
 import { PID_REUSE_SLACK_MS, pidProvablyReusedSince, processStartedAtMs } from './daemon/pid-reuse-proof.js';
+import { stateRoot } from './util/state-root.js';
 
 const TASK_GENERATION_DOMAIN = 'ashlr:simple-conductor-task-generation:v1';
 const MAX_TASK_FILE_BYTES = 4 * 1024 * 1024;
@@ -89,10 +90,6 @@ export type TaskSettlementResult =
   | { ok: true; task: TaskSpec }
   | { ok: false; reason: 'changed' | 'unavailable'; detail: string };
 
-function stateRoot(): string {
-  return join(homedir(), '.ashlr');
-}
-
 export function simpleConductorTasksPath(): string {
   return join(stateRoot(), 'tasks.json');
 }
@@ -100,7 +97,6 @@ export function simpleConductorTasksPath(): string {
 function taskLockPath(): string {
   return join(stateRoot(), '.tasks.lock');
 }
-
 
 function ensureStateRoot(): boolean {
   try {

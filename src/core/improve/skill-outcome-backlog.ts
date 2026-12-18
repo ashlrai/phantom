@@ -87,7 +87,8 @@ import {
   type SkillCardCorpusReadResult,
 } from '../fleet/skill-records.js';
 import type { SkillCard } from '../types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-skill rows are bounded upstream but unbounded in practice. */
 export const SKILL_OUTCOME_MAX_ITEMS = 8;
@@ -111,8 +112,7 @@ export const SKILL_OUTCOME_RECORD_LIMIT = 500;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 const FLEET_REPO = 'ashlrai/phantom';
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Card statuses that still describe a live revision; deprecated/revoked cards were already handled. */
 const LIVE_STATUSES = new Set<SkillCard['status']>(['candidate', 'verified']);
 
@@ -137,11 +137,6 @@ export interface SkillOutcomeItemsOptions {
    * Same contract as readSkillCardCorpus.
    */
   corpus?: SkillCardCorpusReadResult;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** Newest revision per skillId, with the recorded statuses and content hashes. */
@@ -182,7 +177,7 @@ function terminalTally(row: TrajectorySkillOutcomeRow): string {
 const NO_CHANGE = 'If the card is already superseded or withdrawn, the projection window has rolled forward, or the withdrawal itself is not warranted by the evidence — report no-change and name the evidence.';
 
 function skillOutcomePrompt(row: TrajectorySkillOutcomeRow, card: SkillCard, windowHours: number): string {
-  const name = fieldText(card.name) || fieldText(row.skillId, 160);
+  const name = fieldText(card.name, 96) || fieldText(row.skillId, 160);
   const skillId = fieldText(row.skillId, 160);
   const tally = realizedTally(row);
   const terminal = terminalTally(row);
@@ -200,7 +195,7 @@ function skillOutcomePrompt(row: TrajectorySkillOutcomeRow, card: SkillCard, win
 }
 
 function skillOutcomeItem(row: TrajectorySkillOutcomeRow, card: SkillCard, repo: string, windowHours: number): CloudBacklogItem {
-  const name = fieldText(card.name) || fieldText(row.skillId, 160);
+  const name = fieldText(card.name, 96) || fieldText(row.skillId, 160);
   const displayName = name.length > 120 ? `${name.slice(0, 119)}…` : name;
   const title = `Learned skill '${displayName}' rev ${row.skillRevision} keeps landing adverse post-merge outcomes`;
   const id = `skill-outcome-${createHash('sha256').update(`skill-outcome:${row.skillId}:${row.skillRevision}`).digest('hex').slice(0, 16)}`;

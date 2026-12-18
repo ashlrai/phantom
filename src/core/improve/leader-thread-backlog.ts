@@ -77,7 +77,8 @@ import {
   THREAD_LIMITS,
   type LeaderThreadUndeliveredItem,
 } from '../vision/leader-thread.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Items one call may emit; cell count is bounded by (kind × channel) diversity. */
 export const LEADER_THREAD_MAX_ITEMS = 8;
@@ -147,15 +148,6 @@ export interface LeaderThreadCell {
   lastMs: number | null;
   /** True when the source read was degraded: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Recorded text is bounded vocabulary but untrusted on disk; scrub, flatten and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): LeaderThreadTally[] {

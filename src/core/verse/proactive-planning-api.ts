@@ -15,6 +15,7 @@ import { createRoutingLab } from '../proactive/routing-lab.js';
 import type { RoutingLab, RoutingLabCommand, RoutingLabTask } from '../proactive/routing-lab-types.js';
 import { evaluateReleaseReadiness } from '../proactive/release-readiness.js';
 import type { ReleaseReadinessHost, ReleaseReadinessInput } from '../proactive/release-readiness-types.js';
+import { isRecord } from '../util/is-record.js';
 
 export const PROACTIVE_PLANNING_PATH = `${VERSE_PROACTIVE_AGENTS_PATH}/planning`;
 interface Dependencies {
@@ -26,9 +27,7 @@ interface Dependencies {
   /** Exact host-selected target/evidence; never accepted from HTTP input. */
   releaseInput?: () => ReleaseReadinessInput | null; releaseHost?: ReleaseReadinessHost;
 }
-function object(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
+
 export function createProactivePlanningApi(deps: Dependencies = {}): ApiModule {
   const profiles = deps.profiles ?? getProactiveProfilesStore;
   const now = deps.now ?? (() => new Date());
@@ -78,7 +77,7 @@ export function createProactivePlanningApi(deps: Dependencies = {}): ApiModule {
       let value: unknown;
       try { value = decodeCompanionWire(JSON.parse(raw)); }
       catch { reply(400, { error: 'Use a JSON object.' }); return true; }
-      if (!object(value)) { reply(400, { error: 'Use a JSON object.' }); return true; }
+      if (!isRecord(value)) { reply(400, { error: 'Use a JSON object.' }); return true; }
       if (value.kind === 'preview') {
         if (Object.keys(value).some(key => !['kind', 'requestId', 'expectedRevision', 'taskId'].includes(key)) || typeof value.taskId !== 'string') {
           reply(400, { error: 'Select one saved scoped task.' }); return true;

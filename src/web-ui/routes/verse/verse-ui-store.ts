@@ -50,6 +50,8 @@ import {
   type RecentCycle,
 } from './shell/nav-history.js';
 import { sectionImporter } from './shell/section-modules.js';
+import { isRecord } from '../../../core/util/is-record.js';
+import { localDay } from '../../../core/util/iso-time.js';
 
 // ===========================================================================
 // Sections
@@ -204,13 +206,6 @@ export function clampWidth(value: unknown, range: { min: number; max: number; de
   return Math.max(range.min, Math.min(range.max, Math.round(n)));
 }
 
-/** Local calendar day, `YYYY-MM-DD` — "first launch each day" is the operator's day, not UTC's. */
-export function localDay(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
 interface PersistedV3 {
   version: 3;
   section: VerseSectionId;
@@ -225,10 +220,6 @@ interface PersistedV3 {
   lastLaunchDay: string | null;
   chatMovedAnnounced: boolean;
   dock: unknown;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function stringList(value: unknown, limit: number, re: RegExp, normalize: (id: string) => string = (id) => id): string[] {
@@ -248,7 +239,7 @@ function readJson(key: string): Record<string, unknown> | null {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    return isObject(parsed) ? parsed : null;
+    return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -756,3 +747,5 @@ export function dismissVerseAdvice(sessionId: string, key: string): void {
 export function isVerseAdviceDismissed(sessionId: string, key: string): boolean {
   return adviceDismissals.get(sessionId)?.has(key) ?? false;
 }
+
+export { localDay } from '../../../core/util/iso-time.js';

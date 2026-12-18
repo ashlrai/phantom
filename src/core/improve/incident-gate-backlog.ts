@@ -92,8 +92,9 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the class-key space is bounded by the writer's MAX_CLASSES. */
 export const INCIDENT_GATE_MAX_ITEMS = 8;
@@ -160,11 +161,6 @@ interface GateRow {
   result: GateResult;
   /** Scrubbed refusal/error detail the writer recorded, or null. */
   detail: string | null;
-}
-
-/** Ledger-recorded text is unbounded-shaped; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);

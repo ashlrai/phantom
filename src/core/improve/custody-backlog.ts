@@ -76,7 +76,8 @@ import {
   custodyLedgerPath,
 } from '../run/custody-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by engine×reason diversity. */
 export const CUSTODY_BACKLOG_MAX_ITEMS = 8;
@@ -153,11 +154,6 @@ export interface CustodyCell {
   lastSeen: string;
   /** True when a generation's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /**

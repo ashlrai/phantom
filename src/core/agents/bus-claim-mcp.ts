@@ -37,6 +37,7 @@ import { parseClaimKey } from './bus-v2-schema.js';
 import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_TIERS } from './bus-v2-schema.js';
 import { BUS_PRIORITIES } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
+import { invalid, optString, reqString, optInteger, optBoolean, optEnum, reqEnum, ownerLabel } from './bus-mcp-args.js';
 
 /** The `op` values `ashlr_agent_bus_claim` accepts — the claim verbs, kebab-cased. */
 export const AGENT_BUS_CLAIM_OPS = [
@@ -76,53 +77,8 @@ const MESSAGE_ACTIONS = ['acquire', 'renew', 'release', 'complete'] as const;
 const CLAIM_ACTIONS = ['acquire', 'renew', 'release'] as const;
 const RELEASE_OUTCOMES = ['released', 'completed'] as const;
 
-function invalid(message: string): never {
-  throw new Error(message);
-}
-
-function optString(args: Record<string, unknown>, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string') invalid(`${key} must be a string.`);
-  return value;
-}
-
-function reqString(args: Record<string, unknown>, key: string): string {
-  const value = optString(args, key);
-  if (value === undefined || value.length === 0) invalid(`${key} is required.`);
-  return value;
-}
-
-function optInteger(args: Record<string, unknown>, key: string): number | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) invalid(`${key} must be an integer.`);
-  return value;
-}
-
 function reqInteger(args: Record<string, unknown>, key: string): number {
   const value = optInteger(args, key);
-  if (value === undefined) invalid(`${key} is required.`);
-  return value;
-}
-
-function optEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  if (!(allowed as readonly string[]).includes(value)) invalid(`${key} must be one of: ${allowed.join(', ')}.`);
-  return value as T;
-}
-
-/** A boolean wire flag — present means the filter applies; a non-boolean value is refused like every other mistyped arg. */
-function optBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') invalid(`${key} must be a boolean.`);
-  return value;
-}
-
-function reqEnum<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[]): T {
-  const value = optEnum(args, key, allowed);
   if (value === undefined) invalid(`${key} is required.`);
   return value;
 }
@@ -158,15 +114,6 @@ function optRepo(args: Record<string, unknown>): string | undefined {
   const repo = busWorkFeedRepoKey(raw);
   if (repo === undefined) invalid('repo must be an owner/name repo slug.');
   return repo;
-}
-
-/** The lease owner label: the argument wins, PHM_AGENT_ID is the fallback, a per-op default may close the chain. */
-function ownerLabel(args: Record<string, unknown>, fallback?: string): string | undefined {
-  const value = optString(args, 'owner');
-  if (value !== undefined && value.length > 0) return value;
-  const self = process.env['PHM_AGENT_ID'];
-  if (self !== undefined && self.length > 0) return self;
-  return fallback;
 }
 
 /** The addressed-agent label: the `to` argument wins, PHM_AGENT_ID is the fallback — the `[<agent>]` positional's default on both claim-next verbs. */

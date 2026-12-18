@@ -74,7 +74,8 @@ import {
   type AttemptCoverageStatus,
   type AttemptRecordCoverage,
 } from '../autonomy/attempt-records.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Projection window: seven days, the same recurrence window the sibling trajectory feed uses. */
 export const ATTEMPT_COVERAGE_WINDOW_HOURS = 24 * 7;
@@ -133,11 +134,6 @@ export interface AttemptCoverageItemsOptions {
    * means the evidence is withheld, never zero-filled tallies.
    */
   summary?: AttemptCoverageStatus | null;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = 96): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 function pct(rate: number): string {

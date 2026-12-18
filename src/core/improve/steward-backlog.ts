@@ -109,6 +109,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isNonNegativeInt, isNonNegative } from '../util/is-finite-number.js';
 
 /** Items one call may emit; the default policy names five roots and custom policies stay small. */
 export const STEWARD_MAX_ITEMS = 8;
@@ -209,16 +210,6 @@ export interface StewardRootCell {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A non-negative finite number, the shape every recorded byte figure takes. */
-function nonNegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-}
-
-/** A non-negative safe integer, the shape every recorded file count takes. */
-function nonNegativeInt(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
 /** A bounded non-empty string, scrubbed, printable-only, flattened and capped — journal text is untrusted. */
 function fieldText(value: unknown, max = FIELD_MAX): string {
   if (typeof value !== 'string') return '';
@@ -254,12 +245,12 @@ export function parseStewardReportDoc(value: unknown): StewardRunReport | null {
     const files = raw['files'];
     const bytes = raw['bytes'];
     const quotaBytes = raw['quotaBytes'];
-    if (!nonNegativeInt(files) || !nonNegative(bytes) || !nonNegative(quotaBytes)) return null;
+    if (!isNonNegativeInt(files) || !isNonNegative(bytes) || !isNonNegative(quotaBytes)) return null;
     const reclaimable = raw['reclaimable'];
     if (!isRecord(reclaimable)) return null;
     const reclaimableFiles = reclaimable['files'];
     const reclaimableBytes = reclaimable['bytes'];
-    if (!nonNegativeInt(reclaimableFiles) || !nonNegative(reclaimableBytes)) return null;
+    if (!isNonNegativeInt(reclaimableFiles) || !isNonNegative(reclaimableBytes)) return null;
     const nativeHint = raw['nativeHint'];
     if (nativeHint !== undefined && typeof nativeHint !== 'string') return null;
     roots.push({
@@ -276,13 +267,13 @@ export function parseStewardReportDoc(value: unknown): StewardRunReport | null {
   }
   const totalBytes = value['totalBytes'];
   const reclaimableBytes = value['reclaimableBytes'];
-  if (!nonNegative(totalBytes) || !nonNegative(reclaimableBytes)) return null;
+  if (!isNonNegative(totalBytes) || !isNonNegative(reclaimableBytes)) return null;
   const pair = (key: 'deleted' | 'archived'): { files: number; bytes: number } | null => {
     const row = value[key];
     if (!isRecord(row)) return null;
     const files = row['files'];
     const bytes = row['bytes'];
-    if (!nonNegativeInt(files) || !nonNegative(bytes)) return null;
+    if (!isNonNegativeInt(files) || !isNonNegative(bytes)) return null;
     return { files, bytes };
   };
   const deleted = pair('deleted');

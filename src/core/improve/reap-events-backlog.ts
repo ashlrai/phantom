@@ -94,7 +94,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by the event vocabulary. */
 export const REAP_EVENTS_MAX_ITEMS = 8;
@@ -133,8 +134,7 @@ const REAP_EVENTS_LOG_RELATIVE = join('metrics', 'reap-events.log');
 const REAP_JOURNAL_RELATIVE = join('metrics', 'reap.jsonl');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** reap-merged.sh's job-id shape (its own case guard on .base basenames). */
 const REAP_JOB_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -179,11 +179,6 @@ export interface ReapEventsItemsOptions {
 
 const LINE_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$/;
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 /**
@@ -215,7 +210,7 @@ export function parseReapEventsLog(text: string): ReapEventRow[] {
       kind = 'unknown-event';
       detail = body;
     }
-    const text = detail !== null && detail.trim() !== '' ? fieldText(detail) : null;
+    const text = detail !== null && detail.trim() !== '' ? fieldText(detail, 160) : null;
     rows.push({ atMs: stamp.ms, utcDay: utcDayOf(stamp.ms), kind, detail: text === '' ? null : text });
   }
   return rows;
@@ -252,7 +247,7 @@ export function parseReapJournal(text: string): ReapEmptyRow[] {
     if (atMs === null) continue;
     const freed = r['bytes_freed'];
     const bytesFreed = typeof freed === 'number' && Number.isFinite(freed) ? freed : null;
-    const statusText = fieldText(status);
+    const statusText = fieldText(status, 160);
     out.push({
       atMs,
       job,

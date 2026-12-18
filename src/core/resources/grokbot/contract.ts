@@ -1,5 +1,6 @@
 import { isAbsolute, join } from 'node:path';
 import { canonicalResourceLedgerJson } from '../pool-ledger-json.js';
+import { canonicalTimestamp } from '../../util/iso-time.js';
 
 export const GROKBOT_KINDS = ['connector', 'browser', 'desktop', 'message-mason', 'approval'] as const;
 export interface GrokbotTask {
@@ -25,9 +26,7 @@ export function record(value: unknown): value is Record<string, unknown> {
 export function exact(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).sort().join(',') === keys.sort().join(',');
 }
-export function timestamp(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 export function count(value: unknown): value is number { return Number.isSafeInteger(value) && (value as number) >= 0; }
 export function identifier(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
@@ -52,7 +51,7 @@ export function parseTask(value: unknown, now: number, replyRoot?: string): Grok
       !count(value.budget_cap) || value.budget_cap !== 1 ||
       typeof value.reply_to !== 'string' || !isAbsolute(value.reply_to) ||
       (replyRoot !== undefined && value.reply_to !== join(replyRoot, `${value.id}.json`)) ||
-      !timestamp(value.deadline) || Date.parse(value.deadline) <= now || Date.parse(value.deadline) > now + 86_400_000) {
+      !canonicalTimestamp(value.deadline) || Date.parse(value.deadline) <= now || Date.parse(value.deadline) > now + 86_400_000) {
     refuse('invalid-task');
   }
   return JSON.parse(JSON.stringify(value)) as GrokbotTask;
@@ -65,3 +64,5 @@ export function parseResult(value: unknown, id: string): GrokbotResult {
       typeof value.summary !== 'string' || value.summary.length > 4096) refuse('invalid-result');
   return value as unknown as GrokbotResult;
 }
+
+export { canonicalTimestamp as timestamp } from '../../util/iso-time.js';

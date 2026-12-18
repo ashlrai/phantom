@@ -59,6 +59,7 @@ import {
 } from '../util/case-folded-ownership.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { isRecord } from '../util/is-record.js';
+import { stateRoot } from '../util/state-root.js';
 
 // ---------------------------------------------------------------------------
 // Bounded list cap — never read more than this many swarm files at once.
@@ -197,11 +198,6 @@ function secureExistingSwarmDir(dir: string): boolean {
   ) return false;
   return true;
 }
-
-function stateRoot(): string {
-  return join(homedir(), '.ashlr');
-}
-
 
 function hasErrnoCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;

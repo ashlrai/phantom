@@ -79,6 +79,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readRouterOutcomes, type RouterOutcomeEvidenceRow, type RouterOutcomeRead } from '../router/outcomes.js';
 import { proposeRouterWeights, type RouterWeightEvidence, type RouterWeightProposal, type RouterWeightProposalSet } from '../router/weight-proposals.js';
+import { round } from './backlog-shared.js';
 
 /** Items one call may emit; proposal cells are bounded by work_class x lane diversity. */
 export const ROUTER_WEIGHTS_MAX_ITEMS = 8;
@@ -112,10 +113,6 @@ export interface RouterWeightsItemsOptions {
   minShift?: number;
   /** Most items one call emits (default ROUTER_WEIGHTS_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-function round(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
 }
 
 /** One `{<field>: string, jobs: number}` tally row the fold caps upstream; the label extractor names its recorded key. */

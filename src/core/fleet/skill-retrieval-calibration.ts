@@ -24,6 +24,7 @@ import {
   type SkillRetrievalQuery,
   type SkillRetrievalScoringCandidate,
 } from './skill-retrieval.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const PROTOCOL = 'skill-retrieval-calibration-v1' as const;
 const SETTLEMENT_WINDOW_MS = 2 * 60 * 1_000;
@@ -355,12 +356,6 @@ function exactPlainRecord(
     snapshot[key] = descriptor.value;
   }
   return snapshot;
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function hasControlCharacter(value: string): boolean {

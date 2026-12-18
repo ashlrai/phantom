@@ -7,6 +7,7 @@ import {
   openSync,
   type BigIntStats,
 } from 'node:fs';
+import { sameIdentity } from './fs-identity.js';
 
 export interface DirectoryDurabilityFs {
   lstatSync(path: string, options: { bigint: true }): BigIntStats;
@@ -53,10 +54,6 @@ function errorCode(error: unknown): string | undefined {
     typeof (error as { code?: unknown }).code === 'string'
     ? (error as { code: string }).code
     : undefined;
-}
-
-function sameIdentity(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function requireNamedDirectory(path: string, fs: DirectoryDurabilityFs): BigIntStats {

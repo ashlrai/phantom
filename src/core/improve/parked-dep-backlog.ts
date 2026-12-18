@@ -100,7 +100,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventName, ledgerJobId, ledgerPhase } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerOutcomeState } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell set is bounded by distinct deps/jobs/drift. */
 export const PARKED_DEP_MAX_ITEMS = 8;
@@ -129,8 +130,7 @@ export const PARKED_DEP_MIN_CYCLES = 3;
 export const PARKED_DEP_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded bodies quoted inside one unrecognized prompt before the remainder is summarized. */
 const PROMPT_SAMPLES_MAX = 3;
 /** Dep ids and parked job ids quoted inside one prompt before the remainder is summarized. */
@@ -214,11 +214,6 @@ function eventMs(date: string, clock: string): number {
 
 const utcDayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** deps= payload → validated dep tokens; malformed tokens drop out of matching but the row still parses. */
 function parseDeps(payload: string): string[] {
   const out: string[] = [];
@@ -244,9 +239,9 @@ export function parseParkedDepLine(rest: string, ms: number): ParkedDepRow | Unr
   const utcDay = utcDayOf(ms);
   if (rest.startsWith(PARKED_VERB)) {
     const m = PARKED_RE.exec(rest);
-    if (m === null) return { ms, utcDay, body: fieldText(rest) };
+    if (m === null) return { ms, utcDay, body: fieldText(rest, 160) };
     const deps = parseDeps(m[2]!);
-    if (deps.length === 0) return { ms, utcDay, body: fieldText(rest) };
+    if (deps.length === 0) return { ms, utcDay, body: fieldText(rest, 160) };
     return { ms, utcDay, kind: 'park', job: m[1]!, deps, waitSeconds: null };
   }
   if (rest.startsWith(UNPARK_VERB)) {
@@ -261,10 +256,10 @@ export function parseParkedDepLine(rest: string, ms: number): ParkedDepRow | Unr
     const depsRow = UNPARK_DEPS_RE.exec(rest);
     if (depsRow !== null) {
       const deps = parseDeps(depsRow[2]!);
-      if (deps.length === 0) return { ms, utcDay, body: fieldText(rest) };
+      if (deps.length === 0) return { ms, utcDay, body: fieldText(rest, 160) };
       return { ms, utcDay, kind: 'unpark-deps', job: depsRow[1]!, deps, waitSeconds: null };
     }
-    return { ms, utcDay, body: fieldText(rest) };
+    return { ms, utcDay, body: fieldText(rest, 160) };
   }
   return 'ignored';
 }
@@ -452,7 +447,7 @@ export function foldParkedDepRows(
     track.days.add(u.utcDay);
     track.firstMs = Math.min(track.firstMs, u.ms);
     track.lastMs = Math.max(track.lastMs, u.ms);
-    const text = fieldText(u.body);
+    const text = fieldText(u.body, 160);
     if (text !== '' && !track.samples.includes(text) && track.samples.length < 8) {
       track.samples.push(text);
     }

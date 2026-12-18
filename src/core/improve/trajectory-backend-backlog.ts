@@ -65,7 +65,8 @@ import {
   type TrajectoryLearningStatus,
   type TrajectoryProducerOutcomeRow,
 } from '../autonomy/trajectory-records.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Projection window: seven days, the same recurrence window the sibling trajectory feeds use. */
 export const TRAJECTORY_BACKEND_WINDOW_HOURS = 24 * 7;
@@ -115,11 +116,6 @@ export interface TrajectoryBackendItemsOptions {
    * means the evidence is withheld, never zero-filled tallies.
    */
   summary?: TrajectoryLearningStatus | null;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = 96): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the counts trace to a bounded-cohort edge, a deliberate backend demotion already in flight, or post-merge verdicts that have since been remediated — report no-change and name the evidence.';

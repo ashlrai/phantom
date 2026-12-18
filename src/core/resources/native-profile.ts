@@ -12,6 +12,7 @@ import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import { inspectPrivateDirectory } from '../universe/artifacts.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { isRecord } from '../util/is-record.js';
+import { isStringArray } from '../util/is-string-array.js';
 
 export type ResourceNativeProfileProvider = 'codex' | 'claude' | 'grok';
 export interface ResourceNativeProfileOptions { provider: ResourceNativeProfileProvider; directory: string; executable: string }
@@ -407,7 +408,6 @@ interface RepinInspection {
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const own = Object.keys(value); return own.length === keys.length && own.every((key, index) => key === keys[index]);
 }
-function isStringArray(value: unknown): value is string[] { return Array.isArray(value) && value.every((item) => typeof item === 'string'); }
 
 /**
  * Parse JSON that must re-serialize to exactly the same text. prepare writes

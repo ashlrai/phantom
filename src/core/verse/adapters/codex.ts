@@ -74,6 +74,7 @@ import { codexEffortArgs, codexPermission } from '../session-controls.js';
 import { codexVerseMcpOverrides } from '../verse-mcp-launch.js';
 import { cliErrorEvent, classifyVerseCliError, nativeSessionOverride, parseJsonObjectLine, thinkingDisplayEnabled } from './claude.js';
 import type { VerseProgressPhase } from '../types.js';
+import { asPositiveInt } from '../../util/is-finite-number.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -142,10 +143,6 @@ function writableRootsOverride(roots: readonly string[]): string[] {
   return ['-c', `sandbox_workspace_write.writable_roots=[${array}]`];
 }
 
-function positiveInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
-}
-
 /**
  * The seat option a session's model resolves to: the exact stored id first,
  * then its canonical form — the same lookup the engine uses, so the flags the
@@ -184,11 +181,11 @@ export function codexContextOverrides(session: Pick<VerseSession, 'contextMode' 
   if (session.contextMode !== 'expansive') return [];
   const budget = budgetFor(modelOptionFor(launch, session.model), 'expansive');
   if (!budget) return [];
-  const effective = positiveInt(budget.contextWindow);
-  const providerWindow = positiveInt(budget.providerWindow ?? null)
+  const effective = asPositiveInt(budget.contextWindow);
+  const providerWindow = asPositiveInt(budget.providerWindow ?? null)
     ?? (effective !== null ? Math.round((effective * 100) / CODEX_EFFECTIVE_WINDOW_PERCENT) : null);
   if (providerWindow === null) return [];
-  const limit = Math.min(positiveInt(budget.autoCompactAt) ?? codexAutoCompactAt(providerWindow), providerWindow);
+  const limit = Math.min(asPositiveInt(budget.autoCompactAt) ?? codexAutoCompactAt(providerWindow), providerWindow);
   return ['-c', `model_context_window=${providerWindow}`, '-c', `model_auto_compact_token_limit=${limit}`];
 }
 

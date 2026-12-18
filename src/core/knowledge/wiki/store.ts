@@ -17,6 +17,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import type { WikiFileIndex, WikiManifest } from './types.js';
+import { isRecord } from '../../util/is-record.js';
 
 export interface WikiGenomeNote {
   title: string;
@@ -28,10 +29,6 @@ const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES = 512 * 1024;
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,95}$/;
 const KEY_RE = /^[a-z0-9][a-z0-9._-]{0,80}-[0-9a-f]{12}$/;
-
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export function sha256Hex(text: string): string {
   return createHash('sha256').update(text).digest('hex');
@@ -88,7 +85,7 @@ async function readCapped(file: string, max: number): Promise<string | null> {
 }
 
 function isManifest(v: unknown): v is WikiManifest {
-  if (!isPlainRecord(v)) return false;
+  if (!isRecord(v)) return false;
   return v['version'] === 1 && typeof v['repo'] === 'string' && typeof v['key'] === 'string' && Array.isArray(v['pages']);
 }
 
@@ -129,7 +126,7 @@ export async function readFileIndex(key: string): Promise<WikiFileIndex> {
   if (raw === null) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!isPlainRecord(parsed)) return {};
+    if (!isRecord(parsed)) return {};
     const out: WikiFileIndex = {};
     for (const [k, v] of Object.entries(parsed)) if (typeof v === 'number') out[k] = v;
     return out;
@@ -149,7 +146,7 @@ export async function readGenomeSnapshot(key: string): Promise<WikiGenomeNote[]>
   try {
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
-      ? parsed.filter((n): n is WikiGenomeNote => isPlainRecord(n) && typeof n['title'] === 'string' && typeof n['text'] === 'string')
+      ? parsed.filter((n): n is WikiGenomeNote => isRecord(n) && typeof n['title'] === 'string' && typeof n['text'] === 'string')
       : [];
   } catch {
     return [];
@@ -172,3 +169,5 @@ export async function listManifests(): Promise<WikiManifest[]> {
   const manifests = await Promise.all(keys.map((k) => readManifest(k)));
   return manifests.filter((m): m is WikiManifest => m !== null);
 }
+
+export { isRecord as isPlainRecord } from '../../util/is-record.js';

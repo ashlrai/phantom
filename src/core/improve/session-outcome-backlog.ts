@@ -108,6 +108,7 @@ import {
   parseTelemetryQualityText,
   TELEMETRY_JOURNAL_MAX_BYTES,
 } from './telemetry-quality-backlog.js';
+import { flatText, round } from './backlog-shared.js';
 
 /** Items one call may emit; agent cells are bounded by the limit and hard cap. */
 export const SESSION_OUTCOME_BACKLOG_MAX_ITEMS = 8;
@@ -159,11 +160,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 
 type EndedEvent = Extract<TelemetryEvent, { kind: 'session.ended' }>;
 type UsageEvent = Extract<TelemetryEvent, { kind: 'usage' }>;
-
-/** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
-function flatText(value: string): string {
-  return value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-}
 
 function fieldText(value: string, max = FIELD_MAX): string {
   return scrubSecrets(flatText(value)).slice(0, max);
@@ -368,10 +364,6 @@ const NO_CHANGE = 'If the window has rolled forward, the agent\'s sessions recov
 
 /** The evidence pointers every prompt shares; the journal, its writer and its existing readers are named so the session can reproduce the fold. */
 const EVIDENCE = 'The evidence is metrics/events.jsonl under the Phantom state directory ($ASHLR_HOME when absolute, else ~/.ashlr — ashlrHome()\'s resolution; ensurePrivateDirectory makes the dirs 0700 and recordEvent writes the file 0600 with O_APPEND|O_NOFOLLOW): the append-only telemetry journal src/core/metrics/telemetry.ts recordEvent writes one v1 row per session/usage/tool.called/decision/pr event into, attributed by sessionId/agent/model/repo/owner. session.started/session.ended/usage rows are written by the session-telemetry-sync off-tick job (src/core/metrics/session-lifecycle.ts), which folds the fleet jobs ledger\'s launch/finish/launch_failed rows on the daemon\'s self-improvement cadence — session.ended.outcome is the finish row\'s own verdict, or \'abandoned\' on a classified launch_failed receipt whose attempt never reached a run verdict, and usage.costUsd joins the dispatch collector\'s api-spend.jsonl receipts inside each attempt window — with `phm metrics record` as the manual path and the contract fixed in telemetry.ts\'s validInput regardless of producer. Its readers until this feed were scoring.ts\'s rollup (per-agent/strategy leaderboards, the dashboard and the UCB1 allocator — aggregate views, never per-agent recurring-work evidence), gatherProposals\' manual metrics-quality proposal, and the sibling telemetryQualityBacklogItems/telemetryCaptureBacklogItems/toolCalledBacklogItems/decisionBacklogItems folds (pr.* quality cells, per-kind capture coverage, per-tool call failures and per-use decision unknowns) — none of which folded what the ended rows say about per-agent session failure recurrence, so an agent whose runs kept ending without a successful verdict never became scheduled work until sessionOutcomeBacklogItems carried the journal into discoverBacklog for `phm improve discover` and the scheduler\'s autoDiscover.';
-
-function round(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
-}
 
 function seenText(firstSeen: string, lastSeen: string): string {
   return firstSeen === lastSeen

@@ -80,7 +80,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the repo's cell set is small and closed. */
 export const LANDED_CLOSE_MAX_ITEMS = 8;
@@ -107,8 +108,7 @@ export const LANDED_CLOSE_MIN_DAYS = 2;
 export const LANDED_CLOSE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct recorded reason strings quoted inside one prompt before the remainder is summarized. */
 const PROMPT_REASONS_MAX = 3;
 /** Distinct skip-reason strings tracked per PR for the other-skip cell. */
@@ -147,11 +147,6 @@ export interface LandedCloseRow {
   outcome: Outcome;
   /** Recorded reason text, or null when the row carries none. */
   reason: string | null;
-}
-
-/** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
@@ -231,7 +226,7 @@ function trackRow(track: AdverseTrack, row: LandedCloseRow, reasonMax = TRACK_RE
   track.lastMs = Math.max(track.lastMs, row.atMs);
   if (row.head !== null) track.heads.add(row.head);
   if (row.reason !== null) {
-    const text = fieldText(row.reason);
+    const text = fieldText(row.reason, 160);
     if (text !== '' && !track.reasons.includes(text) && track.reasons.length < reasonMax) {
       track.reasons.push(text);
     }

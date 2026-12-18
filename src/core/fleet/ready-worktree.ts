@@ -21,11 +21,13 @@
  * an unreadable keep list reads as empty and a missing receipt reads as
  * no RESULT line, never as a guessed exemption.
  */
-import { readFile, stat } from 'node:fs/promises';
+
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { publishResultLine } from './ready-dead.js';
+import { probeReadText } from './probe-read.js';
+import { isDirectoryAsync } from '../util/fs-probes.js';
 
 /** The reason code the market replay records for a finished-worktree deferral. */
 export const WORKTREE_PENDING_REAP = 'worktree_pending_reap';
@@ -47,24 +49,6 @@ export interface ReadyWorktreeOptions {
   io?: ReadyWorktreeIo;
 }
 
-async function probeIsDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Finished-worktree verdicts for the ready rows the market replay can
  * see: job id -> `worktree_pending_reap`, with only deferred jobs
@@ -83,7 +67,7 @@ export async function readReadyWorktrees(
 ): Promise<ReadonlyMap<string, string> | undefined> {
   if (ready === null) return undefined;
   const home = options.home ?? homedir();
-  const isDirectory = options.io?.isDirectory ?? probeIsDirectory;
+  const isDirectory = options.io?.isDirectory ??isDirectoryAsync;
   const readText = options.io?.readText ?? probeReadText;
   const projectsRoot = join(home, 'Projects', 'ashlrai');
   if (!(await isDirectory(projectsRoot))) return undefined;

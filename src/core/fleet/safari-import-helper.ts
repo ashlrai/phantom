@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { isRecord } from '../util/is-record.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -54,11 +55,7 @@ function findSafariImportScript(from: string = fileURLToPath(import.meta.url)): 
   }
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-const obj = (value: unknown): Record<string, unknown> | undefined => record(value) ? value : undefined;
+const obj = (value: unknown): Record<string, unknown> | undefined => isRecord(value) ? value : undefined;
 const str = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
 
 /**
@@ -165,7 +162,7 @@ export async function runSafariImportHelper(args: readonly string[], deps: Safar
   }
   let parsed: unknown;
   try { parsed = JSON.parse(stdout); } catch { parsed = undefined; }
-  if (!record(parsed)) {
+  if (!isRecord(parsed)) {
     // The contract is one JSON object; child stderr may carry host detail and
     // is never echoed.
     console.error('error: fleet safari-import: helper exited without a readable result');

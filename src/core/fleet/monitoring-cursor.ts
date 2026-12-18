@@ -20,7 +20,9 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
-import { ownedByCurrentUser } from '../util/stable-file-read.js';
+
+import { sameNode, isPrivateFileStat, isPrivateDirectoryStat } from '../util/fs-identity.js';
+import { hasNoControlCharacters } from '../util/is-bounded-string.js';
 
 const MAX_STATE_BYTES = 16 * 1024;
 const SHA1_RE = /^[a-f0-9]{40}$/;
@@ -86,16 +88,8 @@ export interface Successor<T> {
   wrapped: boolean;
 }
 
-function noControlCharacters(value: string): boolean {
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 function canonicalRepo(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 4_096 || !noControlCharacters(value)) {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 4_096 || !hasNoControlCharacters(value)) {
     return null;
   }
   try {
@@ -130,7 +124,7 @@ export function monitoringRepoDigest(repo: string): string {
 }
 
 function safeProposalId(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= 240 && noControlCharacters(value);
+  return typeof value === 'string' && value.length >= 1 && value.length <= 240 && hasNoControlCharacters(value);
 }
 
 function sanitizeCandidate(value: unknown): MonitoringOutcomeCandidateCursor | null {
@@ -163,7 +157,7 @@ export function selectSuccessorsWithWrap<T>(
   const keyed = new Map<string, T>();
   for (const value of values) {
     const key = keyOf(value);
-    if (typeof key === 'string' && key.length > 0 && noControlCharacters(key) && !keyed.has(key)) keyed.set(key, value);
+    if (typeof key === 'string' && key.length > 0 && hasNoControlCharacters(key) && !keyed.has(key)) keyed.set(key, value);
   }
   const ordered = [...keyed.entries()].sort(([left], [right]) => left.localeCompare(right));
   if (ordered.length === 0) return { selected: [], wrapped: false };
@@ -300,7 +294,7 @@ function storageRoot(): string {
   const configured = process.env.ASHLR_HOME;
   if (typeof configured === 'string') {
     const trimmed = configured.trim();
-    if (trimmed && noControlCharacters(trimmed) && isAbsolute(trimmed)) {
+    if (trimmed && hasNoControlCharacters(trimmed) && isAbsolute(trimmed)) {
       try { return resolve(trimmed); } catch { /* use the private default */ }
     }
   }
@@ -315,21 +309,6 @@ function lockPath(): string {
   return `${monitoringCursorPath()}.lock`;
 }
 
-
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function privateFile(stat: Stats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 interface PrivateDirectories {
   rootPath: string;
   root: Stats;
@@ -340,10 +319,10 @@ interface PrivateDirectories {
 function createPrivateDirectory(path: string): Stats {
   if (!existsSync(path)) mkdirSync(path, { mode: 0o700 });
   const before = lstatSync(path);
-  if (!privateDirectory(before)) throw new Error('unsafe monitoring cursor directory');
+  if (!isPrivateDirectoryStat(before)) throw new Error('unsafe monitoring cursor directory');
   chmodSync(path, 0o700);
   const after = lstatSync(path);
-  if (!privateDirectory(after) || !sameNode(before, after)) throw new Error('monitoring cursor directory changed');
+  if (!isPrivateDirectoryStat(after) || !sameNode(before, after)) throw new Error('monitoring cursor directory changed');
   return after;
 }
 
@@ -353,14 +332,14 @@ function ensurePrivateDirectories(): PrivateDirectories {
   const fleetPath = join(rootPath, 'fleet');
   const fleet = createPrivateDirectory(fleetPath);
   const rebound = lstatSync(rootPath);
-  if (!privateDirectory(rebound) || !sameNode(root, rebound)) throw new Error('monitoring cursor root changed');
+  if (!isPrivateDirectoryStat(rebound) || !sameNode(root, rebound)) throw new Error('monitoring cursor root changed');
   return { rootPath, root: rebound, fleetPath, fleet };
 }
 
 function verifyDirectories(expected: PrivateDirectories): void {
   const root = lstatSync(expected.rootPath);
   const fleet = lstatSync(expected.fleetPath);
-  if (!privateDirectory(root) || !privateDirectory(fleet) || !sameNode(root, expected.root) || !sameNode(fleet, expected.fleet)) {
+  if (!isPrivateDirectoryStat(root) || !isPrivateDirectoryStat(fleet) || !sameNode(root, expected.root) || !sameNode(fleet, expected.fleet)) {
     throw new Error('monitoring cursor directory replaced');
   }
 }
@@ -382,14 +361,14 @@ function readUnlocked(path: string, directories: PrivateDirectories): Monitoring
   try {
     verifyDirectories(directories);
     const before = lstatSync(path);
-    if (!privateFile(before) || before.size < 2 || before.size > MAX_STATE_BYTES) return 'degraded';
+    if (!isPrivateFileStat(before) || before.size < 2 || before.size > MAX_STATE_BYTES) return 'degraded';
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd);
-    if (!privateFile(opened) || !sameNode(before, opened) || opened.size !== before.size) return 'degraded';
+    if (!isPrivateFileStat(opened) || !sameNode(before, opened) || opened.size !== before.size) return 'degraded';
     const bytes = readAll(fd, opened.size);
     const after = fstatSync(fd);
     const rebound = lstatSync(path);
-    if (!bytes || !privateFile(after) || !privateFile(rebound) || !sameNode(opened, after) ||
+    if (!bytes || !isPrivateFileStat(after) || !isPrivateFileStat(rebound) || !sameNode(opened, after) ||
       !sameNode(after, rebound) || after.size !== opened.size || rebound.size !== after.size) return 'degraded';
     return sanitizeMonitoringCursor(JSON.parse(bytes.toString('utf8')) as unknown) ?? 'degraded';
   } catch {
@@ -407,10 +386,10 @@ export function readMonitoringCursor(repos?: readonly string[]): MonitoringCurso
   let lock: ReturnType<typeof acquireLocalStoreLock> = null;
   try {
     const rootStat = lstatSync(root);
-    if (!privateDirectory(rootStat)) return { cursor: null, storedCursor: null, sourceState: 'degraded', enrollmentMatches: false };
+    if (!isPrivateDirectoryStat(rootStat)) return { cursor: null, storedCursor: null, sourceState: 'degraded', enrollmentMatches: false };
     if (!existsSync(fleet)) return { cursor: null, storedCursor: null, sourceState: 'missing', enrollmentMatches: true };
     const fleetStat = lstatSync(fleet);
-    if (!privateDirectory(fleetStat)) return { cursor: null, storedCursor: null, sourceState: 'degraded', enrollmentMatches: false };
+    if (!isPrivateDirectoryStat(fleetStat)) return { cursor: null, storedCursor: null, sourceState: 'degraded', enrollmentMatches: false };
     if (!existsSync(path)) return { cursor: null, storedCursor: null, sourceState: 'missing', enrollmentMatches: true };
     lock = acquireLocalStoreLock(lockPath(), 20);
     if (!lock) return { cursor: null, storedCursor: null, sourceState: 'degraded', enrollmentMatches: false };
@@ -469,7 +448,7 @@ export function writeMonitoringCursor(
     let prior: Stats | undefined;
     if (existsSync(path)) {
       prior = lstatSync(path);
-      if (!privateFile(prior)) return false;
+      if (!isPrivateFileStat(prior)) return false;
     }
     const existing = readUnlocked(path, directories);
     if (existing === 'degraded') return false;
@@ -486,33 +465,33 @@ export function writeMonitoringCursor(
     }
     if (prior) {
       const afterRead = lstatSync(path);
-      if (!privateFile(afterRead) || !sameNode(prior, afterRead)) return false;
+      if (!isPrivateFileStat(afterRead) || !sameNode(prior, afterRead)) return false;
     }
     const bytes = Buffer.from(`${JSON.stringify(sanitized)}\n`, 'utf8');
     if (bytes.length > MAX_STATE_BYTES) return false;
 
     fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
     const opened = fstatSync(fd);
-    if (!privateFile(opened)) return false;
+    if (!isPrivateFileStat(opened)) return false;
     verifyDirectories(directories);
     if (!completeWrite(fd, bytes)) return false;
     fchmodSync(fd, 0o600);
     fsyncSync(fd);
     const persistedTemp = fstatSync(fd);
-    if (!privateFile(persistedTemp) || !sameNode(opened, persistedTemp) || persistedTemp.size !== bytes.length) return false;
+    if (!isPrivateFileStat(persistedTemp) || !sameNode(opened, persistedTemp) || persistedTemp.size !== bytes.length) return false;
     closeSync(fd);
     fd = undefined;
 
     verifyDirectories(directories);
     if (prior) {
       const current = lstatSync(path);
-      if (!privateFile(current) || !sameNode(prior, current)) return false;
+      if (!isPrivateFileStat(current) || !sameNode(prior, current)) return false;
     } else if (existsSync(path)) {
       return false;
     }
     renameSync(tmp, path);
     const installed = lstatSync(path);
-    if (!privateFile(installed) || !sameNode(persistedTemp, installed) || installed.size !== bytes.length) return false;
+    if (!isPrivateFileStat(installed) || !sameNode(persistedTemp, installed) || installed.size !== bytes.length) return false;
     verifyDirectories(directories);
     fsyncDirectory(directories.fleetPath);
     return true;

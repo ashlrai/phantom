@@ -36,6 +36,7 @@ import {
   ownsProposalStoreMutationLock,
   type ProposalStoreMutationLock,
 } from './proposal-mutation-lock.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 const OPERATIONAL_PROPOSAL_PROJECTION_SCHEMA_VERSION = 1 as const;
 
@@ -184,11 +185,6 @@ function hmac(key: Buffer, domain: string, value: unknown): string {
   return hmacDomainPayload(key, domain, canonicalJson(value));
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
   const expected = [...keys].sort();
@@ -270,7 +266,7 @@ function validClass(value: unknown): value is OperationalProposalClass {
 }
 
 function validMember(value: unknown): value is OperationalProposalProjectionMemberV1 {
-  if (!isPlainRecord(value)) return false;
+  if (!isPlainObjectRecord(value)) return false;
   const expiresAtPresent = Object.hasOwn(value, 'expiresAt');
   if (!hasExactKeys(value, [
     'proposalId', 'class', 'status', 'createdAt',
@@ -288,7 +284,7 @@ function validMember(value: unknown): value is OperationalProposalProjectionMemb
 function parseManifest(text: string): OperationalProposalProjectionV1 | null {
   try {
     const value: unknown = JSON.parse(text);
-    if (!isPlainRecord(value) || !hasExactKeys(value, [
+    if (!isPlainObjectRecord(value) || !hasExactKeys(value, [
       'schemaVersion', 'generation', 'projectionId', 'previousProjectionDigest',
       'members', 'membersDigest', 'authorityId', 'projectionDigest',
     ])) return null;
@@ -462,7 +458,7 @@ function readOperationalProposalsAt(
     remainingBytes -= read.bytesRead;
     try {
       const parsed: unknown = JSON.parse(read.text);
-      if (!isPlainRecord(parsed)) throw new TypeError('proposal is not an object');
+      if (!isPlainObjectRecord(parsed)) throw new TypeError('proposal is not an object');
       const canonical = canonicalJson(parsed);
       const proposalBytes = Buffer.byteLength(canonical, 'utf8');
       const proposalDigest = sha256(PROPOSAL_DIGEST_DOMAIN, parsed);
@@ -582,7 +578,7 @@ export function migrateOperationalProposalProjection(
     const seen = new Set<string>();
     const members: OperationalProposalProjectionMemberV1[] = [];
     for (const proposal of options.proposals) {
-      if (!isPlainRecord(proposal) || !validProposalId(proposal.id) || seen.has(proposal.id)) {
+      if (!isPlainObjectRecord(proposal) || !validProposalId(proposal.id) || seen.has(proposal.id)) {
         return degraded('migration-input-invalid');
       }
       seen.add(proposal.id);

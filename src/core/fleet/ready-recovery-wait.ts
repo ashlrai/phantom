@@ -48,11 +48,13 @@
  * file as {} and a malformed one never survives its own json.loads — so
  * the gate is inert and the result is an empty set, not undefined.
  */
-import { readFile, stat } from 'node:fs/promises';
+
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { recoveryRelations } from './ready-dead.js';
+import { probeReadText } from './probe-read.js';
+import { isDirectoryAsync } from '../util/fs-probes.js';
 
 /** The reason code the market replay records for a parent-active deferral. */
 export const PARENT_ACTIVE = 'parent_active';
@@ -86,24 +88,6 @@ export interface ReadyRecoveryWaitOptions {
   io?: ReadyRecoveryWaitIo;
 }
 
-async function probeIsDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Parent-active deferral verdicts for the ready rows the market replay
  * can see: the job ids of undone `-CR1` recovery children whose parent
@@ -131,7 +115,7 @@ export async function readReadyRecoveryWaits(
 ): Promise<ReadonlySet<string> | undefined> {
   if (ready === null) return undefined;
   const readText = options.io?.readText ?? probeReadText;
-  const isDirectory = options.io?.isDirectory ?? probeIsDirectory;
+  const isDirectory = options.io?.isDirectory ??isDirectoryAsync;
   const { rows } = parseReadyMarketRows(ready, routerQueue);
   const jobs = [...new Set(rows.map(row => row.id))];
   if (jobs.length === 0) return new Set();

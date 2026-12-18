@@ -121,6 +121,7 @@ import {
   RETRO_ID_PATTERN,
   RETRO_REPO_PATTERN,
 } from './store.js';
+import { GITHUB_PULL_URL } from '../../util/github-pull-url.js';
 
 const JOB_ID_KEYS = ['job', 'job_id', 'jobId', 'id'] as const;
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;
@@ -136,15 +137,6 @@ const PLAYBOOK_KEYS = ['playbook', 'work_class'] as const;
 const URL_KEYS = ['url', 'pr_url', 'prUrl', 'pr'] as const;
 
 const PR_URL_PATTERN = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/\d+\/?$/;
-
-/**
- * The standing revert set's key shape — `owner/repo#n`, all lowercase —
- * identical to the pullRequestKey helpers outcome-learning, reward-feed,
- * skill-nudge, context-pack and pick-grade-sync each declare for the same
- * join. Kept local for the same reason: feed.ts never imports the router
- * fold's private helpers.
- */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 
 /** `owner/repo#n` (lowercase) for a pull URL; null when the URL is not that shape. */
 function pullRequestKey(url: string): string | null {

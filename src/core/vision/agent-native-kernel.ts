@@ -20,6 +20,8 @@ import {
   type PortfolioShadowV1,
   type ResourceEnvelopeV1,
 } from './value-portfolio.js';
+import { asRecord, hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export const AGENT_NATIVE_KERNEL_PROTOCOL = 'agent-native-kernel-shadow-v1' as const;
 
@@ -290,23 +292,6 @@ function safeSnapshot(value: unknown, depth = 0, seen = new Set<object>()): Snap
   }
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
-function timestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
 function integer(value: unknown, minimum: number, maximum: number): value is number {
   return Number.isSafeInteger(value) && (value as number) >= minimum && (value as number) <= maximum;
 }
@@ -329,15 +314,15 @@ function sortedUnique<T extends string>(values: readonly T[]): T[] {
 }
 
 function validIdentityResource(value: unknown): boolean {
-  const row = record(value);
-  if (!row || !exactKeys(row, IDENTITY_RESOURCE_KEYS) ||
+  const row = asRecord(value);
+  if (!row || !hasExactKeys(row, IDENTITY_RESOURCE_KEYS) ||
     typeof row['executionIdentityDigest'] !== 'string' ||
     !IDENTITY_DIGEST_RE.test(row['executionIdentityDigest']) || !ENGINES.has(String(row['engine'])) ||
     !IDENTITY_STATES.has(String(row['state'])) || !integer(row['trustedSlots'], 0, MAX_IDENTITIES) ||
     !integer(row['maxConcurrent'], 0, Number.MAX_SAFE_INTEGER) ||
     (row['usedPercent'] !== null && (typeof row['usedPercent'] !== 'number' ||
       !Number.isFinite(row['usedPercent']) || row['usedPercent'] < 0 || row['usedPercent'] > 100)) ||
-    (row['observedAt'] !== null && !timestamp(row['observedAt'])) ||
+    (row['observedAt'] !== null && !canonicalTimestamp(row['observedAt'])) ||
     !RESOURCE_REASONS.has(String(row['reason']))) return false;
   const trusted = row['trustedSlots'] as number;
   const maximum = row['maxConcurrent'] as number;
@@ -361,8 +346,8 @@ function validIdentityResource(value: unknown): boolean {
 }
 
 function validIdentityAssignment(value: unknown): boolean {
-  const row = record(value);
-  return !!row && exactKeys(row, IDENTITY_ASSIGNMENT_KEYS) &&
+  const row = asRecord(value);
+  return !!row && hasExactKeys(row, IDENTITY_ASSIGNMENT_KEYS) &&
     typeof row['workItemDigest'] === 'string' && IDENTITY_DIGEST_RE.test(row['workItemDigest']) &&
     ENGINES.has(String(row['engine'])) && typeof row['executionIdentityDigest'] === 'string' &&
     IDENTITY_DIGEST_RE.test(row['executionIdentityDigest']) && row['authority'] === 'shadow-only' &&
@@ -370,8 +355,8 @@ function validIdentityAssignment(value: unknown): boolean {
 }
 
 function validIdentityUnassigned(value: unknown): boolean {
-  const row = record(value);
-  if (!row || !exactKeys(row, IDENTITY_UNASSIGNED_KEYS) ||
+  const row = asRecord(value);
+  if (!row || !hasExactKeys(row, IDENTITY_UNASSIGNED_KEYS) ||
     typeof row['workItemDigest'] !== 'string' || !IDENTITY_DIGEST_RE.test(row['workItemDigest']) ||
     !['invalid-work-item', 'no-trusted-capacity'].includes(String(row['reason']))) return false;
   return row['reason'] === 'invalid-work-item'
@@ -380,8 +365,8 @@ function validIdentityUnassigned(value: unknown): boolean {
 }
 
 function verifyIdentitySnapshot(value: unknown, asOf: string): ExecutionIdentityShadowStatusV1 | null {
-  const row = record(value);
-  if (!row || !exactKeys(row, IDENTITY_KEYS) || row['schemaVersion'] !== 1 ||
+  const row = asRecord(value);
+  if (!row || !hasExactKeys(row, IDENTITY_KEYS) || row['schemaVersion'] !== 1 ||
     row['authority'] !== 'shadow-only' || typeof row['enabled'] !== 'boolean' ||
     row['shadowOnly'] !== true || !['disabled', 'healthy', 'degraded'].includes(String(row['sourceState'])) ||
     !Array.isArray(row['stopReasons']) || row['stopReasons'].length > STOP_REASONS.size ||
@@ -435,8 +420,8 @@ function verifyIdentitySnapshot(value: unknown, asOf: string): ExecutionIdentity
 }
 
 function allFalse(value: unknown, keys: ReadonlySet<string>): boolean {
-  const row = record(value);
-  return !!row && exactKeys(row, keys) && Object.values(row).every((entry) => entry === false);
+  const row = asRecord(value);
+  return !!row && hasExactKeys(row, keys) && Object.values(row).every((entry) => entry === false);
 }
 
 function portfolioCounts(portfolio: PortfolioShadowV1): AgentNativeKernelShadowV1['counts'] {
@@ -473,9 +458,9 @@ export function buildAgentNativeKernelShadowV1(
   verifier: AgentNativeKernelEvidenceVerifierV1 | null = null,
 ): AgentNativeKernelBuildResultV1 {
   const snap = safeSnapshot(value);
-  const input = snap.ok ? record(snap.value) : null;
-  if (!input || !exactKeys(input, INPUT_KEYS) || input['schemaVersion'] !== 1 ||
-    !timestamp(input['asOf']) || typeof input['specDigest'] !== 'string' ||
+  const input = snap.ok ? asRecord(snap.value) : null;
+  if (!input || !hasExactKeys(input, INPUT_KEYS) || input['schemaVersion'] !== 1 ||
+    !canonicalTimestamp(input['asOf']) || typeof input['specDigest'] !== 'string' ||
     !DIGEST_RE.test(input['specDigest']) || typeof input['missionDigest'] !== 'string' ||
     !DIGEST_RE.test(input['missionDigest'])) {
     return { ok: false, kernel: null, issues: ['invalid-input'] };
@@ -493,29 +478,29 @@ export function buildAgentNativeKernelShadowV1(
   );
   const resourceDigest = digestResourceEnvelopeV1(resourceEnvelope);
   if (!resourceDigest) return { ok: false, kernel: null, issues: ['invalid-resource-snapshot'] };
-  const evidence = record(input['evidence']);
-  const checkpointInput = record(input['checkpoint']);
+  const evidence = asRecord(input['evidence']);
+  const checkpointInput = asRecord(input['checkpoint']);
   const previousCycle = checkpointInput?.['previousCycle'] === null
     ? null
     : verifyAgentNativeKernelShadowV1(checkpointInput?.['previousCycle']);
   const asOfMs = Date.parse(input['asOf'] as string);
-  if (!evidence || !exactKeys(evidence, EVIDENCE_KEYS) ||
+  if (!evidence || !hasExactKeys(evidence, EVIDENCE_KEYS) ||
     evidence['format'] !== 'evidence-index-v1' ||
     typeof evidence['sourceComplete'] !== 'boolean' ||
     typeof evidence['evidenceDigest'] !== 'string' || !DIGEST_RE.test(evidence['evidenceDigest']) ||
     typeof evidence['resourceDigest'] !== 'string' || !DIGEST_RE.test(evidence['resourceDigest']) ||
     typeof evidence['portfolioDigest'] !== 'string' || !DIGEST_RE.test(evidence['portfolioDigest']) ||
     evidence['resourceDigest'] !== resourceDigest || evidence['portfolioDigest'] !== portfolio.portfolioDigest ||
-    !timestamp(evidence['observedAt']) || Date.parse(evidence['observedAt'] as string) > asOfMs ||
+    !canonicalTimestamp(evidence['observedAt']) || Date.parse(evidence['observedAt'] as string) > asOfMs ||
     asOfMs - Date.parse(evidence['observedAt'] as string) >
       EXECUTION_IDENTITY_V1_OBSERVATION_MAX_AGE_MS ||
-    !checkpointInput || !exactKeys(checkpointInput, CHECKPOINT_INPUT_KEYS) ||
+    !checkpointInput || !hasExactKeys(checkpointInput, CHECKPOINT_INPUT_KEYS) ||
     !integer(checkpointInput['sequence'], 0, Number.MAX_SAFE_INTEGER) ||
     (checkpointInput['sequence'] === 0) !== (checkpointInput['previousCycle'] === null) ||
     (checkpointInput['previousCycle'] !== null && previousCycle === null) ||
     (previousCycle !== null && (checkpointInput['sequence'] !== previousCycle.checkpoint.sequence + 1 ||
       previousCycle.basis.asOf >= input['asOf'])) ||
-    !timestamp(checkpointInput['nextWakeAt']) || checkpointInput['nextWakeAt'] <= input['asOf']) {
+    !canonicalTimestamp(checkpointInput['nextWakeAt']) || checkpointInput['nextWakeAt'] <= input['asOf']) {
     return { ok: false, kernel: null, issues: ['invalid-cycle-metadata'] };
   }
   if (!evidenceIndexAuthenticated(verifier, evidence as unknown as AgentNativeKernelEvidenceV1)) {
@@ -650,8 +635,8 @@ export function buildAgentNativeKernelShadowV1(
 export function verifyAgentNativeKernelShadowV1(value: unknown): AgentNativeKernelShadowV1 | null {
   const snap = safeSnapshot(value);
   if (!snap.ok) return null;
-  const row = record(snap.value);
-  if (!row || !exactKeys(row, OUTPUT_KEYS) || row['schemaVersion'] !== 1 ||
+  const row = asRecord(snap.value);
+  if (!row || !hasExactKeys(row, OUTPUT_KEYS) || row['schemaVersion'] !== 1 ||
     row['protocol'] !== AGENT_NATIVE_KERNEL_PROTOCOL ||
     row['recordType'] !== 'agent-native-kernel-cycle' || row['mode'] !== 'shadow' ||
     row['authority'] !== 'observation-only' || row['policyEligible'] !== false ||
@@ -668,25 +653,25 @@ export function verifyAgentNativeKernelShadowV1(value: unknown): AgentNativeKern
     )) || !allFalse(row['authorityBits'], AUTHORITY_KEYS) || !allFalse(row['effects'], EFFECT_KEYS)) {
     return null;
   }
-  const sources = record(row['sources']);
-  const basis = record(row['basis']);
-  const counts = record(row['counts']);
-  const checkpoint = record(row['checkpoint']);
-  if (!sources || !exactKeys(sources, SOURCE_KEYS) ||
+  const sources = asRecord(row['sources']);
+  const basis = asRecord(row['basis']);
+  const counts = asRecord(row['counts']);
+  const checkpoint = asRecord(row['checkpoint']);
+  if (!sources || !hasExactKeys(sources, SOURCE_KEYS) ||
     !['disabled', 'healthy', 'degraded'].includes(String(sources['identity'])) ||
     typeof sources['resourceComplete'] !== 'boolean' || typeof sources['evidenceComplete'] !== 'boolean' ||
-    !basis || !exactKeys(basis, BASIS_KEYS) || !timestamp(basis['asOf']) ||
+    !basis || !hasExactKeys(basis, BASIS_KEYS) || !canonicalTimestamp(basis['asOf']) ||
     Object.entries(basis).some(([key, entry]) => key !== 'asOf' &&
       (typeof entry !== 'string' || !DIGEST_RE.test(entry))) ||
-    !counts || !exactKeys(counts, COUNT_KEYS) ||
+    !counts || !hasExactKeys(counts, COUNT_KEYS) ||
     Object.values(counts).some((entry) => !integer(entry, 0, MAX_ITEMS)) ||
-    !checkpoint || !exactKeys(checkpoint, CHECKPOINT_KEYS) ||
+    !checkpoint || !hasExactKeys(checkpoint, CHECKPOINT_KEYS) ||
     !integer(checkpoint['sequence'], 0, Number.MAX_SAFE_INTEGER) ||
     (checkpoint['previousCycleDigest'] !== null &&
       (typeof checkpoint['previousCycleDigest'] !== 'string' ||
         !DIGEST_RE.test(checkpoint['previousCycleDigest']))) ||
     (checkpoint['sequence'] === 0) !== (checkpoint['previousCycleDigest'] === null) ||
-    !timestamp(checkpoint['nextWakeAt']) || checkpoint['nextWakeAt'] <= basis['asOf'] ||
+    !canonicalTimestamp(checkpoint['nextWakeAt']) || checkpoint['nextWakeAt'] <= basis['asOf'] ||
     typeof checkpoint['checkpointDigest'] !== 'string' || !DIGEST_RE.test(checkpoint['checkpointDigest']) ||
     typeof row['basisDigest'] !== 'string' || !DIGEST_RE.test(row['basisDigest']) ||
     typeof row['cycleDigest'] !== 'string' || !DIGEST_RE.test(row['cycleDigest'])) return null;

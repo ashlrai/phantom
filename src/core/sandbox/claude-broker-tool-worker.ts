@@ -4,6 +4,7 @@ import { constants, chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, opend
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export const CLAUDE_TOOL_REQUEST_MAX_BYTES = 128 * 1024;
 export const CLAUDE_TOOL_FILE_MAX_BYTES = 32 * 1024;
@@ -29,10 +30,7 @@ export type ClaudeToolCall =
   | { name: 'create_directory'; path: string };
 
 const refused = (): never => { throw new Error('Tool request refused'); };
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    && [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
+
 function keys(value: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
   return required.every(key => Object.hasOwn(value, key))
     && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
@@ -52,7 +50,7 @@ function integer(value: unknown, min: number, max: number): value is number {
 }
 /** Shared schema validation is inert: broker and worker reject the same shapes. */
 export function validateClaudeToolCall(value: unknown, checkPath = true): ClaudeToolCall {
-  if (!object(value) || typeof value.path !== 'string' || value.path.length > 4096
+  if (!isPlainObjectRecord(value) || typeof value.path !== 'string' || value.path.length > 4096
     || checkPath && !allowedPath(value.path, ['list_files', 'search'].includes(String(value.name)))) return refused();
   switch (value.name) {
     case 'read_file':
@@ -164,7 +162,7 @@ function entries(root: string, path: string, budget = MAX_DIRECTORY_ENTRIES): { 
 }
 /** Actual filesystem handler, shared with the fixed stdin entrypoint. */
 export function executeClaudeToolRequest(value: unknown): string {
-  if (!object(value) || !keys(value, ['schemaVersion', 'root', 'call']) || value.schemaVersion !== 1
+  if (!isPlainObjectRecord(value) || !keys(value, ['schemaVersion', 'root', 'call']) || value.schemaVersion !== 1
     || typeof value.root !== 'string' || !isAbsolute(value.root) || resolve(value.root) !== value.root) return refused();
   const call = validateClaudeToolCall(value.call);
   const root = realpathSync(value.root);

@@ -102,7 +102,7 @@ import {
 } from '../fleet/eval-report.js';
 import { readPostMergeObservations } from '../fleet/post-merge-observations.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import {
   MERGE_BISECT_TAIL_BYTES,
   redMasterBreakageKeys,
@@ -110,6 +110,7 @@ import {
 } from './merge-bisect-backlog.js';
 import { readRevertOutcomeRecords, type RevertLedgerRead } from './revert-ledger.js';
 import { standingRevertedPrKeys } from './reverted.js';
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; group cells are bounded upstream but unbounded in practice. */
 export const POSTMERGE_MAX_ITEMS = 8;
@@ -132,8 +133,6 @@ const MAX_TITLE_CHARS = 200;
 const FLEET_REPO = 'ashlrai/phantom';
 /** Example pull requests quoted per group inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** Ledger-recorded labels are unbounded text; flatten, scrub and cap before they reach a prompt. */
-const MAX_FIELD_CHARS = 96;
 
 export interface PostMergeItemsOptions {
   /** Backlog target in owner/name form; repo items must name the same repository, lane/tier items require the fleet's own. */
@@ -171,11 +170,6 @@ export interface PostMergeItemsOptions {
   limit?: number;
   /** Clock anchoring the report window (default: now). */
   now?: Date;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const isAdverse = (durability: EvalPullRequest['durability']): boolean =>
@@ -238,15 +232,15 @@ const NO_CHANGE = 'If the pattern no longer reproduces — the window rolled for
  * verbatim join.
  */
 function cellPhrase(dim: GroupCandidate['dim'], name: string): string {
-  if (dim !== 'laneTier') return `${dim} '${fieldText(name)}'`;
+  if (dim !== 'laneTier') return `${dim} '${fieldText(name, 96)}'`;
   const sep = name.indexOf(':');
-  if (sep === -1) return `lane+tier '${fieldText(name)}'`;
-  return `lane '${fieldText(name.slice(0, sep))}' at tier '${fieldText(name.slice(sep + 1))}'`;
+  if (sep === -1) return `lane+tier '${fieldText(name, 96)}'`;
+  return `lane '${fieldText(name.slice(0, sep), 96)}' at tier '${fieldText(name.slice(sep + 1), 96)}'`;
 }
 
 function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): string {
   const { dim, name, group } = candidate;
-  const label = fieldText(name);
+  const label = fieldText(name, 96);
   const cell = cellPhrase(dim, name);
   const examples = groupExamples(report, dim, name);
   const split = confidenceSplit(report, dim, name);
@@ -301,7 +295,7 @@ function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): st
 
 function postMergeItem(candidate: GroupCandidate, report: FleetEvalReport, repo: string): CloudBacklogItem {
   const { dim, name } = candidate;
-  const label = fieldText(name);
+  const label = fieldText(name, 96);
   const titles: Record<GroupCandidate['dim'], string> = {
     lane: `Fleet lane '${label}' merges keep coming back adverse`,
     tier: `Fleet tier '${label}' merges keep coming back adverse`,

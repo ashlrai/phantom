@@ -123,6 +123,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { devinHome, REVIEW_SIGNAL_JOURNAL_MAX_BYTES } from '../devin/store.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
 
 /** Items one call may emit; the cell space is the refused kinds, findings-unknown, producer cells and oversize. */
 export const DEVIN_REVIEW_SIGNAL_BACKLOG_MAX_ITEMS = 8;
@@ -208,20 +209,10 @@ const STATES = new Set(['triggered', 'refused']);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Bounded no-control text: the writer's identity fields never carry control characters. */
-function boundedText(value: unknown, max: number): value is string {
-  if (typeof value !== 'string' || value.length < 1 || value.length > max) return false;
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 /** A producer field: absent or null reads as no attribution; anything else must be the writer's bounded text. */
 function producerField(value: unknown): string | null | undefined {
   if (value === undefined || value === null) return null;
-  return boundedText(value, PRODUCER_FIELD_MAX) ? value : undefined;
+  return isBoundedString(value, PRODUCER_FIELD_MAX) ? value : undefined;
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
@@ -253,7 +244,7 @@ export function parseDevinReviewSignalEntry(value: unknown): DevinReviewSignalRo
   const reason = value['reason'];
   // The writer spreads reason only on 'refused' rows; a 'triggered' row
   // carrying one is off-contract, and a 'refused' reason must be bounded text.
-  if (state === 'triggered' ? reason !== undefined : !(reason === undefined || boundedText(reason, PRODUCER_FIELD_MAX))) return null;
+  if (state === 'triggered' ? reason !== undefined : !(reason === undefined || isBoundedString(reason, PRODUCER_FIELD_MAX))) return null;
   const findingsCount = value['findingsCount'];
   if (!(findingsCount === null || (typeof findingsCount === 'number' && Number.isSafeInteger(findingsCount) && findingsCount >= 0))) return null;
   const findingsSampled = value['findingsSampled'];

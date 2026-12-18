@@ -74,6 +74,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { eventMs } from './backlog-shared.js';
 
 /** Items one call may emit; churn cells are per job and the fleet queue is bounded. */
 export const FLASH_REFUSED_BACKLOG_MAX_ITEMS = 8;
@@ -111,7 +112,7 @@ const MAX_PROMPT_REASONS = 4;
 const MAX_REASON_CHARS = 120;
 
 const EVENT = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([A-Z][A-Z0-9_-]{0,63})(?: (.*))?$/;
-const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
+
 const REFUSAL_BODY = /^([A-Za-z0-9][A-Za-z0-9._-]{0,79})(?:[ \t]+(.*))?$/;
 
 export interface FlashRefusedItemsOptions {
@@ -134,17 +135,6 @@ export interface FlashRefusedItemsOptions {
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-
-/**
- * The log's local wall-time stamps carry no zone; reading them as UTC
- * keeps every row on one clock — the same convention
- * lane-empty-streak.ts and remap-backlog.ts apply to this journal.
- */
-function eventMs(date: string, clock: string): number {
-  if (!CLOCK.test(clock)) return NaN;
-  const ms = Date.parse(date + 'T' + clock + 'Z');
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
-}
 
 // ---------------------------------------------------------------------------
 // Fold — one pass over the journal tail

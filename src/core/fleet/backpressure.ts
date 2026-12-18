@@ -44,6 +44,7 @@ import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic }
 import { routeKey, type RouteDemotion } from './route-demotion.js';
 import type { GateId, RepoHold } from './fleet-types.js';
 import type { FleetMergeStateRead } from './fleet-merge-state.js';
+import { isIsoTimestamp } from '../util/iso-time.js';
 
 export const BACKPRESSURE_LIMITS = Object.freeze({
   maxOpenFleetPrsPerRepo: 3,
@@ -189,17 +190,13 @@ export function backpressureStatePath(): string {
   return join(homedir(), '.ashlr', 'fleet', 'backpressure.json');
 }
 
-function isIso(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
-}
-
 function cleanWatermarks(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
   let kept = 0;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (kept >= MAX_WATERMARKS) break;
-    if (key.length > 400 || !isIso(value)) continue;
+    if (key.length > 400 || !isIsoTimestamp(value)) continue;
     out[key] = value;
     kept += 1;
   }
@@ -219,7 +216,7 @@ export function loadBackpressureState(file: string = backpressureStatePath()): B
         if (typeof d !== 'object' || d === null) continue;
         const r = d as Record<string, unknown>;
         if (typeof r['engine'] !== 'string' || typeof r['repo'] !== 'string' || typeof r['kind'] !== 'string') continue;
-        if (!isIso(r['since']) || !isIso(r['until']) || typeof r['reason'] !== 'string') continue;
+        if (!isIsoTimestamp(r['since']) || !isIsoTimestamp(r['until']) || typeof r['reason'] !== 'string') continue;
         demotions.push({
           engine: r['engine'].slice(0, 80),
           repo: r['repo'].slice(0, 140),
@@ -235,7 +232,7 @@ export function loadBackpressureState(file: string = backpressureStatePath()): B
       demotions,
       lastCooldownAt: cleanWatermarks(raw['lastCooldownAt']),
       lastDemotedAt: cleanWatermarks(raw['lastDemotedAt']),
-      updatedAt: isIso(raw['updatedAt']) ? raw['updatedAt'] : new Date(0).toISOString(),
+      updatedAt: isIsoTimestamp(raw['updatedAt']) ? raw['updatedAt'] : new Date(0).toISOString(),
     };
   } catch {
     return emptyBackpressureState();

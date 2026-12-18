@@ -65,14 +65,15 @@
  *    consumers and the usual no-change escape.
  */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
+
 import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText, ashlrRoot } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is bounded by the reason vocabulary's recurrence, not by tick count. */
 export const DISPATCH_FUNNEL_MAX_ITEMS = 8;
@@ -124,17 +125,6 @@ export interface DispatchFunnelItemsOptions {
   limit?: number;
   /** Clock anchoring the evidence window (default: now). */
   now?: Date;
-}
-
-/** ASHLR root the daemon state file lives under: explicit override, else ~/.ashlr — daemonStatePath()'s own resolution (ASHLR_HOME is NOT consulted for daemon.json). */
-function ashlrRoot(rootDir: string | undefined): string {
-  if (rootDir !== undefined && rootDir.trim() !== '') return rootDir;
-  return join(homedir(), '.ashlr');
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** A recorded counter: a finite non-negative number; anything else is absent evidence. */

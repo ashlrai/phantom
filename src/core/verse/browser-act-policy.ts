@@ -32,6 +32,8 @@
 // ---------------------------------------------------------------------------
 
 /** Autocomplete tokens that mark a payment or credential field. */
+import { isRecord } from '../util/is-record.js';
+
 export const SENSITIVE_AUTOCOMPLETE_SOURCE = String.raw`^(cc-|current-password$|new-password$|one-time-code$)`;
 /** Words that mark a field as a secret, matched on a normalised hint (see `normaliseFieldHint`). */
 export const SENSITIVE_HINT_SOURCE = String.raw`\b(pass ?(word|wd|code|phrase)|pwd|pin|otp|one ?time|cvc|cvv2?|csc|security ?code|card ?(number|no|num)|cc ?(num|number|no)|credit ?card|ssn|social ?security|tax ?id|iban|routing ?(number|no)|account ?(number|no|num)|sort ?code|passport|secret|api ?key|private ?key|token)\b`;
@@ -142,10 +144,6 @@ export interface BrowserResolvedTarget {
 
 export const BROWSER_REF_RE = /^e[1-9][0-9]{0,6}$/;
 const SIG_RE = /^[a-z0-9]{1,16}$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function s(value: unknown, max: number): string {
   return typeof value === 'string' ? value.slice(0, max) : '';

@@ -24,6 +24,8 @@ import {
   type GrowthReport,
   type GrowthScorecard,
 } from './series.js';
+import { asRecord } from '../util/is-record.js';
+import { finiteNumberOrNull } from '../util/is-finite-number.js';
 
 const JOBS_MAX_BYTES = 32 * 1024 * 1024;
 const USAGE_MAX_BYTES = 2 * 1024 * 1024;
@@ -118,18 +120,10 @@ export async function readMetricsJson(path: string): Promise<unknown | null> {
   }
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
 function iso(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const at = Date.parse(value);
   return Number.isFinite(at) ? new Date(at).toISOString() : null;
-}
-
-function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function stampOf(row: Record<string, unknown>, keys: readonly string[]): number | null {
@@ -141,7 +135,7 @@ function stampOf(row: Record<string, unknown>, keys: readonly string[]): number 
 }
 
 function parseStatus(raw: unknown): GrowthExportClock {
-  const body = record(raw);
+  const body = asRecord(raw);
   const empty = { pulls: null, releases: null, cost: null };
   if (!body) return empty;
   const top = iso(body['generatedAt']);
@@ -149,7 +143,7 @@ function parseStatus(raw: unknown): GrowthExportClock {
     for (const key of keys) {
       const value = body[key];
       if (typeof value === 'string') return iso(value) ?? top;
-      const nested = record(value);
+      const nested = asRecord(value);
       if (nested) return iso(nested['generatedAt']) ?? iso(nested['observedAt']) ?? top;
     }
     return top;
@@ -166,7 +160,7 @@ function isPullRow(row: Record<string, unknown>): boolean {
 }
 
 function isCountRow(row: Record<string, unknown>): boolean {
-  return finite(row['opened']) !== null || finite(row['merged']) !== null;
+  return finiteNumberOrNull(row['opened']) !== null || finiteNumberOrNull(row['merged']) !== null;
 }
 
 function parseHourly(lines: readonly string[]): { pulls: GrowthPull[] | null; counts: GrowthHourCount[] | null; complete: boolean } {
@@ -177,7 +171,7 @@ function parseHourly(lines: readonly string[]): { pulls: GrowthPull[] | null; co
   for (const line of lines) {
     let parsed: unknown;
     try { parsed = JSON.parse(line); } catch { continue; }
-    const row = record(parsed);
+    const row = asRecord(parsed);
     if (!row) continue;
     if (isPullRow(row)) {
       pullRows += 1;
@@ -188,7 +182,7 @@ function parseHourly(lines: readonly string[]): { pulls: GrowthPull[] | null; co
     const at = stampOf(row, ['t', 'ts', 'at', 'hour', 'time']);
     if (at === null) continue;
     countRows += 1;
-    counts.push({ at, opened: finite(row['opened']), merged: finite(row['merged']) });
+    counts.push({ at, opened: finiteNumberOrNull(row['opened']), merged: finiteNumberOrNull(row['merged']) });
   }
   if (pullRows > 0) {
     const parsed = parsePullExport({ pulls, complete: true });
@@ -203,7 +197,7 @@ function parseReleases(lines: readonly string[]): { at: number }[] {
   for (const line of lines) {
     let parsed: unknown;
     try { parsed = JSON.parse(line); } catch { continue; }
-    const row = record(parsed);
+    const row = asRecord(parsed);
     if (!row) continue;
     const at = iso(row['publishedAt']);
     if (!at) continue;
@@ -217,12 +211,12 @@ function parseCost(lines: readonly string[]): GrowthCostPoint[] {
   for (const line of lines) {
     let parsed: unknown;
     try { parsed = JSON.parse(line); } catch { continue; }
-    const row = record(parsed);
+    const row = asRecord(parsed);
     if (!row) continue;
     const at = stampOf(row, ['t', 'ts', 'at', 'hour', 'time']);
     if (at === null) continue;
     const usd = row['costPerMergedPrUsd'];
-    points.push({ at, usd: usd === null ? null : finite(usd) });
+    points.push({ at, usd: usd === null ? null : finiteNumberOrNull(usd) });
   }
   return points;
 }

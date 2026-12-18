@@ -39,6 +39,7 @@ import { fsyncDirectory } from '../util/durability.js';
 import { isIntegrationRecord as isRecord } from './dep-parser.js';
 import { GATEWAY_MCP_SERVER, isOwnGatewayEntry, legacyGatewayKeys } from './gateway-entry.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { sameIdentity } from '../util/fs-identity.js';
 
 /** Targets `wire` can write. */
 export type WritableEditorTarget = 'claude' | 'codex' | 'cursor' | 'gemini';
@@ -144,17 +145,12 @@ interface ExistingConfigSnapshot {
 
 type ConfigSnapshot = MissingConfigSnapshot | ExistingConfigSnapshot;
 
-
-function sameFile(left: BigIntStats, right: BigIntStats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
 function safeConfigFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid);
 }
 
 function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
-  return sameFile(left, right) && left.size === right.size &&
+  return sameIdentity(left, right) && left.size === right.size &&
     left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
 }
 
@@ -282,8 +278,8 @@ function publishJsonConfig(
     const namedTemporary = lstatSync(temporary, { bigint: true });
     const directoryBeforePublish = lstatSync(directory, { bigint: true });
     if (!safeConfigFile(written) || !safeConfigFile(namedTemporary) ||
-      !sameFile(temporaryIdentity, written) || !sameSnapshot(written, namedTemporary) ||
-      written.size !== BigInt(bytes.length) || !sameFile(directoryBefore, directoryBeforePublish)) {
+      !sameIdentity(temporaryIdentity, written) || !sameSnapshot(written, namedTemporary) ||
+      written.size !== BigInt(bytes.length) || !sameIdentity(directoryBefore, directoryBeforePublish)) {
       throw new Error('JSON config paths changed during write');
     }
     // Node has no portable compare-and-rename primitive. This revalidation
@@ -302,9 +298,9 @@ function publishJsonConfig(
     const openedAfterPublish = fstatSync(fd, { bigint: true });
     const directoryAfterPublish = lstatSync(directory, { bigint: true });
     if (!safeConfigFile(installed) || !safeConfigFile(openedAfterPublish) ||
-      !sameFile(written, installed) || installed.size !== written.size ||
+      !sameIdentity(written, installed) || installed.size !== written.size ||
       !sameSnapshot(installed, openedAfterPublish) ||
-      !sameFile(directoryBefore, directoryAfterPublish)) {
+      !sameIdentity(directoryBefore, directoryAfterPublish)) {
       throw new Error('JSON config installation identity check failed');
     }
     fsyncDirectory(directory);
@@ -315,7 +311,7 @@ function publishJsonConfig(
     if (!published && temporaryIdentity) {
       try {
         const named = lstatSync(temporary, { bigint: true });
-        if (safeConfigFile(named) && sameFile(named, temporaryIdentity)) unlinkSync(temporary);
+        if (safeConfigFile(named) && sameIdentity(named, temporaryIdentity)) unlinkSync(temporary);
       } catch { /* exact temporary already absent or replaced */ }
     }
   }

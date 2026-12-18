@@ -16,22 +16,17 @@
  */
 
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+
+import { join } from 'node:path';
 import { TYPESAFE_DISABLE_ENV } from '../classify/typesafe-client.js';
 import type { DecisionKind, DecisionRecord, JevKindStats } from './types.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
+import { isRecord } from '../util/is-record.js';
+import { ashlrHome } from '../util/ashlr-home.js';
 
 // ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
-
-function ashlrHome(): string {
-  const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
-}
 
 function jevDir(): string {
   return join(ashlrHome(), 'jev');
@@ -94,10 +89,6 @@ const DEFAULT_CONFIG: JevConfig = {
   outputUsdPerMTok: null,
 };
 
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 export function isNonNegativeFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
@@ -128,9 +119,9 @@ export function readJevConfig(): JevConfig {
   if (!existsSync(path)) return DEFAULT_CONFIG;
   try {
     const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    if (!isPlainRecord(raw)) return DEFAULT_CONFIG;
+    if (!isRecord(raw)) return DEFAULT_CONFIG;
     const thresholds: Partial<Record<DecisionKind, number>> = {};
-    if (isPlainRecord(raw['thresholds'])) {
+    if (isRecord(raw['thresholds'])) {
       for (const [k, v] of Object.entries(raw['thresholds'])) {
         // A threshold of 0 would accept any coin-flip; refuse it rather than obey it.
         if (isValidThreshold(v)) {
@@ -188,7 +179,7 @@ export function updateJevCallBudget(value: unknown): JevConfig {
     const file = readPrivateFileCapped(path, 64 * 1024);
     if (!file || file.truncated) throw new Error('jev config unavailable');
     const parsed: unknown = JSON.parse(file.text);
-    if (!isPlainRecord(parsed)) throw new Error('jev config unavailable');
+    if (!isRecord(parsed)) throw new Error('jev config unavailable');
     current = parsed;
   }
   ensurePrivateDirectory(jevDir());
@@ -321,3 +312,5 @@ export function summarizeByKind(records: readonly DecisionRecord[]): JevKindStat
 export function resetLedgerCountersForTests(): void {
   callCounter = undefined;
 }
+
+export { isRecord as isPlainRecord } from '../util/is-record.js';

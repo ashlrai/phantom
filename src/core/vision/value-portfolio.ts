@@ -7,6 +7,9 @@
  */
 
 import { createHash } from 'node:crypto';
+import { hasExactKeys } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
+import { codeUnitCompare } from '../util/code-unit-compare.js';
 
 export const VALUE_PORTFOLIO_PROTOCOL = 'living-end-state-portfolio-shadow-v1' as const;
 export const VALUE_PORTFOLIO_SCORING_POLICY = 'product-value-v1' as const;
@@ -329,11 +332,6 @@ function record(value: unknown): Record<string, unknown> | null {
   }
 }
 
-function exactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
-  const keys = Object.keys(value);
-  return keys.length === expected.size && keys.every((key) => expected.has(key));
-}
-
 function digest(value: unknown, domain: string): Digest {
   return createHash('sha256').update(domain, 'utf8').update('\0')
     .update(canonicalJson(value), 'utf8').digest('hex');
@@ -344,12 +342,6 @@ function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   const row = value as Record<string, unknown>;
   return `{${Object.keys(row).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(row[key])}`).join(',')}}`;
-}
-
-function timestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
 }
 
 function finite(value: unknown, minimum: number, maximum: number): value is number {
@@ -384,14 +376,14 @@ function clone<T>(value: T): T | null {
 export function acceptanceContractDigestV1(value: unknown): Digest | null {
   const snapshot = clone(value);
   const row = record(snapshot);
-  if (!row || !exactKeys(row, ACCEPTANCE_CONTRACT_KEYS) ||
+  if (!row || !hasExactKeys(row, ACCEPTANCE_CONTRACT_KEYS) ||
     !normalizedDigest(row['baselineDigest']) || !text(row['metric'], 200) ||
     !text(row['unit'], 80) || (row['direction'] !== 'increase' && row['direction'] !== 'decrease') ||
     !finite(row['effectiveThreshold'], -Number.MAX_VALUE, Number.MAX_VALUE) ||
     !finite(row['refutationThreshold'], -Number.MAX_VALUE, Number.MAX_VALUE) ||
     (row['direction'] === 'increase' && row['effectiveThreshold'] <= row['refutationThreshold']) ||
     (row['direction'] === 'decrease' && row['effectiveThreshold'] >= row['refutationThreshold']) ||
-    !timestamp(row['windowStart']) || !timestamp(row['windowEnd']) ||
+    !canonicalTimestamp(row['windowStart']) || !canonicalTimestamp(row['windowEnd']) ||
     (row['windowStart'] as string) >= (row['windowEnd'] as string) ||
     !['observational', 'quasi-experimental', 'experimental'].includes(String(row['minimumCausalGrade']))) {
     return null;
@@ -420,7 +412,7 @@ function parseHypothesis(
   const snapshot = clone(value);
   const row = record(snapshot);
   const expected = draft ? DRAFT_KEYS : HYPOTHESIS_KEYS;
-  if (!row || !exactKeys(row, expected) || row['schemaVersion'] !== 1 ||
+  if (!row || !hasExactKeys(row, expected) || row['schemaVersion'] !== 1 ||
     !normalizedDigest(row['specDigest']) || !normalizedDigest(row['missionDigest']) ||
     !KEY_RE.test(String(row['missionNodeKey'])) || !normalizedDigest(row['producerDigest']) ||
     !text(row['claim'])) return null;
@@ -429,7 +421,7 @@ function parseHypothesis(
   const budget = record(row['budget']);
   const factors = record(row['factors']);
   const source = record(row['outcomeSource']);
-  if (!constraints || !exactKeys(constraints, CONSTRAINT_KEYS) ||
+  if (!constraints || !hasExactKeys(constraints, CONSTRAINT_KEYS) ||
     !normalizedDigest(row['provenanceDigest']) ||
     typeof constraints['dependenciesSatisfied'] !== 'boolean' ||
     typeof constraints['humanGateRequired'] !== 'boolean' ||
@@ -440,7 +432,7 @@ function parseHypothesis(
     new Set(constraints['allowedProviders']).size !== constraints['allowedProviders'].length ||
     (constraints['shardable'] === true && !normalizedDigest(constraints['shardPlanDigest'])) ||
     (constraints['shardable'] === false && constraints['shardPlanDigest'] !== null) ||
-    !outcome || !exactKeys(outcome, OUTCOME_KEYS) ||
+    !outcome || !hasExactKeys(outcome, OUTCOME_KEYS) ||
     !normalizedDigest(outcome['acceptanceContractDigest']) ||
     !normalizedDigest(outcome['baselineDigest']) || !text(outcome['metric'], 200) ||
     !text(outcome['unit'], 80) || (outcome['direction'] !== 'increase' && outcome['direction'] !== 'decrease') ||
@@ -448,17 +440,17 @@ function parseHypothesis(
     !finite(outcome['refutationThreshold'], -Number.MAX_VALUE, Number.MAX_VALUE) ||
     (outcome['direction'] === 'increase' && outcome['effectiveThreshold'] <= outcome['refutationThreshold']) ||
     (outcome['direction'] === 'decrease' && outcome['effectiveThreshold'] >= outcome['refutationThreshold']) ||
-    !timestamp(outcome['windowStart']) || !timestamp(outcome['windowEnd']) ||
+    !canonicalTimestamp(outcome['windowStart']) || !canonicalTimestamp(outcome['windowEnd']) ||
     (outcome['windowStart'] as string) >= (outcome['windowEnd'] as string) ||
     !['observational', 'quasi-experimental', 'experimental'].includes(String(outcome['minimumCausalGrade'])) ||
-    !budget || !exactKeys(budget, BUDGET_KEYS) || !integer(budget['maxTokens'], 1, MAX_TOKENS) ||
+    !budget || !hasExactKeys(budget, BUDGET_KEYS) || !integer(budget['maxTokens'], 1, MAX_TOKENS) ||
     !integer(budget['maxMinutes'], 1, MAX_MINUTES) || !integer(budget['maxAttempts'], 1, 1_000) ||
     !integer(budget['maxInconclusiveWindows'], 1, 100) ||
     !integer(budget['spentTokens'], 0, MAX_TOKENS) || !integer(budget['spentMinutes'], 0, MAX_MINUTES) ||
     !integer(budget['attempts'], 0, 1_000) || !integer(budget['inconclusiveWindows'], 0, 100) ||
-    !timestamp(budget['deadline']) || (budget['deadline'] as string) < (outcome['windowEnd'] as string) ||
+    !canonicalTimestamp(budget['deadline']) || (budget['deadline'] as string) < (outcome['windowEnd'] as string) ||
     !finite(budget['minimumMarginalValue'], 0, 1) ||
-    !factors || !exactKeys(factors, FACTOR_KEYS)) return null;
+    !factors || !hasExactKeys(factors, FACTOR_KEYS)) return null;
   const { acceptanceContractDigest: _acceptanceDigest, ...acceptanceContract } = outcome;
   if (outcome['acceptanceContractDigest'] !== acceptanceContractDigestV1(acceptanceContract)) return null;
   for (const key of ['productImpact', 'informationGain', 'strategicLeverage', 'ipLeverage',
@@ -468,19 +460,19 @@ function parseHypothesis(
   if (!integer(factors['estimatedTokens'], 1, MAX_TOKENS) ||
     !integer(factors['estimatedMinutes'], 1, MAX_MINUTES) ||
     !normalizedDigest(factors['factorSourceDigest']) ||
-    !source || !exactKeys(source, SOURCE_KEYS) || typeof source['complete'] !== 'boolean' ||
+    !source || !hasExactKeys(source, SOURCE_KEYS) || typeof source['complete'] !== 'boolean' ||
     !normalizedDigest(source['sourceDigest'])) return null;
   if (source['evidence'] !== null) {
     const evidence = record(source['evidence']);
-    if (!evidence || !exactKeys(evidence, EVIDENCE_KEYS) ||
+    if (!evidence || !hasExactKeys(evidence, EVIDENCE_KEYS) ||
       evidence['format'] !== 'outcome-evidence-v1' ||
       !normalizedDigest(evidence['observerDigest']) || !normalizedDigest(evidence['receiptDigest']) ||
       !normalizedDigest(evidence['artifactDigest']) || !normalizedDigest(evidence['deploymentDigest']) ||
       !normalizedDigest(evidence['baselineDigest']) ||
       !normalizedDigest(evidence['acceptanceContractDigest']) ||
       !text(evidence['metric'], 200) || !finite(evidence['value'], -Number.MAX_VALUE, Number.MAX_VALUE) ||
-      !timestamp(evidence['observedAt']) || !timestamp(evidence['windowStart']) ||
-      !timestamp(evidence['windowEnd']) ||
+      !canonicalTimestamp(evidence['observedAt']) || !canonicalTimestamp(evidence['windowStart']) ||
+      !canonicalTimestamp(evidence['windowEnd']) ||
       !['observational', 'quasi-experimental', 'experimental'].includes(String(evidence['causalGrade'])) ||
       typeof evidence['guardrailBreached'] !== 'boolean' || source['complete'] !== true ||
       evidence['acceptanceContractDigest'] !== outcome['acceptanceContractDigest'] ||
@@ -496,7 +488,7 @@ function parseHypothesis(
     })) return null;
   }
   if (!draft && (!normalizedDigest(row['hypothesisId']) || !normalizedDigest(row['hypothesisDigest']))) return null;
-  (constraints['allowedProviders'] as ProviderKind[]).sort(compareText);
+  (constraints['allowedProviders'] as ProviderKind[]).sort(codeUnitCompare);
   return snapshot as ValueHypothesisV1 | ValueHypothesisDraftV1;
 }
 
@@ -541,19 +533,19 @@ export function verifyValueHypothesisV1(
 function parseEnvelope(value: unknown): ResourceEnvelopeV1 | null {
   const snapshot = clone(value);
   const row = record(snapshot);
-  if (!row || !exactKeys(row, ENVELOPE_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!row || !hasExactKeys(row, ENVELOPE_KEYS) || row['schemaVersion'] !== 1 ||
     typeof row['sourceComplete'] !== 'boolean' || !normalizedDigest(row['sourceDigest']) ||
     !finite(row['reserveFraction'], MIN_PORTFOLIO_RESERVE_FRACTION, MAX_PORTFOLIO_RESERVE_FRACTION) ||
     !Array.isArray(row['capacity']) || row['capacity'].length > 32) return null;
   const capacity = clone(row['capacity']);
   if (!capacity || capacity.some((entry) => {
     const item = record(entry);
-    return !item || !exactKeys(item, CAPACITY_KEYS) ||
+    return !item || !hasExactKeys(item, CAPACITY_KEYS) ||
       !normalizedDigest(item['executionIdentityDigest']) ||
       !['codex', 'claude', 'local'].includes(String(item['provider'])) ||
       !['open', 'near', 'unknown', 'stale', 'reserved', 'exhausted'].includes(String(item['state'])) ||
       !integer(item['trustedTokens'], 0, MAX_TOKENS) || !integer(item['trustedMinutes'], 0, MAX_MINUTES) ||
-      (item['resetAt'] !== null && !timestamp(item['resetAt']));
+      (item['resetAt'] !== null && !canonicalTimestamp(item['resetAt']));
   })) return null;
   const seen = new Set<string>();
   for (const item of capacity as ResourceEnvelopeV1['capacity']) {
@@ -721,15 +713,11 @@ function evaluateHypothesis(hypothesis: ValueHypothesisV1, asOf: string): Candid
   return terminal('continue', 'insufficient-capacity', null, scoreFactors);
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function envelopeDigest(envelope: ResourceEnvelopeV1): Digest {
   return digest({
     ...envelope,
     capacity: [...envelope.capacity].sort((left, right) =>
-      compareText(left.executionIdentityDigest, right.executionIdentityDigest)),
+      codeUnitCompare(left.executionIdentityDigest, right.executionIdentityDigest)),
   }, 'ashlr:resource-envelope:v1');
 }
 
@@ -751,11 +739,11 @@ function usableCapacity(envelope: ResourceEnvelopeV1, asOf: string): ResourceEnv
     item.trustedMinutes > 0 && (item.resetAt === null || item.resetAt > asOf))
     .sort((left, right) => {
       if (left.resetAt === right.resetAt) {
-        return compareText(left.executionIdentityDigest, right.executionIdentityDigest);
+        return codeUnitCompare(left.executionIdentityDigest, right.executionIdentityDigest);
       }
       if (left.resetAt === null) return 1;
       if (right.resetAt === null) return -1;
-      return compareText(left.resetAt, right.resetAt);
+      return codeUnitCompare(left.resetAt, right.resetAt);
     });
 }
 
@@ -820,8 +808,8 @@ export function buildPortfolioShadowV1(
   const snapshot = clone(value);
   const input = record(snapshot);
   const inputKeys = new Set(['schemaVersion', 'asOf', 'specDigest', 'missionDigest', 'resourceEnvelope', 'hypotheses']);
-  if (!input || !exactKeys(input, inputKeys) || input['schemaVersion'] !== 1 ||
-    !timestamp(input['asOf']) || !normalizedDigest(input['specDigest']) ||
+  if (!input || !hasExactKeys(input, inputKeys) || input['schemaVersion'] !== 1 ||
+    !canonicalTimestamp(input['asOf']) || !normalizedDigest(input['specDigest']) ||
     !normalizedDigest(input['missionDigest']) || !Array.isArray(input['hypotheses']) ||
     input['hypotheses'].length > MAX_VALUE_HYPOTHESES) {
     return { ok: false, portfolio: null, issues: ['invalid-input'] };
@@ -832,7 +820,7 @@ export function buildPortfolioShadowV1(
     return { ok: false, portfolio: null, issues: ['invalid-input'] };
   }
   const normalized = hypotheses as ValueHypothesisV1[];
-  normalized.sort((left, right) => compareText(left.hypothesisId, right.hypothesisId));
+  normalized.sort((left, right) => codeUnitCompare(left.hypothesisId, right.hypothesisId));
   const seenIds = new Set<string>();
   const seenNodes = new Set<string>();
   for (const hypothesis of normalized) {
@@ -859,7 +847,7 @@ export function buildPortfolioShadowV1(
   const candidates = normalized.map((hypothesis) => evaluateHypothesis(hypothesis, asOf));
   const ranked = candidates.filter((candidate) => candidate.decision.disposition === 'continue')
     .sort((left, right) => (right.decision.score! - left.decision.score!) ||
-      compareText(left.decision.hypothesisId, right.decision.hypothesisId));
+      codeUnitCompare(left.decision.hypothesisId, right.decision.hypothesisId));
   ranked.forEach((candidate, index) => { candidate.decision.rank = index + 1; });
 
   let portfolioTokens = allocatableTokens;
@@ -951,7 +939,7 @@ export function buildPortfolioShadowV1(
       allocatableMinutes,
     },
     decisions: candidates.map((candidate) => candidate.decision)
-      .sort((left, right) => compareText(left.hypothesisId, right.hypothesisId)),
+      .sort((left, right) => codeUnitCompare(left.hypothesisId, right.hypothesisId)),
     effects: {
       files: false,
       models: false,
@@ -1024,7 +1012,7 @@ const REASONS = new Set<PortfolioReason>([
 
 function validDecision(value: unknown): boolean {
   const row = record(value);
-  if (!row || !exactKeys(row, DECISION_KEYS) || !normalizedDigest(row['hypothesisId']) ||
+  if (!row || !hasExactKeys(row, DECISION_KEYS) || !normalizedDigest(row['hypothesisId']) ||
     !normalizedDigest(row['hypothesisDigest']) || !KEY_RE.test(String(row['missionNodeKey'])) ||
     !['continue', 'hold', 'stop'].includes(String(row['disposition'])) ||
     !REASONS.has(row['reason'] as PortfolioReason) ||
@@ -1032,26 +1020,26 @@ function validDecision(value: unknown): boolean {
     (row['score'] !== null && !finite(row['score'], 0, 1)) ||
     (row['rank'] !== null && !integer(row['rank'], 1, MAX_VALUE_HYPOTHESES))) return false;
   const assuranceRow = record(row['assurance']);
-  if (!assuranceRow || !exactKeys(assuranceRow, ASSURANCE_KEYS) ||
+  if (!assuranceRow || !hasExactKeys(assuranceRow, ASSURANCE_KEYS) ||
     !['fast-path', 'targeted-challenge', 'deep-review'].includes(String(assuranceRow['depth'])) ||
     !integer(assuranceRow['tokenObligation'], 0, MAX_TOKENS) ||
     !integer(assuranceRow['minuteObligation'], 0, MAX_MINUTES)) return false;
   if (row['scoreFactors'] !== null) {
     const scoreRow = record(row['scoreFactors']);
-    if (!scoreRow || !exactKeys(scoreRow, SCORE_KEYS) ||
+    if (!scoreRow || !hasExactKeys(scoreRow, SCORE_KEYS) ||
       Object.values(scoreRow).some((entry) => !finite(entry, 0, 1))) return false;
   }
   if (row['allocation'] !== null) {
     const allocation = record(row['allocation']);
-    if (!allocation || !exactKeys(allocation, ALLOCATION_KEYS) ||
+    if (!allocation || !hasExactKeys(allocation, ALLOCATION_KEYS) ||
       !integer(allocation['tokens'], 1, MAX_TOKENS) || !integer(allocation['minutes'], 1, MAX_MINUTES) ||
       !Array.isArray(allocation['inventory']) || allocation['inventory'].length === 0) return false;
     for (const rawItem of allocation['inventory']) {
       const item = record(rawItem);
-      if (!item || !exactKeys(item, INVENTORY_KEYS) ||
+      if (!item || !hasExactKeys(item, INVENTORY_KEYS) ||
         !normalizedDigest(item['executionIdentityDigest']) ||
         !['codex', 'claude', 'local'].includes(String(item['provider'])) ||
-        (item['resetAt'] !== null && !timestamp(item['resetAt'])) ||
+        (item['resetAt'] !== null && !canonicalTimestamp(item['resetAt'])) ||
         !integer(item['tokens'], 0, MAX_TOKENS) || !integer(item['minutes'], 0, MAX_MINUTES)) return false;
     }
   }
@@ -1073,7 +1061,7 @@ function validDecision(value: unknown): boolean {
 export function verifyPortfolioShadowV1(value: unknown): PortfolioShadowV1 | null {
   const snapshot = clone(value);
   const row = record(snapshot);
-  if (!row || !exactKeys(row, PORTFOLIO_KEYS) || row['schemaVersion'] !== 1 ||
+  if (!row || !hasExactKeys(row, PORTFOLIO_KEYS) || row['schemaVersion'] !== 1 ||
     row['protocol'] !== VALUE_PORTFOLIO_PROTOCOL || row['recordType'] !== 'value-portfolio' ||
     row['mode'] !== 'shadow' || row['authority'] !== 'observation-only') return null;
   for (const key of ['planningAuthority', 'executionAuthority', 'proposalAuthority',
@@ -1086,15 +1074,15 @@ export function verifyPortfolioShadowV1(value: unknown): PortfolioShadowV1 | nul
   const bounds = record(row['bounds']);
   const resources = record(row['resources']);
   const effects = record(row['effects']);
-  if (!basis || !exactKeys(basis, BASIS_KEYS) || !timestamp(basis['asOf']) ||
+  if (!basis || !hasExactKeys(basis, BASIS_KEYS) || !canonicalTimestamp(basis['asOf']) ||
     !normalizedDigest(basis['specDigest']) || !normalizedDigest(basis['missionDigest']) ||
-    !normalizedDigest(basis['resourceEnvelopeDigest']) || !bounds || !exactKeys(bounds, BOUNDS_KEYS) ||
+    !normalizedDigest(basis['resourceEnvelopeDigest']) || !bounds || !hasExactKeys(bounds, BOUNDS_KEYS) ||
     bounds['scoringPolicy'] !== VALUE_PORTFOLIO_SCORING_POLICY ||
     bounds['maxCandidates'] !== MAX_VALUE_HYPOTHESES || bounds['maxActive'] !== MAX_ACTIVE_VALUE_BETS ||
     bounds['minimumReserveFraction'] !== MIN_PORTFOLIO_RESERVE_FRACTION ||
     bounds['maximumBetFraction'] !== MAX_VALUE_BET_FRACTION || !resources ||
-    !exactKeys(resources, RESOURCE_KEYS) || typeof resources['sourceComplete'] !== 'boolean' ||
-    !effects || !exactKeys(effects, EFFECT_KEYS) || Object.values(effects).some((entry) => entry !== false) ||
+    !hasExactKeys(resources, RESOURCE_KEYS) || typeof resources['sourceComplete'] !== 'boolean' ||
+    !effects || !hasExactKeys(effects, EFFECT_KEYS) || Object.values(effects).some((entry) => entry !== false) ||
     !Array.isArray(row['decisions']) || row['decisions'].length > MAX_VALUE_HYPOTHESES ||
     row['decisions'].some((entry) => !validDecision(entry))) return null;
   for (const key of RESOURCE_KEYS) {
@@ -1125,13 +1113,13 @@ export function verifyPortfolioShadowV1(value: unknown): PortfolioShadowV1 | nul
     .sort((left, right) => left.rank! - right.rank!);
   const allocatedTokens = allocated.reduce((sum, decision) => sum + decision.allocation!.tokens, 0);
   const allocatedMinutes = allocated.reduce((sum, decision) => sum + decision.allocation!.minutes, 0);
-  if (ids.some((id, index) => index > 0 && compareText(ids[index - 1]!, id) >= 0) ||
+  if (ids.some((id, index) => index > 0 && codeUnitCompare(ids[index - 1]!, id) >= 0) ||
     new Set(ids).size !== ids.length || new Set(nodes).size !== nodes.length ||
     new Set(ranks).size !== ranks.length || allocated.length > MAX_ACTIVE_VALUE_BETS ||
     ranked.some((decision, index) => decision.rank !== index + 1 || decision.score === null ||
       (index > 0 && (ranked[index - 1]!.score! < decision.score! ||
         (ranked[index - 1]!.score === decision.score &&
-          compareText(ranked[index - 1]!.hypothesisId, decision.hypothesisId) > 0)))) ||
+          codeUnitCompare(ranked[index - 1]!.hypothesisId, decision.hypothesisId) > 0)))) ||
     allocatedTokens > allocatableTokens || allocatedMinutes > allocatableMinutes ||
     allocated.some((decision) => decision.allocation!.tokens > Math.floor(usableTokens * MAX_VALUE_BET_FRACTION) ||
       decision.allocation!.minutes > Math.floor(usableMinutes * MAX_VALUE_BET_FRACTION) ||
@@ -1145,7 +1133,7 @@ export function verifyPortfolioShadowV1(value: unknown): PortfolioShadowV1 | nul
   if (row['basisDigest'] !== expectedBasisDigest) return null;
   const expectedPortfolioId = digest([
     VALUE_PORTFOLIO_SCORING_POLICY, expectedBasisDigest,
-    ...[...decisions].sort((left, right) => compareText(left.hypothesisId, right.hypothesisId))
+    ...[...decisions].sort((left, right) => codeUnitCompare(left.hypothesisId, right.hypothesisId))
       .map((decision) => decision.hypothesisDigest),
   ], 'ashlr:value-portfolio:id:v1');
   if (row['portfolioId'] !== expectedPortfolioId) return null;

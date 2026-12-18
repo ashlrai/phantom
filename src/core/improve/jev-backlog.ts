@@ -81,7 +81,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { isDecisionKind } from '../decide/registry.js';
 import { jevLedgerDir, localDay } from '../decide/ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; there are only fourteen decision kinds. */
 export const JEV_BACKLOG_MAX_ITEMS = 10;
@@ -114,8 +115,7 @@ const JEV_DAY_FILE_BYTES = 512 * 1024;
 const JEV_DAY_OFFSETS = [-9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2] as const;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const MAX_NAME_CHARS = 60;
+
 /** Distinct fallback reasons quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_REASONS = 3;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
@@ -154,11 +154,6 @@ export interface JevItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now, ms epoch). */
   now?: number;
-}
-
-/** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -425,13 +420,13 @@ function reasonText(cell: JevKindCell): string {
   if (cell.reasons.length === 0) return '';
   const parts = cell.reasons.map((r) => {
     const hint = REASON_HINTS[r.reason];
-    return `'${fieldText(r.reason)}' ×${r.count}${hint === undefined ? '' : ` (${hint})`}`;
+    return `'${fieldText(r.reason, 60)}' ×${r.count}${hint === undefined ? '' : ` (${hint})`}`;
   });
   return ` Top recorded fallback reasons: ${parts.join(', ')}.`;
 }
 
 function jevPrompt(cell: JevKindCell): string {
-  const kind = fieldText(cell.kind);
+  const kind = fieldText(cell.kind, 60);
   const pct = Math.round(cell.share * 100);
   return [
     `Phantom's Jev decision ledger keeps recording fallback-dominated kind '${kind}' — ${cell.fallback} of ${cell.decisions} in-window decisions took the deterministic path across ${cell.days.length} UTC day(s) (${daysText(cell.days)}), ${pct}% of everything the kind recorded, the self-improvement work this backlog exists for.`,
@@ -449,7 +444,7 @@ function jevPrompt(cell: JevKindCell): string {
 function jevItem(cell: JevKindCell, repo: string): CloudBacklogItem {
   return {
     id: `jev-fallback-${sha(`jev-kind:${cell.kind}`)}`,
-    title: `Jev decision kind '${fieldText(cell.kind)}' keeps falling back (${Math.round(cell.share * 100)}%)`.slice(0, MAX_TITLE_CHARS),
+    title: `Jev decision kind '${fieldText(cell.kind, 60)}' keeps falling back (${Math.round(cell.share * 100)}%)`.slice(0, MAX_TITLE_CHARS),
     prompt: jevPrompt(cell),
     area: 'jev-decisions',
     priority: 3,

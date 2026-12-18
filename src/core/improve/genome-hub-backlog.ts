@@ -117,6 +117,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { utcDay } from '../util/iso-time.js';
 
 /** The evidence window: seven days, the same recurrence window the sibling outcome feeds anchor on. */
 export const GENOME_HUB_WINDOW_HOURS = 24 * 7;
@@ -234,11 +235,6 @@ function parseHubLines(text: string, dropFirst: boolean): { rows: GenomeHubRow[]
     else rows.push(row);
   }
   return { rows, skipped };
-}
-
-/** UTC day bucket for the distinct-days recurrence bar. */
-function utcDay(tsMs: number): string {
-  return new Date(tsMs).toISOString().slice(0, 10);
 }
 
 /**

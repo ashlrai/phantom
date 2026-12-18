@@ -215,12 +215,6 @@ export function canonicalValuesEqual(
   }
 }
 
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 export function hasExactKeys(
   value: Record<string, unknown>,
   expected: readonly string[],
@@ -407,3 +401,5 @@ export function verifyEd25519RuntimePermit(options: VerifyEd25519RuntimePermitOp
   }
   return null;
 }
+
+export { isPlainObjectRecord as isPlainRecord } from '../util/is-record.js';

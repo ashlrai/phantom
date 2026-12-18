@@ -87,6 +87,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readFreezeLine } from '../fleet/host-disk.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isNonNegative } from '../util/is-finite-number.js';
 
 /** Items one call may emit: at most one per evidence axis. */
 export const DISK_SWEEP_MAX_ITEMS = 2;
@@ -219,11 +220,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A non-negative finite number, the shape every recorded GB figure takes. */
-function nonNegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-}
-
 /**
  * Pure: validate one parsed disk-sweep.jsonl line against the shape the
  * writer's --log appendFile emits — {generatedAt, apply, freeGb, swept,
@@ -240,9 +236,9 @@ export function parseDiskSweepEntry(value: unknown): DiskSweepRow | null {
   const swept = value['swept'];
   if (typeof apply !== 'boolean' || typeof swept !== 'boolean') return null;
   const freeGb = value['freeGb'];
-  if (freeGb !== null && !nonNegative(freeGb)) return null;
+  if (freeGb !== null && !isNonNegative(freeGb)) return null;
   const freedGb = value['freedGb'];
-  if (!nonNegative(freedGb)) return null;
+  if (!isNonNegative(freedGb)) return null;
   const rawSteps = value['steps'];
   // The writer always logs both plan steps; an empty list cannot prove
   // a swept row ran anything and would vacuously satisfy the yield
@@ -257,7 +253,7 @@ export function parseDiskSweepEntry(value: unknown): DiskSweepRow | null {
     if (typeof ran !== 'boolean') return null;
     const code = raw['code'];
     const stepFreed = raw['freedGb'];
-    if (!nonNegative(stepFreed)) return null;
+    if (!isNonNegative(stepFreed)) return null;
     if (ran) {
       if (typeof code !== 'number' || !Number.isFinite(code)) return null;
     } else if (code !== null) return null;

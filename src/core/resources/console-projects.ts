@@ -2,14 +2,12 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from 'node:fs';
 import { isAbsolute, parse, resolve } from 'node:path';
 import type { ResourceConsoleProjectInput } from './console-types.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
 
 export interface ResourceConsoleProjectBinding extends ResourceConsoleProjectInput { dev: string; ino: string }
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COUNT = /^(0|[1-9][0-9]{0,31})$/;
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
+
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   return Reflect.ownKeys(value).length === keys.length && Reflect.ownKeys(value).every((key) =>
     typeof key === 'string' && keys.includes(key) && 'value' in Object.getOwnPropertyDescriptor(value, key)!);
@@ -18,7 +16,7 @@ function clean(value: string): boolean {
   return [...value].every((char) => { const code = char.charCodeAt(0); return code >= 32 && !(code >= 127 && code <= 159); });
 }
 function project(value: unknown, binding: boolean): ResourceConsoleProjectInput {
-  if (!object(value) || !exact(value, ['id', 'label', 'workspace', ...(binding ? ['dev', 'ino'] : [])]) ||
+  if (!isPlainObjectRecord(value) || !exact(value, ['id', 'label', 'workspace', ...(binding ? ['dev', 'ino'] : [])]) ||
     typeof value.id !== 'string' || !ID.test(value.id) || typeof value.label !== 'string' ||
     !value.label.trim() || value.label !== value.label.trim() || Buffer.byteLength(value.label) > 128 || !clean(value.label) ||
     typeof value.workspace !== 'string' || value.workspace.length > 4096 || !clean(value.workspace) ||

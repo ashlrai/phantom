@@ -39,6 +39,7 @@ import {
   type SlackBridgeConfig,
 } from './slack-network.js';
 import { recordSlackObservation } from './slack-journal.js';
+import { isRecord } from '../util/is-record.js';
 
 export type SlackIgnoreReason =
   | 'unsupported-envelope-type'
@@ -66,10 +67,6 @@ export interface SlackSocketEnvelope {
   event: unknown;
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function boundedId(value: unknown): string | undefined {
   return typeof value === 'string' && value.length >= 1 && value.length <= 128 &&
     !Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
@@ -83,7 +80,7 @@ function boundedId(value: unknown): string | undefined {
  * not bus input. Returns ids for journaling plus the raw inner event.
  */
 export function unwrapSlackSocketEnvelope(raw: unknown): SlackSocketEnvelope | { reason: SlackIgnoreReason } {
-  if (!record(raw) || raw['type'] !== 'events_api' || !record(raw['payload']) || !record(raw['payload']['event'])) {
+  if (!isRecord(raw) || raw['type'] !== 'events_api' || !isRecord(raw['payload']) || !isRecord(raw['payload']['event'])) {
     return { reason: 'unsupported-envelope-type' };
   }
   return {
@@ -118,7 +115,7 @@ export function slackEventToBus(
   event: unknown,
   ctx: { config: SlackBridgeConfig; teamIdentities: readonly TeamIdentity[] },
 ): SlackInboundDecision {
-  if (!record(event)) return { status: 'ignore', reason: 'malformed-event' };
+  if (!isRecord(event)) return { status: 'ignore', reason: 'malformed-event' };
   const { config } = ctx;
   if (event['hidden'] === true) return { status: 'ignore', reason: 'hidden-event' };
   const type = event['type'];
@@ -209,7 +206,7 @@ export function ingestSlackSocketMessage(raw: unknown, ctx: SlackIngestContext):
     return { decision: 'ignored', reason: unwrapped.reason };
   }
   const base = { envelopeId: unwrapped.envelopeId, ...(unwrapped.eventId ? { eventId: unwrapped.eventId } : {}) };
-  const event = record(unwrapped.event) ? unwrapped.event : {};
+  const event = isRecord(unwrapped.event) ? unwrapped.event : {};
   const channelId = isSlackChannelId(event['channel']) ? event['channel'] : undefined;
   const author = authorOf(event);
   // The same ts pair slackEventToBus builds its thread ref from: the event's

@@ -138,6 +138,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isNonNegativeInt } from '../util/is-finite-number.js';
 
 /** Items one call may emit; the axes are one registry cell, one proposals cell and per-provider cells. */
 export const MODEL_RADAR_MAX_ITEMS = 8;
@@ -272,11 +273,6 @@ export type ModelRadarCell =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A non-negative safe integer, the shape every recorded count takes. */
-function nonNegativeInt(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
 /** A bounded non-empty string, scrubbed, printable-only, flattened and capped — journal text is untrusted. */
 function fieldText(value: unknown, max = FIELD_MAX): string {
   if (typeof value !== 'string') return '';
@@ -309,7 +305,7 @@ export function parseModelRadarReportDoc(value: unknown): ModelRadarRunReport | 
   for (const key of ['new_models', 'retired_models', 'renamed'] as const) {
     if (!Array.isArray(value[key])) return null;
   }
-  if (!nonNegativeInt(value['unchanged_count'])) return null;
+  if (!isNonNegativeInt(value['unchanged_count'])) return null;
   const rawProviders = value['providers'];
   if (!Array.isArray(rawProviders)) return null;
   const providers: ModelRadarProviderRow[] = [];
@@ -375,7 +371,7 @@ export function parseModelRadarReportDoc(value: unknown): ModelRadarRunReport | 
     const failed = rawProposals['failed'];
     if (!Array.isArray(filed) || !filed.every((id) => typeof id === 'string')) return null;
     if (!Array.isArray(existing) || !existing.every((id) => typeof id === 'string')) return null;
-    if (!nonNegativeInt(failed)) return null;
+    if (!isNonNegativeInt(failed)) return null;
     proposals = { filed: filed.length, existing: existing.length, failed };
   }
   const errorText = error === null ? '' : fieldText(error, ERROR_MAX);

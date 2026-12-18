@@ -94,6 +94,7 @@ import {
   OUTSIDE_PR_SYNC_PASS_MAX_SIGNALS,
 } from './outside-pr-sync-pass-journal.js';
 import { unattendedHoldGate } from './discovery-cadence-backlog.js';
+import { ageText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's six-key vocabulary. */
 export const OUTSIDE_PR_SYNC_BACKLOG_MAX_ITEMS = 8;
@@ -375,12 +376,6 @@ export function outsidePrSyncCells(fold: OutsidePrSyncFold): SignalAccum[] {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-outside-pr-syncs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendOutsidePrSyncPass / appendOutsidePrSyncPassError in src/core/improve/outside-pr-sync-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncOutsidePrOutcomes (src/core/fleet/outside-outcome-sync.ts), which the cloud scheduler\'s hourly improve job runs before discovery (CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts). The sync folds gh\'s merged and closed outside-PR reads into metrics/outside-pr-outcomes.jsonl — the community-contribution evidence the outside-pr-* backlog feeds and the ARC outcome metrics read; until the journal existed its {state, sourceState, appended, closuresAppended, scanAppended, seen, truncated} result was logged once on the happy path and dropped, and a thrown pass left no trace at all.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), Phantom is paused or the kill switch is armed (the deliberate-silence gate — the sync runs inside the held improve job, so a held plane writes no rows by design), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the scheduler process than for this read — a moved dir reads as a missing journal, a clean empty source), gh or the outcome journal is owner-side state only the owner can fix, or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function signalKindText(signal: string): string {
   const spec = PASS_SIGNAL_LABELS[signal];

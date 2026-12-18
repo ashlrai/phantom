@@ -72,6 +72,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { cleanText, RETRO_ID_PATTERN, RETRO_REPO_PATTERN } from '../learn/retro/store.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { coverageNote } from './backlog-shared.js';
 
 /** Items one call may emit; repo cells stay well under this. */
 export const REVIEW_BLOCKS_BACKLOG_MAX_ITEMS = 8;
@@ -266,13 +267,6 @@ export function foldReviewBlockCells(
 const EVIDENCE = 'The evidence is review-blocks.jsonl under ~/.ashlr/learn/retro-input — learnHome() in src/core/learn/retro/store.ts resolves homedir()/.ashlr/learn and the nightly feed (ensureNightlyInputs → feedReviewsInput in src/core/learn/retro/feed.ts) merges foldCloudTasks\' review rows plus any external producer rows latest-per-(repo,id) into it once per due night inside the retro state lock. foldCloudTasks emits one row per cloud task whose recorded terminal outcome shows outcome.reviewDecision \'CHANGES_REQUESTED\' or outcome.changesRequested > 0 — the fields cloud/tracker.ts records at the terminal transition — with jobId the cloud task id, repo the task\'s owner/name target, updatedAt the outcome\'s observedAt, and body the bounded factual verdict summary (never review prose). Devin tasks fold jobs but never review rows: the Devin tracker records no GitHub outcome. Until this feed the journal\'s only reader was readNightlyInputs inside runNightlyRetro, which turns the rows into retro lessons — prompt-level advice, never work items.';
 
 const NO_CHANGE = 'If the journal is absent because no due night has run inside the window, every counted block traces to a designed stop the journal cannot distinguish (a task superseded by its fleet PR reports through the fleet ledgers instead, and a Devin task never produces a row), the cloud seat lane was retired or re-prompted since, the recorded window no longer reproduces on the default branch, or the blocks are owner-only causes (protected paths, billing, host capacity) — report no-change and name the evidence.';
-
-function coverageNote(truncated: boolean, invalidRows: number): string {
-  const notes: string[] = [];
-  if (truncated) notes.push('the bounded tail dropped older rows, so every count is a lower bound');
-  if (invalidRows > 0) notes.push(`${invalidRows} malformed or off-contract lines dropped`);
-  return notes.length === 0 ? '' : ` ${notes.join('; ')}.`;
-}
 
 function spanText(cell: ReviewBlockCell): string {
   if (!Number.isFinite(cell.firstAtMs) || !Number.isFinite(cell.lastAtMs)) return '';

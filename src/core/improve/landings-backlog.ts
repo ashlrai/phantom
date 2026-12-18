@@ -118,7 +118,8 @@ import { DEVIN_SESSION_ID_PATTERN } from '../devin/types.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is six kinds at most. */
 export const LANDINGS_BACKLOG_MAX_ITEMS = 6;
@@ -187,11 +188,6 @@ export interface LandingsItemsOptions {
   limit?: number;
   /** Clock anchoring the window, ms epoch (default: now). */
   now?: number;
-}
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 /** First-seen-order, deduped-on-display-text, capped quote list. */
@@ -397,8 +393,8 @@ export function foldLandingsCells(rows: readonly ParsedLandingsRow[]): LandingsK
     cell.days.add(dayOf(row.atMs));
     const repo = fieldText(row.repo, MAX_FIELD_CHARS);
     if (repo !== '') cell.repos.set(repo, (cell.repos.get(repo) ?? 0) + 1);
-    pushQuoted(cell.sessions, fieldText(row.sessionId));
-    pushQuoted(cell.jobs, fieldText(row.job));
+    pushQuoted(cell.sessions, fieldText(row.sessionId, 96));
+    pushQuoted(cell.jobs, fieldText(row.job, 96));
     if (row.pr === null) {
       pushQuoted(cell.results, row.result === '' ? '(no RESULT line)' : fieldText(row.result, MAX_RESULT_CHARS));
     } else {

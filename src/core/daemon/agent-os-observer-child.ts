@@ -31,6 +31,7 @@ import {
   agentOsObserverAttemptIdForTickV1,
   resolveAgentOsObserverConfigV1,
 } from './agent-os-observer-scheduler.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
@@ -55,12 +56,6 @@ export interface AgentOsObserverChildDependenciesV1 {
   clock?: () => Date;
 }
 
-function timestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
 /**
  * Read, verify, and observe only the current signed bundle. No source is
  * synthesized when the registry, trust policy, or current envelope is absent.
@@ -73,7 +68,7 @@ export function runAgentOsObserverChildV1(
   try {
     const [attemptId, tickDigest, tickAt, deadlineAt, expectedBundleDigest, expectedPolicyDigest] = args;
     if (!attemptId || !UUID_V4_RE.test(attemptId) || !tickDigest || !DIGEST_RE.test(tickDigest) ||
-      !timestamp(tickAt) || !timestamp(deadlineAt) || Date.parse(tickAt) >= Date.parse(deadlineAt) ||
+      !canonicalTimestamp(tickAt) || !canonicalTimestamp(deadlineAt) || Date.parse(tickAt) >= Date.parse(deadlineAt) ||
       !expectedBundleDigest || !DIGEST_RE.test(expectedBundleDigest) ||
       !expectedPolicyDigest || !DIGEST_RE.test(expectedPolicyDigest) ||
       agentOsObserverAttemptIdForTickV1(tickDigest) !== attemptId) return 1;

@@ -95,8 +95,9 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readKnowledge, readKnowledgeHits, type HitTotals } from '../learn/retro/store.js';
 import type { KnowledgeNoteV1, KnowledgeScope } from '../learn/retro/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText, tallyOf, type UsageTally } from './backlog-shared.js';
 
 /** Items one call may emit; the cell space is the two consumption-gap kinds. */
 export const KNOWLEDGE_SERVE_MAX_ITEMS = 2;
@@ -113,8 +114,7 @@ export const KNOWLEDGE_SERVE_STALE_DAYS = 30;
 export const KNOWLEDGE_SERVE_MIN_STALE = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** Example note snippets quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_EXAMPLES = 4;
 /** Repo/task-kind/path/source tallies quoted inside one prompt. */
@@ -142,11 +142,6 @@ export interface KnowledgeServeItemsOptions {
   now?: Date;
   /** Most items one call emits (default KNOWLEDGE_SERVE_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-/** Store-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -233,7 +228,7 @@ export function foldKnowledgeServe(
     const ageDays = Math.floor((nowMs - approvedAtMs) / DAY_MS);
     const row: ServeNoteRow = {
       id: note.id,
-      snippet: fieldText(typeof note.text === 'string' ? note.text : ''),
+      snippet: fieldText(typeof note.text === 'string' ? note.text : '', 96),
       scope: scopeOf(note.scope),
       source: typeof note.source === 'string' && note.source.length > 0 ? note.source : 'unknown',
       approvedAtMs,
@@ -300,18 +295,6 @@ const EVIDENCE = 'The evidence is the learn store\'s approved-note corpus (~/.as
 const REPRO = 'Reproduce the fold by reading ~/.ashlr/learn/knowledge.json for notes with status \'approved\' and ~/.ashlr/learn/knowledge-hits.jsonl as JSONL ({id, at} rows, or compacted {id, at, n} rows), then applying the same effective-hits sum the Lessons view uses (stored note.hits + log hits) and the decidedAt/createdAt approval clock. The writers and contracts this repository owns are src/core/learn/retro/store.ts (readKnowledge, readKnowledgeHits, recordKnowledgeHits, the compaction), src/core/learn/retro/inject.ts (knowledgeBlockFor, withApprovedKnowledge, selectKnowledge, scopeMatches, KNOWLEDGE_INJECT_MAX_NOTES = 8, the 16 KiB render cap), src/core/learn/retro/extract.ts (the retro→pending scope proposals), src/core/daemon/loop.ts (producerGoalWithGuidance and the prepared manager-prompt path) and src/core/cloud/service.ts (the served/holdout arm split).';
 
 const NO_CHANGE = 'If the corpus has changed since this evidence — notes edited, rejected or newly approved — the quiet spell reflects the fleet\'s work mix drifting onto other scopes, the matching tasks genuinely never ran, or the right fix is an owner-only act (approving, editing or rejecting a lesson note is a Verse decision only the owner takes) — report no-change and name the evidence.';
-
-interface UsageTally {
-  text: string;
-  count: number;
-}
-
-function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
-  return [...map.entries()]
-    .map(([text, count]) => ({ text, count }))
-    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
-    .slice(0, max);
-}
 
 const tallyText = (tallies: readonly UsageTally[]): string =>
   tallies.map((t) => `'${t.text}' ×${t.count}`).join(', ');

@@ -6,6 +6,7 @@
  */
 
 import { MAX_RELEASE_REF } from './evidence.js';
+import { isRecord } from '../util/is-record.js';
 
 export const INTENT_LEDGER_SCHEMA = 'ashlr.intent-ledger/v1' as const;
 
@@ -113,29 +114,25 @@ function iso(value: string): boolean {
   return !Number.isNaN(Date.parse(value));
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
 function boundedArray(value: unknown, max: number, check: (entry: unknown) => boolean): boolean {
   return Array.isArray(value) && value.length <= max && value.every(check);
 }
 
 function pull(value: unknown): boolean {
-  return record(value) && typeof value['repo'] === 'string' && validRepo(value['repo'])
+  return isRecord(value) && typeof value['repo'] === 'string' && validRepo(value['repo'])
     && typeof value['number'] === 'number' && Number.isSafeInteger(value['number']) && value['number'] > 0
     && (value['url'] === undefined || typeof value['url'] === 'string')
     && ['open', 'merged', 'closed', 'unknown'].includes(value['state'] as string);
 }
 
 function evidence(value: unknown): boolean {
-  return record(value) && typeof value['at'] === 'string' && iso(value['at'])
+  return isRecord(value) && typeof value['at'] === 'string' && iso(value['at'])
     && ['note', 'pr', 'release', 'verification', 'sweep', 'import'].includes(value['kind'] as string)
     && typeof value['ref'] === 'string' && (value['note'] === undefined || typeof value['note'] === 'string');
 }
 
 function provenance(value: unknown): boolean {
-  return record(value) && typeof value['source'] === 'string' && value['source'].length <= MAX_SOURCE
+  return isRecord(value) && typeof value['source'] === 'string' && value['source'].length <= MAX_SOURCE
     && (value['date'] === null || (typeof value['date'] === 'string' && iso(value['date'])))
     && typeof value['verbatim'] === 'boolean' && typeof value['partial'] === 'boolean';
 }

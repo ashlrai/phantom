@@ -81,7 +81,8 @@ import {
   type LostLaunch,
 } from '../fleet/lost-launches.js';
 import { readRunningJobs } from '../fleet/running-stuck.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Items one call may emit; (lane, class) cells are bounded by lane diversity. */
 export const LOST_LAUNCH_MAX_ITEMS = 8;
@@ -149,17 +150,8 @@ export interface LostLaunchCell {
   lastSeen: string | null;
 }
 
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const kindOf = (reason: string): LostLaunchKind =>
   reason.startsWith('launch failed:') ? 'launch-error' : 'vanished';
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
-}
 
 function tallyOf(map: Map<string, number>, max: number): LostLaunchTally[] {
   return [...map.entries()]

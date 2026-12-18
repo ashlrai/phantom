@@ -109,6 +109,7 @@ import { parsePlannerSlate, writePlannerSlate } from '../fleet/planner-slate-wri
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { CHANNEL_REQUEST_ID_PATTERN } from '../fleet/channel-envelope.js';
 import type { PlannerHealth } from '../fleet/planner-failover.js';
+import { clipText } from '../util/clip-text.js';
 
 // ---------------------------------------------------------------------------
 // Needs-you (pure builder + cache)
@@ -118,11 +119,6 @@ const TITLE_MAX = 120;
 const DETAIL_MAX = 400;
 const ITEM_WINDOW_MS = 7 * 86_400_000;
 const SPEND_RAISING = new Set(['budget.mode', 'lanes.grok', 'lanes.codex']);
-
-function clip(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
 
 function localClock(iso: string): string {
   const d = new Date(iso);
@@ -150,8 +146,8 @@ function approveAction(action: LeaderAction): NeedsYouItem['actions'][number] {
     label: early ? 'Approve now' : 'Approve',
     request: { method: 'POST', path: `${VERSE_LEADER_PATH}/actions/${action.id}/approve`, body: {} },
     confirm: early
-      ? { title: 'Apply this Leader action now?', body: clip(`${action.summary} — applies now instead of at the end of its veto window, if the grant still allows it. You can still veto it afterwards.`, DETAIL_MAX), confirmLabel: 'Approve now' }
-      : { title: 'Record your approval?', body: clip(`${action.summary} — this is outside the standing grant, so nothing is applied; the Leader sees your approval in its next memo.`, DETAIL_MAX), confirmLabel: 'Approve' },
+      ? { title: 'Apply this Leader action now?', body: clipText(`${action.summary} — applies now instead of at the end of its veto window, if the grant still allows it. You can still veto it afterwards.`, DETAIL_MAX), confirmLabel: 'Approve now' }
+      : { title: 'Record your approval?', body: clipText(`${action.summary} — this is outside the standing grant, so nothing is applied; the Leader sees your approval in its next memo.`, DETAIL_MAX), confirmLabel: 'Approve' },
     destructive: false,
   };
 }
@@ -228,8 +224,8 @@ export function buildLeaderNeedsYou(
         source: 'leader',
         kind: 'veto-window',
         severity: SPEND_RAISING.has(action.kind) ? 'high' : 'warn',
-        title: clip(`Leader: ${action.summary} — applies at ${localClock(action.applyAfter)}`, TITLE_MAX),
-        detail: action.why ? clip(action.why, DETAIL_MAX) : null,
+        title: clipText(`Leader: ${action.summary} — applies at ${localClock(action.applyAfter)}`, TITLE_MAX),
+        detail: action.why ? clipText(action.why, DETAIL_MAX) : null,
         since: action.createdAt,
         expiresAt: action.applyAfter,
         subject: subjectFor(action),
@@ -238,7 +234,7 @@ export function buildLeaderNeedsYou(
           kind: 'veto',
           label: 'Veto',
           request: { method: 'POST', path: VERSE_LEADER_PATH, body: { action: 'veto', actionId: action.id } },
-          confirm: { title: 'Veto this Leader action?', body: clip(action.summary, DETAIL_MAX), confirmLabel: 'Veto' },
+          confirm: { title: 'Veto this Leader action?', body: clipText(action.summary, DETAIL_MAX), confirmLabel: 'Veto' },
           destructive: true,
         }, approveAction(action)],
       });
@@ -255,8 +251,8 @@ export function buildLeaderNeedsYou(
         source: 'leader',
         kind: 'class-c',
         severity: 'warn',
-        title: clip(`Leader asks: ${typeof p['request'] === 'string' ? p['request'] : action.summary}`, TITLE_MAX),
-        detail: why ? clip(why, DETAIL_MAX) : null,
+        title: clipText(`Leader asks: ${typeof p['request'] === 'string' ? p['request'] : action.summary}`, TITLE_MAX),
+        detail: why ? clipText(why, DETAIL_MAX) : null,
         since: action.createdAt,
         expiresAt: null,
         subject: subjectFor(action),
@@ -277,8 +273,8 @@ export function buildLeaderNeedsYou(
         source: 'leader',
         kind: 'leader-question',
         severity: 'info',
-        title: clip(`Leader question: ${question}`, TITLE_MAX),
-        detail: question.length > TITLE_MAX - 17 ? clip(question, DETAIL_MAX) : null,
+        title: clipText(`Leader question: ${question}`, TITLE_MAX),
+        detail: question.length > TITLE_MAX - 17 ? clipText(question, DETAIL_MAX) : null,
         since: latestMemo.at,
         expiresAt: null,
         subject: { repo: null, pr: null, seatId: null, sessionId: null, engine: null },

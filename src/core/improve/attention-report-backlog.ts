@@ -85,6 +85,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadAttentionReports } from '../eval/attention-store.js';
 import type { AttentionEvalReport } from '../eval/attention.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isNonNegativeInt } from '../util/is-finite-number.js';
 
 /** Items one call may emit: at most one per evidence axis. */
 export const ATTENTION_REPORT_MAX_ITEMS = 2;
@@ -106,11 +107,6 @@ const MAX_WARNINGS = 8;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** A non-negative safe integer, the shape every recorded count takes. */
-function nonNegativeInt(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
 
 /** A bounded non-empty string, scrubbed, printable-only, flattened and capped — store text is untrusted. */
 function fieldText(value: unknown, max = FIELD_MAX): string {
@@ -180,7 +176,7 @@ export function summarizeAttentionReport(report: AttentionEvalReport): Attention
     ? Math.round(rawShare * 1000) / 1000
     : null;
   const rawRepos = repoAttention?.['activeRepos'];
-  const activeRepos = nonNegativeInt(rawRepos) ? rawRepos : null;
+  const activeRepos = isNonNegativeInt(rawRepos) ? rawRepos : null;
   const topRepos = Array.isArray(repoAttention?.['topRepos']) ? repoAttention['topRepos'] : [];
   const firstRepo = isRecord(topRepos[0]) ? topRepos[0] : undefined;
   const topRepoLabel = fieldText(firstRepo?.['repoLabel'], 96);
@@ -191,7 +187,7 @@ export function summarizeAttentionReport(report: AttentionEvalReport): Attention
     atMs,
     reportId: fieldText(report.id, 96),
     window: fieldText(report.window, 16),
-    eventCount: nonNegativeInt(report.eventCount) ? report.eventCount : null,
+    eventCount: isNonNegativeInt(report.eventCount) ? report.eventCount : null,
     verdict,
     topRepoShare,
     activeRepos,

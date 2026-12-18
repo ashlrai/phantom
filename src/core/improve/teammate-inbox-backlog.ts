@@ -97,6 +97,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { classifyTeammateIntent } from '../comms/imessage-teammate-inbox.js';
 import { isTeammateTaskPeer } from '../comms/imessage-teammate-tasks.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { coverageNote } from './backlog-shared.js';
 
 /** Items one call may emit; intent cells are bounded by the worker's closed vocabulary. */
 export const TEAMMATE_INBOX_BACKLOG_MAX_ITEMS = 8;
@@ -322,13 +323,6 @@ export function foldTeammateInboxCells(
 const EVIDENCE = 'The evidence is teammates.jsonl under <runs>/imessage — the writer\'s own layout (imessageStateDir in src/core/integrations/imessage.ts resolves $ASHLR_RUNS_DIR or ~/.ashlr-runs, ignoring ASHLR_HOME). recordTeammateText in src/core/comms/imessage-teammate-inbox.ts appends one {v, at, rowid, senderId, text} row per allowlisted non-Mason iMessage text — senderId is a one-way hash, text is scrubbed and capped — and markTeammateTextsAnswered appends {v, answered, at} markers from the responder worker (runTeammateResponder in src/core/comms/imessage-teammate-worker.ts, scheduled through tickLeaderNetwork and the desktop sidecar\'s scheduleTeammateMessages) and the task ledger (src/core/comms/imessage-teammate-tasks.ts). Until this feed the inbox\'s only readers were point-in-time surfaces — readTeammateTexts behind `phm fleet teammate-texts`, the unified comms inbox, the reply-latency report and the teammate-overdue owner notice — current queue state, never a trend.';
 
 const NO_CHANGE = 'If comms is disabled, paused or kill-switched, the host is not darwin, every counted sender fails the send-policy approval gate (approvedTeammateHandle in src/core/comms/imessage-teammate-transport.ts), the texts were answered directly on the device (no marker is written for a manual reply), or the recorded window no longer reproduces on the default branch — report no-change and name the evidence.';
-
-function coverageNote(truncated: boolean, invalidRows: number): string {
-  const notes: string[] = [];
-  if (truncated) notes.push('the bounded tail dropped older rows, so every count is a lower bound');
-  if (invalidRows > 0) notes.push(`${invalidRows} malformed or off-contract lines dropped`);
-  return notes.length === 0 ? '' : ` ${notes.join('; ')}.`;
-}
 
 function spanText(cell: TeammateInboxCell): string {
   if (!Number.isFinite(cell.firstAtMs) || !Number.isFinite(cell.lastAtMs)) return '';

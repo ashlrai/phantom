@@ -103,6 +103,7 @@ import {
   type InboxAcksRead,
 } from '../fleet/inbox-acks-read.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { bump } from './backlog-shared.js';
 
 /** Items one call may emit; cell count is bounded by channel diversity plus the no-channel cell. */
 export const INBOX_ACKS_MAX_ITEMS = 8;
@@ -183,10 +184,6 @@ export interface InboxAckFoldResult {
 /** Recorded text is bounded vocabulary but untrusted on disk; scrub, flatten and cap. */
 function fieldText(value: string | null | undefined, max: number): string {
   return scrubSecrets(value ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): InboxAckTally[] {

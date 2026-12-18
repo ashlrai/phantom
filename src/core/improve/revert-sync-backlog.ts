@@ -83,6 +83,7 @@ import {
   REVERT_SYNC_PASS_MAX_SIGNALS,
 } from './revert-sync-pass-journal.js';
 import { unattendedHoldGate } from './discovery-cadence-backlog.js';
+import { ageText } from './backlog-shared.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary and the mirror cap. */
 export const REVERT_SYNC_BACKLOG_MAX_ITEMS = 10;
@@ -376,12 +377,6 @@ export function revertSyncCells(fold: RevertSyncFold): SignalAccum[] {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-revert-syncs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendRevertSyncPass / appendRevertSyncPassError in src/core/improve/revert-sync-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncRevertOutcomes (src/core/improve/revert-sync.ts), which the cloud scheduler\'s hourly improve job runs before discovery (CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts). The sync scans each present fleet mirror\'s fresh base-branch history against gh\'s windowed merged-PR export plus the revert ledger\'s recorded PRs and appends detections to improve/revert-outcomes.jsonl; until the journal existed its {state, repos, scanned, failed, gh, overflow, appended} result was logged once and dropped, and a thrown pass left no trace at all.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), Phantom is paused or the kill switch is armed (the deliberate-silence gate — the scan runs inside the held improve job, so a held plane writes no rows by design), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the scheduler process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet mirrors were intentionally removed or the gh login is owner-side state only the owner can fix, or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 /** Split a repo-scoped signal into its kind prefix and repo spelling; null for pass-level keys. */
 function repoSignalParts(signal: string): { kind: string; repo: string } | null {

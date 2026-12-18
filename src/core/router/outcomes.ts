@@ -13,6 +13,7 @@ import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LED
 import { parseLedgerTs } from '../metrics/loop.js';
 import { prAreaLabel } from '../metrics/telemetry.js';
 import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-class.js';
+import { pullRequestKey } from '../util/github-pull-url.js';
 
 // Read-only recorded job outcomes from the newest ROUTER_OUTCOME_LEDGER_LIMIT
 // bytes of <runs>/metrics/jobs.jsonl, joined with the per-call spend ledger
@@ -2509,15 +2510,6 @@ const mergePhase = (r: Row): string => {
   if (phase !== '') return phase;
   return OUTCOME_EVENT_STATES[(str(r, 'event', 'type', 'kind') ?? '').toLowerCase()] ?? '';
 };
-
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
-
-/** `owner/repo#n` (lowercase repo) for a pull URL; null when the URL is not that shape. */
-function pullRequestKey(url: string): string | null {
-  const m = GITHUB_PULL_URL.exec(url);
-  return m ? `${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}#${m[3]}` : null;
-}
 
 function addTimingPrKeys(keys: Set<string>, row: Row): void {
   for (const url of [row.url, row.pr_url, row.prUrl, row.pr, row.html_url]) {

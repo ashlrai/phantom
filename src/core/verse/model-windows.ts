@@ -57,6 +57,7 @@ import {
   type VerseWindowSource,
 } from './types.js';
 import { isRecord } from '../util/is-record.js';
+import { asPositiveInt } from '../util/is-finite-number.js';
 
 // ---------------------------------------------------------------------------
 // Claude — transcribed from the CLI's embedded catalog
@@ -352,12 +353,8 @@ function readCappedJson(path: string, maxBytes: number): unknown {
   return readCachedFile(path, maxBytes, 'json', (raw) => raw);
 }
 
-function positiveInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
-}
-
 function percentOrNull(value: unknown): number | null {
-  const n = positiveInt(value);
+  const n = asPositiveInt(value);
   return n !== null && n <= 100 ? n : null;
 }
 
@@ -405,7 +402,7 @@ function parseCodexCatalog(raw: unknown): CodexCatalogEntry[] | null {
     if (!isRecord(row)) continue;
     const slug = row['slug'];
     if (typeof slug !== 'string' || !MODEL_ID_RE.test(slug) || seen.has(slug)) continue;
-    const contextWindow = positiveInt(row['context_window']);
+    const contextWindow = asPositiveInt(row['context_window']);
     if (contextWindow === null) continue;
     seen.add(slug);
     out.push({
@@ -413,9 +410,9 @@ function parseCodexCatalog(raw: unknown): CodexCatalogEntry[] | null {
       displayName: labelOrNull(row['display_name']),
       visibility: typeof row['visibility'] === 'string' ? row['visibility'] : null,
       contextWindow,
-      maxContextWindow: positiveInt(row['max_context_window']),
+      maxContextWindow: asPositiveInt(row['max_context_window']),
       effectiveContextWindowPercent: percentOrNull(row['effective_context_window_percent']),
-      autoCompactTokenLimit: positiveInt(row['auto_compact_token_limit']),
+      autoCompactTokenLimit: asPositiveInt(row['auto_compact_token_limit']),
       priority: typeof row['priority'] === 'number' && Number.isFinite(row['priority']) ? row['priority'] : null,
     });
   }
@@ -540,9 +537,9 @@ function parseGrokCatalog(raw: unknown): GrokCatalogEntry[] | null {
     out.push({
       id: idRaw,
       name: labelOrNull(info['name']),
-      contextWindow: positiveInt(info['context_window']),
+      contextWindow: asPositiveInt(info['context_window']),
       autoCompactThresholdPercent: percentOrNull(info['auto_compact_threshold_percent']),
-      maxCompletionTokens: positiveInt(info['max_completion_tokens']),
+      maxCompletionTokens: asPositiveInt(info['max_completion_tokens']),
       hidden: info['hidden'] === true,
       supportedInApi: info['supported_in_api'] !== false,
     });

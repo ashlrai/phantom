@@ -112,7 +112,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { planRoutes, type RouteAssignment } from '../drive/nodes/router.js';
 import { parseState, type NodesState } from '../drive/nodes/state.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the fold has three condition kinds. */
 export const NODE_STATE_BACKLOG_MAX_ITEMS = 4;
@@ -130,7 +131,7 @@ export const NODE_STATE_UNROUTABLE_MIN_JOBS = 3;
  * refusal — one node rebooting explains hours, not days. */
 export const NODE_STATE_STARVED_MS = 24 * 60 * 60 * 1000;
 const MAX_TITLE_CHARS = 200;
-const FIELD_MAX = 200;
+
 const FLEET_REPO = 'ashlrai/phantom';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -146,11 +147,6 @@ export interface NodeStateItemsOptions {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-/** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
 
 function mib(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;

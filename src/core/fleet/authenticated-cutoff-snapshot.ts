@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const SNAPSHOT_KINDS = new Set<AuthenticatedCutoffSnapshotKind>([
@@ -78,12 +79,6 @@ function canonicalize(value: unknown, ancestors: Set<object>): CanonicalValue {
 
 function canonicalJson(value: unknown): string {
   return JSON.stringify(canonicalize(value, new Set<object>()));
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function hmac(key: Buffer, tuple: unknown[]): string {

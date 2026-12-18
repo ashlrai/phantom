@@ -14,6 +14,7 @@ import type { TelegramSendOpts, TelegramSendResult } from '../integrations/teleg
 import type { AshlrConfig } from '../types.js';
 import { OWNER_SECRET_HANDLES, fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings, type OwnerChannelTransport, type OwnerThreadSettings } from './owner-channel.js';
 import type { OwnerChannel } from './leader-mailbox.js';
+import { isRecord } from '../util/is-record.js';
 
 type SlackProbe = (method: string, input?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -25,10 +26,6 @@ export interface LiveTransportDeps {
 
 function refused(): { status: 'refused'; reason: string } {
   return { status: 'refused', reason: 'refused' };
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Slack owner id from the account home, or null. Does not follow `$HOME`. */
@@ -65,12 +62,12 @@ export async function proveOwnerDirectMessage(call: SlackProbe, channelRef: stri
     const info = await call('conversations.info', { channel: ref.channelId });
     if (info.ok === false) return false;
     const channel = info.channel;
-    if (!record(channel) || channel.id !== ref.channelId || channel.is_im !== true || channel.is_mpim === true ||
+    if (!isRecord(channel) || channel.id !== ref.channelId || channel.is_im !== true || channel.is_mpim === true ||
         channel.is_shared === true || channel.is_ext_shared === true || channel.is_pending_ext_shared === true) return false;
     const members = await call('conversations.members', { channel: ref.channelId, limit: 100 });
     if (members.ok === false) return false;
     const meta = members.response_metadata;
-    const cursor = record(meta) ? meta.next_cursor : '';
+    const cursor = isRecord(meta) ? meta.next_cursor : '';
     if (typeof cursor === 'string' && cursor.trim() !== '') return false;
     const ids = members.members;
     if (!Array.isArray(ids) || ids.length !== 2 || !ids.every(isSlackAuthorId) || ids[0] === ids[1] || !ids.includes(ownerId)) return false;

@@ -62,6 +62,7 @@ import {
 } from './types.js';
 import { isReasoningRecord, type SignatureCount, type TurnFeaturesV1 } from './extractors.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { utcDay } from '../util/iso-time.js';
 
 // ---------------------------------------------------------------------------
 // Bounds
@@ -109,11 +110,6 @@ export function reasoningRoot(): string {
 
 function kindDir(root: string, kind: StoreKind | 'state'): string {
   return join(root, kind);
-}
-
-/** UTC calendar day (YYYY-MM-DD) of an epoch-ms instant. */
-export function utcDay(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +293,6 @@ function normalizeFeature(feature: TurnFeaturesV1, at: string): TurnFeaturesV1 |
 // ---------------------------------------------------------------------------
 // Safe filesystem primitives
 // ---------------------------------------------------------------------------
-
 
 function safeFile(stat: Stats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
@@ -812,3 +807,5 @@ export function removeDayFile(path: string): boolean {
 export function markStoreChanged(): void {
   generation += 1;
 }
+
+export { utcDay } from '../util/iso-time.js';

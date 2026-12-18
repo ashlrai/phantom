@@ -122,6 +122,7 @@ import { buildLeaderHealth } from './leader-health.js';
 import { LEADER_FOUNDER_VOICE } from './leader-persona.js';
 import { listSelfDirectives } from './leader-powers.js';
 import { isOpenGoal } from '../goals/open-goals.js';
+import { localDay } from '../util/iso-time.js';
 
 // ---------------------------------------------------------------------------
 // Persona
@@ -709,12 +710,6 @@ function writeLeaderRunState(state: LeaderRunState): void {
 /** Check-in runs on the local day of `ms` (3.14). */
 export function checkinsOnDay(state: LeaderRunState, ms: number): number {
   return state.checkinDays?.[localDay(ms)] ?? 0;
-}
-
-/** Local calendar day (the cadence and the 3-runs-a-day cap are local). */
-export function localDay(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function observedDailyRuns(state: LeaderRunState, ms: number): { total: number | null; full: number | null } {
@@ -1672,3 +1667,5 @@ export function buildLeaderState(nowMs: number, cfg?: AshlrConfig): LeaderStateV
     health,
   };
 }
+
+export { localDay } from '../util/iso-time.js';

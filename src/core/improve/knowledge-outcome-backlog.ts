@@ -90,7 +90,8 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readKnowledgeNoteOutcomes } from '../learn/retro/knowledge-outcomes.js';
 import { readKnowledge } from '../learn/retro/store.js';
 import type { KnowledgeNoteOutcomes, KnowledgeNoteV1 } from '../learn/retro/types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-note rows are bounded by the approved-note count. */
 export const KNOWLEDGE_OUTCOME_MAX_ITEMS = 8;
@@ -113,8 +114,7 @@ export const KNOWLEDGE_OUTCOME_WINDOW_HOURS = 24 * 7;
 export const KNOWLEDGE_OUTCOME_RECORD_LIMIT = 500;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-const MAX_FIELD_CHARS = 96;
+
 /** The knowledge-runs ledger only ever records note ids in this shape. */
 const NOTE_ID_PATTERN = /^kn_[0-9a-f]{16}$/;
 
@@ -141,11 +141,6 @@ export interface KnowledgeOutcomeItemsOptions {
   notes?: readonly KnowledgeNoteV1[];
 }
 
-/** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
-function fieldText(value: string, max: number = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 const realizedTally = (realized: KnowledgeNoteOutcomes['realized']): { reverted: number; regressed: number; followedUp: number; adverse: number } => {
   const reverted = realized?.reverted ?? 0;
   const regressed = realized?.regressed ?? 0;
@@ -166,7 +161,7 @@ const NO_CHANGE = 'If the note was already edited or rejected since this evidenc
 const EVIDENCE = 'The evidence is the knowledge-note trajectory outcome projection (src/core/learn/retro/knowledge-outcomes.ts, readKnowledgeNoteOutcomes): knowledgeBlockFor/withApprovedKnowledge (src/core/learn/retro/inject.ts) inject approved notes into fleet producer briefs and, because the call carries trajectoryId `run:<attemptId>`, recordKnowledgeRuns appends the injected note ids to ~/.ashlr/learn/knowledge-runs.jsonl; the projection folds those rows against trajectory records (listTrajectoryJoinQuality over the dispatch, outcome and agent-action ledgers) and publishes the tallies on each approved note\'s `outcomes` field in the Lessons state (buildLessonsState → GET /api/verse/learning/lessons → knowledge.approved[].outcomes). `outcomes`/`realized` publish only once a note reaches the join floor, so absent tallies are unknown, never zero.';
 
 function notePrompt(row: KnowledgeNoteOutcomes, note: KnowledgeNoteV1, windowHours: number): string {
-  const snippet = fieldText(note.text) || fieldText(note.id, 160);
+  const snippet = fieldText(note.text, 96) || fieldText(note.id, 160);
   const tally = realizedTally(row.realized);
   const terminal = terminalTally(row);
   const terminalText = terminal === '' ? 'no resolved terminal outcomes recorded' : terminal;
@@ -183,7 +178,7 @@ function notePrompt(row: KnowledgeNoteOutcomes, note: KnowledgeNoteV1, windowHou
 }
 
 function noteItem(row: KnowledgeNoteOutcomes, note: KnowledgeNoteV1, repo: string, windowHours: number): CloudBacklogItem {
-  const snippet = fieldText(note.text) || fieldText(note.id, 160);
+  const snippet = fieldText(note.text, 96) || fieldText(note.id, 160);
   const display = snippet.length > 120 ? `${snippet.slice(0, 119)}…` : snippet;
   const title = `Knowledge note '${display}' keeps landing adverse trajectory outcomes`;
   return {

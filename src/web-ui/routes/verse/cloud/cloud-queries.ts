@@ -47,6 +47,7 @@ import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { refreshActivity } from '../shell/useActivity.js';
 import type { OptionalRead } from '../command/surface-data.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const CLOUD_KEY = 'verse-cloud';
 
@@ -70,10 +71,6 @@ export class CloudLaunchRefusedError extends Error {
     super(message);
     this.name = 'CloudLaunchRefusedError';
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

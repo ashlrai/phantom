@@ -82,8 +82,9 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { runsJournalPath, RUNS_JOURNAL_MAX_BYTES } from '../fleet/fleet-runtime-journal.js';
 import { FLEET_ENGINES } from '../fleet/fleet-types.js';
-import { scrubSecrets } from '../util/scrub.js';
+
 import { isRecord } from '../util/is-record.js';
+import { fieldText, tallyOf, type UsageTally } from './backlog-shared.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
 export const RUNTIME_JOURNAL_BACKLOG_MAX_ITEMS = 12;
@@ -141,11 +142,6 @@ export interface RuntimeJournalItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -536,12 +532,6 @@ export function foldRuntimeJournal(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface UsageTally {
-  /** Sanitized recorded text (a repo, source, kind or backend label). */
-  text: string;
-  count: number;
-}
-
 interface CellBase {
   /** Distinct items inside the window. */
   items: number;
@@ -620,13 +610,6 @@ export interface LaneAutoFallbackCell extends LaneAutoCellBase {
 export type LaneAutoCell = LaneAutoHeldCell | LaneAutoFallbackCell;
 
 export type RuntimeJournalCell = SeatExclusionCell | HoldCell | SkipCell | LaneAutoCell;
-
-function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
-  return [...map.entries()]
-    .map(([text, count]) => ({ text, count }))
-    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
-    .slice(0, max);
-}
 
 const baseOf = (
   items: Set<string>, days: Set<string>, rows: number, firstMs: number | null, lastMs: number | null,
@@ -955,3 +938,5 @@ export async function runtimeJournalBacklogItems(opts: RuntimeJournalItemsOption
     return [];
   }
 }
+
+export type { UsageTally } from './backlog-shared.js';

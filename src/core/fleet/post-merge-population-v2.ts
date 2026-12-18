@@ -7,6 +7,7 @@ import { authenticatedRealizedMergeOf } from '../inbox/realized-merge.js';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
 import type { PostMergeObservationReadResult } from './post-merge-observations.js';
 import type { PostMergeStabilityReadResult } from './post-merge-stability.js';
+import { asCanonicalTimestamp } from '../util/iso-time.js';
 
 const SCOPE = 'cutoff-enrolled-attested-github-realized-merges/v2';
 const SHA_RE = /^[a-f0-9]{40}$/;
@@ -119,12 +120,6 @@ function sha(tuple: unknown[]): string {
 
 function hmac(key: Buffer, domain: string, value: string): string {
   return createHmac('sha256', key).update(JSON.stringify([domain, value])).digest('hex');
-}
-
-function canonicalTimestamp(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? value : null;
 }
 
 function canonicalRepo(value: unknown): string | null {
@@ -272,7 +267,7 @@ function exclusionReason(
   const branch = defaultBranches.get(repo)!;
   if (handoff.base !== branch) return { reason: 'base-mismatch' };
   if (!SHA_RE.test(handoff.mergeCommitOid ?? '')) return { reason: 'merge-oid-invalid' };
-  const mergedAt = canonicalTimestamp(handoff.mergedAt);
+  const mergedAt = asCanonicalTimestamp(handoff.mergedAt);
   if (!mergedAt) return { reason: 'merge-time-invalid' };
   const mergedMs = Date.parse(mergedAt);
   if (mergedMs < startedMs || mergedMs > eligibleThroughMs) return { reason: 'outside-window' };
@@ -301,14 +296,14 @@ export function buildPostMergePopulationV2(
     readRealizedMerge: authenticatedRealizedMergeOf,
     ...dependencies,
   };
-  const startedAt = canonicalTimestamp(input.cohortStartedAt);
-  const cutoffAt = canonicalTimestamp(input.cutoffAt);
+  const startedAt = asCanonicalTimestamp(input.cohortStartedAt);
+  const cutoffAt = asCanonicalTimestamp(input.cutoffAt);
   if (!startedAt || !cutoffAt || !Number.isSafeInteger(input.windowMs) || input.windowMs < 1 ||
     input.windowMs > MAX_WINDOW_MS) return { ok: false, reason: 'invalid-input' };
-  const proposalCapturedAt = canonicalTimestamp(input.proposals.capturedAt);
-  const enrollmentCapturedAt = canonicalTimestamp(input.enrollment.capturedAt);
-  const adverseCapturedAt = canonicalTimestamp(input.adverse.capturedAt);
-  const stabilityCapturedAt = canonicalTimestamp(input.stability.capturedAt);
+  const proposalCapturedAt = asCanonicalTimestamp(input.proposals.capturedAt);
+  const enrollmentCapturedAt = asCanonicalTimestamp(input.enrollment.capturedAt);
+  const adverseCapturedAt = asCanonicalTimestamp(input.adverse.capturedAt);
+  const stabilityCapturedAt = asCanonicalTimestamp(input.stability.capturedAt);
   if (!proposalCapturedAt || !enrollmentCapturedAt || !adverseCapturedAt || !stabilityCapturedAt ||
     !/^[a-f0-9]{64}$/.test(input.proposals.snapshotDigest) ||
     !/^[a-f0-9]{64}$/.test(input.enrollment.snapshotDigest) ||
@@ -377,14 +372,14 @@ export function buildPostMergePopulationV2(
   }> = [];
   for (const row of input.adverse.observations) {
     const repo = canonicalRepo(row.repo);
-    const observedAt = canonicalTimestamp(row.observedAt);
+    const observedAt = asCanonicalTimestamp(row.observedAt);
     if (!repo || !observedAt) return { ok: false, reason: 'adverse-source-incomplete' };
     if (Date.parse(observedAt) <= cutoffMs) boundedAdverse.push({ row, repo });
   }
   const boundedManifests: PostMergeStabilityReadResult['manifests'] = [];
   const releaseByWitness = new Map<string, { witnessDigest: string; releaseDigest: string }>();
   for (const row of input.stability.manifests) {
-    const completedAt = canonicalTimestamp(row.completedAt);
+    const completedAt = asCanonicalTimestamp(row.completedAt);
     if (!completedAt) return { ok: false, reason: 'stability-source-incomplete' };
     if (Date.parse(completedAt) > cutoffMs) continue;
     boundedManifests.push(row);
@@ -396,7 +391,7 @@ export function buildPostMergePopulationV2(
   }
   const boundedStability: PostMergeStabilityReadResult['witnesses'] = [];
   for (const row of input.stability.witnesses) {
-    const stableAt = canonicalTimestamp(row.stableAt);
+    const stableAt = asCanonicalTimestamp(row.stableAt);
     if (!stableAt) return { ok: false, reason: 'stability-source-incomplete' };
     const release = releaseByWitness.get(row.witnessId);
     if (Date.parse(stableAt) <= cutoffMs && release?.witnessDigest === row.witnessDigest) {
@@ -448,7 +443,7 @@ export function buildPostMergePopulationV2(
     const adverseCandidate = adverseByIdentity.get(JSON.stringify([
       eligibility.repo, proposal.id, mergeCommit,
     ]));
-    const observedAt = canonicalTimestamp(adverseCandidate?.observedAt);
+    const observedAt = asCanonicalTimestamp(adverseCandidate?.observedAt);
     const adverse = adverseCandidate && observedAt !== null &&
       Date.parse(observedAt) >= mergedMs && Date.parse(observedAt) <= cutoffMs
       ? adverseCandidate : undefined;
@@ -456,7 +451,7 @@ export function buildPostMergePopulationV2(
     const stableCandidate = stabilityByIdentity.get(JSON.stringify([
       legacyRepoDigest, proposal.id, mergeCommit,
     ]));
-    const stableAt = canonicalTimestamp(stableCandidate?.stableAt);
+    const stableAt = asCanonicalTimestamp(stableCandidate?.stableAt);
     const stable = stableCandidate && stableAt !== null &&
       Date.parse(stableAt) >= mergedMs && Date.parse(stableAt) <= cutoffMs
       ? stableCandidate : undefined;
@@ -467,7 +462,7 @@ export function buildPostMergePopulationV2(
       stable.workspaceClean === true &&
       Number.isSafeInteger(stable.requiredCommandCount) &&
       (stable.requiredCommandCount ?? 0) > 0 &&
-      canonicalTimestamp(stable.verifiedAt) !== null &&
+      asCanonicalTimestamp(stable.verifiedAt) !== null &&
       Date.parse(stable.verifiedAt!) >= Date.parse(stable.stableAt) &&
       Date.parse(stable.verifiedAt!) <= cutoffMs;
     const deterministicAdverse = adverse && adverse.confidence === 'deterministic' &&

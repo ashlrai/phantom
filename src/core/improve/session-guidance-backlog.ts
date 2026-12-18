@@ -87,7 +87,8 @@ import {
   type GuidanceDeliveryKind,
 } from '../fleet/session-guidance.js';
 import { listSessionGuidance, readSessionGuidance } from '../fleet/session-guidance-io.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, bump } from './backlog-shared.js';
 
 /** Cell items one call may emit; strategy diversity bounds the count at four plus margin. */
 export const SESSION_GUIDANCE_MAX_ITEMS = 8;
@@ -176,15 +177,6 @@ export interface SessionGuidanceCell {
   lastMs: number | null;
   /** True when session coverage was partial: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** Recorded text is bounded vocabulary but untrusted on disk; scrub, flatten and cap. */
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-function bump(map: Map<string, number>, key: string): void {
-  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function tallyOf(map: Map<string, number>, max: number): GuidanceTally[] {

@@ -213,6 +213,7 @@ import {
   metricsFile, prAreaLabel, readTelemetry, recordEvent, userFacingArea,
   type TelemetryEvent, type TelemetryInput,
 } from './telemetry.js';
+import { pullRequestKey } from '../util/github-pull-url.js';
 
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;
 // Terminal timestamps belong to the matching verdict. Generic receipt
@@ -224,8 +225,6 @@ const REVERTED_AT_KEYS = ['revertedAt', 'reverted_at'] as const;
 
 /** Batch session wrappers carry aggregate telemetry. Members have their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
-/** A github.com pull URL in the canonical shape dispatchd and the fleet writers emit. */
-const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 
 const MERGE_STATES: ReadonlySet<string> = new Set(['MERGED']);
 // Open evidence mirrors jobTimelines' openedAt rule (src/core/metrics/
@@ -263,12 +262,6 @@ function timestampOf(row: Record<string, unknown>, keys: readonly string[]): num
     if (parsed !== null) return parsed;
   }
   return null;
-}
-
-/** `owner/repo#n` (lowercase) for a pull URL; null when the URL is not that shape. */
-function pullRequestKey(url: string): string | null {
-  const match = GITHUB_PULL_URL.exec(url);
-  return match ? `${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}#${match[3]}` : null;
 }
 
 function receiptPrKeys(row: Record<string, unknown>): string[] {

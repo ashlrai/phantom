@@ -20,6 +20,8 @@ import { matchesResourceConsoleProject, pinResourceConsoleProject, validateResou
 import type { ResourceConsoleContextTurn, ResourceConsoleOutput, ResourceConsoleTaskInput, ResourceConsoleTranscript,
   ResourceConsoleProject, ResourceConsoleProjectInput, ResourceSupervisorJob, ResourceSupervisorSnapshot } from './console-types.js';
 import { captureResourceExecutionVeto } from './execution-veto.js';
+import { isPlainObjectRecord } from '../util/is-record.js';
+import { canonicalTimestamp } from '../util/iso-time.js';
 
 export class ResourceSupervisorError extends Error {
   constructor(readonly code: 'INVALID_INPUT' | 'CONFLICT' | 'CAPACITY' | 'UNAVAILABLE' | 'NOT_FOUND', message: string) {
@@ -84,10 +86,6 @@ export interface ResourcePoolSupervisor {
   close(): Promise<void>;
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 function exact(value: Record<string, unknown>, keys: string[]): boolean {
   return Reflect.ownKeys(value).length === keys.length && Reflect.ownKeys(value).every((key) =>
     typeof key === 'string' && keys.includes(key) && 'value' in Object.getOwnPropertyDescriptor(value, key)!);
@@ -97,9 +95,7 @@ function path(value: unknown): value is string {
     value !== parse(value).root && [...value].every((char) => char.charCodeAt(0) >= 32 &&
       !(char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159));
 }
-function iso(value: unknown): value is string {
-  return typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
+
 function limit(value: unknown, fallback: number, max: number, min = 1): number {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || Number(value) < min || Number(value) > max) {
@@ -113,7 +109,7 @@ function assertStateData(value: unknown, ancestors = new Set<object>(), depth = 
   if (++budget.nodes > MAX_STATE_BYTES || depth > 32) throw new Error('Invalid resource supervisor state');
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return;
   if (typeof value === 'number' && Number.isFinite(value)) return;
-  if (typeof value !== 'object' || ancestors.has(value) || !Array.isArray(value) && !object(value)) {
+  if (typeof value !== 'object' || ancestors.has(value) || !Array.isArray(value) && !isPlainObjectRecord(value)) {
     throw new Error('Invalid resource supervisor state');
   }
   ancestors.add(value);
@@ -172,7 +168,7 @@ function consoleTaskCodec(workspace: string, workerIds: Set<string>, scopeDigest
   }
   function taskInput(value: unknown): ResourceConsoleTaskInput {
     try {
-      if (!object(value) || !exact(value, ['id', 'prompt', 'allowedWorkerIds', 'mode', 'timeoutMs', 'maxOutputTokens',
+      if (!isPlainObjectRecord(value) || !exact(value, ['id', 'prompt', 'allowedWorkerIds', 'mode', 'timeoutMs', 'maxOutputTokens',
         ...(Object.hasOwn(value, 'retainHistory') ? ['retainHistory'] : []), ...(Object.hasOwn(value, 'parent') ? ['parent'] : []),
         ...(Object.hasOwn(value, 'projectId') ? ['projectId'] : [])]) ||
         Object.hasOwn(value, 'retainHistory') && typeof value.retainHistory !== 'boolean' ||
@@ -243,7 +239,7 @@ export function decodeResourceConsoleState(value: unknown, options: {
   }
   let projectBindings: ResourceConsoleProjectBinding[] | undefined;
   function decode(value: unknown): DurableState {
-    if (!object(value) || !exact(value, ['schemaVersion', 'scopeDigest', 'paused', 'jobs',
+    if (!isPlainObjectRecord(value) || !exact(value, ['schemaVersion', 'scopeDigest', 'paused', 'jobs',
       ...(value.schemaVersion === 4 || value.schemaVersion === 5 && Object.hasOwn(value, 'projects') ? ['projects'] : []),
       ...(value.schemaVersion === 5 ? ['originPoolDigest'] : [])]) ||
       ![1, 2, 3, 4, 5].includes(Number(value.schemaVersion)) ||
@@ -254,7 +250,7 @@ export function decodeResourceConsoleState(value: unknown, options: {
     if (Object.hasOwn(value, 'projects')) projectBindings = validateResourceConsoleProjectBindings(value.projects, workspace);
     const ids = new Set<string>();
     for (const row of value.jobs) {
-      if (!object(row)) throw new Error('Invalid resource supervisor job');
+      if (!isPlainObjectRecord(row)) throw new Error('Invalid resource supervisor job');
       if (Object.hasOwn(row, 'originPoolDigest') && value.schemaVersion !== 5) throw new Error('Unexpected console origin epoch');
       if (Object.hasOwn(row, 'originPoolDigest') && (typeof row.originPoolDigest !== 'string' || !HASH.test(row.originPoolDigest))) {
         throw new Error('Invalid console origin epoch');
@@ -262,14 +258,14 @@ export function decodeResourceConsoleState(value: unknown, options: {
       const epoch = epochFor(value, row);
       const workerIds = new Set(epoch.pool.workers.map((worker) => worker.id));
       const { taskInput, taskFor, submissionDigestFor } = consoleTaskCodec(workspace, workerIds, scopeFor(value, row), projectBindings);
-      const retained = object(row) && (Object.hasOwn(row, 'retainHistory') || Object.hasOwn(row, 'history'));
-      const continuation = object(row) && ['parent', 'submissionDigest', 'context'].some((key) => Object.hasOwn(row, key));
-      if (!object(row) || !exact(row, ['id', 'state', 'enqueuedAt', 'updatedAt', 'allowedWorkerIds', 'mode', 'workerId',
+      const retained = isPlainObjectRecord(row) && (Object.hasOwn(row, 'retainHistory') || Object.hasOwn(row, 'history'));
+      const continuation = isPlainObjectRecord(row) && ['parent', 'submissionDigest', 'context'].some((key) => Object.hasOwn(row, key));
+      if (!isPlainObjectRecord(row) || !exact(row, ['id', 'state', 'enqueuedAt', 'updatedAt', 'allowedWorkerIds', 'mode', 'workerId',
         'outcome', 'reason', 'taskDigest', 'input', ...(retained ? ['retainHistory', 'history'] : []),
         ...(continuation ? ['parent', 'submissionDigest', 'context'] : []), ...(Object.hasOwn(row, 'projectId') ? ['projectId'] : []),
         ...(Object.hasOwn(row, 'originPoolDigest') ? ['originPoolDigest'] : [])]) ||
         typeof row.id !== 'string' || !ID.test(row.id) || ids.has(row.id) ||
-        typeof row.state !== 'string' || !STATES.includes(row.state) || !iso(row.enqueuedAt) || !iso(row.updatedAt) ||
+        typeof row.state !== 'string' || !STATES.includes(row.state) || !canonicalTimestamp(row.enqueuedAt) || !canonicalTimestamp(row.updatedAt) ||
         row.updatedAt < row.enqueuedAt || !Array.isArray(row.allowedWorkerIds) || row.allowedWorkerIds.length < 1 ||
         row.allowedWorkerIds.length > workerIds.size || row.allowedWorkerIds.some((id) => typeof id !== 'string' || !workerIds.has(id)) ||
         new Set(row.allowedWorkerIds).size !== row.allowedWorkerIds.length ||
@@ -284,9 +280,9 @@ export function decodeResourceConsoleState(value: unknown, options: {
         if (value.schemaVersion === 1 || row.retainHistory !== true) throw new Error('Invalid history consent');
         const history = row.history;
         if (history !== null) {
-          if (!object(history) || !exact(history, ['prompt', 'output']) || typeof history.prompt !== 'string' ||
+          if (!isPlainObjectRecord(history) || !exact(history, ['prompt', 'output']) || typeof history.prompt !== 'string' ||
             !history.prompt.trim() || history.prompt.includes('\0') || Buffer.byteLength(history.prompt) > 32 * 1024) throw new Error('Invalid task history');
-          if (history.output !== null && (!object(history.output) || !exact(history.output, ['text', 'truncated']) ||
+          if (history.output !== null && (!isPlainObjectRecord(history.output) || !exact(history.output, ['text', 'truncated']) ||
             typeof history.output.text !== 'string' || Buffer.byteLength(history.output.text) > MAX_HISTORY_OUTPUT_BYTES ||
             typeof history.output.truncated !== 'boolean' || row.state !== 'settled' || row.outcome !== 'completed')) {
             throw new Error('Invalid captured output');
@@ -316,7 +312,7 @@ export function decodeResourceConsoleState(value: unknown, options: {
           if (!['settled', 'cancelled'].includes(source.state) || last.outcome !== source.outcome ||
             resourceConsoleTranscriptDigest(scopeFor(value, source), source, { prompt: last.prompt, output: last.output }, context.slice(0, -1)) !==
               parent.expectedTranscriptDigest) throw new Error('Conversation snapshot does not match its pinned parent');
-          const ownPrompt = row.input !== null && object(row.input) ? row.input.prompt : object(row.history) ? row.history.prompt : null;
+          const ownPrompt = row.input !== null && isPlainObjectRecord(row.input) ? row.input.prompt : isPlainObjectRecord(row.history) ? row.history.prompt : null;
           if (typeof ownPrompt !== 'string' || Buffer.byteLength(resourceConsoleConversationPrompt(ownPrompt, context)) >
             MAX_RESOURCE_CONVERSATION_BYTES) throw new Error('Conversation snapshot exceeds its limit');
         } else if (row.context !== null) throw new Error('Terminal task retained context without consent');
@@ -329,7 +325,7 @@ export function decodeResourceConsoleState(value: unknown, options: {
           (input.parent !== undefined) !== continuation || continuation && (canonical(input.parent) !== canonical(row.parent) ||
             submissionDigestFor(input) !== row.submissionDigest) ||
           (input.retainHistory === true) !== retained || retained &&
-          (!object(row.history) || row.history.prompt !== input.prompt || row.history.output !== null)) {
+          (!isPlainObjectRecord(row.history) || row.history.prompt !== input.prompt || row.history.output !== null)) {
           throw new Error('Invalid queued task identity');
         }
       } else if (row.input !== null) throw new Error('Settled resource task retained private prompt');
@@ -762,7 +758,7 @@ export async function createResourcePoolSupervisor(options: ResourcePoolSupervis
     submit(value) {
       ensureAvailable();
       // Choose the historical codec without invoking an unvalidated accessor.
-      const descriptor = object(value) ? Object.getOwnPropertyDescriptor(value, 'id') : undefined;
+      const descriptor = isPlainObjectRecord(value) ? Object.getOwnPropertyDescriptor(value, 'id') : undefined;
       const previous = descriptor && 'value' in descriptor && typeof descriptor.value === 'string'
         ? state.jobs.find((job) => job.id === descriptor.value) : undefined;
       if (previous && crossesResourceCommissioning(configHistory, originFor(previous).poolDigest, poolDigest)) {

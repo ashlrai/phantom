@@ -16,6 +16,7 @@ import { isAbsolute, join } from 'node:path';
 import { readSource, type Source } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { defaultDu, parseDuSubdirs } from './fleet-disk.js';
+import { displayDir } from '../core/util/display-dir.js';
 
 export const FLEET_WORKTREES_MAX_JOBS_BYTES = 8 * 1024 * 1024;
 const USAGE = 'usage: ashlr fleet worktrees [--wt-dir <abs>] [--json]';
@@ -112,15 +113,6 @@ export async function readFleetWorktrees(deps: FleetWorktreesDeps = {}): Promise
     worktrees,
     totalGb: worktrees === null ? null : round1(worktrees.reduce((sum, w) => sum + w.gb, 0)),
   };
-}
-
-/** Collapse the operator's home to `~` for display. */
-function displayDir(path: string): string {
-  try {
-    const home = homedir().replace(/[/\\]+$/, '');
-    if (home.length > 1 && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
-  } catch { /* no resolvable home — print the path as given */ }
-  return path;
 }
 
 /** Plain words, one line per worktree, then the total. Pure — no I/O. */

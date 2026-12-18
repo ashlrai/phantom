@@ -82,6 +82,7 @@ import { KNOWN_STATUSES, readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow
 import { readLedgerTail } from '../router/outcomes.js';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { budgetTimestamp } from './resource-reset-evidence.js';
+import { asRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.lanes.v1 wire shape.
@@ -297,12 +298,6 @@ function promptCell(cell: string): boolean {
 // ---------------------------------------------------------------------------
 // Small guards
 // ---------------------------------------------------------------------------
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z]/g, '');
@@ -612,7 +607,7 @@ function jobSummary(job: Record<string, unknown>): string | undefined {
 }
 
 export function parseQueueV1Document(text: string): QueueV1Read {
-  const value = record(JSON.parse(text));
+  const value = asRecord(JSON.parse(text));
   if (!value || value.schema !== 'queue.v1' || !Array.isArray(value.jobs) || value.jobs.length > MAX_ROWS) {
     throw new Error('invalid queue.v1 document');
   }
@@ -621,7 +616,7 @@ export function parseQueueV1Document(text: string): QueueV1Read {
   const jobPool = new Map<string, string>();
   const rows: QueueV1JobRow[] = [];
   for (const job of value.jobs) {
-    const j = record(job);
+    const j = asRecord(job);
     if (!j || typeof j.id !== 'string' || !JOB_ID.test(j.id) ||
         typeof j.pool !== 'string' || !LANE_ID.test(j.pool) ||
         typeof j.status !== 'string' || j.status.length > 64) {
@@ -682,7 +677,7 @@ export function parseJobsJsonl(text: string): { events: LaneLedgerEvent[]; dropp
     if (!line) continue;
     let value: unknown;
     try { value = JSON.parse(line); } catch { dropped++; continue; }
-    const row = record(value);
+    const row = asRecord(value);
     if (!row) { dropped++; continue; }
     const pick = (...keys: string[]): string | null => {
       for (const key of keys) {
@@ -740,7 +735,7 @@ export function parseUsageJournals(texts: readonly string[], asOfMs = Infinity):
       if (!line) continue;
       let value: unknown;
       try { value = JSON.parse(line); } catch { dropped++; continue; }
-      const row = record(value);
+      const row = asRecord(value);
       if (!row || typeof row.pool !== 'string' || !LANE_ID.test(row.pool)) { dropped++; continue; }
       const observed = row.writtenAt ?? row.fetchedAt ?? row.observedAt;
       if (typeof observed !== 'string' || !validTimestamp(observed)) { dropped++; continue; }
@@ -846,7 +841,7 @@ function creditFor(
  * credits_remaining of 0 still spends the lane. No finite reading, no verdict.
  */
 export function launchQuotaSpent(budget: unknown): boolean {
-  const row = record(budget);
+  const row = asRecord(budget);
   if (row === null) return false;
   const readings: number[] = [];
   const used = row.weekly_used_pct;
@@ -891,17 +886,17 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   const queueDir = options.queueDir ?? join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue');
   const statusText = await readTelemetryFile(join(queueDir, 'status.json'));
   const status = (() => {
-    try { return statusText === null ? null : record(JSON.parse(statusText)); } catch { return null; }
+    try { return statusText === null ? null : asRecord(JSON.parse(statusText)); } catch { return null; }
   })();
   const tick = typeof status?.last_tick === 'string' ? eventTimestamp(status.last_tick) : null;
   const freshness: DispatcherTickFreshness = tick === null ? 'unknown' : tick > now.getTime() ? 'future'
     : now.getTime() - tick >= 5 * 60_000 ? 'stale' : 'fresh';
-  const dispatchEntries = Object.entries(record(status?.lanes) ?? {});
+  const dispatchEntries = Object.entries(asRecord(status?.lanes) ?? {});
   const dispatchLanes = new Map(dispatchEntries.filter(([lane]) => LANE_ID.test(lane)));
   const currentDispatch = freshness === 'fresh';
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const runningLanes = currentDispatch
-    ? [...dispatchLanes].filter(([, fields]) => count(record(fields)?.running) !== null).map(([lane]) => lane) : [];
+    ? [...dispatchLanes].filter(([, fields]) => count(asRecord(fields)?.running) !== null).map(([lane]) => lane) : [];
   const dispatcherHealthy = runningLanes.length > 0 && runningLanes.length === dispatchEntries.length;
   const sources: FleetLaneSnapshot['sources'] = {
     queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, invalid: 0, unhinted: 0, truncated: false, hasLiveRows: false },
@@ -1191,11 +1186,11 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   });
   for (const lane of heldByLane.keys()) lanes.add(lane);
 
-  const statusBudget = record(status?.budget);
+  const statusBudget = asRecord(status?.budget);
   const quotaSpentLanes = new Set([...lanes].filter(lane => launchQuotaSpent(statusBudget?.[lane])));
 
   const views: FleetLaneView[] = [...lanes].map(lane => {
-    const dispatch = currentDispatch ? record(dispatchLanes.get(lane)) : null;
+    const dispatch = currentDispatch ? asRecord(dispatchLanes.get(lane)) : null;
     const queueDepth = count(dispatch?.queued) ?? (sources.queue.state !== 'missing'
       ? readyCounts.get(lane) ?? (sources.queue.state === 'healthy' ? 0 : null)
       : queueState !== null ? queueState.ready.get(lane) ?? 0 : null);
@@ -1218,7 +1213,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       since: row.lastChange,
     } : operatorHeld ? { held: true, reason: 'operator HOLD file', until: null, by: 'manual', since: null }
       : typeof dispatch?.held === 'boolean' ? { held: dispatch.held, reason: null, until: null, by: null, since: null } : null;
-    const budget = record(statusBudget?.[lane]);
+    const budget = asRecord(statusBudget?.[lane]);
     const observedAt = budgetTimestamp(budget?.observed_at) ?? budgetTimestamp(budget?.as_of);
     const resetAt = budgetTimestamp(budget?.reset_at);
     const credit = creditFor(lane, budgets, usage.latest, now.getTime());

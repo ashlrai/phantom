@@ -60,7 +60,8 @@ import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '.
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { findStuckFixes, STUCK_FIX_MIN_AGE_MINUTES, type StuckFixRow } from '../fleet/stuck-fixes.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the evidence-repo set is bounded by fleet repo count. */
 export const STUCK_FIXES_BACKLOG_MAX_ITEMS = 8;
@@ -73,8 +74,7 @@ export const STUCK_FIXES_MIN_JOBS = 3;
 export const STUCK_FIXES_MIN_DAYS = 2;
 /** Job ids and PR urls quoted inside one prompt before the remainder is summarized. */
 const PROMPT_ROWS_MAX = 5;
-/** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -93,11 +93,6 @@ export interface StuckFixesItemsOptions {
   limit?: number;
   /** Clock the stuck age and publish days anchor on (default: now). */
   now?: Date;
-}
-
-/** Journal-recorded fields are unbounded text; flatten, scrub and cap before prompt use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const utcDayOf = (iso: string): string => {
@@ -150,7 +145,7 @@ const truncationNote = (truncated: boolean): string =>
 
 function stuckPrompt(cell: StuckFixesCell, truncated: boolean): string {
   const shown = cell.rows.slice(0, PROMPT_ROWS_MAX)
-    .map((r) => `'${fieldText(r.job)}' → ${fieldText(r.prUrl)} (${r.ageMinutes}m old, published ${utcDayOf(r.publishedAt)})`);
+    .map((r) => `'${fieldText(r.job, 160)}' → ${fieldText(r.prUrl, 160)} (${r.ageMinutes}m old, published ${utcDayOf(r.publishedAt)})`);
   const rest = cell.rows.length > shown.length ? `, and ${cell.rows.length - shown.length} more` : '';
   const oldest = cell.rows.reduce((max, r) => Math.max(max, r.ageMinutes), 0);
   return [

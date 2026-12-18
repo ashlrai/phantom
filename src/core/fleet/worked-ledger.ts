@@ -48,6 +48,7 @@ import {
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { sameIdentity } from '../util/fs-identity.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -305,14 +306,6 @@ type BoundWorkedFile =
 interface LoadedWorkedLedger {
   ledger: WorkedLedger;
   destination: WorkedDestinationSnapshot;
-}
-
-
-function sameIdentity(
-  left: Pick<BigIntStats, 'dev' | 'ino'>,
-  right: Pick<BigIntStats, 'dev' | 'ino'>,
-): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function safeWorkedDirectory(stat: BigIntStats): boolean {

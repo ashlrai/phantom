@@ -84,7 +84,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, coverageNote } from './backlog-shared.js';
 
 /** Items one call may emit; (kind, class) cells are bounded by kind and reason diversity. */
 export const COMMS_REQUESTS_BACKLOG_MAX_ITEMS = 8;
@@ -158,11 +159,6 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
 /** Normalize a journal-recorded string for cell identity: trimmed, lowercased, bounded. */
 function cellKeyText(value: unknown, max = MAX_FIELD_CHARS): string {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, max) : '';
-}
-
-/** Journal-recorded strings are untrusted text; scrub secrets and home paths, flatten, cap. */
-function fieldText(value: string, max = MAX_FIELD_CHARS): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const parseIso = (value: unknown): number =>
@@ -350,13 +346,6 @@ const EVIDENCE = 'The evidence is requests.jsonl under ~/.ashlr/comms — the wr
 
 const NO_CHANGE = 'If the kind is correctly owner-gated — a credential, 2FA, device or payment ask only Mason may answer — or the recorded window no longer reproduces on the default branch, or the recurrence is pinned ops machinery this repo must not rewrite — report no-change and name the evidence.';
 
-function coverageNote(truncated: boolean, invalidRows: number): string {
-  const notes: string[] = [];
-  if (truncated) notes.push('the bounded tail dropped older rows, so every count is a lower bound');
-  if (invalidRows > 0) notes.push(`${invalidRows} malformed or off-contract lines dropped`);
-  return notes.length === 0 ? '' : ` ${notes.join('; ')}.`;
-}
-
 function spanText(cell: CommsRequestCell): string {
   if (!Number.isFinite(cell.firstAtMs) || !Number.isFinite(cell.lastAtMs)) return '';
   const first = new Date(cell.firstAtMs).toISOString();
@@ -365,11 +354,11 @@ function spanText(cell: CommsRequestCell): string {
 }
 
 function kindLabel(cell: CommsRequestCell): string {
-  return `'${fieldText(cell.kind)}'`;
+  return `'${fieldText(cell.kind, 80)}'`;
 }
 
 function typeText(cell: CommsRequestCell): string {
-  return [...cell.types.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `'${fieldText(t)}' ×${n}`).join(', ');
+  return [...cell.types.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `'${fieldText(t, 80)}' ×${n}`).join(', ');
 }
 
 function reasonText(cell: CommsRequestCell): string {
@@ -405,7 +394,7 @@ function classNote(cell: CommsRequestCell): string {
 
 function cellTitle(cell: CommsRequestCell): string {
   const cls = CLASS_LABEL[cell.cls];
-  return `Comms '${fieldText(cell.kind)}' requests keep expiring ${cls} — ${cell.rows} request(s) across ${cell.days.size} day(s)`.slice(0, MAX_TITLE_CHARS);
+  return `Comms '${fieldText(cell.kind, 80)}' requests keep expiring ${cls} — ${cell.rows} request(s) across ${cell.days.size} day(s)`.slice(0, MAX_TITLE_CHARS);
 }
 
 function cellPrompt(cell: CommsRequestCell, delivered: Map<string, number>, truncated: boolean, invalidRows: number): string {
@@ -414,7 +403,7 @@ function cellPrompt(cell: CommsRequestCell, delivered: Map<string, number>, trun
   return [
     `Phantom's comms request store shows kind ${label} requests expiring ${cls} — the self-improvement work this backlog exists for.`,
     '',
-    `Inside the 7-day window the store recorded ${cell.rows} expired '${fieldText(cell.kind)}' request row(s)${cell.cls === 'unclassified' ? ` with reason '${fieldText(cell.reasonKey)}'` : ''} across ${cell.days.size} distinct UTC day(s).${spanText(cell)} Types: ${typeText(cell)}.${reasonText(cell)}${coverageNote(truncated, invalidRows)}`,
+    `Inside the 7-day window the store recorded ${cell.rows} expired '${fieldText(cell.kind, 80)}' request row(s)${cell.cls === 'unclassified' ? ` with reason '${fieldText(cell.reasonKey, 80)}'` : ''} across ${cell.days.size} distinct UTC day(s).${spanText(cell)} Types: ${typeText(cell)}.${reasonText(cell)}${coverageNote(truncated, invalidRows)}`,
     '',
     `${classNote(cell)}.${deliveredText(cell.kind, delivered)}`,
     '',

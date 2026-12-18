@@ -71,6 +71,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { FLEET_HOP_EVENT, FLEET_HOP_ID_RE, fleetHopSpoolPath } from '../observability/fleet-hop.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isBoundedString } from '../util/is-bounded-string.js';
 
 /** Items one call may emit; the cell space is the single spool cell. */
 export const FLEET_HOP_SPOOL_BACKLOG_MAX_ITEMS = 4;
@@ -106,13 +107,8 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 const dayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
 
-function boundedString(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= max &&
-    !Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
-}
-
 function parseInstant(value: unknown): number | null {
-  if (!boundedString(value, MAX_TS_CHARS)) return null;
+  if (!isBoundedString(value, MAX_TS_CHARS)) return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
 }
@@ -143,7 +139,7 @@ function projectHop(parsed: unknown): FleetHopRow | null {
   if (row['event'] !== FLEET_HOP_EVENT) return null;
   const tsMs = parseInstant(row['timestamp']);
   if (tsMs === null) return null;
-  if (!boundedString(row['distinct_id'], MAX_DISTINCT_ID_CHARS)) return null;
+  if (!isBoundedString(row['distinct_id'], MAX_DISTINCT_ID_CHARS)) return null;
   const props = row['properties'];
   if (typeof props !== 'object' || props === null || Array.isArray(props)) return null;
   const p = props as Record<string, unknown>;

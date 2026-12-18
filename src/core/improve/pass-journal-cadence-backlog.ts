@@ -102,6 +102,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { ageText } from './backlog-shared.js';
 
 /**
  * Staleness bound: well past the worst healthy off-tick pass cadence.
@@ -378,12 +379,6 @@ export async function daemonAliveGate(opts: {
 const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-<pass>.jsonl — the daemon\'s self-improvement off-tick block (src/core/daemon/loop.ts, every twentieth maintenance tick while foundry.selfImprove === true and no stop is requested) launches each producer and its appendXxxPass / appendXxxPassError (src/core/improve/*-pass-journal.ts) lands one {v:1, at, ...} row per completed or thrown pass, so the journal doubles as the pass\'s heartbeat. The sibling *-pass-backlog.ts feeds fold the rows\' signal content; this feed folds their cadence.';
 
 const NO_CHANGE = 'If foundry.selfImprove is off in the daemon config, the daemon is stopped or paused (daemon.json\'s ticks[] goes quiet — a different, coarser failure the tick ledger owns), the KILL switch or daemon.paused sentinel is armed (stopRequested() launches no self-improvement pass while the daemon keeps ticking — deliberate silence, not a stall), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the pass\'s own feature gate is off (the watched set excludes feature-gated producers, but verify the job still launches in the tick phases), or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
-
-function ageText(ageMs: number): string {
-  const hours = ageMs / 3_600_000;
-  if (hours >= 48) return `${(hours / 24).toFixed(1)} day(s)`;
-  return `${hours.toFixed(1)} hour(s)`;
-}
 
 function passLabel(journalName: string): string {
   return journalName.replace(/^improve-/, '').replace(/\.jsonl$/, '');

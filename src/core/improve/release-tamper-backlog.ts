@@ -88,7 +88,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; the two adverse cell kinds bound the cells. */
 export const RELEASE_TAMPER_BACKLOG_MAX_ITEMS = 4;
@@ -127,8 +128,7 @@ export const RELEASE_TAMPER_LOG_RELATIVE = 'watch/release-tamper-check.launchd.l
 export const RELEASE_TAMPER_STATUS_RELATIVE = 'watch/release-tamper-status.json';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** Distinct sample verdicts quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 4;
 /** Distinct finding reason tokens quoted inside one prompt before the rest is summarized. */
@@ -264,11 +264,6 @@ const nonNegativeOrNull = (value: unknown): number | null => {
   return Number.isSafeInteger(value) ? value : null;
 };
 
-/** Journal-recorded text is untrusted; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 /** status.checked_at is `%Y-%m-%dT%H:%M:%S%z` local time with a numeric offset; Date.parse resolves it. */
 function checkedAtMs(value: unknown): number | null {
   if (typeof value !== 'string') return null;
@@ -341,8 +336,8 @@ export function parseReleaseTamperStatus(text: string): ReleaseTamperStatusView 
     availability: 'read',
     checkedAtMs: checked,
     ok: value['ok'],
-    check: typeof checkRaw === 'string' && checkRaw !== '' ? fieldText(checkRaw) : null,
-    mode: typeof modeRaw === 'string' && modeRaw !== '' ? fieldText(modeRaw) : null,
+    check: typeof checkRaw === 'string' && checkRaw !== '' ? fieldText(checkRaw, 160) : null,
+    mode: typeof modeRaw === 'string' && modeRaw !== '' ? fieldText(modeRaw, 160) : null,
     releases: nonNegativeOrNull(counts['releases']),
     releasesFailed: nonNegativeOrNull(counts['releases_failed']),
     findings: nonNegativeOrNull(counts['findings']),
@@ -394,7 +389,7 @@ const newStat = (verdict: ReleaseTamperVerdict): ReleaseTamperStat =>
   ({ verdict, count: 0, days: new Set(), samples: [], sampleOverflow: false, maxFindings: 0, firstMs: null, lastMs: null });
 
 function addSample(stat: ReleaseTamperStat, detail: string): void {
-  const cleaned = fieldText(detail === '' ? '-' : detail);
+  const cleaned = fieldText(detail === '' ? '-' : detail, 160);
   if (cleaned === '') return;
   if (stat.samples.includes(cleaned)) return;
   if (stat.samples.length >= PROMPT_SAMPLES_MAX) { stat.sampleOverflow = true; return; }

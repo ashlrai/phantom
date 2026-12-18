@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readPauseState, type PauseState } from './pause-state.js';
 import { readJsonOrNull } from '../util/json-read.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface FleetMemoryPaths {
   pausePath?: string;
@@ -19,10 +20,6 @@ export interface FleetMemoryStatus {
   freeMemoryPercent: number | null;
   swapUsedBytes: number | null;
   admissionWaitsByPool: Record<string, number> | null;
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function nonnegative(value: unknown): value is number {
@@ -50,14 +47,14 @@ export async function readFleetMemory(paths: FleetMemoryPaths = {}): Promise<Fle
     readJsonOrNull(paths.metricsPath ?? join(root, 'memguard.json')),
     readJsonOrNull(paths.admissionPath ?? join(root, 'admission-waits.json')),
   ]);
-  const free = record(metrics) ? metrics.freeMemoryPercent : null;
-  const swap = record(metrics) ? metrics.swapUsedBytes : null;
-  const waits = record(admission) ? admission.admissionWaitsByPool : null;
+  const free = isRecord(metrics) ? metrics.freeMemoryPercent : null;
+  const swap = isRecord(metrics) ? metrics.swapUsedBytes : null;
+  const waits = isRecord(admission) ? admission.admissionWaitsByPool : null;
   return {
     pause, pauseState,
     freeMemoryPercent: nonnegative(free) && free <= 100 ? free : null,
     swapUsedBytes: nonnegative(swap) ? swap : null,
-    admissionWaitsByPool: record(waits) && Object.values(waits).every(
+    admissionWaitsByPool: isRecord(waits) && Object.values(waits).every(
       (count) => nonnegative(count) && Number.isSafeInteger(count),
     ) ? Object.fromEntries(Object.entries(waits)) as Record<string, number> : null,
   };

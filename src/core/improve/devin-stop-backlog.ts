@@ -89,6 +89,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { eventMs } from './backlog-shared.js';
 
 /** Items one call may emit; cells are bounded by the closed reason vocabulary. */
 export const DEVIN_STOP_MAX_ITEMS = 8;
@@ -185,18 +186,6 @@ export interface DevinStopFold {
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-
-/**
- * The log's local wall-time stamps carry no zone; reading them as UTC
- * keeps every row on one clock — the same convention
- * ready-skip-backlog.ts and the other dispatch-events.log folds apply
- * to this journal.
- */
-function eventMs(date: string, clock: string): number {
-  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(clock)) return NaN;
-  const ms = Date.parse(date + 'T' + clock + 'Z');
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
-}
 
 // ---------------------------------------------------------------------------
 // Fold — one pass over the journal tail

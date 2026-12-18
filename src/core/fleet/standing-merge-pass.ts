@@ -158,6 +158,7 @@ import type {
   RepoHold,
   WouldMergeRecord,
 } from './fleet-types.js';
+import { isoTimestamp } from '../util/iso-time.js';
 
 /**
  * Verifications per pass. 3.15: 4 (was 2), matching the legacy pass's
@@ -706,10 +707,6 @@ function positiveIntConfig(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 }
 
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
-}
-
 /**
  * Merge times for G0's daily cap, read once per repo per pass. A landing made
  * earlier in the SAME pass is appended (finishLanding), so two PRs of one
@@ -1012,7 +1009,7 @@ async function evaluateProposal(proposal: Proposal, ctx: PassContext): Promise<v
       repo,
       repoPath: proposal.repo,
       enforcement: repoPolicyAtStart?.enforcement ?? null,
-      nowIso: iso(deps.host.nowMs()),
+      nowIso: isoTimestamp(deps.host.nowMs()),
     });
     const nowMs = deps.host.nowMs();
     const cleanup = cleanupReason(proposal, ctx.cfg, nowMs);
@@ -1075,7 +1072,7 @@ async function evaluateProposal(proposal: Proposal, ctx: PassContext): Promise<v
       return;
     }
     if (g0.verdict !== 'pass') {
-      if (g0.code === 'no-judge-seat' && !state.judgeWaitSince) state.judgeWaitSince = iso(nowMs);
+      if (g0.code === 'no-judge-seat' && !state.judgeWaitSince) state.judgeWaitSince = isoTimestamp(nowMs);
       persist(ctx, state);
       ctx.summary.waiting++;
       skip(ctx, proposal.id, 'standing-G0', g0.reason);
@@ -1244,7 +1241,7 @@ async function evaluateProposal(proposal: Proposal, ctx: PassContext): Promise<v
         g6 = { ...g6, verdict: 'wait', code: 'metered-usd-exhausted', reason: 'The metered-USD allowance is exhausted; the required judge has no zero-USD admission proof.' };
       } else if (lanes.length > 0 && ctx.budget.judge > 0) {
         ctx.budget.judge--;
-        state.judgeCalledAt = iso(deps.host.nowMs());
+        state.judgeCalledAt = isoTimestamp(deps.host.nowMs());
         if (!outcomeProposalStillCurrent(proposal)) return;
         const judged = await deps.runJudge(proposal, ctx.cfg, lanes);
         if (judged.called) ctx.out.judged++;
@@ -1262,7 +1259,7 @@ async function evaluateProposal(proposal: Proposal, ctx: PassContext): Promise<v
         g6 = { ...g6, verdict: 'wait', code: 'no-judge-seat', reason: `${g6.reason}; no eligible judge seat has headroom (never a local or same-family judge)` };
       }
     }
-    if (g6.verdict === 'wait' && g6.needsJudge && !state.judgeWaitSince) state.judgeWaitSince = iso(deps.host.nowMs());
+    if (g6.verdict === 'wait' && g6.needsJudge && !state.judgeWaitSince) state.judgeWaitSince = isoTimestamp(deps.host.nowMs());
     if (!recordGate(ctx, state, 'G6', g6, null)) {
       persist(ctx, state);
       return;
@@ -1343,7 +1340,7 @@ async function runRedTeam(
   assertSelectedOutcomeAdmission(() => outcomeProposalStillCurrent(proposal));
   const outcome = await ctx.deps.redTeam(proposal, ctx.cfg, lanes);
   if (lanes.length > 0 && outcome.frontier !== 'none') {
-    memoState.redTeam = { diffHash, check: outcome.check, frontier: outcome.frontier, at: iso(nowMs) };
+    memoState.redTeam = { diffHash, check: outcome.check, frontier: outcome.frontier, at: isoTimestamp(nowMs) };
   } else if (lanes.length > 0) {
     // A lane was admitted but no judge resolved on it: give the budget back.
     ctx.budget.judge++;
@@ -1670,7 +1667,7 @@ async function openOwnerLanePr(
 
 function schedule(ctx: PassContext, state: FleetMergeStateV1, ms: number): void {
   if (!state.pr) return;
-  state.pr.nextCheckAt = iso(ctx.deps.host.nowMs() + ms);
+  state.pr.nextCheckAt = isoTimestamp(ctx.deps.host.nowMs() + ms);
 }
 
 function backoff(ctx: PassContext, state: FleetMergeStateV1): void {
@@ -1857,7 +1854,7 @@ async function progressFleetPr(key: string, ctx: PassContext): Promise<void> {
       fleetAppId: state.pr.verifyCheck?.appId ?? null,
       rulesetsUnavailable: typeof required === 'string' ? false : required.rulesetsUnavailable,
     });
-    state.pr.checks = { state: g7c.state, detail: g7c.reason, at: iso(nowMs) };
+    state.pr.checks = { state: g7c.state, detail: g7c.reason, at: isoTimestamp(nowMs) };
     if (g7c.verdict === 'owner-lane') {
       recordGate(ctx, state, 'G7', g7c, state.pr.headSha);
       await labelOwnerLane(state.repo, state.pr.number, deps.host);
@@ -1989,7 +1986,7 @@ function recordWouldMerge(ctx: PassContext, state: FleetMergeStateV1, withheld: 
     files: state.files ?? 0,
     linesAdded: state.linesAdded ?? 0,
     linesDeleted: state.linesDeleted ?? 0,
-    at: iso(ctx.deps.host.nowMs()),
+    at: isoTimestamp(ctx.deps.host.nowMs()),
   };
   const row = ctx.deps.host.appendLedger({
     kind: 'gate:would-merge',
@@ -2165,7 +2162,7 @@ function finishLanding(
     eliteModel: state.gates['G6']?.code === ELITE_DIRECT_G6_CODE ? eliteLabel(proposal) : null,
     proposedAt: proposal.createdAt ?? null,
     landedAt,
-    watchUntil: iso(Date.parse(landedAt) + WATCH_WINDOW_MS),
+    watchUntil: isoTimestamp(Date.parse(landedAt) + WATCH_WINDOW_MS),
   };
   state.landing = landing;
   state.outcome = 'merged';
@@ -2269,7 +2266,7 @@ function ledgerHumanPrExit(ctx: PassContext, state: FleetMergeStateV1, reason: s
   try {
     const row = ctx.deps.host.appendLedger({
       kind: 'pr:closed',
-      data: { repo: state.repo, number: pr.number, reason: scrubSecrets(reason).slice(0, 400), actor: 'mason', at: iso(ctx.deps.host.nowMs()) },
+      data: { repo: state.repo, number: pr.number, reason: scrubSecrets(reason).slice(0, 400), actor: 'mason', at: isoTimestamp(ctx.deps.host.nowMs()) },
       actor: 'daemon',
       grantId: ctx.deps.host.policy()?.grantId ?? ctx.policy.grantId,
       repo: state.repo,
@@ -2420,7 +2417,7 @@ async function rebuildOnNewBase(
   pr.headSha = published.headSha;
   pr.baseSha = remoteBaseSha;
   pr.treeSha = state.treeSha;
-  pr.openedAt = iso(deps.host.nowMs());
+  pr.openedAt = isoTimestamp(deps.host.nowMs());
   pr.checks = null;
   pr.wouldMergeHeadSha = null;
   pr.checkBackoffMs = 0;

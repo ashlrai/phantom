@@ -49,12 +49,13 @@
  * no surviving candidate the verdict set is an empty map: modelled and
  * clean, never unmodelled.
  */
-import { readFile, stat } from 'node:fs/promises';
+
 import { join } from 'node:path';
 import { publishResultLine } from './ready-dead.js';
 import { reapingJobIds } from './ready-recovery-wait.js';
 import { baseJobIds, dispatchedJobIds } from './ready-target-inflight.js';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { probeReadText } from './probe-read.js';
 
 /** The reason code the market replay records for the own-job deferral. */
 export const JOB_IN_FLIGHT = 'job_in_flight';
@@ -69,16 +70,6 @@ export interface ReadyInflightIo {
 
 export interface ReadyInflightOptions {
   io?: ReadyInflightIo;
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**

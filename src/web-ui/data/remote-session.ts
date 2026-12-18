@@ -4,6 +4,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
 import { ApiError } from './client.js';
+import { isRecord } from '../../core/util/is-record.js';
 
 export interface RemoteSession {
   authenticated: boolean;
@@ -32,14 +33,10 @@ function assertCurrent(revision: number | undefined): void {
   }
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function parseSession(value: unknown): RemoteSession {
-  if (!record(value) || typeof value.authenticated !== 'boolean'
+  if (!isRecord(value) || typeof value.authenticated !== 'boolean'
     || typeof value.csrfToken !== 'string' || value.csrfToken.length < 16 || value.csrfToken.length > 256
-    || !record(value.capabilities) || value.capabilities.writes !== true && value.capabilities.writes !== false) {
+    || !isRecord(value.capabilities) || value.capabilities.writes !== true && value.capabilities.writes !== false) {
     throw new RemoteClientError('The phone session answer was incomplete. Nothing was sent.');
   }
   if (!value.authenticated) return {
@@ -48,7 +45,7 @@ function parseSession(value: unknown): RemoteSession {
   };
   const scopes = value.scopes;
   if (typeof value.deviceId !== 'string' || !value.deviceId || typeof value.label !== 'string'
-    || !record(scopes) || scopes.read !== true || typeof scopes.act !== 'boolean'
+    || !isRecord(scopes) || scopes.read !== true || typeof scopes.act !== 'boolean'
     || typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt) || value.expiresAt <= Date.now()) {
     throw new RemoteClientError('The paired device session could not be verified. Nothing was sent.');
   }
@@ -78,7 +75,7 @@ async function jsonResponse(res: Response, revision?: number): Promise<unknown> 
   try { value = await res.json(); } catch { throw new RemoteClientError('The phone gateway did not return JSON.', res.status); }
   assertCurrent(revision);
   if (!res.ok) {
-    const message = record(value) && typeof value.error === 'string' ? value.error.slice(0, 240) : 'The phone gateway refused the request.';
+    const message = isRecord(value) && typeof value.error === 'string' ? value.error.slice(0, 240) : 'The phone gateway refused the request.';
     throw new RemoteClientError(message, res.status);
   }
   return value;
@@ -171,7 +168,7 @@ export function currentRemoteSession(): RemoteSession | null { return session; }
 export function clearRemoteSessionForTest(): void { session = null; sessionRevision += 1; }
 
 function challenge(value: unknown): { challengeId: string; options: PublicKeyCredentialRequestOptionsJSON } {
-  if (!record(value) || typeof value.challengeId !== 'string' || !value.challengeId || !record(value.options)
+  if (!isRecord(value) || typeof value.challengeId !== 'string' || !value.challengeId || !isRecord(value.options)
     || typeof value.options.challenge !== 'string') {
     throw new RemoteClientError('The passkey challenge was incomplete. Nothing was sent.');
   }
@@ -180,14 +177,14 @@ function challenge(value: unknown): { challengeId: string; options: PublicKeyCre
 
 export async function claimRemotePairing(code: string, label: string): Promise<{ pendingId: string }> {
   const started = await remotePost('/remote/pair/claim', { code: code.trim(), label: label.trim() });
-  if (!record(started) || typeof started.pendingId !== 'string' || !started.pendingId || !record(started.options)
+  if (!isRecord(started) || typeof started.pendingId !== 'string' || !started.pendingId || !isRecord(started.options)
     || typeof started.options.challenge !== 'string') {
     throw new RemoteClientError('The pairing challenge was incomplete. Nothing was sent.');
   }
   const { startRegistration } = await import('@simplewebauthn/browser');
   const response = await startRegistration({ optionsJSON: started.options as unknown as PublicKeyCredentialCreationOptionsJSON });
   const completed = await remotePost('/remote/pair/complete', { pendingId: started.pendingId, response });
-  if (!record(completed) || completed.pendingApproval !== true) {
+  if (!isRecord(completed) || completed.pendingApproval !== true) {
     throw new RemoteClientError('Pairing still needs approval on your Mac.');
   }
   return { pendingId: started.pendingId };
@@ -195,7 +192,7 @@ export async function claimRemotePairing(code: string, label: string): Promise<{
 
 export async function remotePairStatus(pendingId: string): Promise<{ state: 'pending' | 'approved' | 'denied'; deviceId?: string }> {
   const value = await remoteGet(`/remote/pair/status?pendingId=${encodeURIComponent(pendingId)}`);
-  if (!record(value) || value.state !== 'pending' && value.state !== 'approved' && value.state !== 'denied') {
+  if (!isRecord(value) || value.state !== 'pending' && value.state !== 'approved' && value.state !== 'denied') {
     throw new RemoteClientError('The pairing status was incomplete.');
   }
   if (value.state === 'approved') {
@@ -251,7 +248,7 @@ export async function remotePushPublicKey(): Promise<string> {
     throw new RemoteClientError('Phone notifications are not enabled by this gateway.');
   }
   const value = await remoteGet('/remote/push/config');
-  if (!record(value) || typeof value.publicKey !== 'string' || !/^[A-Za-z0-9_-]{80,120}$/.test(value.publicKey)) {
+  if (!isRecord(value) || typeof value.publicKey !== 'string' || !/^[A-Za-z0-9_-]{80,120}$/.test(value.publicKey)) {
     throw new RemoteClientError('The gateway push key is unavailable.');
   }
   return value.publicKey;

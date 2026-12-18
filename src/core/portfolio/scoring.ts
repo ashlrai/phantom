@@ -38,11 +38,6 @@ export function isWorkSource(value: unknown): value is WorkSource {
   return typeof value === 'string' && WORK_SOURCE_SET.has(value);
 }
 
-/** True when `value` is a non-null, non-array object. */
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 /** True when `value` is a lowercase 64-character hex SHA-256 digest string. */
@@ -102,3 +97,5 @@ const SOURCE_TIER_MULTIPLIER: Record<string, number> = {
 export function sourceTierMultiplier(source: string): number {
   return SOURCE_TIER_MULTIPLIER[source] ?? 1.0;
 }
+
+export { isRecord as isPlainRecord } from '../util/is-record.js';

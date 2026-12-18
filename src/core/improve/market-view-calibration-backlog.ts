@@ -73,7 +73,8 @@ import {
   type RouterOutcomeEvidenceRow,
   type RouterOutcomeRead,
 } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText } from './backlog-shared.js';
 
 /** Items one call may emit; per-lane cells stay well under this on a real fleet. */
 export const MARKET_VIEW_CAL_MAX_ITEMS = 8;
@@ -117,10 +118,6 @@ export interface MarketViewCalibrationItemsOptions {
   gapBar?: number;
   /** Most items one call emits (default MARKET_VIEW_CAL_MAX_ITEMS, hard-capped). */
   limit?: number;
-}
-
-function fieldText(value: string, max: number): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 }
 
 const rate = (v: number | null): string => (v === null ? 'unknown' : v.toFixed(3));

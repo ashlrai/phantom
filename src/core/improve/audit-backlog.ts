@@ -81,7 +81,8 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { auditDir } from '../sandbox/audit.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { scrubSecrets } from '../util/scrub.js';
+
+import { fieldText, spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended action cells. */
 export const AUDIT_BACKLOG_MAX_ITEMS = 12;
@@ -102,8 +103,7 @@ export const AUDIT_MIN_DAYS = 2;
 export const AUDIT_FILE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
-const FIELD_MAX = 160;
+
 /** The writer's contract calls action a "short action verb"; longer strings are off-contract. */
 const MAX_ACTION_CHARS = 200;
 /** Distinct sample summaries quoted inside one prompt before the rest is summarized. */
@@ -209,11 +209,6 @@ interface AuditCell {
   lastAtMs: number;
 }
 
-/** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
-function fieldText(value: string, max = FIELD_MAX): string {
-  return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
 function cellFor(cells: Map<string, AuditCell>, action: string, result: CellKind): AuditCell {
   const key = JSON.stringify([action, result]);
   let cell = cells.get(key);
@@ -225,7 +220,7 @@ function cellFor(cells: Map<string, AuditCell>, action: string, result: CellKind
 }
 
 function addSample(cell: AuditCell, text: string): void {
-  const cleaned = fieldText(text);
+  const cleaned = fieldText(text, 160);
   if (cleaned === '') return;
   if (cell.samples.includes(cleaned)) return;
   if (cell.samples.length >= PROMPT_SAMPLES_MAX) { cell.sampleOverflow = true; return; }
@@ -275,13 +270,6 @@ export function foldAuditEvidence(
 const EVIDENCE = 'The evidence is ~/.ashlr/audit/<UTC-date>.jsonl under the account home — the writer\'s own path (auditDir() in src/core/sandbox/audit.ts resolves the account home, never $ASHLR_HOME, so a child process cannot redirect it) — one append-only partition per UTC day, never rotated or deleted. audit() appends one {ts, action, repo, sandboxId, summary, result} line per audited action with result inside ok/refused/error; call sites span the daemon loop, the inbox apply and merge path, plugins, sandbox lifecycle, verify commands and verse surfaces (find them with a grep for the action literal under src/). Its only readers until this feed were `ashlr audit` (a human tail), the verse control-api\'s bounded recent window and `phm fleet` status\'s newest-eight list — point-in-time surfaces, never a recurrence fold.';
 
 const NO_CHANGE = 'If the window has rolled forward, the records were a one-off burst the later rows recovered from, or the cause is owner-side or pinned ops machinery (credentials, billing, host resources, the installed schedules, the Security-reviewed files under contrib/mac and ~/.ashlr-runs/bin) — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncatedFiles: number, invalidRows: number, unreadableFiles: number, outsideWindow: number): string {
   const notes: string[] = [];

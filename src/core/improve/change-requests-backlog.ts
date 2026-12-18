@@ -79,6 +79,7 @@ import { resolveDropJobRoot } from '../fleet/drop-job-writer.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { changeRequestStatusPath, readRequestPrs, type ChangeRequestPr } from '../verse/change-request.js';
+import { spanText } from './backlog-shared.js';
 
 /** Items one call may emit; the cap bounds the open-ended surface×class set. */
 export const CHANGE_REQUEST_BACKLOG_MAX_ITEMS = 10;
@@ -301,13 +302,6 @@ export function foldChangeRequestEvidence(
 const EVIDENCE = 'The evidence is change-requests.jsonl inside the console feedback directory (~/.ashlr/router/change-requests.jsonl — changeRequestStatusPath() in src/core/verse/change-request.ts resolves it through frictionFeedbackDir(), honoring $HOME but deliberately not $ASHLR_HOME) — one append-only JSONL file with no rotation and no TTL. submitChangeRequest is called only from handleChangeRequestApi inside src/core/verse/change-request-api.ts, the POST /api/verse/change-request handler the console\'s Improve this screen request box reaches after the mutation-token and dispatch gates; each accepted request mints UIREQ<sha256[:12]> from the normalized description+surface, writes an RQ-PHX-UIREQ<hash> drop job through writeDropJob and appends one {v:1, id, jobId, surface, createdAt, status:\'queued\'} status row — refused, deferred and duplicate submissions write nothing. The lifecycle join is the same one listChangeRequests computes for the newest-20 pane: readDropJobFates (src/core/fleet/drop-job-fate.ts) folds leader/drop/ingested.tsv and the done/ filename suffixes into ingested|rejected fates, and readRequestPrs resolves each jobId\'s phantom PR url and open|merged|closed state from the metrics/jobs.jsonl tail and <jobId>.publish receipts. Until this feed that joined view was only ever a point-in-time pane — request-level deaths never became work.';
 
 const NO_CHANGE = 'If the requests describe behavior already fixed on master, a renamed or removed surface, requests the fleet correctly refused or that closed for good reason, pinned ops machinery this repo must not rewrite, or something outside this repository — report no-change and name the evidence.';
-
-function spanText(firstAtMs: number, lastAtMs: number): string {
-  if (!Number.isFinite(firstAtMs) || !Number.isFinite(lastAtMs)) return '';
-  const first = new Date(firstAtMs).toISOString();
-  const last = new Date(lastAtMs).toISOString();
-  return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
-}
 
 function coverageNote(truncated: boolean, invalidRows: number, unknowns: number): string {
   const notes: string[] = [];

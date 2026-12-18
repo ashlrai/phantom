@@ -27,6 +27,7 @@ import { parseLedgerTs } from '../metrics/loop.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import type { JobsEmptyWhy } from './jobs-empty-why.js';
 import { classifyYieldEmpty, type YieldEmptyReason } from './empty-why-classify.js';
+import { median } from '../util/median.js';
 export const YIELD_MIN_LAUNCHES = 5;
 
 /**
@@ -208,12 +209,6 @@ export function hasRevertEvidence(row: Record<string, unknown>): boolean {
 }
 /** Terminal outcome states that mean the recorded merge did not hold. */
 const REVERT_OUTCOMES: ReadonlySet<string> = new Set(['REVERT', 'REVERTED']);
-
-function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
-}
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 

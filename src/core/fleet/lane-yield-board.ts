@@ -9,6 +9,7 @@
 import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
 import { yieldTally, type YieldRun } from './slot-yield.js';
 import { LANE_YIELD_SCHEMA, NOT_PAYING_OFF_LAUNCHES, type LaneYieldReport, type LaneYieldRow } from './lane-yield-board-types.js';
+import { median } from '../util/median.js';
 
 export { LANE_YIELD_SCHEMA, NOT_PAYING_OFF_LAUNCHES, type LaneYieldReport, type LaneYieldRow } from './lane-yield-board-types.js';
 
@@ -16,12 +17,6 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const rate = (n: number) => n.toFixed(2);
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const windowWords = (hours: number) => `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
-
-function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
-}
 
 function sentence(row: Omit<LaneYieldRow, 'sentence'>): string {
   const parts = [`${row.lane}: ${plural(row.merged, 'merged PR')} from ${plural(row.launches, 'launch', 'launches')} (${rate(row.merged_per_launch)} per launch)`];
