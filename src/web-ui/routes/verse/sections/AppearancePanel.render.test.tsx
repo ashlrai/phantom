@@ -12,7 +12,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SettingsSection } from './SettingsSection.js';
@@ -47,6 +47,10 @@ function renderPane() {
 }
 
 // The long page these suites assert is the "All settings" view.
+// FleetPaneShortcuts (Settings > Shortcuts) fires import('../panes/index.js') from an
+// effect; preload the module so jsdom teardown never races an in-flight import.
+beforeAll(async () => { await import('../panes/index.js'); });
+
 beforeEach(() => { setSettingsView('all'); });
 
 describe('Settings ▸ Appearance renders in every theme at every width', () => {

@@ -126,8 +126,13 @@ async function main() {
       if (selected.length && performance.now() < end) {
         console.log(JSON.stringify({ outcome: 'capacity', selected, evidence })); return 0;
       }
-      const wait = Math.min(options.interval, end - performance.now());
-      if (wait > 0) await delay(wait, undefined, { signal: controller.signal }).catch(() => {});
+      const untilEnd = end - performance.now();
+      if (untilEnd <= 0) break;
+      if (untilEnd <= options.interval) {
+        await delay(untilEnd, undefined, { signal: controller.signal }).catch(() => {});
+        break;
+      }
+      await delay(options.interval, undefined, { signal: controller.signal }).catch(() => {});
     }
     if (cancelled) return cancelled;
     console.log(JSON.stringify({ outcome: 'deadline', selected: [], evidence }));

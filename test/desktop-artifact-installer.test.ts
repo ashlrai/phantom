@@ -693,7 +693,7 @@ describe.skipIf(process.platform==='win32')('commissioned public historical manu
       return value;
     });
     await expect(realHosted.inspectCommissionedManualPublication({...p.envelope(),githubReadMany:batch})).rejects.toThrow();
-  },20_000);
+  });
   it.each(['valid','cycle','too-deep'])('bounded snapshot handles annotated tag chain: %s',async kind=> {
     const p=publicationFixture,original=p.read.getMockImplementation()!,sha=(n:number)=>n.toString(16).padStart(40,'0');
     p.read.mockImplementation((endpoint:string)=>{
