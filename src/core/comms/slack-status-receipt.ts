@@ -43,7 +43,12 @@ export function readSlackStatusReceipt(id: string, options: { root: string; now:
       : verified.tests ? `tests ${safe(verified.tests)}` : `artifact ${safe(verified.artifact!)}`;
   } else if (classified.missing.length) detail += `; missing: ${classified.missing.join(', ')}`;
   if (dependency) detail += '; dependency observed at read time; onset unknown';
-  const text = `${state} · receipt ${receiptId === null ? 'unavailable' : safe(receiptId)} · as of ${asOf} · source ${source}\nevidence as of ${evidenceAsOf}\n${detail}`;
+  const coverage = sources.inbox === 'unavailable'
+    ? '\ninbox coverage unknown: durable inbox scan unavailable at read time'
+    : typeof sources.inboxSkipped === 'number' && sources.inboxSkipped > 0
+      ? `\ninbox coverage partial: skipped ${sources.inboxSkipped} damaged retained ${sources.inboxSkipped === 1 ? 'row' : 'rows'}; retained inbox coverage is partial`
+      : '';
+  const text = `${state} · receipt ${receiptId === null ? 'unavailable' : safe(receiptId)} · as of ${asOf} · source ${source}\nevidence as of ${evidenceAsOf}\n${detail}${coverage}`;
   return { receiptId, state, owner, claimReceipt, asOf, evidenceAsOf, source,
     ...(sources.inboxSkipped === undefined ? {} : { inboxSkipped: sources.inboxSkipped }), text };
 }
