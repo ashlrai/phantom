@@ -8,7 +8,6 @@
     }
   },
   "models": [
-    "grok-4.7",
-    "grok-4.7-build-fast"
+    "grok-4.7"
   ]
 }
