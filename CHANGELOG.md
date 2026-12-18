@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.16 |
-| Latest dated changelog release (2026-12-18) | 4.0.16 |
+| Source package | 4.0.17 |
+| Latest dated changelog release (2026-12-18) | 4.0.17 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,16 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.17](https://github.com/ashlrai/phantom/compare/v4.0.16...v4.0.17) (2026-12-18)
-
-
-### Changes
-
-* **RQ-LF-PERF-PHANTOM-1218095757:** RQ-LF-PERF-PHANTOM-1218095757 — perf: MCP gateway cold start ([#14615](https://github.com/ashlrai/phantom/issues/14615)) ([dcff824](https://github.com/ashlrai/phantom/commit/dcff824d1d54a49e3faa730e62668a41ce171be7))
-* **RQ-PHX-SLACKEVIDENCECAUSE1218S30:** Slack evidence failure cause ([#14613](https://github.com/ashlrai/phantom/issues/14613)) ([0521d50](https://github.com/ashlrai/phantom/commit/0521d50e5ca1fa4129bb86558a0f3be2e1dfcd76))
-* **RQ-PHX-SLACKSTATUSARGS1218S29:** BRIDGE_NOTES ([#14612](https://github.com/ashlrai/phantom/issues/14612)) ([344c27d](https://github.com/ashlrai/phantom/commit/344c27d33c65c1f08a75f791d1df765669d0c763))
-* **RQ-PHX-SLACKSTATUSISOLATION1218S31:** RQ-PHX-SLACKSTATUSISOLATION1218S31 ([#14614](https://github.com/ashlrai/phantom/issues/14614)) ([818d9f3](https://github.com/ashlrai/phantom/commit/818d9f37285904334e2ba90631816d40c6cf37d6))
 
 ## [Unreleased]
 
@@ -238,6 +228,16 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.17] - 2026-12-18
+
+
+### Changes
+
+* **RQ-LF-PERF-PHANTOM-1218095757:** RQ-LF-PERF-PHANTOM-1218095757 — perf: MCP gateway cold start ([#14615](https://github.com/ashlrai/phantom/issues/14615)) ([dcff824](https://github.com/ashlrai/phantom/commit/dcff824d1d54a49e3faa730e62668a41ce171be7))
+* **RQ-PHX-SLACKEVIDENCECAUSE1218S30:** Slack evidence failure cause ([#14613](https://github.com/ashlrai/phantom/issues/14613)) ([0521d50](https://github.com/ashlrai/phantom/commit/0521d50e5ca1fa4129bb86558a0f3be2e1dfcd76))
+* **RQ-PHX-SLACKSTATUSARGS1218S29:** BRIDGE_NOTES ([#14612](https://github.com/ashlrai/phantom/issues/14612)) ([344c27d](https://github.com/ashlrai/phantom/commit/344c27d33c65c1f08a75f791d1df765669d0c763))
+* **RQ-PHX-SLACKSTATUSISOLATION1218S31:** RQ-PHX-SLACKSTATUSISOLATION1218S31 ([#14614](https://github.com/ashlrai/phantom/issues/14614)) ([818d9f3](https://github.com/ashlrai/phantom/commit/818d9f37285904334e2ba90631816d40c6cf37d6))
 
 ## [4.0.16] - 2026-12-18
 
