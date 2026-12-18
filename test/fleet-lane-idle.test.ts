@@ -6,14 +6,14 @@ import { cmdFleetLaneIdle, explainIdleLanes } from '../src/cli/fleet-lane-idle.j
 const lane = (overrides = {}) => ({ running: 1, target: 3, queued: 2, held: false, ...overrides });
 /** A dispatchd.status.v1 document whose last_tick is fresh against the given clock. */
 const statusDoc = (lanes: Record<string, unknown>, over: Record<string, unknown> = {}, now = Date.now()) =>
-  JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(now).toISOString(), ...over, lanes });
+  JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(now).toISOString(), admission: { cap: 8, running: 1 }, ...over, lanes });
 afterEach(() => vi.restoreAllMocks());
 
 it('explains all four reasons with hold and empty-queue precedence, omitting full lanes', () => {
   const lanes = { held: lane({ held: true }), empty: lane({ queued: 0 }), blocked: lane(), full: lane({ running: 3 }), over: lane({ running: 4 }) };
   expect(explainIdleLanes({ lanes, admission: { admit: false, gate_reason: 'load high\nwait' } }).map(l => l.line))
     .toEqual(['held: held', 'empty: nothing queued', 'blocked: admission closed (load high wait)']);
-  expect(explainIdleLanes({ lanes: { ready: lane() }, admission: { admit: true, gate_reason: null } })[0])
+  expect(explainIdleLanes({ lanes: { ready: lane() }, admission: { admit: true, cap: 8, running: 1, gate_reason: null } })[0])
     .toMatchObject({ reason: 'queued work not launching', gate_reason: null, running: 1, target: 3, queued: 2 });
 });
 
@@ -22,7 +22,7 @@ it('omits a lane at its shed launch ceiling and reports room against it', () => 
     shedFull: lane({ running: 2, target: 4, effective_target: 2 }),
     shedRoom: lane({ running: 1, target: 4, effective_target: 2 }),
   };
-  const rows = explainIdleLanes({ lanes, admission: { admit: true } });
+  const rows = explainIdleLanes({ lanes, admission: { admit: true, cap: 8, running: 1 } });
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ lane: 'shedRoom', running: 1, target: 2, reason: 'queued work not launching' });
 });
@@ -46,7 +46,7 @@ it('leaves the cap unknown when the admission block cannot prove it', () => {
   for (const admission of [
     { cap: 8 }, { running: 8 }, { cap: 'eight', running: 8 }, { cap: 8, running: -1 }, { cap: 8, running: 8.5 },
   ]) {
-    expect(explainIdleLanes({ lanes: { codex: lane() }, admission })[0]!.reason).toBe('queued work not launching');
+    expect(explainIdleLanes({ lanes: { codex: lane() }, admission })[0]!.reason).toBe('global admission cap or running unknown');
   }
   // Hold and empty-queue precedence still win over a proven cap block.
   const lanes = { held: lane({ held: true }), empty: lane({ queued: 0 }), blocked: lane() };
@@ -89,7 +89,7 @@ it('exits 2 and flags the snapshot when status.json is stale, untimestamped or n
     ['future tick', statusDoc(lanes, { last_tick: new Date(now + 60_000).toISOString() }), new Date(now + 60_000).toISOString()],
     ['missing tick', statusDoc(lanes, { last_tick: undefined }), null],
     ['unparseable tick', statusDoc(lanes, { last_tick: 'not a time' }), null],
-    ['missing schema', JSON.stringify({ last_tick: new Date(now).toISOString(), lanes }), new Date(now).toISOString()],
+    ['missing schema', JSON.stringify({ last_tick: new Date(now).toISOString(), admission: { cap: 8, running: 1 }, lanes }), new Date(now).toISOString()],
     ['wrong schema', statusDoc(lanes, { schema: 'other.v1', last_tick: new Date(now).toISOString() }), new Date(now).toISOString()],
   ];
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
