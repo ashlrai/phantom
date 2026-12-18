@@ -108,9 +108,11 @@ neither the app nor the DMG is Apple Developer ID notarized.
 See [desktop installation](desktop/README.md#install) for the release download.
 The npm/CLI quickstart also serves the web dashboard on macOS, Linux and Windows.
 Fresh Linux Tauri source builds are quarantined and fail closed in
-`desktop/src-tauri/build.rs` because the Tauri v2 / GTK3 dependency chain
-resolves vulnerable `glib 0.18.5`
-(`GHSA-wrw7-89jp-8q8g` / `RUSTSEC-2024-0429`). The root Linux CLI, Bun sidecar,
+`desktop/src-tauri/build.rs`. The quarantine began while the Tauri v2 / GTK3
+dependency chain resolved vulnerable `glib 0.18.5`
+(`GHSA-wrw7-89jp-8q8g` / `RUSTSEC-2024-0429`); the lockfile now resolves
+`glib 0.22` through Tauri 2.13, and the quarantine stays until the exit review
+below passes. The root Linux CLI, Bun sidecar,
 and web dashboard remain supported.
 
 Linux desktop release may be re-enabled only after migration to Tauri v3/GTK4

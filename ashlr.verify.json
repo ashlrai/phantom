@@ -225,7 +225,7 @@
       {
         "id": "native-audit",
         "confinement": "sandbox-write-allowlist-home-read-deny-network-enabled",
-        "cmd": ["cargo-audit", "audit", "--file", "Cargo.lock", "--ignore", "RUSTSEC-2024-0429"],
+        "cmd": ["cargo-audit", "audit", "--file", "Cargo.lock"],
         "cwd": "desktop/src-tauri",
         "timeoutMs": 600000
       }

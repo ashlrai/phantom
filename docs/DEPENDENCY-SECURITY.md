@@ -121,19 +121,24 @@ entry: one exact dependency, a stated reason, and a stated lift condition.
 
 ## Desktop RustSec containment
 
-`desktop/src-tauri/Cargo.lock` still resolves crates.io `glib 0.18.5`, affected
-by [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html).
-RustSec identifies `glib >=0.20.0` as patched. Linux desktop builds are blocked
-by `desktop/src-tauri/build.rs`, and the release policy rejects Linux bundles.
-These source controls and the lockfile do not establish the compiled dependency
-graph or runtime reachability of an installed Mac or Windows artifact.
+`desktop/src-tauri/Cargo.lock` resolves crates.io `glib 0.22`, through Tauri
+2.13 and the gtk-rs 0.19 line (`gtk 0.19`, `webkit2gtk 3`, `wry 0.58`,
+`tao 0.38`). The earlier `glib 0.18.5`, affected by
+[RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html)
+(`GHSA-wrw7-89jp-8q8g`), is gone from the lockfile; RustSec identifies
+`glib >=0.20.0` as patched. The desktop Cargo audit therefore runs with no
+RustSec exception, and Dependabot alert 32 closes from the lockfile rather
+than by dismissal.
 
-The audit ignores exactly `RUSTSEC-2024-0429` while Linux desktop output remains
-quarantined. That exception does not resolve, dismiss, or downgrade
-`GHSA-wrw7-89jp-8q8g`; Dependabot alert 32 must remain open until a supported
-Tauri v3 / GTK4 migration or another supported dependency chain resolves to
-`glib >=0.20` and the documented Linux desktop quarantine exit review succeeds. The root Linux CLI, Bun sidecar, and
-web dashboard remain supported.
+Resolving the advisory does not lift the Linux desktop quarantine. Linux
+desktop builds stay blocked by `desktop/src-tauri/build.rs`, and the release
+policy still rejects Linux bundles, until the documented Linux desktop
+quarantine exit review succeeds: full native build, install, launch, sidecar,
+signing/updater and release acceptance on macOS, Windows and Linux, and an
+independent security review, retiring every guard in one reviewed change.
+These source controls and the lockfile do not establish the compiled
+dependency graph or runtime reachability of an installed Mac or Windows
+artifact. The root Linux CLI, Bun sidecar, and web dashboard remain supported.
 
 RustSec reports the existing warning-class findings in the Tauri v2 dependency
 graph (unmaintained GTK3-era crates and other warning advisories). Their count
@@ -148,12 +153,12 @@ manifest dependency.
 
 `RUSTSEC-2026-0285` (`GHSA-2mjx-qc3c-rqvc`, moderate) is removed the same way:
 a lock-only update of `rustls` 0.23.41 to 0.23.45 and its required
-`rustls-webpki` child from 0.103.13 to 0.103.15. It does not touch the GLib
-exception above.
+`rustls-webpki` child from 0.103.13 to 0.103.15.
 
 A path, git, or vendored replacement for GLib is not remediation. RustSec can
 omit non-default-registry packages from its vulnerability lookup, so such a
 replacement could create a false clean result without a supported release. The
-policy tests require the vulnerable GLib package to retain its exact crates.io
-registry source and checksum, prohibit Cargo patch/source replacement, and keep
-the Linux build, bundle, workflow, and external-disable controls intact.
+policy tests require the one GLib package to come from the crates.io registry
+at `glib >=0.20` with a checksum, reject any `glib 0.1x` entry, prohibit Cargo
+patch/source replacement, and keep the Linux build, bundle, workflow, and
+external-disable controls intact.
