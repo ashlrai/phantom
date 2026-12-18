@@ -58,6 +58,8 @@ type GhReader = (args: string[]) => Promise<Awaited<ReturnType<CloudGh>> & { mis
 export interface FleetDirtyLandedDeps {
   /** gh reader; defaults to the bounded production runner. */
   gh?: GhReader;
+  /** Internal recovery callers can scope scratch inspection to observed PR heads. */
+  only?: ReadonlySet<string>;
   /** Remote the scratch repo fetches base/pull refs from (tests inject a local repo). */
   remote?: string;
   now?: () => Date;
@@ -145,7 +147,7 @@ export async function cmdFleetDirtyLanded(args: string[], deps: FleetDirtyLanded
   if (!Array.isArray(rows)) return fail('malformed', 'invalid gh response');
   const parsed = rows.map(parseRow);
   if (parsed.some(row => row === null)) return fail('malformed', 'unreadable PR row');
-  const dirty = (parsed as DirtyRow[]).filter(isConflicting);
+  const dirty = (parsed as DirtyRow[]).filter(row => isConflicting(row) && (!deps.only || deps.only.has(`${row.number}:${row.headSha}`)));
 
   const prs: DirtyLandedPr[] = [];
   if (dirty.length > 0) {

@@ -200,6 +200,14 @@ describe('fleet dirty-landed', () => {
     expect(report.prs[5]).toMatchObject({ reason: 'row-unreadable' });
   });
 
+  it('inspects only the exact selected conflict heads', async () => {
+    const { dir, t1, t2, t3 } = fixture();
+    const gh = ghReturning([row(1, t1), row(2, t2), row(3, t3)]);
+    const only = new Set([`1:${t1}`, `2:${t3}`]);
+    expect(await cmdFleetDirtyLanded(['--json'], { gh, remote: dir, only })).toBe(0);
+    expect((JSON.parse(output[0]!) as DirtyLandedReport).prs).toMatchObject([{ number: 1, class: 'landed' }]);
+  });
+
   it.each([1, 2, 3, 4, 5, 6])('PR recut-check reports content evidence or retains uncertain source %s', async n => {
     const { dir, t1, t2, t3 } = fixture();
     const source = row(n, [t1, t2, t3, t3, t1, ''][n - 1]!);
