@@ -30,15 +30,16 @@ import path from 'node:path';
 
 import type { AshlrConfig } from '../types.js';
 import { canonicalModelTag, KNOWN_MODELS } from '../run/model-catalog.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { capacityFromSeat, assessSeat } from '../routing/headroom.js';
 import { effectiveSeatPolicy, engineOfSeatId, type BudgetEngine } from '../routing/policy.js';
 import type { BudgetPolicy } from '../routing/types.js';
+import { readMutationBody, sendInvalid } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import type { VerseSeatLaunch } from './session-engine.js';
 import type { VerseSeatDiscovery } from './seats.js';
 import { verseSessionRoots, type VerseEvent, type VerseSeat, type VerseSession } from './types.js';
-import { getVerseEngine, type VerseApiContext } from './verse-api.js';
+import { getVerseEngine } from './verse-api.js';
 import { aggregateOutcomes } from './multimodel/learning.js';
 import { labelPrompt, type LabelResult } from './multimodel/label.js';
 import { completedLocalTurnThroughput, localSpeedBinding, localSpeedKey, type LocalSpeedBinding } from './local-throughput.js';
@@ -218,10 +219,6 @@ export const DEFAULT_MULTIMODEL_API_DEPS: MultimodelApiDeps = {
 // HTTP plumbing
 // ---------------------------------------------------------------------------
 
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
-
 function readQuery(req: IncomingMessage, res: ServerResponse, allowed: readonly string[]): URLSearchParams | null {
   let params: URLSearchParams;
   try {
@@ -243,40 +240,6 @@ function readQuery(req: IncomingMessage, res: ServerResponse, allowed: readonly 
     seen.add(key);
   }
   return params;
-}
-
-async function readMutationBody(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, allowed: readonly string[]): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  let raw: string;
-  try {
-    raw = await readBody(req, MAX_BODY_BYTES);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  const body = parsed as Record<string, unknown>;
-  for (const key of Object.keys(body)) {
-    if (!allowed.includes(key)) {
-      sendInvalid(res, `unknown key: ${key.slice(0, 64)}`);
-      return null;
-    }
-  }
-  return body;
 }
 
 function absPath(raw: string | null): string | null | undefined {
@@ -449,7 +412,7 @@ export function createMultimodelApi(deps: MultimodelApiDeps = DEFAULT_MULTIMODEL
 
       // ── POST /label ───────────────────────────────────────────────────
       if (route === '/label' && method === 'POST') {
-        const body = await readMutationBody(ctx, req, res, ['text', 'projectPath', 'sessionId', 'contextTokens']);
+        const body = await readMutationBody(ctx, req, res, { maxBytes: MAX_BODY_BYTES, allowedKeys: ['text', 'projectPath', 'sessionId', 'contextTokens'] });
         if (!body) return true;
         const text = body['text'];
         if (typeof text !== 'string' || text.length === 0 || text.length > 64 * 1024) {
@@ -477,7 +440,7 @@ export function createMultimodelApi(deps: MultimodelApiDeps = DEFAULT_MULTIMODEL
 
       // ── POST /outcome ─────────────────────────────────────────────────
       if (route === '/outcome' && method === 'POST') {
-        const body = await readMutationBody(ctx, req, res, ['seatId', 'kind', 'signal', 'sessionId', 'model']);
+        const body = await readMutationBody(ctx, req, res, { maxBytes: MAX_BODY_BYTES, allowedKeys: ['seatId', 'kind', 'signal', 'sessionId', 'model'] });
         if (!body) return true;
         const { seatId, kind, signal, sessionId, model } = body;
         if (!seatIdOk(seatId)) return sendInvalid(res, 'seatId is required'), true;
@@ -501,7 +464,7 @@ export function createMultimodelApi(deps: MultimodelApiDeps = DEFAULT_MULTIMODEL
 
       // ── POST /link ────────────────────────────────────────────────────
       if (route === '/link' && method === 'POST') {
-        const body = await readMutationBody(ctx, req, res, ['parentSessionId', 'childSessionId', 'relation']);
+        const body = await readMutationBody(ctx, req, res, { maxBytes: MAX_BODY_BYTES, allowedKeys: ['parentSessionId', 'childSessionId', 'relation'] });
         if (!body) return true;
         const { parentSessionId, childSessionId, relation } = body;
         if (typeof parentSessionId !== 'string' || !SESSION_ID_RE.test(parentSessionId)) return sendInvalid(res, 'invalid parentSessionId'), true;
@@ -549,7 +512,7 @@ export function createMultimodelApi(deps: MultimodelApiDeps = DEFAULT_MULTIMODEL
 
       // ── POST /local/warm ──────────────────────────────────────────────
       if (route === '/local/warm' && method === 'POST') {
-        const body = await readMutationBody(ctx, req, res, ['seatId']);
+        const body = await readMutationBody(ctx, req, res, { maxBytes: MAX_BODY_BYTES, allowedKeys: ['seatId'] });
         if (!body) return true;
         const seatId = body['seatId'];
         if (!seatIdOk(seatId)) return sendInvalid(res, 'seatId is required'), true;

@@ -42,6 +42,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+import { sendInvalid } from '../verse/api-http.js';
 import type { ApiModule } from '../verse/api-modules.js';
 import type { VerseApiContext } from '../verse/verse-api.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
@@ -115,6 +116,8 @@ import {
   appendOutsidePrSyncPass,
   appendOutsidePrSyncPassError,
 } from '../improve/outside-pr-sync-pass-journal.js';
+
+export { sendInvalid };
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -1008,10 +1011,6 @@ export function cloudSchedulerRunning(): boolean {
 // ---------------------------------------------------------------------------
 // Request helpers
 // ---------------------------------------------------------------------------
-
-export function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
 
 export function rejectQuery(req: IncomingMessage, res: ServerResponse): boolean {
   let params: URLSearchParams;

@@ -103,6 +103,7 @@ import {
 } from '../daemon/pause.js';
 import { getCachedRollup } from '../observability/rollup.js';
 import type { ActivityRollup } from '../types.js';
+import { sendInvalid } from './api-http.js';
 import {
   checkGuardedPath,
   checkGuardedPathAsync,
@@ -299,10 +300,6 @@ const ERROR_STATUS: Record<VerseControlErrorCode, 400 | 409 | 413 | 503> = {
 
 function sendError(res: ServerResponse, code: VerseControlErrorCode, error: string): void {
   sendJson(res, ERROR_STATUS[code], { code, error });
-}
-
-function sendInvalid(res: ServerResponse, error: string): void {
-  sendError(res, 'VERSE_INVALID', error);
 }
 
 /** readBody() + JSON.parse with the contract's error shape. Null after responding. */

@@ -51,14 +51,14 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+import { readMutationBody, sendInvalid } from '../verse/api-http.js';
 import type { ApiModule } from '../verse/api-modules.js';
-import type { VerseApiContext } from '../verse/verse-api.js';
 import type { AshlrConfig } from '../types.js';
 import { resolveSubscriptionMaxPercent } from '../config.js';
 import { displaySurfaceTarget, evaluateStandingAuthority } from '../authority/effective-config.js';
 import type { EffectivePolicy } from '../authority/types.js';
 import { getVerseAccountCollector, verseCollectorLive } from '../verse/accounts.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   capacitySnapshotLastWrittenAt,
   markCapacitySnapshotWrittenAt,
@@ -320,10 +320,6 @@ export function buildBudgetView(policy: BudgetPolicy, reading: CapacityReading, 
 // Request helpers
 // ---------------------------------------------------------------------------
 
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
-
 function readQuery(req: IncomingMessage, res: ServerResponse, allowed: readonly string[]): URLSearchParams | null {
   let params: URLSearchParams;
   try {
@@ -343,33 +339,6 @@ function readQuery(req: IncomingMessage, res: ServerResponse, allowed: readonly 
     }
   }
   return params;
-}
-
-async function readMutationBody(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed as Record<string, unknown>;
 }
 
 function parsePreview(params: URLSearchParams): RoutingRequest | string {

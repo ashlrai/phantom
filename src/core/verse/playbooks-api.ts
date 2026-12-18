@@ -20,13 +20,12 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+import { readMutationBody, sendInvalid } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
-import type { VerseApiContext } from './verse-api.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   PLAYBOOK_ID_PATTERN,
   VERSE_PLAYBOOKS_PATH,
-  isPlainRecord,
   isPositivePlaybookVersion,
   parsePositivePlaybookVersion,
   type PlaybookDetailResponse,
@@ -38,10 +37,6 @@ const SAVE_KEYS = ['source', 'baseVersion', 'note'] as const;
 
 function owns(path: string): boolean {
   return path === VERSE_PLAYBOOKS_PATH || path.startsWith(`${VERSE_PLAYBOOKS_PATH}/`);
-}
-
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
 }
 
 function queryOf(req: IncomingMessage, res: ServerResponse, allowed: readonly string[]): URLSearchParams | null {
@@ -59,39 +54,6 @@ function queryOf(req: IncomingMessage, res: ServerResponse, allowed: readonly st
     }
   }
   return params;
-}
-
-async function readMutationBody(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (!isPlainRecord(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  for (const key of Object.keys(parsed)) {
-    if (!(SAVE_KEYS as readonly string[]).includes(key)) {
-      sendInvalid(res, `unknown key: ${key.slice(0, 64)}`);
-      return null;
-    }
-  }
-  return parsed;
 }
 
 async function detail(id: string, version: number | null): Promise<PlaybookDetailResponse | null> {
@@ -158,7 +120,7 @@ export const handlePlaybooksApi: ApiModule = async (ctx, req, res, path, method)
       sendJson(res, 404, { error: `not found: ${method} ${path}` });
       return true;
     }
-    const body = await readMutationBody(ctx, req, res);
+    const body = await readMutationBody(ctx, req, res, { allowedKeys: SAVE_KEYS });
     if (!body) return true;
     if (typeof body['source'] !== 'string') {
       sendInvalid(res, 'source must be the playbook markdown');

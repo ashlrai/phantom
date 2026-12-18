@@ -38,6 +38,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { audit } from '../sandbox/audit.js';
 import type { AshlrConfig } from '../types.js';
+import { sendInvalid } from './api-http.js';
 import { buildVerseAccountsSnapshot, readVerseAccountIdentities } from './accounts.js';
 import { getVerseAccountCollector } from './accounts.js';
 import { defaultAccountsRoot, resolveAccountsRoot } from './seats.js';
@@ -103,10 +104,6 @@ const ERROR_STATUS: Record<VerseMcpErrorCode, 400 | 409 | 413 | 503> = {
 
 function sendError(res: ServerResponse, code: VerseMcpErrorCode, error: string): void {
   sendJson(res, ERROR_STATUS[code], { code, error });
-}
-
-function sendInvalid(res: ServerResponse, error: string): void {
-  sendError(res, 'VERSE_INVALID', error);
 }
 
 async function readJsonBody(
