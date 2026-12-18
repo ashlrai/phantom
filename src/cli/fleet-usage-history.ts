@@ -65,7 +65,8 @@ export async function cmdFleetUsageHistory(args: string[],
   try {
     report = runsDir === undefined ? await read(pool, storedOnly) : await read(pool, true, runsDir);
   } catch {
-    const error = 'Unable to read usage history.';
+    // Fixed diagnostic only: a thrown read can carry paths or account identifiers.
+    const error = 'Unable to read usage history. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.';
     if (json) console.log(JSON.stringify({ schema: USAGE_HISTORY_SCHEMA, error }));
     else console.error(error);
     return 1;

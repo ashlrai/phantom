@@ -9,6 +9,7 @@ import { BUS_PRIORITIES, parseBusEnvelope, validateBusEnvelope, MAX_BUS_ENVELOPE
 import { appendBusInbox, inspectBusInbox, listBusInboxAfter, scanBusInboxPage, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, type BusInboxOptions, type BusInboxPage, type BusInboxPost, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
 import { openBusCheckpoint } from './comms-bus-checkpoint.js';
 import { busStatusExitCode } from './comms-bus-exit.js';
+import { cliErrorMessage, writeCliError } from './errors.js';
 import { cmdCommsBusClaim, COMMS_BUS_CLAIM_HELP } from './comms-bus-claim.js';
 import { withCodexPeersSession, type LocusPeersEndpoint } from '../core/fleet/adapters/codex-peers.js';
 import { BUS_PROTOCOL_KINDS, BUS_PROTOCOL_VERSION, isTopicPattern } from '../core/fleet/bus-protocol.js';
@@ -825,7 +826,11 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
     return busStatusExitCode(result.status);
   } catch (error) {
     if (!values.has('--checkpoint')) throw error;
-    console.error(`bus checkpoint: ${error instanceof Error ? error.message : 'delivery or persistence failed'}`);
+    writeCliError(
+      `Could not open or save the bus checkpoint (${cliErrorMessage(error)}). ` +
+      'Point `--checkpoint` at an existing private owned directory (0700), or drop `--checkpoint`, then retry (`phm --debug comms bus` for a stack trace).',
+      error,
+    );
     return 1;
   } finally { checkpoint?.close(); }
 }

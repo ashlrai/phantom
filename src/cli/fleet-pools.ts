@@ -60,7 +60,8 @@ export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): 
   try {
     ({ shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json')));
   } catch {
-    const error = 'Pool usage is unavailable.';
+    // Fixed diagnostic only: a thrown read can carry paths or account identifiers.
+    const error = 'Pool usage is unavailable — the dispatcher status ledger could not be read. Check the dispatcher with `phm daemon status` and the runs dir with `phm doctor`, then retry.';
     if (json) console.log(JSON.stringify({ schema: POOL_SHARE_SCHEMA, readOnly: true, error }));
     else console.error(error);
     return 1;

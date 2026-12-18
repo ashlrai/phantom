@@ -36,6 +36,7 @@ import { join, resolve } from 'node:path';
 import { ashlrHome } from '../core/cloud/store.js';
 import { normalizeEmailDropAddress, readEmailDropConfig, writeEmailDropConfig } from '../core/comms/email-drop-config.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
+import { cliErrorMessage, writeCliError } from './errors.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // ---------------------------------------------------------------------------
@@ -476,7 +477,11 @@ async function cmdDigest(force: boolean): Promise<number> {
     console.error('Digest queued but not sent yet — check the channel configuration (it retries on the next cycle).');
     return 1;
   } catch (err) {
-    console.error('digest failed:', err instanceof Error ? err.message : String(err));
+    writeCliError(
+      `Could not send the digest (${cliErrorMessage(err)}). ` +
+      'Check the channel configuration with `phm comms diagnose`, then retry (`phm --debug comms digest` for a stack trace).',
+      err,
+    );
     return 1;
   }
 }
@@ -534,7 +539,11 @@ async function cmdAskVision(): Promise<number> {
     console.error(`Leader memo ${memoId} is queued but was not delivered — check the Telegram configuration (it retries on the next cycle).`);
     return 1;
   } catch (err) {
-    console.error('ask-vision failed:', err instanceof Error ? err.message : String(err));
+    writeCliError(
+      `Could not deliver the Leader memo (${cliErrorMessage(err)}). ` +
+      'Check the Telegram setup with `phm comms diagnose`, then retry (`phm --debug comms ask-vision` for a stack trace).',
+      err,
+    );
     return 1;
   }
 }
@@ -837,7 +846,11 @@ async function cmdCommsEmailDrop(args: string[]): Promise<number> {
     }
     return 0;
   } catch (error) {
-    console.error('email-drop failed:', error instanceof Error ? error.message : String(error));
+    writeCliError(
+      `Could not run email-drop (${cliErrorMessage(error)}). ` +
+      'Check the inbox folder and channel config with `phm comms diagnose`, then retry (`phm --debug comms email-drop` for a stack trace).',
+      error,
+    );
     return 1;
   }
 }
@@ -1032,7 +1045,11 @@ async function cmdAskMerges(): Promise<number> {
 
     return 0;
   } catch (err) {
-    console.error('ask-merges failed:', err instanceof Error ? err.message : String(err));
+    writeCliError(
+      `Could not post merge approval requests (${cliErrorMessage(err)}). ` +
+      'Check the comms channels with `phm comms diagnose`, then retry (`phm --debug comms ask-merges` for a stack trace).',
+      err,
+    );
     return 1;
   }
 }

@@ -96,7 +96,7 @@ describe('phm job show (snapshot)', () => {
     const c = capture();
     const code = await cmdJobShow(['RQ-BROKEN'], { ...c.deps, window: async () => { throw new Error('boom'); } });
     expect(code).toBe(1);
-    expect(c.err).toEqual(['error: job window unavailable']);
+    expect(c.err).toEqual(['error: could not read the window for job RQ-BROKEN (boom). Check the job id with `phm jobs live`, then retry (`phm --debug job show RQ-BROKEN` for a stack trace).']);
     expect(c.out).toEqual([]);
   });
 

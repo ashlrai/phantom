@@ -6,6 +6,7 @@ import { describeGrantScope, installStandingGrant, parseStandingGrantPayload } f
 import { canWriteStandingGrantHere } from '../core/drive/nodes/pool-host.js';
 import { prepareWebsiteCommission } from '../core/website/host-adapter.js';
 import { requestWebsitePublication, saveWebsiteCommission, readWebsiteCommission, websiteScope, websiteStatus, setWebsiteMode, scheduleWebsitePublication } from '../core/website/host-release.js';
+import { cliErrorMessage, writeCliError } from './errors.js';
 
 const WEBSITE_USAGE = 'Usage: phm website status|auto|pause|off|request <merge SHA>|run|prepare --image <sha256:digest>|commission --yes';
 
@@ -42,5 +43,12 @@ export async function cmdWebsite(args: string[]): Promise<number> {
       console.log(JSON.stringify(websiteStatus())); return 0;
     }
     console.error(WEBSITE_USAGE); return 2;
-  } catch (error) { console.error(error instanceof Error ? error.message : 'Website publication is unavailable'); return 1; }
+  } catch (error) {
+    writeCliError(
+      `Could not complete \`phm website ${command}\` (${cliErrorMessage(error)}). ` +
+      `Run \`phm website status\` to see the current state, or \`phm --debug website ${command}\` for a stack trace.`,
+      error,
+    );
+    return 1;
+  }
 }
