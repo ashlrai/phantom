@@ -58,7 +58,7 @@ import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from '.
 import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, MARKET_LANE_ID, marketContext, marketHintIsOpen, marketLaneView,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, MARKET_LANE_ID, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
