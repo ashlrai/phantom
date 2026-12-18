@@ -38,7 +38,7 @@ import {
   type AgentEngine,
 } from './actions.js';
 import { sessionSpend } from './board.js';
-import { defaultKillOn, defaultPausedOn, failingCiReport, readAgentChecks, requiredAutoMergeChecks, type AgentChecksRead, type ChecksDeps } from './checks.js';
+import { defaultKillOn, defaultPausedOn, failingCiReport, readAgentChecks, reconciliationPrDiffReader, requiredAutoMergeChecks, type AgentChecksRead, type ChecksDeps } from './checks.js';
 import type { ScriptLauncher } from './scripts.js';
 import type { AgentStore } from './store.js';
 import { MAX_AUTO_FIX_ATTEMPTS, SPEND_WARN_FRACTION, type AgentChecksSummary, type AgentRecord } from './types.js';
@@ -305,10 +305,12 @@ export async function withOutwardMutationFence(effect: () => Promise<string | nu
 /** One pass over every live agent. Serial: GitHub and git are shared resources. */
 export async function superviseOnce(deps: SupervisorDeps): Promise<void> {
   const agents = await deps.store().list();
+  const prDiff = deps.checksDeps?.prDiff ?? reconciliationPrDiffReader(deps.ops?.runner ?? deps.checksDeps?.runner);
+  const passDeps = { ...deps, checksDeps: { ...deps.checksDeps, prDiff } };
   for (const agent of agents) {
     if (agent.archived) continue;
     try {
-      await superviseAgent(deps, agent);
+      await superviseAgent(passDeps, agent);
     } catch {
       /* one agent's failure never stops the others */
     }

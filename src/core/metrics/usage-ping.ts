@@ -16,18 +16,38 @@
  * and any GitHub Actions run owned by ashlrai, are tagged internal and excluded
  * from public counts.
  *
- * Never throws, never blocks a command beyond a 1.5s network timeout, at most
- * one network call per week per install.
+ * The send itself runs in a detached re-entry of this binary: an in-flight
+ * fetch holds the event loop open, which charged every cold command up to the
+ * full network timeout for a ping meant to outlive it. The parent decides and
+ * throttles locally, spawns the sender, and exits; the sender posts with a
+ * 1.5s timeout and owns the delivered bookkeeping.
+ *
+ * Never throws, at most one network call per week per install.
  */
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { bundledIntoSingleFileBinary } from '../resources/probe-helper-invocation.js';
+import { isRecord } from '../util/is-record.js';
 
 export const USAGE_PING_ENDPOINT = 'https://ashlr.ai/api/telemetry';
 export const USAGE_ACTIVE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 export const USAGE_RETRY_INTERVAL_MS = 60 * 60 * 1000;
 const TIMEOUT_MS = 1500;
+
+/**
+ * Internal re-entry flag for the detached sender process. Operand-free and
+ * absent from command parsing, help output and completions — the same contract
+ * as PROBE_HELPER_FLAGS, reachable only as the entire argv of a re-invocation.
+ */
+export const USAGE_PING_SEND_FLAG = '--_usage-ping-send';
+/** Env keys that carry the send across the process boundary (never argv). */
+export const USAGE_PING_PAYLOAD_ENV = 'ASHLR_USAGE_PING_PAYLOAD';
+export const USAGE_PING_STATE_ENV = 'ASHLR_USAGE_PING_STATE';
 
 export interface UsageState {
   installId?: string;
@@ -54,7 +74,14 @@ export interface UsagePayload {
 export interface UsagePingDeps {
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  /**
+   * Test seam: when present the send runs inline through this function instead
+   * of the detached sender process, so assertions see the request and this
+   * call writes the delivered bookkeeping itself.
+   */
   fetch?: typeof fetch;
+  /** Test seam for the detached-sender path: replaces the spawn. */
+  spawnSender?: (payload: UsagePayload, stateFile: string) => boolean;
   stateFile?: string;
   stderr?: { isTTY?: boolean; write: (s: string) => unknown };
   platform?: string;
@@ -172,20 +199,158 @@ export async function maybeSendUsagePing(tool: string, toolVersion: string, deps
       install_id: next.installId!,
     };
     const endpoint = env['ASHLR_TELEMETRY_ENDPOINT']?.trim() || USAGE_PING_ENDPOINT;
-    const doFetch = deps.fetch ?? fetch;
+    if (deps.fetch !== undefined) {
+      const res = await deps.fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      }).catch(() => null);
+      if (!res || res.status >= 500) return null;
+      // Delivered (or permanently rejected): record it so the next ping is a week away.
+      if (event === 'install') next.installSentAt = now.toISOString();
+      next.lastActiveAt = now.toISOString();
+      writeState(file, next);
+      return payload;
+    }
+    // Production path: a detached sender owns the POST and the delivered
+    // bookkeeping, so a command never waits on the network to exit. The
+    // lastAttemptAt row above already throttles a lost send to one retry an
+    // hour — the same bound an inline failure produced.
+    const send = deps.spawnSender ?? ((p, f) => spawnUsagePingSender(p, f));
+    return send(payload, file) ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Detached sender process
+// ---------------------------------------------------------------------------
+
+/**
+ * Build the argv that runs the usage-ping sender for the current runtime.
+ * `moduleUrl` is usage-ping's own import.meta.url — the same three-way split
+ * as probeHelperArgv: tsx sources go through the tsx loader, bundled
+ * single-file binaries re-enter on the flag, and compiled trees spawn the
+ * sibling process module by path.
+ */
+export function usagePingSendArgv(moduleUrl: string): string[] {
+  if (moduleUrl.endsWith('/usage-ping.ts')) {
+    const loader = pathToFileURL(createRequire(moduleUrl).resolve('tsx/esm/api')).href;
+    const source = new URL('./usage-ping-send-process.ts', moduleUrl).href;
+    return [process.execPath, '--input-type=module', '--eval',
+      `import { register } from ${JSON.stringify(loader)}; register(); await import(${JSON.stringify(source)});`];
+  }
+  if (bundledIntoSingleFileBinary(moduleUrl)) return [process.execPath, USAGE_PING_SEND_FLAG];
+  return [process.execPath, fileURLToPath(new URL('./usage-ping-send-process.js', moduleUrl))];
+}
+
+/**
+ * Environment the sender process needs: nothing secret-shaped, nothing the
+ * send does not use. HOME/TMPDIRS and the Windows runtime variables keep the
+ * child booting; CA and proxy variables keep the POST reachable behind
+ * corporate egress; the opt-out variables let the sender re-check them (the
+ * parent already decided, but a stale payload must not outlive an opt-out);
+ * ASHLR_TELEMETRY_ENDPOINT keeps a configured override honored in the child.
+ * PAYLOAD and STATE carry the send across the boundary.
+ */
+const CHILD_ENV_PASSTHROUGH: readonly string[] = [
+  'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PATH', 'PATHEXT', 'ComSpec', 'OS',
+  'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'APPDATA', 'LOCALAPPDATA', 'USERNAME',
+  'TMPDIR', 'TMP', 'TEMP', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME',
+  'NODE_COMPILE_CACHE', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy',
+  'ASHLR_HOME', 'ASHLR_VERSION', 'ASHLR_TELEMETRY_ENDPOINT',
+  'ASHLR_TELEMETRY', 'DO_NOT_TRACK', 'VITEST', 'NODE_ENV',
+];
+
+export function usagePingChildEnv(
+  payload: UsagePayload,
+  stateFile: string,
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const child: NodeJS.ProcessEnv = {};
+  for (const key of CHILD_ENV_PASSTHROUGH) {
+    const value = env[key];
+    if (value !== undefined) child[key] = value;
+  }
+  child[USAGE_PING_PAYLOAD_ENV] = JSON.stringify(payload);
+  child[USAGE_PING_STATE_ENV] = stateFile;
+  return child;
+}
+
+/**
+ * Spawn the detached sender and let it go: `detached` + `unref` + ignored
+ * stdio means it keeps no handle of ours and we keep none of its — the
+ * command's process exits as soon as its own work drains, and the sender
+ * finishes the POST in the background. A spawn failure reports `false` so the
+ * caller leaves the last-attempt throttle in place and moves on.
+ */
+export function spawnUsagePingSender(payload: UsagePayload, stateFile: string): boolean {
+  try {
+    const argv = usagePingSendArgv(import.meta.url);
+    const child = spawn(argv[0]!, argv.slice(1), {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: usagePingChildEnv(payload, stateFile),
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Strict shape check on the payload that crossed the process boundary. */
+function isUsagePayload(value: unknown): value is UsagePayload {
+  return isRecord(value) && value.schema === 1 &&
+    (value.event === 'install' || value.event === 'active') &&
+    typeof value.tool === 'string' && typeof value.version === 'string' &&
+    typeof value.os === 'string' && typeof value.arch === 'string' &&
+    (value.env === 'dev' || value.env === 'ci') &&
+    typeof value.internal === 'boolean' && typeof value.install_id === 'string';
+}
+
+/**
+ * Sender-side entry: read the payload and state path the parent placed in the
+ * environment, POST with the same timeout the inline sender used, and on
+ * delivery record installSentAt/lastActiveAt — merged onto the current state
+ * so rows the parent or a later run wrote survive. Exit code only; never
+ * throws (a sender that fails silently retries at the parent's hourly bound).
+ */
+export async function usagePingSendMain(
+  env: NodeJS.ProcessEnv = process.env,
+  doFetch: typeof fetch = fetch,
+): Promise<number> {
+  try {
+    if (telemetryDisabledByEnv(env)) return 0;
+    const raw = env[USAGE_PING_PAYLOAD_ENV];
+    const stateFile = env[USAGE_PING_STATE_ENV];
+    if (!raw || !stateFile || !isAbsolute(stateFile)) return 2;
+    let payload: unknown;
+    try { payload = JSON.parse(raw); } catch { return 2; }
+    if (!isUsagePayload(payload)) return 2;
+    const endpoint = env['ASHLR_TELEMETRY_ENDPOINT']?.trim() || USAGE_PING_ENDPOINT;
     const res = await doFetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     }).catch(() => null);
-    if (!res || res.status >= 500) return null;
-    // Delivered (or permanently rejected): record it so the next ping is a week away.
-    if (event === 'install') next.installSentAt = now.toISOString();
-    next.lastActiveAt = now.toISOString();
-    writeState(file, next);
-    return payload;
+    if (!res || res.status >= 500) return 1;
+    const now = new Date().toISOString();
+    const current = readState(stateFile);
+    const next: UsageState = {
+      ...current,
+      installId: current.installId ?? payload.install_id,
+      lastActiveAt: now,
+    };
+    if (payload.event === 'install') next.installSentAt = now;
+    writeState(stateFile, next);
+    return 0;
   } catch {
-    return null;
+    return 1;
   }
 }

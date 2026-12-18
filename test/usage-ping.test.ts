@@ -1,9 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  USAGE_ACTIVE_INTERVAL_MS, isCi, isInternal, maybeSendUsagePing, planUsagePing, telemetryDisabledByEnv,
+  USAGE_ACTIVE_INTERVAL_MS, USAGE_PING_PAYLOAD_ENV, USAGE_PING_SEND_FLAG, USAGE_PING_STATE_ENV,
+  isCi, isInternal, maybeSendUsagePing, planUsagePing, telemetryDisabledByEnv,
+  usagePingChildEnv, usagePingSendArgv, usagePingSendMain, type UsagePayload,
 } from '../src/core/metrics/usage-ping.js';
 
 let dir: string;
@@ -95,5 +97,106 @@ describe('usage ping', () => {
     expect(sent).toHaveLength(0);
     const retry = await maybeSendUsagePing('phantom', '1.0.0', base({}, new Date(t0.getTime() + 2 * 3600_000)));
     expect(retry?.event).toBe('install');
+  });
+
+  it('hands the send to the detached sender when no fetch seam is injected', async () => {
+    const spawned: { payload: UsagePayload; stateFile: string }[] = [];
+    const p = await maybeSendUsagePing('phantom', '3.30.72', {
+      ...base(), fetch: undefined,
+      spawnSender: (payload, file) => { spawned.push({ payload, stateFile: file }); return true; },
+    });
+    expect(p?.event).toBe('install');
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.stateFile).toBe(stateFile);
+    expect(spawned[0]!.payload.tool).toBe('phantom');
+    // The parent throttles (lastAttemptAt) but delivery bookkeeping stays with
+    // the sender: installSentAt is absent until the child records it.
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+    expect(state.lastAttemptAt).toBeTruthy();
+    expect(state.installId).toBe(spawned[0]!.payload.install_id);
+    expect(state.installSentAt).toBeUndefined();
+  });
+
+  it('returns null when the detached sender cannot be spawned', async () => {
+    const p = await maybeSendUsagePing('phantom', '1.0.0', { ...base(), fetch: undefined, spawnSender: () => false });
+    expect(p).toBeNull();
+  });
+
+  it('still never sends on the spawn path when disabled or throttled', async () => {
+    let calls = 0;
+    const spawnSender = () => { calls += 1; return true; };
+    await maybeSendUsagePing('phantom', '1.0.0', { ...base({ ASHLR_TELEMETRY: '0' }), fetch: undefined, spawnSender });
+    expect(calls).toBe(0);
+    await maybeSendUsagePing('phantom', '1.0.0', { ...base(), fetch: undefined, spawnSender });
+    await maybeSendUsagePing('phantom', '1.0.0', { ...base({}, new Date('2026-11-24T07:30:00Z')), fetch: undefined, spawnSender });
+    expect(calls).toBe(1);
+  });
+});
+
+describe('usage ping sender process', () => {
+  const payload: UsagePayload = {
+    schema: 1, event: 'install', tool: 'phantom', version: '3.30.72',
+    os: 'darwin', arch: 'arm64', env: 'dev', internal: false, install_id: 'i-1',
+  };
+  const sendEnv = (extra: NodeJS.ProcessEnv = {}) => ({
+    [USAGE_PING_PAYLOAD_ENV]: JSON.stringify(payload),
+    [USAGE_PING_STATE_ENV]: stateFile,
+    ...extra,
+  });
+  const okFetch = (async () => new Response('{}', { status: 202 })) as unknown as typeof fetch;
+
+  it('posts the payload and records installSentAt/lastActiveAt', async () => {
+    writeFileSync(stateFile, JSON.stringify({ installId: 'i-1', lastAttemptAt: '2026-11-24T07:00:00Z' }));
+    const code = await usagePingSendMain(sendEnv(), okFetch);
+    expect(code).toBe(0);
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+    expect(state.installSentAt).toBeTruthy();
+    expect(state.lastActiveAt).toBeTruthy();
+    expect(state.installId).toBe('i-1');
+    expect(state.lastAttemptAt).toBe('2026-11-24T07:00:00Z');
+  });
+
+  it('records no installSentAt for an active ping', async () => {
+    writeFileSync(stateFile, JSON.stringify({ installId: 'i-1', installSentAt: '2026-11-01T00:00:00Z' }));
+    const code = await usagePingSendMain(sendEnv({
+      [USAGE_PING_PAYLOAD_ENV]: JSON.stringify({ ...payload, event: 'active' }),
+    }), okFetch);
+    expect(code).toBe(0);
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+    expect(state.installSentAt).toBe('2026-11-01T00:00:00Z');
+    expect(state.lastActiveAt).toBeTruthy();
+  });
+
+  it('honors opt-outs and rejects malformed env without writing state', async () => {
+    expect(await usagePingSendMain(sendEnv({ ASHLR_TELEMETRY: '0' }), okFetch)).toBe(0);
+    expect(await usagePingSendMain({ [USAGE_PING_STATE_ENV]: stateFile }, okFetch)).toBe(2);
+    expect(await usagePingSendMain(sendEnv({ [USAGE_PING_STATE_ENV]: 'relative/path' }), okFetch)).toBe(2);
+    expect(await usagePingSendMain(sendEnv({ [USAGE_PING_PAYLOAD_ENV]: '{"schema":2}' }), okFetch)).toBe(2);
+    expect(await usagePingSendMain(sendEnv({ [USAGE_PING_PAYLOAD_ENV]: '{oops' }), okFetch)).toBe(2);
+    expect(existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {}).toEqual({});
+  });
+
+  it('returns 1 on a failed send and leaves state alone (hourly retry bound)', async () => {
+    const boom = (async () => { throw new Error('offline'); }) as unknown as typeof fetch;
+    expect(await usagePingSendMain(sendEnv(), boom)).toBe(1);
+    const res500 = (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch;
+    expect(await usagePingSendMain(sendEnv(), res500)).toBe(1);
+  });
+
+  it('builds the sender argv per runtime and a minimal child env', () => {
+    const dist = usagePingSendArgv('file:///app/node_modules/@ashlr/phantom/dist/core/metrics/usage-ping.js');
+    expect(dist.slice(1)).toEqual(['/app/node_modules/@ashlr/phantom/dist/core/metrics/usage-ping-send-process.js']);
+    expect(usagePingSendArgv('file:///$bunfs/root/phantom')).toEqual([process.execPath, USAGE_PING_SEND_FLAG]);
+    // tsx resolution needs a real source URL so createRequire can find tsx.
+    const tsx = usagePingSendArgv(new URL('../src/core/metrics/usage-ping.ts', import.meta.url).href);
+    expect(tsx[1]).toBe('--input-type=module');
+    expect(tsx.join(' ')).toContain('usage-ping-send-process.ts');
+
+    const env = usagePingChildEnv(payload, stateFile, { HOME: '/h', TOKEN_SHOULD_NOT_PASS: 'x', ASHLR_TELEMETRY: '0' });
+    expect(env.HOME).toBe('/h');
+    expect(env.ASHLR_TELEMETRY).toBe('0');
+    expect(env['TOKEN_SHOULD_NOT_PASS']).toBeUndefined();
+    expect(JSON.parse(env[USAGE_PING_PAYLOAD_ENV]!)).toEqual(payload);
+    expect(env[USAGE_PING_STATE_ENV]).toBe(stateFile);
   });
 });

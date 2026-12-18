@@ -11,8 +11,8 @@ import { cmdFleetRecutSweep } from '../src/cli/fleet-recut-sweep.js';
 vi.mock('../src/core/fleet/dirty-landed-inspect.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/core/fleet/dirty-landed-inspect.js')>(),
   withScratchRepo: async <T>(fn: (dir: string) => Promise<T>) => fn('/unused'),
-  inspectDirtyLanded: async (_dir: string, row: DirtyRow) => ({ number: row.number, title: row.title, head: row.headSha, base: 'master',
-    class: 'needs-recut', changedPaths: ['src/fake.ts'], landedPaths: [], remainingPaths: ['src/fake.ts'] }),
+  inspectDirtyLandedBatch: async (_dir: string, rows: DirtyRow[]) => rows.map(row => ({ number: row.number, title: row.title, head: row.headSha, base: 'master',
+    class: 'needs-recut', changedPaths: ['src/fake.ts'], landedPaths: [], remainingPaths: ['src/fake.ts'] })),
 }));
 
 const now = Date.parse('2026-11-18T00:00:00Z');

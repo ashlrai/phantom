@@ -32,7 +32,6 @@ export const MODEL_MODE_TIERS: Readonly<Record<string, ModelModeTier>> = {
   "gpt-6.2-astra": "ultra",
   "gpt-6.2-sol": "normal",
   "grok-4.7": "normal",
-  "grok-4.7-build-fast": "lite",
   "haiku": "lite",
   "meta/llama-3.1-70b-instruct": "lite",
   "meta/llama-3.1-8b-instruct": "lite",

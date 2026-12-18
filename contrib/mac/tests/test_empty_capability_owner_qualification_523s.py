@@ -1,14 +1,12 @@
-"""Qualify PR 6528's helper directly from its explicitly fetched review ref."""
+"""Qualify the current launch_precheck capability-failure helper hermetically."""
 import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timezone
 
-REF = 'refs/review/6528-qualification-523s'
 ROOT = Path(__file__).resolve().parents[3]
 NOW = 1760000000
 FAILURE = 'empty_capability_gh_unavailable'
@@ -17,17 +15,10 @@ FAILURE = 'empty_capability_gh_unavailable'
 class OwnerQualification(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        path = Path(cls.tmp.name) / 'launch_precheck.py'
-        path.write_bytes(subprocess.check_output(
-            ['git', 'show', REF + ':contrib/mac/launch_precheck.py'], cwd=ROOT))
-        spec = importlib.util.spec_from_file_location('candidate_6528', path)
+        spec = importlib.util.spec_from_file_location(
+            'launch_precheck_qualification_523s', ROOT / 'contrib/mac/launch_precheck.py')
         cls.helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.helper)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
 
     def setUp(self):
         self.identity = dict(repo='phantom', base_sha='base', task_hash='task', prompt_hash='prompt')

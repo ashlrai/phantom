@@ -13,6 +13,7 @@ import { defaultGitRunner } from '../verse/git-ops.js';
 const SHA = /^[0-9a-f]{40}$/;
 const GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_BYTES = 16 * 1024 * 1024;
+const DIRTY_HEADS_PER_FETCH = 25;
 
 /** The one obvious next step for a dirty PR. */
 export type DirtyLandedClass = 'landed' | 'partly-landed' | 'needs-recut' | 'unknown';
@@ -103,23 +104,70 @@ export function unknownDirtyLanded(row: DirtyRow, reason: string): DirtyLandedPr
   };
 }
 
-/**
- * Fetch this PR's base and head into the scratch repo, verify the head is the
- * one the list read pinned, and diff. Every failure lands in `unknown` with a
- * fixed reason; a moved head is never classified.
- */
-export async function inspectDirtyLanded(dir: string, row: DirtyRow, remote: string): Promise<DirtyLandedPr> {
-  if (!SHA.test(row.headSha)) return unknownDirtyLanded(row, 'row-unreadable');
+async function dirtyRefs(dir: string, row: DirtyRow): Promise<[string, string] | null> {
+  if (!Number.isSafeInteger(row.number) || row.number < 1 || !SHA.test(row.headSha)) return null;
   const baseRef = `refs/heads/${row.baseRef}`;
-  if (!row.baseRef || (await git(dir, ['check-ref-format', baseRef])).code !== 0) {
-    return unknownDirtyLanded(row, 'row-unreadable');
+  if (!row.baseRef || (await git(dir, ['check-ref-format', baseRef])).code !== 0) return null;
+  return [baseRef, `refs/pull/${row.number}/head`];
+}
+
+/** Fetch only refs not yet observed in this scan, and retain immutable commit IDs. */
+async function fetchDirtyRefs(dir: string, remote: string, tips: Map<string, string | null>, refs: readonly string[]) {
+  const pending = new Map([...new Set(refs)].filter(ref => !tips.has(ref))
+    .map((ref, index) => [ref, `refs/dirty/${tips.size + index}`]));
+  while (pending.size > 0) {
+    const fetch = await git(dir, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--atomic', '--no-tags', '--no-write-fetch-head',
+      '--', remote, ...Array.from(pending, ([source, dest]) => `+${source}:${dest}`)]);
+    if (fetch.code === 0 && !fetch.timedOut && !fetch.truncated) {
+      for (const [source, dest] of pending) {
+        const read = await git(dir, ['rev-parse', '--verify', `${dest}^{commit}`]);
+        const sha = read.stdout.trim();
+        tips.set(source, read.code === 0 && !read.timedOut && !read.truncated && SHA.test(sha) ? sha : null);
+      }
+      return;
+    }
+    // A vanished ref rejects the atomic fetch. Retry the remaining refs only
+    // when Git identifies a requested missing ref; other failures stay unknown.
+    const missing = fetch.code === 128 && !fetch.timedOut && !fetch.truncated
+      ? /^fatal: couldn't find remote ref (.+)\s*$/m.exec(fetch.stderr)?.[1]?.trim() : undefined;
+    if (missing !== undefined && pending.delete(missing)) {
+      tips.set(missing, null);
+      continue;
+    }
+    // Leave transient failures uncached so a later batch can retry them.
+    return;
   }
-  const fetch = await git(dir, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--no-tags', '--no-write-fetch-head',
-    remote, `+${baseRef}:refs/dirty/base`, `+refs/pull/${row.number}/head:refs/dirty/head`]);
-  if (fetch.code !== 0 || fetch.timedOut || fetch.truncated) return unknownDirtyLanded(row, 'fetch-failed');
-  const head = (await git(dir, ['rev-parse', 'refs/dirty/head'])).stdout.trim();
-  const base = (await git(dir, ['rev-parse', 'refs/dirty/base'])).stdout.trim();
-  if (head !== row.headSha || !SHA.test(base)) return unknownDirtyLanded(row, 'head-moved');
+}
+
+/** One fresh snapshot per repository scan. Calling again explicitly refreshes it. */
+export async function inspectDirtyLandedBatch(dir: string, rows: readonly DirtyRow[], remote: string): Promise<DirtyLandedPr[]> {
+  const tips = new Map<string, string | null>();
+  const results: DirtyLandedPr[] = [];
+  for (let start = 0; start < rows.length; start += DIRTY_HEADS_PER_FETCH) {
+    const entries = [];
+    for (const row of rows.slice(start, start + DIRTY_HEADS_PER_FETCH)) {
+      entries.push({ row, refs: await dirtyRefs(dir, row) });
+    }
+    await fetchDirtyRefs(dir, remote, tips, entries.flatMap(entry => entry.refs ?? []));
+    for (const { row, refs } of entries) {
+      if (!refs) { results.push(unknownDirtyLanded(row, 'row-unreadable')); continue; }
+      const base = tips.get(refs[0]);
+      const head = tips.get(refs[1]);
+      if (!base || !head) { results.push(unknownDirtyLanded(row, 'fetch-failed')); continue; }
+      try { results.push(await inspectFetched(dir, row, base, head)); }
+      catch { results.push(unknownDirtyLanded(row, 'inspection-failed')); }
+    }
+  }
+  return results;
+}
+
+/** Standalone checks always refresh both refs. */
+export async function inspectDirtyLanded(dir: string, row: DirtyRow, remote: string): Promise<DirtyLandedPr> {
+  return (await inspectDirtyLandedBatch(dir, [row], remote))[0]!;
+}
+
+async function inspectFetched(dir: string, row: DirtyRow, base: string, head: string): Promise<DirtyLandedPr> {
+  if (head !== row.headSha) return unknownDirtyLanded(row, 'head-moved');
   const forks = await git(dir, ['merge-base', '--all', base, head]);
   if (forks.code !== 0 || forks.timedOut || forks.truncated) return unknownDirtyLanded(row, 'no-merge-base');
   const mergeBase = forks.stdout.trim();

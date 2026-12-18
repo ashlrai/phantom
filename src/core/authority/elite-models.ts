@@ -94,7 +94,7 @@ function gpt6Ids(name: string): string[] {
  *  - GPT-6: verse/model-windows.ts CODEX_DOCUMENTED_MODELS (`gpt-6-astra`,
  *    `gpt-6-sol`, `gpt-6-luna`); Devin's catalog adds effort suffixes.
  *  - Grok: run/model-catalog.ts GROK_CLI_DEFAULT_MODEL / GROK_CLI_FAST_MODEL
- *    (`grok-4.7`, `grok-4.7-build-fast`), the seat's models_cache
+ *    (`grok-4.7`), the seat's models_cache
  *    (`grok-4.6`), and `grok-4.6-build` (how the CLI reports 4.6 usage).
  *  - SWE-2: `devin models list` names (`swe-2`, `swe-2-high|medium|max`) and
  *    the CLI family alias `swe` (verse/devin-seats.ts).

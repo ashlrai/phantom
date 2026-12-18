@@ -42,7 +42,6 @@
     { "id": "gemini-4-hydrogen-xhigh", "name": "Gemini 4 Hydrogen (xhigh)", "lane": "agy", "family": "gemini", "catalogId": null, "providerModelId": "gemini-4-hydrogen-xhigh" },
     { "id": "swe-2-high", "name": "Devin SWE-2 (high)", "lane": "devin", "family": "devin-swe", "catalogId": null, "providerModelId": "swe-2-high" },
     { "id": "grok-4.7", "name": "Grok 4.7", "lane": "grok", "family": "grok", "catalogId": "grok-cli:grok-4.7", "providerModelId": "grok-4.7" },
-    { "id": "grok-4.7-build-fast", "name": "Grok 4.7 Build Fast", "lane": "grok", "family": "grok", "catalogId": "grok-cli:grok-4.7-build-fast", "providerModelId": "grok-4.7-build-fast" },
     { "id": "glm-5.3", "name": "GLM 5.3", "lane": "zai", "family": "glm", "catalogId": null, "providerModelId": "glm-5.3" },
     { "id": "qwen3.8-27b-local", "name": "Qwen 3.8 27B (local)", "lane": "local", "family": "qwen", "catalogId": "local-coder:qwen3.8:27b-ctx64k", "providerModelId": "qwen3.8:27b-ctx64k" }
   ],

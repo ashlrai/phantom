@@ -2558,7 +2558,7 @@ describe('router outcome merge-events join', () => {
         mergeEvent(7, 'blocked', { reason: 'review' }),
         mergeEvent(7, 'blocked', { reason: 'required_checks', at: '2026-11-21T01:00:00Z' }), // repeat reason: distinct once
         mergeEvent(7, 'check_observed', { conclusion: 'failure', required: true }),
-        mergeEvent(7, 'check_observed', { conclusion: 'failure' }), // unrelated failure still counts
+        mergeEvent(7, 'check_observed', { conclusion: 'failure' }), // unknown requirement still counts
         mergeEvent(7, 'check_observed', { conclusion: 'success', required: true }),
         mergeEvent(7, 'check_observed', { conclusion: 'pending' }),
         mergeEvent(7, 'checks_passed'),
@@ -2578,6 +2578,8 @@ describe('router outcome merge-events join', () => {
       conflicts: 1,
       check_failures: 2,
       required_check_failures: 1,
+      optional_check_failures: 0,
+      pending_checks: 1,
       checks_passed: 1,
       check_observations: 4,
       retries: 2,
@@ -2703,12 +2705,14 @@ describe('router outcome merge-events join', () => {
     expect(byId.get('J1')?.merge_queue).toEqual({
       events: 4, blocked_reasons: ['required_checks'], conflicts: 0,
       check_failures: 1, required_check_failures: 1,
+      optional_check_failures: 0, pending_checks: 0,
       checks_passed: 0, check_observations: 1,
       retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
     });
     expect(byId.get('J2')?.merge_queue).toEqual({
       events: 2, blocked_reasons: [], conflicts: 1,
       check_failures: 0, required_check_failures: 0,
+      optional_check_failures: 0, pending_checks: 0,
       checks_passed: 0, check_observations: 0,
       retries: 0, retry_failures: 0, recuts: 0, auto_merge: 'enabled',
     });

@@ -503,6 +503,60 @@ describe('fleet resource plan', () => {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
+  it.each([
+    { name: 'exhausted provider credits', slot: { held: true, held_reason: 'credits exhausted (limit)' }, budget: {}, move: true },
+    { name: 'automatic provider backoff', slot: { held: true, held_by: 'autobackoff' }, budget: {}, move: true },
+    { name: 'zero credit balance', slot: { held: false }, budget: { credits_remaining: 0 }, move: true },
+    { name: 'low weekly quota', slot: { held: false }, budget: { weekly_used_pct: 96 }, move: true },
+    { name: 'operator hold', slot: { held: true, held_by: 'operator' }, budget: { credits_remaining: 0 }, move: false },
+    { name: 'root HOLD', slot: { held: true, held_by: 'autobackoff' }, budget: {}, rootHold: true, move: false },
+    { name: 'healthy earlier deadline', slot: { held: false }, budget: {}, move: false },
+  ])('reroutes only eligible inactive jobs from $name', async ({ slot, budget, rootHold, move }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-resource-reroute-'));
+    const nodes = vi.spyOn(nodesView, 'readNodesView').mockReturnValue({ nodes: [node] } as nodesView.NodesView);
+    try {
+      await Promise.all(['queue', 'metrics', 'state'].map(path => mkdir(join(dir, path))));
+      const write = (path: string, value: unknown) => writeFile(join(dir, path), JSON.stringify(value));
+      const source = 'codex-personal', dest = 'agy';
+      const dispatch = { ...status(), paused: null, admission: { admit: true },
+        lanes: { [source]: { ...status().lanes[source], target: 2, held: slot.held },
+          [dest]: { ...status().lanes[dest], target: 2 } } };
+      const capabilities = { cost_class: 'included', capabilities: ['git'], tiers: ['work'], data_class: 'internal' };
+      await write('queue/status.json', dispatch);
+      await write('queue/slots.json', { [source]: { ...capabilities, ...slot }, [dest]: capabilities });
+      await write('queue/budget-overrides.json', { [source]: budget });
+      if (rootHold) await writeFile(join(dir, 'HOLD'), source + '\n');
+      const sooner = iso(now + hr);
+      await writeFile(resourceLivePath(dir), JSON.stringify({
+        ...live,
+        readings: readings.map(row => row.id === source ? { ...row, reset_at: sooner } : row),
+        history: { ...live.history, [source]: live.history[source]!.map(row => ({ ...row, reset_at: sooner })) },
+      }));
+      const row = (id: string, spec: object = {}) =>
+        `${id}\tphantom\t${source}\twork\tfixture.md\t${JSON.stringify({ preferred_lane: source, needs: ['git'], ...spec })}\n`;
+      const active = row('active');
+      const ineligible = row('cap', { needs: ['other'] }) + row('private', { data_class: 'restricted' }) +
+        row('exclusive', { exclusive: true }) + row('local-cost', { max_cost_class: 'local' });
+      const ready = active + ineligible + row('released') + row('released');
+      await writeFile(join(dir, 'queue/ready.tsv'), ready);
+      await writeFile(join(dir, 'metrics/jobs.jsonl'), ledger.text + '\n' + [
+        { event: 'claim', job: 'active', launch_dedupe: true },
+        { event: 'launch', job: 'released' },
+        { event: 'finish', job: 'released' },
+      ].map(value => JSON.stringify(value)).join('\n') + '\n');
+
+      const plan = await readFleetResourcePlan(dir, now);
+      const quiet = async () => ({ quiet: true, release: async () => {} });
+      const receipts = await routeExpiringCapacity(dir, plan, () => now, quiet);
+      expect(receipts.map(r => [r.job, r.preferred_lane, r.target_lane])).toEqual(move ? [['released', source, dest]] : []);
+      const updated = await readFile(join(dir, 'queue/ready.tsv'), 'utf8');
+      const movedRow = `released\tphantom\t${dest}\twork\tfixture.md\t${JSON.stringify({ preferred_lane: dest, needs: ['git'], max_cost_class: 'included' })}\n`;
+      expect(updated).toBe(move ? active + ineligible + movedRow + row('released') : ready);
+      expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
+      if (move) expect(await readFile(join(dir, 'metrics/work-market.jsonl'), 'utf8')).toBe(JSON.stringify(receipts[0]) + '\n');
+    } finally { nodes.mockRestore(); await rm(dir, { recursive: true, force: true }); }
+  });
+
   it('gates the resource queue on a consistent affirmative admission verdict', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'phantom-resource-admission-'));
     try {
