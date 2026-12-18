@@ -60,6 +60,7 @@ import { readSlackEvidenceBundle } from '../agents/slack-evidence-bundle.js';
 import type { SlackRequestTraceOptions } from '../agents/slack-request-trace.js';
 
 const SCOPE = 'Local journal and send evidence only; does not prove current runtime reachability, durable task ownership, or execution.';
+export const SLACK_EVIDENCE_DEADLINE_MS = 5_000;
 
 export interface CommsSlackEvidenceArgs {
   /** Validated Slack thread root ts the bundle is restricted to. */
@@ -83,7 +84,9 @@ export interface CommsSlackEvidenceDeps {
   /** Clock override forwarded to the collector (test seam). */
   now?: () => Date;
   /** Bundle collector; default readSlackEvidenceBundle (test seam). */
-  readBundle?: (thread: string, options: CommsSlackEvidenceOptions) => CommsSlackEvidenceBundle;
+  readBundle?: (thread: string, options: CommsSlackEvidenceOptions) => CommsSlackEvidenceBundle | Promise<CommsSlackEvidenceBundle>;
+  /** Asynchronous collector deadline in milliseconds (test seam). */
+  deadlineMs?: number;
 }
 
 /**
@@ -169,7 +172,8 @@ function selectCommsSlackEvidenceMessage(
  * exactly like the CLI `--message` flag. A throwing collector degrades
  * to fixed unavailable evidence: empty rows, degraded sources and
  * `sourceState` 'unavailable', never raw exception text, private paths
- * or an invented answered result.
+ * or an invented answered result. The deadline bounds asynchronous waiting;
+ * it cannot interrupt synchronous filesystem blocking.
  */
 export async function readCommsSlackEvidence(
   input: CommsSlackEvidenceArgs,
@@ -183,8 +187,13 @@ export async function readCommsSlackEvidence(
     ...(input.maxAgeSeconds !== undefined ? { maxAgeSeconds: input.maxAgeSeconds } : {}),
   };
   let bundle: CommsSlackEvidenceBundle;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    bundle = await Promise.resolve((deps.readBundle ?? readSlackEvidenceBundle)(input.thread, options));
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('collector deadline')), deps.deadlineMs ?? SLACK_EVIDENCE_DEADLINE_MS);
+    });
+    const collection = Promise.resolve().then(() => (deps.readBundle ?? readSlackEvidenceBundle)(input.thread, options));
+    bundle = await Promise.race([collection, deadline]);
   } catch {
     let asOf: string;
     try { asOf = (deps.now ?? (() => new Date()))().toISOString(); }
@@ -199,6 +208,8 @@ export async function readCommsSlackEvidence(
       rows: [], counts: { total: 0, answered: 0, uncertain: 0, busFailed: 0, unanswered: 0 },
       sources: { journal: 'degraded', sends: 'degraded' }, sourceState: 'unavailable',
     } as CommsSlackEvidenceBundle;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
   if (input.messageTs === undefined || input.channelId === undefined) return bundle;
   return selectCommsSlackEvidenceMessage(bundle, { ...input, messageTs: input.messageTs, channelId: input.channelId });
