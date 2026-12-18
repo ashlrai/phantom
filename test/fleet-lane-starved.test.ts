@@ -572,7 +572,7 @@ describe('phm fleet starved', () => {
     const calm = readStarved([input({ held: true }), input({ lane: 'codex', target: 2, running: 2 })], {}, NOW);
     expect(await cmdFleetStarved(['--json'], async () => status, async () => calm)).toBe(0);
     expect(JSON.parse(String(log.mock.calls[0]![0])).starved_lanes).toEqual([]);
-    expect(await cmdFleetStarved(['--json'], async () => status, async () => { throw new Error('nope'); })).toBe(0);
+    expect(await cmdFleetStarved(['--json'], async () => status, async () => { throw new Error('nope'); })).toBe(2);
     expect(JSON.parse(String(log.mock.calls[1]![0])).starved_lanes).toBeNull();
     expect(explainFleetStarved(JSON.parse(status)).waiting_elsewhere).toBeNull();
     expect(JSON.parse(String(log.mock.calls[1]![0])).waiting_elsewhere).toBeNull();

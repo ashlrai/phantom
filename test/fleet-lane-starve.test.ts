@@ -964,7 +964,7 @@ describe('cmdFleetLaneStarve', () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({ ...JSON.parse(STATUS), ...evidence }));
     writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}');
     const { code, lines } = await run();
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     // The empty lanes list is the stop's verdict, never an evaluated
     // all-clear: fleet_stop/fleet_stop_why carry the recorded verdict and
     // admission_closed marks the suppression itself.
@@ -995,7 +995,7 @@ describe('cmdFleetLaneStarve', () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({ ...JSON.parse(STATUS), paused: 'operator pause' }));
     writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}');
     const { code, lines } = await run([]);
-    expect(code).toBe(0);
+    expect(code).toBe(2);
     expect(lines).toEqual([
       'Fleet admission stopped (pause file: operator pause): the launch gate kept this tick\'s work from starting; lane verdicts suppressed.',
       '1 lane-open row(s) can run on any lane (0 filler + 1 real).',
