@@ -42,8 +42,8 @@ export async function cmdFleetBridgeCheck(args: string[], deps: FleetBridgeCheck
         result.verdict === 'READY' ? 'Bridge: READY' : `Bridge: BLOCKED (missing: ${result.missing.join(', ')})`,
         `as of ${result.asOf}`,
         `runtime: ${runtime.status}${runtime.reason ? ` (${runtime.reason})` : ''}${identity}${evidenceSuffix(runtime, 'fleet-runtime', result.asOf)}`,
-        `claims: ${result.claims.live ?? 'unknown'} live, newest ${result.claims.newestAgeSec ?? 'unknown'}s${evidenceSuffix(result.claims, 'coordination-ledger', result.asOf)}`,
-        `peers: ${result.peers.status}${evidenceSuffix(result.peers, 'peer-ledger', result.asOf)}`,
+        `claims: ${result.claims.live ?? 'unknown'} live, newest ${result.claims.newestAgeSec ?? 'unknown'}s${result.claims.reason ? ` (${safeLabel(result.claims.reason)})` : ''}${evidenceSuffix(result.claims, 'coordination-ledger', result.asOf)}`,
+        `peers: ${result.peers.status}${result.peers.reason ? ` (${safeLabel(result.peers.reason)})` : ''}${evidenceSuffix(result.peers, 'peer-ledger', result.asOf)}`,
         'Reachability only; grants no claim, dispatch or merge authority.',
       ].join('\n'));
     }
