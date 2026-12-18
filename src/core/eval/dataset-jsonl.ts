@@ -1,5 +1,4 @@
 /** Shared validation, path, and atomic persistence helpers for src/core/eval. */
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import * as path from 'node:path';
@@ -46,10 +45,6 @@ export function parseV1DatasetLines(text: string, file: string): Array<{ line: n
     out.push({ line, rec });
   }
   return out;
-}
-
-export function sha256Hex(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
 /** Resolve the eval state root: explicit override, then ASHLR_HOME, then ~/.ashlr. */
