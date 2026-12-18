@@ -1821,7 +1821,19 @@ phm fleet lane-starve
 phm fleet lane-starve --json
 phm fleet launchable
 phm fleet launchable --json
+phm fleet launchable --failover --json
 ```
+
+Use `phm fleet launchable --failover` to see jobs blocked on their preferred
+lane, the reasons, and eligible alternatives with free slots. The diagnostic
+keeps each job's tier, capability, repo, data clearance, local execution and
+cost requirements, and requires explicit metered opt-in for a metered alternative.
+Each alternative is an independent estimate of current capacity. JSON adds a
+`failover` array of `{job, lane, tier, reasons, alternatives: [{lane, free}]}`
+rows. An empty array means no blocked preferred lanes, an empty `alternatives`
+array means no eligible capacity, and `null` means the live verdict is unknown.
+Exit 1 means blocked jobs, 0 means none, and 2 means unknown or unreadable inputs.
+The command reads the queue and status files and makes no changes.
 
 `lane-starve` lists lanes below their launch target with queued work. Its
 `ready` count splits into `filler` and `real` rows. It counts bare job rows
