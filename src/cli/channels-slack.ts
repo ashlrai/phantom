@@ -30,9 +30,7 @@ import { listBusInboxAfter } from '../core/fleet/bus-inbox.js';
 import { createSlackLeaderAdapter, flushSlackLeaderReplies, readSlackDeliveryPolicy } from '../core/agents/slack-leader.js';
 import { ownerStatusReply } from '../core/agents/owner-status-reply.js';
 import { defaultRuntimeLine } from '../core/agents/owner-status-runtime-line.js';
-import { buildDotEvidencePacket } from '../core/comms/dot-evidence-packet.js';
-import { formatDotEvidenceReply } from '../core/comms/dot-evidence-reply.js';
-import { resolveDotBridgeOwner } from '../core/comms/dot-bridge-owner.js';
+import { composeSlackDotEvidenceReply } from '../core/comms/slack-dot-evidence-reply.js';
 import { defaultDotEvidenceDeps } from './fleet-dot-evidence.js';
 import { createClaimNoticeTick } from './channels-slack-claim-tick.js';
 import { createSlackNoticeHealth } from './slack-notice-health.js';
@@ -40,7 +38,7 @@ import { abortableSleep } from '../core/util/await-support.js';
 
 /** Read-only Dot evidence for a long live-evidence ask (runtime, claims, bridge owner). */
 const dotEvidenceReply = async (now: Date): Promise<string> =>
-  formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
+  composeSlackDotEvidenceReply(now, { packetDeps: defaultDotEvidenceDeps });
 
 function connectSlackSocket(url: string): SlackSocketSession {
   const ws = new WebSocket(url);
