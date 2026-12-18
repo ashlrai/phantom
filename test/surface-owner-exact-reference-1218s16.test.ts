@@ -19,17 +19,21 @@ const report = (claims: FleetClaim[]) => {
 };
 
 describe('surface owner exact references', () => {
-  it.each(['dot-handoff', 'work on `dot-handoff`, please', `(${PATH}:12)`, `edit '${PATH}', now`])
-  ('accepts a complete reference: %s', async task => {
-    expect(await report([claim(task)])).toMatchObject({ owner: 'fake-agent', ownerSource: 'advisory-claim', authority: 'none' });
-  });
+  it.each(['dot-handoff', 'work on `dot-handoff`, please', `(${PATH}:12)`, `edit '${PATH}', now`])(
+    'accepts a complete reference: %s',
+    async task => {
+      expect(await report([claim(task)])).toMatchObject({ owner: 'fake-agent', ownerSource: 'advisory-claim', authority: 'none' });
+    },
+  );
 
-  it.each(['dot-handoff-old', 'prefixdot-handoff', `${PATH}.backup`, `nested/${PATH}`, 'DOT-HANDOFF'])
-  ('ignores a misleading reference: %s', async task => {
-    const result = await report([claim(task)]);
-    expect(result).toMatchObject({ owner: 'UNKNOWN', ownerSource: 'none', liveClaims: [], lastLanded: { jobId: 'RQ-PHX-FAKE1', pr: 42 } });
-    expect(result!.reasons).toContain('no live claim names this surface; lastLanded is history, not ownership');
-  });
+  it.each(['dot-handoff-old', 'prefixdot-handoff', `${PATH}.backup`, `nested/${PATH}`, 'DOT-HANDOFF'])(
+    'ignores a misleading reference: %s',
+    async task => {
+      const result = await report([claim(task)]);
+      expect(result).toMatchObject({ owner: 'UNKNOWN', ownerSource: 'none', liveClaims: [], lastLanded: { jobId: 'RQ-PHX-FAKE1', pr: 42 } });
+      expect(result!.reasons).toContain('no live claim names this surface; lastLanded is history, not ownership');
+    },
+  );
 
   it('keeps a true claim unambiguous alongside misleading claims', async () => {
     const result = await report([claim('dot-handoff', 'real-agent'), claim(`nested/${PATH}`, 'other-agent')]);
