@@ -58,7 +58,7 @@ describe('fleet spend-ledger (recovered from #5952)', () => {
     expect(parseSpendDecision(line({ billing: 'free' }))).toBeNull();
     const { file } = setup([line(), 'not json SECRET-RAW-ROW', line({ cost: -1 }), '[]'].join('\n'));
     const { code, out } = await run(['--file', file, '--json']);
-    expect(code).toBe(0);
+    expect(code).toBe(1);
     expect(JSON.parse(out).counts).toEqual({ valid: 1, invalid: 3, listed: 1 });
     expect(out).not.toContain('SECRET-RAW-ROW');
     const human = await run(['--file', file]);
