@@ -1638,6 +1638,11 @@ path to restart eligible entries. `repos[].recovered` records successful
 re-enrollment requests, not completed merges. Recovery shares enqueue retry
 budgets; a failed re-enrollment is retried on a later cycle. New heads, failed
 reads and backward clocks reset the observation window. Dry runs only report.
+A stalled conflicting entry is released only after its head and eligibility
+are rechecked. Once GitHub confirms release, the normal conflict repair path
+runs and the repaired head can rejoin the queue when its checks pass.
+`repos[].conflictRetryExhausted` lists conflicts that have used their resolve
+budget for the current 24-hour window.
 The typed `MergeQueueOptions.stalledMs` controls the timeout; required checks
 and reviews remain enforced by GitHub. Dequeueing loses the entry's position
 and restarts its merge-group checks, so the timeout is deliberately long.
