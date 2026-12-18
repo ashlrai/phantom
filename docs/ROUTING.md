@@ -1661,7 +1661,9 @@ the counted dimensions of the joined `merge_queue` record:
 `blocked` (any recorded in-vocabulary blocker, summed as the
 distinct recorded reasons per job), `conflict`, `check_observed`
 (check rows of any conclusion), `check_failed`,
-`required_check_failed`, `checks_passed` (the all-required-green
+`required_check_failed`, `optional_check_failed`,
+`unknown_requiredness_check_failed` (failure with no recorded requirement),
+`check_pending`, `check_data_unavailable`, `checks_passed` (the all-required-green
 boundary), `retried`, `retry_failed`, `recut`, and the
 `auto_merge_enabled`/`auto_merge_disabled` toggles (the record's
 last recorded toggle, one observation per job). An outcome joins a
@@ -1701,16 +1703,13 @@ cohort's realized yield, correlation never a causal claim that
 the signal caused the outcome. Outcomes whose `merge_queue` is
 null — no claimed PR, no qualifying merge-events row for it, or
 an unread/cut merge-events tail — and outcomes whose record
-carried only untallied row kinds (bare
-opened/queued/eligible/merged/closed state rows with no counted
-signal) join no cell: the untallied remainder is the
-no-recorded-signal cohort, never guessed onto a kind. Cells sort
+carried no check observations or all-green boundary join
+`check_data_unavailable` with zero observations. Cells sort
 by jobs descending then signal and cap at
 `MERGE_SIGNAL_OUTCOMES_MAX_CELLS` (16 — the vocabulary is the
-fixed eleven-kind table, the cap only bounds a pathological
+fixed fifteen-kind table, the cap only bounds a pathological
 ledger); the block covers the whole retained window, not just
-the `--limit` page, and stays empty when no retained outcome's
-standing PR claim carried a recorded queue signal.
+the `--limit` page.
 The report's `wall_times` block is the same rollup for the
 finish row's recorded run wall time:
 `foldWallTimeOutcomes`
@@ -3516,8 +3515,10 @@ recorded in-vocabulary `reason`, a `check_observed` row a recorded
 every type outside the state/terminal set a parseable `at` — and
 collapses them per PR to `events` (qualifying row count),
 `blocked_reasons` (distinct recorded blockers in first-seen order),
-`conflicts`, `check_failures` and `required_check_failures` (failed
-check observations split on recorded `required: true`),
+`conflicts`, `check_failures`, `required_check_failures` and
+`optional_check_failures` (failed check observations split on recorded
+`required: true` or `required: false`; absent requiredness stays unknown),
+`pending_checks` (pending check observations),
 `checks_passed` (recorded all-required-green boundary rows) and
 `check_observations` (recorded check observations of any conclusion —
 the coverage `check_failures` counts the failure subset of),

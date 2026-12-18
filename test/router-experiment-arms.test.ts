@@ -265,7 +265,7 @@ describe('router outcomes arms block', () => {
     ]);
     // Arm, model, lane, tier, wall-time, cost and token-mix lines precede the per-job outcome rows (header, ledger, arms, models, lanes, tiers, merge_signals, wall_times, costs, token_mix, outcomes).
     expect(lines[2]).toBe(armLines[0]);
-    expect(lines[9]).toContain('merged=');
+    expect(lines[10]).toContain('merged=');
     // Arm summary lines are the only lines starting with 'ab=' (outcome rows lead with the job id).
     expect(lines.filter((l) => l.startsWith('ab='))).toHaveLength(1);
   });
