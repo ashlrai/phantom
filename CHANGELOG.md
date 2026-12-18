@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.10 |
-| Latest dated changelog release (2026-12-17) | 4.0.10 |
+| Source package | 4.0.11 |
+| Latest dated changelog release (2026-12-17) | 4.0.11 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -228,6 +228,15 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.11] - 2026-12-17
+
+
+### Changes
+
+* RQ-PHX-BRIEFSNAPSHOT1216S59 ([#14474](https://github.com/ashlrai/phantom/issues/14474)) ([0cf205a](https://github.com/ashlrai/phantom/commit/0cf205a909a37c4197d853d49ac7cde726827382))
+* RQ-PHX-COSTASKATTENTIONC1505 ([#14472](https://github.com/ashlrai/phantom/issues/14472)) ([37fb13c](https://github.com/ashlrai/phantom/commit/37fb13ccb37ad9aebe84a669a622c420691a96b2))
+* **RQ-PHX-HISTORYSNAPSHOT1217S2:** RQ-PHX-HISTORYSNAPSHOT1217S2 ([#14485](https://github.com/ashlrai/phantom/issues/14485)) ([88eef38](https://github.com/ashlrai/phantom/commit/88eef38556ce46d372c8e2bd78c4ae9a421bf8b6))
 
 ## [4.0.10] - 2026-12-17
 
