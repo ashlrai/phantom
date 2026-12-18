@@ -5,7 +5,9 @@ import { poolUsageSeries, USAGE_HISTORY_SCHEMA, type UsageHistoryV1 } from '../s
 const instant = Date.parse('2026-12-16T12:00:00Z');
 const row = (pool: string, observed: string | null, verdict: UsageHistoryV1['pools'][number]['runway']['verdict'] = 'on pace') => {
   const value = poolUsageSeries(pool, [], instant);
+  value.used_pct = 50;
   value.observed_at = observed;
+  value.reset_at = at(3600000);
   value.runway.verdict = verdict;
   return value;
 };

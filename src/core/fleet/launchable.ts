@@ -34,8 +34,10 @@
  * lane's `free` a tick before status.json publishes them. When slots.json
  * is absent or unparseable the market is unmeasured: `launchable` keeps
  * the prompt-filtered hint count, `openSupply`/`blocked`/`scored` stay
- * null, and the verdict falls back to the global lane-open count — the
- * status-quo approximation, never a guessed zero. The fallback still
+ * null, and the supply comparison falls back to the global lane-open
+ * count — the status-quo approximation, never a guessed zero, and never
+ * a verdict: `launchableExitCode` reports the plan unknown (exit 2)
+ * while the market is unmeasured. The fallback still
  * knows the one market rule measurement cannot change: the local lanes
  * (`codex-local`, `omlx`) run explicitly hinted jobs only, so lane-open
  * rows never count toward them.
@@ -56,7 +58,7 @@ import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from '.
 import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, MARKET_LANE_ID, marketContext, marketHintIsOpen, marketLaneView,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, MARKET_LANE_ID, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
@@ -87,7 +89,8 @@ export interface LaunchableLane {
   /**
    * Surviving lane-open rows the market would not reject on this lane —
    * the share of `openRows` that can actually reach it; null when
-   * unmeasured, where the verdict falls back to the global count.
+   * unmeasured, where the exit verdict stays unknown rather than falling
+   * back to the global count.
    */
   openSupply: number | null;
 }
@@ -396,16 +399,17 @@ export async function planLaunchable(
 
 /**
  * Exit status for the live verdict: a stale or unproven-fresh snapshot
- * cannot support one — the same rule `phm fleet unfed` applies. Lane-open
- * rows are shared supply the market may place on any lane that accepts
- * open work — never a local lane — so a lane is under-supplied only when
- * even all of them could not fill it. When the market was measured each
- * lane counts only the open rows it would not reject (`openSupply`);
- * unmeasured, the global `openRows` stands in for every lane except the
- * local lanes, which the market's explicit-hint rule bars from open
- * supply whether measured or not.
+ * cannot support one — the same rule `phm fleet unfed` applies — and
+ * neither can an unmeasured market: when `marketMeasured` is false every
+ * lane's `launchable`/`openSupply` is the prompt-filtered hint
+ * approximation, so a 0 or 1 computed from it would report a guessed
+ * verdict as a measured one. The rows still print; only the exit refuses
+ * to call them a verdict. On a measured plan a lane is under-supplied
+ * only when even all of its market-eligible lane-open rows could not
+ * fill its free slots — lane-open supply is shared work the market may
+ * place on any lane that accepts open work, never a local lane.
  */
 export function launchableExitCode(plan: LaunchablePlan): 0 | 1 | 2 {
-  if (plan.statusFresh !== true) return 2;
-  return plan.lanes.some(l => l.free > l.launchable + (l.openSupply ?? (LOCAL_LANES.has(l.lane) ? 0 : plan.openRows))) ? 1 : 0;
+  if (plan.statusFresh !== true || plan.marketMeasured !== true) return 2;
+  return plan.lanes.some(l => l.free > l.launchable + (l.openSupply ?? 0)) ? 1 : 0;
 }

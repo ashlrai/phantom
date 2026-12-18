@@ -68,6 +68,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
+import { sendInvalid } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import type { NeedsYouItem } from './workbench-types.js';
@@ -475,10 +476,6 @@ const ANSWER_PATH_RE = /^\/api\/verse\/leader\/questions\/([^/]+)\/answer$/;
 const QUESTION_PATH_RE = /^\/api\/verse\/leader\/questions\/([^/]+)$/;
 const APPROVE_PATH_RE = /^\/api\/verse\/leader\/actions\/([^/]+)\/approve$/;
 const DIRECTIVE_PATH_RE = /^\/api\/verse\/leader\/directives\/([^/]+)$/;
-
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
 
 function hasOnlyKeys(body: Record<string, unknown>, allowed: readonly string[]): string | null {
   for (const key of Object.keys(body)) if (!allowed.includes(key)) return key;
