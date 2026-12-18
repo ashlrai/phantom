@@ -473,7 +473,6 @@ describe('grok catalog', () => {
     const options = grokModelOptions(null);
     expect(options.map((m) => [m.id, m.label])).toEqual([
       ['grok-4.7', 'Grok 4.7'],
-      ['grok-4.7-build-fast', 'Grok 4.7 Fast'],
       ['grok-4.6', 'Grok 4.6'],
       ['grok-4.5', 'Grok 4.5'],
     ]);

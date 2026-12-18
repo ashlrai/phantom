@@ -82,6 +82,7 @@ import { CLAUDE_TOOL_WORKER_FLAG } from '../core/sandbox/claude-broker-tool-invo
 import { ANTHROPIC_PROXY_HOST_FLAG } from '../core/local-runtime/llama/proxy-invocation.js';
 import { DEVIN_CHAT_TURN_FLAG } from '../core/devin/chat-turn-invocation.js';
 import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocation.js';
+import { USAGE_PING_SEND_FLAG } from '../core/metrics/usage-ping.js';
 import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
 import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
@@ -2090,6 +2091,12 @@ async function main(): Promise<void> {
       await import('../core/verse/verse-mcp-stdio-process.js');
       return;
     }
+    // Detached usage-ping sender: same contract — operand-free, the payload and
+    // state path arrive through the environment, never argv (usage-ping.ts).
+    if (argv[0] === USAGE_PING_SEND_FLAG) {
+      await import('../core/metrics/usage-ping-send-process.js');
+      return;
+    }
   }
 
   if (argv[0] === '--_cutoff-checkpoint-supervisor') {
@@ -2141,10 +2148,11 @@ async function main(): Promise<void> {
     }
   }
 
-  // Anonymous install / weekly-active ping (docs/TELEMETRY.md). Fire-and-forget:
-  // at most one request per week, opt out with ASHLR_TELEMETRY=0 or DO_NOT_TRACK=1.
-  // A help request prints usage and does nothing else, so it records no ping.
-  if (cmd !== '--ashlr-handshake' && !wantsHelp(argv)) {
+  // Anonymous install / weekly-active ping (docs/TELEMETRY.md). The decision is
+  // local and cheap; the send itself runs in a detached child so the command
+  // never waits on the network to exit. A help request prints usage and does
+  // nothing else, so it records no ping.
+  if (cmd !== '--ashlr-handshake' && cmd !== 'help' && !wantsHelp(argv)) {
     void (async () => {
       const version = await resolvePackageVersion();
       const { maybeSendUsagePing } = await import('../core/metrics/usage-ping.js');

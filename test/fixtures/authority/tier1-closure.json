@@ -1174,6 +1174,7 @@
     "src/core/fabric/status-readings.ts",
     "src/core/fabric/usage-api.ts",
     "src/core/fabric/usage-signal-writer.ts",
+    "src/core/fleet/active-attempts.ts",
     "src/core/fleet/admission-summary.ts",
     "src/core/fleet/agent-action-ledger.ts",
     "src/core/fleet/agent-conversation-model.ts",

@@ -10,7 +10,7 @@ import { mergeQueueAge, validMergeQueueAgeInput } from './fleet-merge-queue-age.
 import { reserveMergeRecoveryAttempt } from '../core/fleet/merge-recovery-budget.js';
 import { conflicted, type MergeAgePr } from '../core/fleet/merge-age.js';
 
-const USAGE = 'Usage: phm fleet merge-recover [--queue-input <snapshot.json>] [--apply] [--json] [--runs-dir <absolute path>]\nPreview stale conflicting fleet PRs. A queue snapshot prioritizes the oldest measured entries and reports their wait. Apply queues isolated recuts; run again after publication to request auto-merge. Required checks remain enforced.';
+const USAGE = 'Usage: phm fleet merge-recover [--queue-input <snapshot.json>] [--only-pr <number:head-sha>]... [--apply] [--json] [--runs-dir <absolute path>]\nPreview stale conflicting fleet PRs. --only-pr limits recovery to observed PR heads. A queue snapshot prioritizes the oldest measured entries and reports their wait. Apply queues isolated recuts; run again after publication to request auto-merge. Required checks remain enforced.';
 const REPO = 'ashlrai/phantom';
 /** Mason's own holds in ashlrai/phantom (AGENTS.md hold list); never auto-acted on. */
 export const PHANTOM_PR_HOLDS = new Set([197, 878, 743, 725, 738, 744, 693, 1228]);
@@ -46,8 +46,15 @@ export async function cmdFleetMergeRecover(args: string[], deps: MergeRecoverDep
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { output(USAGE); return 0; }
   let apply = false, json = false, root: string | undefined, queuePath: string | undefined;
   const seen = new Set<string>();
+  const selected = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
+    if (arg === '--only-pr') {
+      const ref = args[++i] ?? '';
+      if (!/^[1-9]\d*:[a-f0-9]{40}$/.test(ref) || !Number.isSafeInteger(Number(ref.split(':')[0]))) { output(USAGE); return 2; }
+      selected.add(ref);
+      continue;
+    }
     if (seen.has(arg)) { output(USAGE); return 2; }
     seen.add(arg);
     if (arg === '--apply') apply = true;
@@ -74,11 +81,12 @@ export async function cmdFleetMergeRecover(args: string[], deps: MergeRecoverDep
       if (!validMergeQueueAgeInput(snapshot)) throw new Error('invalid queue snapshot');
       queue = mergeQueueAge(snapshot);
     }
+    const only = selected.size ? new Set([...selected].filter(ref => !deps.only || deps.only.has(ref))) : deps.only;
     const prs = (await (deps.inspect ?? (async () => {
       let text = '';
-      if (await cmdFleetDirtyLanded(['--json'], { gh, output: t => { text = t; } })) throw new Error('inspect');
+      if (await cmdFleetDirtyLanded(['--json'], { gh, only, output: t => { text = t; } })) throw new Error('inspect');
       return (JSON.parse(text) as { prs: DirtyLandedPr[] }).prs;
-    }))()).filter(p => !deps.only || deps.only.has(`${p.number}:${p.head}`));
+    }))()).filter(p => !only || only.has(`${p.number}:${p.head}`));
     const ranks = new Map<number, number>();
     queue?.entries.forEach((entry, index) => {
       if (entry.ageSeconds !== null && !entry.missingData.includes('unique_queue_entry')) ranks.set(entry.number, index);

@@ -9,12 +9,15 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { coalescedGitFetch } from '../src/core/git-fetch.js';
-import type { GitRunResult, GitRunner } from '../src/core/verse/git-ops.js';
-import { autoMergeVerdict, diffRefusalOf, failingCiReport, githubRepositoryOf, isSelfRepo, readPrDiff, type MergeVerdictInput } from '../src/core/verse/agents/checks.js';
+import { defaultGitRunner, type GitRunResult, type GitRunner } from '../src/core/verse/git-ops.js';
+import { autoMergeVerdict, diffRefusalOf, failingCiReport, githubRepositoryOf, isSelfRepo, readPrDiff, reconciliationPrDiffReader, type MergeVerdictInput } from '../src/core/verse/agents/checks.js';
 import { classifyCommand } from '../src/core/verse/verse-mcp-destructive.js';
-import { withOutwardMutationFence } from '../src/core/verse/agents/supervisor.js';
+import { CHECKS_ACTIVE_MS, cachedChecks, resetSupervisorCachesForTest, superviseOnce, withOutwardMutationFence } from '../src/core/verse/agents/supervisor.js';
+import { blankAgent, createAgentStore } from '../src/core/verse/agents/store.js';
+import type { AgentEngine } from '../src/core/verse/agents/actions.js';
 import { acquireOutwardMutationFence, releaseOutwardMutationFence } from '../src/core/sandbox/mutation-fence.js';
 import { protectedPathHits } from '../src/core/authority/protected-paths.js';
+import type { VerseSession } from '../src/core/verse/types.js';
 import type { VerseGitPr } from '../src/core/verse/workbench-types.js';
 
 let dir: string;
@@ -145,6 +148,119 @@ describe('red team: Phantom not recognised as itself', () => {
     expect(githubRepositoryOf('ssh://git@github.com/ashlrai/phantom.git')).toBe('ashlrai/phantom');
     expect(githubRepositoryOf('https://github.com.evil.io/ashlrai/phantom.git')).toBeNull();
     expect(githubRepositoryOf('/tmp/ashlrai/phantom')).toBeNull();
+  });
+});
+
+describe('reconciliation fetches', () => {
+  it('uses one fetch per shared base in the normal supervisor pass', async () => {
+    const { clone, base } = fixture();
+    const store = createAgentStore({ file: () => join(dir, 'agents.json') });
+    const heads = new Map<string, string>();
+    for (const n of [1, 2]) {
+      const branch = `verse/agent-${n}`, path = join(dir, `agent-${n}`);
+      git(clone, 'worktree', 'add', '-q', '-b', branch, path, base);
+      fs.writeFileSync(join(path, `change-${n}.txt`), 'change\n');
+      heads.set(branch, commitAll(path, 'change'));
+      await store.put({ ...blankAgent({ id: `ag_0000000${n}`, title: branch, at: new Date().toISOString() }), sessionId: `vs_${n}`, autoMerge: true,
+        workspace: { rootPath: clone, path, branch, name: `agent-${n}`, baseSha: base, portBase: 0, portCount: 0 } });
+    }
+    const run = vi.fn<GitRunner>(async (bin, args, opts) => {
+      if (bin === 'git') return defaultGitRunner(bin, args, opts);
+      const raw = { number: 9, url: pr.url, state: 'OPEN', headRefName: args[2], headRefOid: heads.get(args[2]!),
+        baseRefName: 'main', baseRefOid: base, mergeable: 'MERGEABLE', statusCheckRollup: [] };
+      return { code: 0, stdout: JSON.stringify(raw), stderr: '', timedOut: false, truncated: false, missing: false };
+    });
+    let now = Date.now();
+    const engine: AgentEngine = { getSession: () => ({ status: 'idle' }) as VerseSession, getEvents: () => [], sendTurn: vi.fn(), cancelTurn: () => false };
+    const deps = { store: () => store, engine: () => engine,
+      launcher: () => ({ start: vi.fn(), status: () => null, log: () => null, stop: vi.fn() }), priceOf: () => null,
+      ops: { runner: run }, now: () => now, checksDeps: { killOn: async () => false, pausedOn: async () => false, requiredAutoMergeChecks: () => ['CI'] } };
+    const fetches = () => run.mock.calls.filter(([bin, args]) => bin === 'git' && args.includes('fetch')).length;
+    resetSupervisorCachesForTest();
+    try {
+      await superviseOnce(deps);
+      expect(fetches()).toBe(1);
+      expect(run.mock.calls.filter(([bin, args]) => bin === 'gh' && args[4]?.includes('baseRefOid'))).toHaveLength(2);
+      expect(run.mock.calls.filter(([bin, args]) => bin === 'git' && args.includes('cat-file'))).toHaveLength(2);
+      expect(cachedChecks('ag_00000001')?.detail.mergeVerdict.allowed).toBe(false);
+      expect(cachedChecks('ag_00000002')?.detail.mergeVerdict.allowed).toBe(false);
+      now += CHECKS_ACTIVE_MS;
+      await superviseOnce(deps);
+      expect(fetches()).toBe(2);
+    } finally { resetSupervisorCachesForTest(); }
+  });
+
+  it('shares base refreshes across linked worktrees and refreshes changed refs, clones and passes', async () => {
+    const { clone, base } = fixture();
+    fs.writeFileSync(join(clone, 'first.ts'), 'one\n');
+    const head = commitAll(clone, 'first');
+    const other = join(dir, 'other');
+    git(clone, 'worktree', 'add', '-q', '-b', 'verse/y', other, base);
+    fs.writeFileSync(join(other, 'second.ts'), 'two\n');
+    const otherHead = commitAll(other, 'second');
+    const run = vi.fn<GitRunner>(defaultGitRunner);
+    const read = reconciliationPrDiffReader(run);
+    const target = { headSha: head, baseRef: 'main', baseSha: base };
+    const second = { ...target, headSha: otherHead };
+    const fetches = () => run.mock.calls.filter(([, args]) => args.includes('fetch')).length;
+
+    expect((await read(clone, target)).paths).toEqual(['first.ts']);
+    expect((await read(other, second)).paths).toEqual(['second.ts']);
+    expect((await read(clone, target)).paths).toEqual(['first.ts']);
+    expect(fetches()).toBe(1);
+
+    const seed = join(dir, 'seed');
+    git(seed, 'fetch', '-q', clone, head);
+    git(seed, 'merge', '--ff-only', 'FETCH_HEAD');
+    git(seed, 'push', '-q', 'origin', 'main', 'main:release');
+    const moved = { ...target, baseSha: head };
+    expect((await read(clone, moved)).paths).toEqual([]);
+    expect(fetches()).toBe(2);
+    expect((await read(other, { ...second, baseRef: 'release', baseSha: head })).paths).toEqual(['second.ts']);
+    expect(fetches()).toBe(3);
+
+    // A changed local tracking ref invalidates even matching reported evidence.
+    git(clone, 'update-ref', 'refs/remotes/origin/main', base);
+    expect((await read(clone, moved)).paths).toEqual([]);
+    expect(fetches()).toBe(4);
+
+    const separate = join(dir, 'separate');
+    git(dir, 'clone', '-q', join(dir, 'origin.git'), separate);
+    expect((await read(separate, moved)).paths).toEqual([]);
+    expect(fetches()).toBe(5);
+    await reconciliationPrDiffReader(run)(clone, moved);
+    expect(fetches()).toBe(6);
+    await read(clone, { headSha: head, baseRef: 'main' });
+    expect(fetches()).toBe(7);
+
+    git(clone, 'remote', 'set-url', 'origin', join(dir, 'unavailable.git'));
+    await expect(read(clone, moved)).rejects.toThrow('git fetch failed');
+    expect(fetches()).toBe(8);
+  });
+
+  it.each(['exit', 'timeout', 'rejection'] as const)('does not reuse a failed %s refresh in the same pass', async kind => {
+    const { clone, base } = fixture();
+    const target = { headSha: base, baseRef: 'main', baseSha: base };
+    let fail = true;
+    const run = vi.fn<GitRunner>(async (bin, args, opts) => {
+      if (fail && args.includes('fetch')) {
+        if (kind === 'rejection') throw new Error('fetch rejected');
+        return { code: kind === 'timeout' ? null : 1, stdout: '', stderr: '', timedOut: kind === 'timeout', truncated: false, missing: false };
+      }
+      return defaultGitRunner(bin, args, opts);
+    });
+    const read = reconciliationPrDiffReader(run);
+    await expect(read(clone, target)).rejects.toThrow(/fetch/);
+    expect(run.mock.calls.some(([, args]) => args.includes('merge-base'))).toBe(false);
+    fail = false;
+    expect((await read(clone, target)).paths).toEqual([]);
+    expect((await read(clone, target)).paths).toEqual([]);
+    expect(run.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(2);
+    fail = true;
+    await expect(read(clone, { ...target, baseSha: 'c'.repeat(40) })).rejects.toThrow(/fetch/);
+    fail = false;
+    await read(clone, target);
+    expect(run.mock.calls.filter(([, args]) => args.includes('fetch'))).toHaveLength(4);
   });
 });
 
