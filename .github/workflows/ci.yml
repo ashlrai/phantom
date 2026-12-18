@@ -529,6 +529,12 @@ jobs:
           sparse-checkout-cone-mode: false
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
+      # One packed depth-1 download of the head's blobs, overlapped with the
+      # range fetch. Without it the partial clone fetches each blob it reads
+      # by id (about 19 s across select and materialize). It only adds an
+      # object alternate; a failed or slow prefetch leaves the lazy fetch.
+      - name: Start head blob prefetch (overlaps the range fetch)
+        run: node .github/scripts/ci-prefetch-head.mjs start --dir "$RUNNER_TEMP/head-objects"
       - name: Fetch the candidate range
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -550,6 +556,8 @@ jobs:
           path: ${{ runner.temp }}/dep-graph.json
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
+      - name: Wait for head blob prefetch
+        run: node .github/scripts/ci-prefetch-head.mjs wait --dir "$RUNNER_TEMP/head-objects" --max-ms 90000
       - name: Update dependency graph
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
