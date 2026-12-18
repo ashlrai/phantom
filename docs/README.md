@@ -47,7 +47,8 @@ A zero exit code is not a merge and not permission to spend. `phm docs --agent -
 | Install, connect MCP, upgrade, and uninstall | [Self-hosting](SELF-HOSTING.md) |
 | Install a tool and its project MCP server with one command | [Tool installer](https://github.com/ashlrai/phantom/blob/master/docs/INSTALL-TOOLS.md) |
 | Install on macOS, Linux or Windows and understand platform limits | [Platform installation](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-PLATFORM.md) |
-| Use the console | [Phantom user guide](VERSE.md) |
+| Use the console, including dictation and voice command mode | [Phantom user guide](VERSE.md) |
+| Check whether this computer is actually ready to take node work | [Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md) |
 | Turn a screen-level request into an agent pull request | [Prompt-to-PR](https://github.com/ashlrai/phantom/blob/master/docs/PROMPT-TO-PR.md) |
 | Publish local reports and browse their pages | [Report pages — source guide](https://github.com/ashlrai/phantom/blob/master/docs/PAGES.md) |
 | Work in a floating personal agent window | [Owner Assist](https://github.com/ashlrai/phantom/blob/master/docs/OWNER-ASSIST.md) |
@@ -79,6 +80,7 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Explain empty jobs | [Empty jobs](https://github.com/ashlrai/phantom/blob/master/docs/EMPTY-JOBS.md) |
 | Check fleet health, starting with doctor | [Fleet health](https://github.com/ashlrai/phantom/blob/master/docs/fleet-health.md) |
 | Inspect fleet graphs, agent routes and advisory specialist assignments | [Fleet coordination](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-COORDINATION.md) |
+| Replay the six observed job clocks and name the slowest stage | [Development loop metrics](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-LOOP.md) |
 | Assign repository owner roles and preview orphan PRs and ready jobs | [Repository owners](REPO-OWNERS.md) |
 | Review branch cleanup candidates, tags and front-door gaps across public repositories | [Public repository hygiene](https://github.com/ashlrai/phantom/blob/master/docs/OSS-REPO-HYGIENE.md) |
 | Read fleet observations through a standalone MCP server | [Fleet MCP onramp](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MCP-ONRAMP.md) |
