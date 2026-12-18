@@ -73,7 +73,9 @@ export interface CommsSlackEvidenceArgs {
   maxAgeSeconds?: number;
 }
 
-export type CommsSlackEvidenceBundle = ReturnType<typeof readSlackEvidenceBundle>;
+export type CommsSlackEvidenceBundle = ReturnType<typeof readSlackEvidenceBundle> & {
+  failureReason?: 'slack-evidence-timeout' | 'slack-evidence-unavailable';
+};
 type CommsSlackEvidenceOptions = SlackRequestTraceOptions & { maxAgeSeconds?: number; channelId?: string };
 
 export interface CommsSlackEvidenceDeps {
@@ -188,13 +190,14 @@ export async function readCommsSlackEvidence(
   };
   let bundle: CommsSlackEvidenceBundle;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = Symbol('slack evidence deadline');
   try {
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('collector deadline')), deps.deadlineMs ?? SLACK_EVIDENCE_DEADLINE_MS);
+      timer = setTimeout(() => reject(timeout), deps.deadlineMs ?? SLACK_EVIDENCE_DEADLINE_MS);
     });
     const collection = Promise.resolve().then(() => (deps.readBundle ?? readSlackEvidenceBundle)(input.thread, options));
     bundle = await Promise.race([collection, deadline]);
-  } catch {
+  } catch (error) {
     let asOf: string;
     try { asOf = (deps.now ?? (() => new Date()))().toISOString(); }
     catch { asOf = new Date(0).toISOString(); }
@@ -207,6 +210,7 @@ export async function readCommsSlackEvidence(
       asOf,
       rows: [], counts: { total: 0, answered: 0, uncertain: 0, busFailed: 0, unanswered: 0 },
       sources: { journal: 'degraded', sends: 'degraded' }, sourceState: 'unavailable',
+      failureReason: error === timeout ? 'slack-evidence-timeout' : 'slack-evidence-unavailable',
     } as CommsSlackEvidenceBundle;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
