@@ -354,6 +354,27 @@ describe('collectUsageEvents — skips non-usage lines', () => {
     const events = collectUsageEvents(0);
     expect(events.length).toBe(0);
   });
+
+  it('skips lines that only mention "assistant" in content, and still counts an unterminated assistant tail line', () => {
+    // The scanner skips utf8-decode for lines whose raw bytes lack the
+    // substring "assistant" — so a non-event line containing the word must
+    // not be miscounted, and a newline-less tail line carrying an event must
+    // still be counted (it is transient: re-read on the next scan).
+    const mentionLine = JSON.stringify({
+      type: 'user',
+      timestamp: new Date().toISOString(),
+      message: { role: 'user', content: [{ type: 'text', text: 'ask the assistant to check this' }] },
+    });
+    const projectsDir = path.join(tmpHome, '.claude', 'projects', ENCODED_DIR);
+    writeFile(
+      path.join(projectsDir, 'session.jsonl'),
+      [mentionLine, makeUserLine()].join('\n') + '\n' + makeAssistantLine({ input_tokens: 42 }),
+    );
+
+    const events = collectUsageEvents(0);
+    expect(events.length).toBe(1);
+    expect(events[0]!.tokensIn).toBe(42);
+  });
 });
 
 // ---------------------------------------------------------------------------

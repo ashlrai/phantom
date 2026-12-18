@@ -174,6 +174,20 @@ describe('tamper evidence', () => {
     expect(read.reason).toMatch(/canonical/);
   });
 
+  it('an entry whose data carries a nested "hash" field still verifies — the verifier strips only the entry-level member', async () => {
+    // checkLine derives canonical(entry sans hash) by splicing the
+    // `,"hash":"<sha>"` member out of the canonical line; a nested "hash" key
+    // inside `data` must not confuse that splice (values differ, so the
+    // entry-level member stays unique).
+    mustAppend(note('x', { data: { topic: 'test', detail: 'y', hash: 'b'.repeat(64) } as never }));
+    resetLedgerCachesForTest();
+    const read = await readLedger();
+    expect(read.chain).toBe('ok');
+    expect(read.entries).toHaveLength(2);
+    resetLedgerCachesForTest();
+    expect(ledgerSnapshot('full').chain).toBe('ok');
+  });
+
   it('a truncated ledger is shorter than its anchor', async () => {
     mustAppend(note('a'));
     mustAppend(note('b'));
