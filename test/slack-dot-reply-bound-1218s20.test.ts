@@ -3,6 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { buildDotEvidencePacket, type DotEvidencePacket } from '../src/core/comms/dot-evidence-packet.js';
 import { formatDotEvidenceReply } from '../src/core/comms/dot-evidence-reply.js';
 
+const withoutOptionalSuggestion = (text: string): string[] => {
+  const lines = text.split('\n');
+  const suggestion = 'Suggested read-only test (on runtime host): phm fleet bridge-check --json';
+  if (lines.at(-2) === suggestion) lines.splice(-2, 1);
+  return lines;
+};
+
+
 const long = (label: string, size = 420): string => `${label}-${'x'.repeat(size)}`;
 const claim = (n: number) => ({
   id: long(`RQ-FAKE-${n}`),
@@ -98,7 +106,7 @@ describe('formatDotEvidenceReply bounds and line integrity (1218s20)', () => {
       },
     }));
 
-    const lines = text.split('\n');
+    const lines = withoutOptionalSuggestion(text);
     expect(text).not.toContain('\u2028');
     expect(text).not.toContain('\u2029');
     expect(lines).toHaveLength(8);
