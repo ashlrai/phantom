@@ -192,9 +192,10 @@ export async function cmdManager(args: string[]): Promise<number> {
   let limit = 20;
   const lIdx = args.indexOf('--limit');
   if (lIdx !== -1 && args[lIdx + 1]) {
-    const lVal = parseInt(args[lIdx + 1]!, 10);
+    const rawLimit = args[lIdx + 1]!;
+    const lVal = /^\d+$/.test(rawLimit) ? parseInt(rawLimit, 10) : NaN;
     if (isNaN(lVal) || lVal < 1) {
-      process.stderr.write(red('error: ') + `--limit must be a positive integer (got ${args[lIdx + 1]})\n`);
+      process.stderr.write(red('error: ') + `--limit must be a positive integer (got ${rawLimit})\n`);
       return 1;
     }
     limit = lVal;
