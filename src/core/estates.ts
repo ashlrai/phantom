@@ -27,6 +27,7 @@ import type {
   EstSecuritySeverity,
 } from './types/estates.js';
 import type { EcosystemFocus } from './ecosystem/focus.js';
+import { readJsonSyncOrNull } from './util/json-read.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -218,13 +219,7 @@ function readMirrorRepo(repoId: string): {
   };
   try {
     readdirSync(repoDir); // existence check only
-    const readJsonFile = (name: string) => {
-      const p = join(repoDir, name);
-      if (existsSync(p)) {
-        try { return JSON.parse(readFileSync(p, 'utf-8')); } catch { return null; }
-      }
-      return null;
-    };
+    const readJsonFile = (name: string) => readJsonSyncOrNull(join(repoDir, name));
     const prs = readJsonFile('prs.json');
     const advisories = readJsonFile('advisories.json');
     const releases = readJsonFile('releases.json');

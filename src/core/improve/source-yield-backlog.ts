@@ -70,7 +70,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { queueProducers } from '../fleet/job-producers.js';
 import { readTail } from '../metrics/loop-collect.js';
@@ -107,8 +107,6 @@ export const SOURCE_YIELD_WINDOW_HOURS = 24 * 7;
 const QUEUE_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: launch evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Producer names are ledger-derived text; flatten, scrub and cap before use. */
 const MAX_NAME_CHARS = 96;
 /** Sources that are catch-alls, not one producer — the same names worstYield refuses to call stoppable. */
@@ -140,11 +138,6 @@ export interface SourceYieldItemsOptions {
    * same degraded mode `phm jobs yield --by source` reports as a gap.
    */
   queueText?: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */

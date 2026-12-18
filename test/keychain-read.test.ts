@@ -1,4 +1,5 @@
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -67,6 +68,38 @@ describe('readKeychainSecret', () => {
     const state = JSON.parse(await readFile(join(dir, 'keychain-read-breaker.json'), 'utf8')) as Record<string, unknown>;
     expect(Object.keys(state)).toHaveLength(0);
     expect(JSON.stringify(state)).not.toContain('v');
+  });
+
+  // Another process trips a breaker between this reader's first state read and
+  // its lock. Simulated by a clock hook: the first now() call happens after the
+  // pre-lock snapshot and before the lock is taken.
+  function tripElsewhereOnFirstTick(service: string): () => number {
+    let ticks = 0;
+    return () => {
+      if (ticks++ === 0) {
+        writeFileSync(join(dir, 'keychain-read-breaker.json'),
+          JSON.stringify({ [service + '\u0000']: { failures: 1, until: 30 * 60_000 } }));
+      }
+      return 0;
+    };
+  }
+
+  it('re-reads breaker state under the lock instead of trusting the pre-lock snapshot', async () => {
+    const calls: string[][] = [];
+    const r = await readKeychainSecret({ service: 'raced' }, {
+      platform: 'darwin', stateDir: dir, now: tripElsewhereOnFirstTick('raced'),
+      run: async a => { calls.push(a); return ok('v\n'); },
+    });
+    expect(r).toEqual({ ok: false, reason: 'backoff' });
+    expect(calls).toEqual([]); // no probe, no second dialog for the item that just failed
+  });
+
+  it('keeps breaker entries another process wrote after the snapshot', async () => {
+    expect(await readKeychainSecret({ service: 'other' }, {
+      platform: 'darwin', stateDir: dir, now: tripElsewhereOnFirstTick('raced'), run: async () => missing,
+    })).toEqual({ ok: false, reason: 'absent' });
+    const state = JSON.parse(await readFile(join(dir, 'keychain-read-breaker.json'), 'utf8')) as Record<string, unknown>;
+    expect(Object.keys(state).sort()).toEqual(['other\u0000', 'raced\u0000']);
   });
 
   it('is single flight and platform and name checked', async () => {

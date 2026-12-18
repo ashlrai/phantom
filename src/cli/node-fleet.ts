@@ -1,7 +1,8 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
 import { readFile } from 'node:fs/promises';
-import { statfsSync } from 'node:fs';
+import { existsSync, statfsSync } from 'node:fs';
 import { homedir, hostname, totalmem } from 'node:os';
+import { join } from 'node:path';
 import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
 import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, signedOutProviderCaps, unverifiedCliCaps, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
@@ -2216,9 +2217,18 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
  * session-expired rejoin so both read the same authority. */
 async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
   if (deps.store) return deps.store;
-  const [{ LocalNodesStore }, { ashlrHome }, { canonicalPath, privateDirectory }, { join }] = await Promise.all([
-    import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'), import('../core/universe/artifacts.js'), import('node:path')]);
-  return { transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) };
+  const [{ LocalNodesStore }, { ashlrHome }, { canonicalPath, inspectPrivateDirectory, privateDirectory }] = await Promise.all([
+    import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'), import('../core/universe/artifacts.js')]);
+  return { transaction: fn => {
+    const directory = join(ashlrHome(), 'nodes');
+    if (process.platform === 'win32') {
+      // Only the lock may secure what it creates. Leave the original path
+      // visible to its ACL and ancestor checks on both first and later use.
+      if (existsSync(directory)) inspectPrivateDirectory(directory);
+      return new LocalNodesStore(directory).transaction(fn);
+    }
+    return new LocalNodesStore(privateDirectory(canonicalPath(directory))).transaction(fn);
+  } };
 }
 
 /** The caps a standalone join advertises: the requested caps minus any stale
@@ -2558,7 +2568,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       }
     }
     // Parsing happens first and the store modules load after it, so a usage error never touches (or creates) state.
-    const [{ DriveNodes }, { probeGhAuth, nodeAuthOf }, { ashlrHomePath },
+    const [{ DriveNodes }, { probeGhAuth, nodeAuthOf }, { ashlrHome, ashlrHomePath },
       { localPhmVersion, planNodeSelfUpdate }, { installedAgentClis }] = await Promise.all([
       import('../core/drive/nodes/index.js'), import('../core/drive/nodes/auth-probe.js'),
       import('../core/cloud/store.js'),
@@ -2809,9 +2819,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const sessionRaw = flags.get('--session');
       const beatTarget = { nodeId: flags.get('--node'),
         session: sessionRaw !== undefined && /^\d+$/.test(sessionRaw) ? Number(sessionRaw) : undefined };
+      // A first beat has no claims to report. Its usage probe must leave a
+      // missing Windows registry for the transaction's lock to bootstrap.
+      const canReadClaims = deps.store === undefined && (process.platform !== 'win32' ||
+        existsSync(join(ashlrHome(), 'nodes', 'nodes.json')));
       for (const [name, value] of beatMeasurementFlags(pinned, {
         ...(deps.beatSample ?? {}),
-        claims: deps.beatSample?.claims ?? (deps.store === undefined ? standaloneClaims : undefined),
+        claims: deps.beatSample?.claims ?? (canReadClaims ? standaloneClaims : undefined),
       }, beatTarget)) flags.set(name, value);
     }
     const out = runNodeFleet(verb, flags, drive, nodeAuthProbe, { rejoinWatch: true, joinAuth });

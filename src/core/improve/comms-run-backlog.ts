@@ -69,7 +69,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -89,8 +89,6 @@ const COMMS_RUN_TAIL_BYTES = 1024 * 1024;
 const COMMS_RUN_JOURNAL_RELATIVE = join('comms-agent', 'runs.jsonl');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: comms-run evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Reason strings are producer text; anything past this bound is foreign and classifies as 'other'. */
 const MAX_REASON_CHARS = 1024;
 
@@ -213,11 +211,6 @@ export interface CommsRunCell {
   lastSeen: string | null;
   /** True when the journal's bounded tail cut older records: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

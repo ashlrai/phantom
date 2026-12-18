@@ -77,7 +77,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { gitOperationReceiptKey } from '../fleet/jobs-ledger-dialect.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
@@ -92,8 +92,6 @@ export const GIT_CONTENTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const GIT_CONTENTION_MIN_UNITS = 3;
 /** Distinct UTC days those rows must span — recurring means across days, not one burst. */
 export const GIT_CONTENTION_MIN_DAYS = 2;
-/** The fleet's own repository label: git-operation evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writers' operation vocabulary (gitOperations in job-latency.ts, Operation in git-observations.ts). */
 const GIT_OPERATIONS = ['index.lock', 'worktree_add', 'worktree_remove', 'fetch', 'push'] as const;
 type GitOperation = (typeof GIT_OPERATIONS)[number];
@@ -158,11 +156,6 @@ export interface GitContentionCell {
   lastSeen: string;
   /** True when the bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

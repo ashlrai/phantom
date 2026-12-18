@@ -17,7 +17,7 @@ describe('usage-history selected pool evidence', () => {
     expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ ...input, selection: { pool: 'absent', matched: false } });
     expect(await cmdFleetUsageHistory(['--pool', 'absent'], read)).toBe(1);
     expect(String(log.mock.calls[1]![0])).toContain('Pool absent: unknown (no matching observation).');
-    expect(read.mock.calls).toEqual([['absent'], ['absent']]);
+    expect(read.mock.calls).toEqual([['absent', false], ['absent', false]]);
   });
 
   it('accepts a measured zero and an unfiltered empty report', async () => {
@@ -28,7 +28,7 @@ describe('usage-history selected pool evidence', () => {
     expect(JSON.parse(String(log.mock.calls[0]![0])).pools[0].used_pct).toBe(0);
     expect(await cmdFleetUsageHistory(['--json'], read)).toBe(0);
     expect(JSON.parse(String(log.mock.calls[1]![0]))).toEqual(report('missing'));
-    expect(read.mock.calls).toEqual([['selected'], [undefined]]);
+    expect(read.mock.calls).toEqual([['selected', false], [undefined, false]]);
   });
 
   it('redacts a secret-shaped selector in JSON and text output', async () => {
@@ -52,6 +52,6 @@ describe('usage-history selected pool evidence', () => {
     expect(JSON.parse(String(log.mock.calls[1]![0]))).toEqual({ schema: USAGE_HISTORY_SCHEMA, error: 'Unable to read usage history.' });
     expect(await cmdFleetUsageHistory(['--pool', '--json'], read)).toBe(2);
     expect(read).toHaveBeenCalledTimes(1);
-    expect(thrown).toHaveBeenCalledWith('x');
+    expect(thrown).toHaveBeenCalledWith('x', false);
   });
 });

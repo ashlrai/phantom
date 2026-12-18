@@ -126,7 +126,7 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -164,8 +164,6 @@ export const EVAL_PASSK_FUTURE_SKEW_MS = 60_000;
 export const EVAL_PASSK_IN_FLIGHT_MS = 6 * 60 * 60 * 1000;
 /** The writer's schema literal (PassKReport.schema in src/core/eval/passk.ts). */
 const REPORT_SCHEMA = 'eval.passk.v1';
-/** The fleet's own repository label: eval evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -564,11 +562,6 @@ export function foldEvalPassKEvidence(
     },
     skewedReports,
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function coverageNote(coverage: EvalPassKCoverage, skewedReports: number): string {

@@ -85,7 +85,7 @@
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { ashlrHome, ashlrHomePath, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, ashlrHomePath, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import {
@@ -97,8 +97,6 @@ import {
 export const TELEMETRY_CAPTURE_MIN_ROWS = 5;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: telemetry evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 
 /**
  * The designed auto-ingest families, grouped the way the
@@ -203,11 +201,6 @@ function captureItem(
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

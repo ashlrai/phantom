@@ -32,6 +32,9 @@ const effects = vi.hoisted(() => ({
 
 vi.mock('../src/core/mcp-registry.js', () => ({
   discoverMcpServers: effects.discoverMcpServers,
+  // The commands take the async read path; it shares the spy so the
+  // "the inventory ran" assertions below stay identical.
+  discoverMcpServersAsync: vi.fn(async () => effects.discoverMcpServers()),
   knownConfigPaths: effects.knownConfigPaths,
 }));
 vi.mock('../src/core/mcp-gateway.js', () => ({

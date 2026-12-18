@@ -20,6 +20,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, readdir, realpath, open } from 'node:fs/promises';
 import path from 'node:path';
+import { toPosixPath } from '../../util/posix-path.js';
 
 /** Hard cap on files listed per repo. */
 export const MAX_LISTED_FILES = 6000;
@@ -172,7 +173,7 @@ async function walkFiles(repo: string, ignorePaths: readonly string[]): Promise<
     for (const ent of entries) {
       if (ent.isSymbolicLink()) continue;
       const abs = path.join(dir, ent.name);
-      const rel = path.relative(repo, abs).split(path.sep).join('/');
+      const rel = toPosixPath(path.relative(repo, abs));
       if (ent.isDirectory()) {
         if (!SKIP_DIRS.has(ent.name) && !ent.name.startsWith('.')) {
           if (depth < WALK_MAX_DEPTH) queue.push({ dir: abs, depth: depth + 1 });

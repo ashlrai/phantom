@@ -92,7 +92,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { resolutionWitnessDigest } from '../fleet/resolution-witness-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -110,8 +110,6 @@ export const RESOLUTION_WITNESS_MIN_ROWS = 3;
 export const RESOLUTION_WITNESS_MIN_DAYS = 2;
 /** Contract-failing lines the corrupt cell needs inside the retained tail. */
 export const RESOLUTION_WITNESS_MIN_CORRUPT = 3;
-/** The fleet's own repository label: the ledger describes this install's scanners, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The ledger's own bounds, duplicated for the same closure reason the sibling folds duplicate theirs. */
@@ -487,7 +485,7 @@ function resolutionWitnessCorruptItem(invalidRows: number, repo: string): CloudB
 export async function resolutionWitnessBacklogItems(opts: ResolutionWitnessItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || (repo.split('/').pop() ?? repo).trim().toLowerCase() !== FLEET_REPO_NAME) return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const home = opts.homeDir ?? homedir();
     const ledgerPath = opts.ledgerPath ?? join(home, '.ashlr', 'fleet', 'resolution-witnesses.jsonl');
     const read = await readLedgerTail(ledgerPath, RESOLUTION_WITNESS_TAIL_BYTES);

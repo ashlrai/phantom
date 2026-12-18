@@ -4357,6 +4357,10 @@ export interface MergeQueueEvidence {
   check_failures: number;
   /** Of those, rows recorded `required: true`. */
   required_check_failures: number;
+  /** Of those, rows explicitly recorded `required: false`. Absent on older summaries. */
+  optional_check_failures?: number;
+  /** Recorded pending check observations, across required and optional checks. Absent on older summaries. */
+  pending_checks?: number;
   /**
    * Recorded `checks_passed` rows — the observer's boundary verdict
    * that every required check is known to have passed (the
@@ -4367,8 +4371,7 @@ export interface MergeQueueEvidence {
   /**
    * Recorded `check_observed` rows of any conclusion — the observer's
    * check coverage for the PR. `check_failures` counts the failure
-   * subset of this set; pending and success observations count only
-   * here.
+   * subset of this set; `pending_checks` counts its pending subset.
    */
   check_observations: number;
   /**
@@ -4464,6 +4467,8 @@ function parseMergeEvents(text: string, throughMs = Infinity): { evidence: Map<s
     conflicts: number;
     checkFailures: number;
     requiredCheckFailures: number;
+    optionalCheckFailures: number;
+    pendingChecks: number;
     checkObservations: number;
     checksPassed: number;
     retryKeys: Set<string>;
@@ -4503,7 +4508,7 @@ function parseMergeEvents(text: string, throughMs = Infinity): { evidence: Map<s
       reason = r;
     }
     let conclusion: string | null = null;
-    let required = false;
+    let required: boolean | undefined;
     if (type === 'check_observed') {
       const c = row['conclusion'];
       const req = row['required'];
@@ -4513,7 +4518,7 @@ function parseMergeEvents(text: string, throughMs = Infinity): { evidence: Map<s
         continue;
       }
       conclusion = c;
-      required = req === true;
+      required = req;
     }
     const atOk = Number.isFinite(atMs);
     if (!atOk && !MERGE_UNTIMED_TYPES.has(type)) {
@@ -4531,7 +4536,8 @@ function parseMergeEvents(text: string, throughMs = Infinity): { evidence: Map<s
     }
     const acc = prs.get(key) ?? {
       events: 0, blocked: [], blockedSeen: new Set<string>(), conflicts: 0,
-      checkFailures: 0, requiredCheckFailures: 0, checkObservations: 0,
+      checkFailures: 0, requiredCheckFailures: 0, optionalCheckFailures: 0,
+      checkObservations: 0, pendingChecks: 0,
       checksPassed: 0,
       retryKeys: new Set<string>(), retryFailedKeys: new Set<string>(),
       recuts: 0, autoMerge: null,
@@ -4545,8 +4551,10 @@ function parseMergeEvents(text: string, throughMs = Infinity): { evidence: Map<s
     if (conclusion !== null) acc.checkObservations++;
     if (conclusion === 'failure') {
       acc.checkFailures++;
-      if (required) acc.requiredCheckFailures++;
+      if (required === true) acc.requiredCheckFailures++;
+      if (required === false) acc.optionalCheckFailures++;
     }
+    if (conclusion === 'pending') acc.pendingChecks++;
     if (type === 'checks_passed') acc.checksPassed++;
     if (type === 'retry_requested' || type === 'retry_failed') {
       const head = typeof row['head_sha'] === 'string' ? row['head_sha'].toLowerCase() : '';
@@ -4565,6 +4573,8 @@ function parseMergeEvents(text: string, throughMs = Infinity): { evidence: Map<s
     conflicts: a.conflicts,
     check_failures: a.checkFailures,
     required_check_failures: a.requiredCheckFailures,
+    optional_check_failures: a.optionalCheckFailures,
+    pending_checks: a.pendingChecks,
     checks_passed: a.checksPassed,
     check_observations: a.checkObservations,
     retries: a.retryKeys.size,

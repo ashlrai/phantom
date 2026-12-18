@@ -27,7 +27,6 @@ import {
   isPlainRecord,
   sameStatIdentity as sameIdentity,
   sameStatSnapshot as sameSnapshot,
-  sha256Hex,
   strictCanonicalJson,
 } from './runtime-protocol-shared.js';
 import {
@@ -42,6 +41,7 @@ import {
   RUNTIME_RELEASE_DEPENDENCY_INVENTORY_PATH,
   type RuntimeReleaseDependencyInventoryV2,
 } from './runtime-release-dependency-inventory.js';
+import { sha256Hex } from '../util/sha256.js';
 
 const MANIFEST_DIGEST_DOMAINS = {
   2: 'ashlr:unsigned-runtime-release-manifest:v2',

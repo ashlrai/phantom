@@ -972,7 +972,11 @@ describe('phm node contributor status reads the local registry', () => {
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     const deps: ContributorDeps = { localNodes: async () => [], ghAuth: () => 'ok', ghScopes: () => 'unknown',
       fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok',
-      githubGit: () => 'ok', githubApi: () => 'ok' };
+      githubGit: () => 'ok', githubApi: () => 'ok',
+      // Without this seam status probes the real checkout's dependencies, which
+      // can outlast the 5s budget under load; the timed-out run then logs into
+      // the next test's console spy (its real root replaced '/work/phantom').
+      checkout: async () => ({ present: false, root: null, deps: 'missing' as const }) };
     try {
       expect(await cmdNodeContributor(['status', '--json'], deps)).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ verb: 'status', readOnly: true });

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { realHome } from '../real-home.js';
 import { isPaused, probePauseState } from '../comms/pause.js';
 import { killSwitchOn, readKillSwitch } from '../sandbox/policy.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
+import { readStableRegularTextOrEmpty } from '../util/stable-file-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
   parseCommsConfirmation, parseTeamIdentities, checkSendPolicy,
@@ -81,19 +81,16 @@ export function probeLocalWriteGate(): LocalWriteGateProbe {
   };
 }
 
-export function readLocalSendPolicy(): { teamIdentities: TeamIdentity[]; confirmedByMason: boolean } {
-  const home = realHome();
-  if (!home) return { teamIdentities: [], confirmedByMason: false };
-  const directory = join(home, '.ashlr');
-  const read = (name: string): string => {
-    const result = readStableRegularFile(join(directory, name), {
-      anchorPath: directory, maxFileBytes: 64 * 1024, remainingBytes: 64 * 1024,
-    });
-    return result.ok ? result.text : '';
-  };
+export function readLocalSendPolicy(configDir?: string): { teamIdentities: TeamIdentity[]; confirmedByMason: boolean } {
+  let directory = configDir;
+  if (directory === undefined) {
+    const home = realHome();
+    if (!home) return { teamIdentities: [], confirmedByMason: false };
+    directory = join(home, '.ashlr');
+  }
   return {
-    teamIdentities: parseTeamIdentities(read('agent-network.toml')),
-    confirmedByMason: parseCommsConfirmation(read('comms.toml')),
+    teamIdentities: parseTeamIdentities(readStableRegularTextOrEmpty(directory, 'agent-network.toml', 64 * 1024)),
+    confirmedByMason: parseCommsConfirmation(readStableRegularTextOrEmpty(directory, 'comms.toml', 64 * 1024)),
   };
 }
 

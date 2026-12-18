@@ -91,6 +91,8 @@ export interface UsageHistoryV1 {
   schema: typeof USAGE_HISTORY_SCHEMA; v: 1; generated_at: string;
   source_state: 'healthy' | 'missing' | 'degraded';
   pools: PoolUsageSeries[];
+  evidence?: 'stored-only';
+  readOnly?: true;
 }
 
 export type RecordLedgerUsageStatus = 'recorded' | 'unchanged' | 'failed';
@@ -136,13 +138,25 @@ function lastFor(rows: readonly UsageReading[], pool: string): UsageReading | un
 const row = (r: UsageReading): UsageReading =>
   ({ pool: r.pool, used_pct: r.used_pct, observed_at: r.observed_at, reset_at: r.reset_at, source: r.source });
 
-const ownSchema = (raw: unknown): boolean => raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+const ownSchema = (raw: unknown): raw is { schema: typeof USAGE_HISTORY_SCHEMA; rows: unknown[] } =>
+  raw !== null && typeof raw === 'object' && !Array.isArray(raw)
   && (raw as Record<string, unknown>).schema === USAGE_HISTORY_SCHEMA && Array.isArray((raw as Record<string, unknown>).rows);
+
+function parseUsageHistoryDetails(raw: unknown, nowMs: number): { rows: UsageReading[]; damaged: boolean } {
+  if (raw === undefined) return { rows: [], damaged: false };
+  if (!ownSchema(raw)) return { rows: [], damaged: true };
+  const valid: UsageReading[] = [];
+  let damaged = false;
+  for (const entry of raw.rows) {
+    if (validRow(entry)) valid.push(row(entry));
+    else damaged = true;
+  }
+  return { rows: prune(valid, nowMs), damaged };
+}
 
 /** Valid rows within the last 14 days, oldest first. Malformed rows are dropped. */
 export function parseUsageHistory(raw: unknown, nowMs: number): UsageReading[] {
-  if (!ownSchema(raw)) return [];
-  return prune(((raw as { rows: unknown[] }).rows).filter(validRow).map(row), nowMs);
+  return parseUsageHistoryDetails(raw, nowMs).rows;
 }
 
 function inHistoryWindow(reading: UsageReading, nowMs: number): boolean {
@@ -336,9 +350,10 @@ export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, now
   const run = writes.then(async (): Promise<RecordLedgerUsageResult> => {
     const path = usageHistoryPath(runsDir);
     const raw = await readHistoryFile(path);
-    // Never overwrite a file that exists but cannot be read or is not this schema.
-    if (raw !== undefined && !ownSchema(raw)) return { status: 'unchanged' };
-    const next = appendUsageReadings(parseUsageHistory(raw, nowMs), readings, nowMs);
+    const parsed = parseUsageHistoryDetails(raw, nowMs);
+    // Never overwrite a file that exists but cannot be read, is not this schema, or has malformed rows.
+    if (parsed.damaged) return { status: 'unchanged' };
+    const next = appendUsageReadings(parsed.rows, readings, nowMs);
     if (!next.changed) return { status: 'unchanged' };
     await mkdir(join(runsDir, 'metrics'), { recursive: true, mode: 0o700 });
     await writePrivateFileAtomicallyAsync(`${path}.${randomUUID()}.tmp`, path,
@@ -357,18 +372,26 @@ export async function readUsageSamples(opts: { runsDir?: string; nowMs?: number 
 }
 
 /** Take a fresh ledger reading (recording it), then project every pool's current window. */
-export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string } = {}): Promise<UsageHistoryV1> {
+export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string; storedOnly?: boolean } = {}): Promise<UsageHistoryV1> {
   const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const nowMs = (opts.now ?? Date.now)();
   const result: UsageHistoryV1 = { schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(nowMs).toISOString(), source_state: 'missing', pools: [] };
+  if (opts.storedOnly) {
+    result.evidence = 'stored-only';
+    result.readOnly = true;
+    const raw = await readHistoryFile(usageHistoryPath(runsDir));
+    const { rows, damaged } = parseUsageHistoryDetails(raw, nowMs);
+    result.pools = projectUsageHistory(rows, nowMs).filter(p => opts.pool === undefined || p.pool === opts.pool);
+    result.source_state = damaged ? 'degraded' : rows.length ? 'healthy' : 'missing';
+    return result;
+  }
   try {
     const { readResourceLedger } = await import('./runs-resource-ledger.js');
     const ledger = await readResourceLedger({ runsDir, now: () => nowMs, recordHistory: true });
     const raw = await readHistoryFile(usageHistoryPath(runsDir));
-    const rows = parseUsageHistory(raw, nowMs);
+    const { rows, damaged } = parseUsageHistoryDetails(raw, nowMs);
     const current = ledgerUsageReadings(ledger);
     result.pools = projectUsageHistory(rows, nowMs, current).filter(p => opts.pool === undefined || p.pool === opts.pool);
-    const damaged = raw !== undefined && !ownSchema(raw);
     const persistenceDegraded = ledger.sources.usageHistory === 'degraded';
     result.source_state = damaged || ledger.sources.status === 'degraded' || persistenceDegraded
       ? 'degraded'

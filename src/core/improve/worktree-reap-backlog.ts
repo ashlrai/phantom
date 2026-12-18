@@ -88,7 +88,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { jobTimelines, parseLedgerTs, type JobTimeline } from '../metrics/loop.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
@@ -125,8 +125,6 @@ const MAX_REPO_CHARS = 120;
 const MAX_PROMPT_TALLIES = 4;
 /** Example job ids quoted per cell inside one prompt. */
 const MAX_EXAMPLES = 3;
-/** The fleet's own repository label: reap evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface WorktreeReapItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -188,11 +186,6 @@ export interface WorktreeReapCell {
   lastSeen: string | null;
   /** True when the journal's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

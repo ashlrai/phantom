@@ -91,7 +91,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readDecisionsDetailed,
@@ -114,8 +114,6 @@ export const DECISIONS_FAILURE_MIN_RECORDS = 3;
 export const DECISIONS_MIN_DAYS = 2;
 /** Distinct proposals the records must touch — recurring machinery failure shows across work, not one stubborn proposal. */
 export const DECISIONS_MIN_PROPOSALS = 2;
-/** The fleet's own repository label: decisions evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded engine/model labels are unbounded text; flatten, scrub and cap before use. */
@@ -185,11 +183,6 @@ export interface JudgeFailureCell {
   dayList: string[];
   firstSeen: string | null;
   lastSeen: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded engine/model labels are unbounded text; flatten, scrub and cap before use. */

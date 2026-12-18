@@ -695,7 +695,7 @@ case $POOL in
   { [ -f "$GB" ] && [ ! -L "$GB" ] && [ ! -L "${GB%/grok}" ] && [ "$(stat -f %Lp "${GB%/grok}")" = 700 ] && [ "$(stat -f %Lp "$GB")" = 555 ] \
     && [ "$(shasum -a 256 "$GB" | cut -d' ' -f1)" = "$GB_SHA" ]; } || { echo "REFUSED: vendored grok binary missing, symlinked, wrong mode or sha mismatch"; exit 5; }
   { [ -x "$GB" ] && [ ! -L "$GB" ] && [[ "$(env -i HOME="$GH" PATH=/usr/bin:/bin sandbox-exec "${SB_D[@]}" -f "$KSB" "$GB" --version 2>/dev/null </dev/null)" == "$GV"* ]]; } || { echo "HELD: grok binary is not the pinned version ($GV)"; exit 3; }
-  case "$TIER" in fast) M=grok-4.7-build-fast; GE=; GT=40;; work|mid) M=grok-4.7; GE=; GT=60;; frontier) M=grok-4.7; GE=high; GT=80;; *) echo "HELD: grok tier must be fast, work or frontier"; exit 3;; esac
+  case "$TIER" in fast) M=grok-4.7; GE=; GT=40;; work|mid) M=grok-4.7; GE=; GT=60;; frontier) M=grok-4.7; GE=high; GT=80;; *) echo "HELD: grok tier must be fast, work or frontier"; exit 3;; esac
   [ "$TIER" = mid ] && TIER=work   # rev1e: mid runs and is paced as work
   KQ=$(python3 "$R/bin/grok-pace.py" gate "$J" "$TIER"); [ $? -eq 0 ] || { echo "${KQ:-HELD: grok gate failed}"; exit 3; }
   echo "GROK $J model=$M effort=${GE:-default} max_turns=$GT" >> "$R/$J.base.meta"

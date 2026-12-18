@@ -40,8 +40,9 @@ describe('spend ledger evidence quality', () => {
     const file = fixture(content);
     const json = await run(file, true);
     const human = await run(file, false);
-    expect(json.code).toBe(0);
-    expect(human.code).toBe(0);
+    const expectedCode = evidence === 'degraded' ? 1 : 0;
+    expect(json.code).toBe(expectedCode);
+    expect(human.code).toBe(expectedCode);
     expect(JSON.parse(json.output)).toMatchObject({ status, evidence, counts: { valid, invalid: invalidCount } });
     expect(human.output).toContain(`Evidence: ${evidence}.`);
     for (const output of [json.output, human.output]) {

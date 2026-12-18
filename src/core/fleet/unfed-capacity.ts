@@ -11,14 +11,12 @@ import { diskGateFromPublished, diskGateReading, publishedDiskFreeGb, type RunsD
 import { countOf } from './dispatch-router.js';
 import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
+import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import { admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
-
-/** Same freshness rule as the spend projection: a dispatcher tick in the last two minutes. */
-const STATUS_FRESH_MS = 120_000;
 
 /** The pre-market deferral verdicts dispatchd's disk reuse-only mark
  * precedes: the post-selection deferral and the fix_main/drain
@@ -320,7 +318,7 @@ export interface UnfedReport {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * instant — the same rule metrics-glance and the spend projection apply.
    * Null when no evaluation clock was supplied (market.nowMs): freshness stays
    * unknown rather than guessed.
@@ -504,11 +502,7 @@ function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode 
 export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null, diskGate?: UnfedDiskGate | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const nowMs = market?.nowMs;
-  const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
-    : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(data, market?.nowMs);
   const published = isRecord(data.unfed_capacity) ? data.unfed_capacity : null;
   // status.json's admission block carries dispatchd's codex-local gate
   // verdicts (local_mid, local_mid_cap, codex_local_healthy) — the same

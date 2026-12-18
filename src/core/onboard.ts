@@ -239,8 +239,8 @@ async function stepIndex(cfg: AshlrConfig): Promise<OnboardStep> {
         'No repo roots yet. Point phm at the folder that holds your repos: phm config set roots --json \'["<folder>"]\', then phm index',
       );
     }
-    const { buildIndex, writeIndex } = await import('./index-engine.js');
-    const index = buildIndex(cfg);
+    const { buildIndexAsync, writeIndex } = await import('./index-engine.js');
+    const index = await buildIndexAsync(cfg);
     writeIndex(index);
     const repos = index.items.filter((item) => item.kind === 'repo').length;
     return step(
@@ -1114,6 +1114,7 @@ export function persistOnboardLocalModels(body: unknown): OnboardLocalModelsResu
  */
 export function persistOnboardPlanTier(
   body: unknown,
+  activeConfig?: AshlrConfig,
 ): { ok: true; resourceId: string; planTier: string | null } | { ok: false; error: string } {
   const { resourceId, planTier } = (body ?? {}) as { resourceId?: unknown; planTier?: unknown };
   const entry = RESOURCE_CATALOG.find((r) => r.id === resourceId);
@@ -1129,5 +1130,7 @@ export function persistOnboardPlanTier(
   else planTiers[entry.id] = planTier;
   cfg.onboard = { ...(cfg.onboard ?? {}), planTiers };
   saveConfig(cfg);
+  // The console refreshes status using its active config immediately after saving.
+  if (activeConfig) activeConfig.onboard = cfg.onboard;
   return { ok: true, resourceId: entry.id, planTier };
 }

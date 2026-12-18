@@ -14,6 +14,7 @@ import {
 } from '../core/usage/live/browser.js';
 import { renderFirstReadings, runLiveUsageTick, type LiveTickResult } from '../core/usage/live/engine.js';
 import { isCodexHomePath } from '../core/usage/resource-usage-types.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const USAGE = 'Usage: phm usage live [--json] [--watch] [--browser [--headed]] [--interval <seconds>] [--queue-dir <abs>] [--bus-dir <abs>]';
 
@@ -59,7 +60,7 @@ export async function cmdUsageLive(args: string[], deps: UsageLiveDeps = {}): Pr
     else console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official readouts only.');
   }
   const now = deps.now ?? Date.now;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  const sleep = deps.sleep ?? abortableSleep;
   const firstPath = join(busDir, 'usage-live-first-readings.md');
   let last: LiveTickResult | null = null;
   try {

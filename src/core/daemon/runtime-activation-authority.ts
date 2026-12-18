@@ -34,8 +34,8 @@ import {
   isPathContained as contained,
   isPlainRecord as isRecord,
   sameStatSnapshot as sameSnapshot,
-  sha256Hex as sha256,
 } from './runtime-protocol-shared.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import {
   parseRuntimeReleaseEvidenceEnvelope,
   parseRuntimeReleaseEvidenceTrustRoot,

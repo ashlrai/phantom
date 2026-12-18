@@ -80,7 +80,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerPhase, ledgerPrUrl, ledgerStateTokens } from '../fleet/empty-cause.js';
 import {
@@ -121,8 +121,6 @@ export const SELECTOR_PICK_LAUNCH_GRACE_MS = 24 * 3_600_000;
 const SELECTOR_PICKS_TAIL_BYTES = 2 * 1024 * 1024;
 /** The jobs ledger shares the router outcome fold's bounded tail. */
 const SELECTOR_JOBS_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
-/** The fleet's own repository label: selector evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Pick ids are the READY-line ids — the same RQ-* shape parseCandidates enforces. */
 const SAFE_PICK_ID = /^RQ-[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 /** The writer's recorded basis vocabulary (selector.ts SelectorPick['basis']). */
@@ -161,11 +159,6 @@ export interface SelectorPicksItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

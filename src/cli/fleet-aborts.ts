@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { plainQueueText } from '../core/fleet/queue-status-read.js';
 import { runsRoot } from '../core/metrics/loop-collect.js';
 
 export const FLEET_ABORTS_SCHEMA = 'fleet.aborts.v1';
@@ -42,11 +43,7 @@ export function parseAbortTs(value: unknown): number | null {
 
 function plain(value: unknown): string {
   if (typeof value !== 'string') return 'unknown';
-  const text = Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-  return text || 'unknown';
+  return plainQueueText(value) || 'unknown';
 }
 
 function bump(map: Record<string, number>, key: string): void {

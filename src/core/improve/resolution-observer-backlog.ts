@@ -97,7 +97,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readResolutionObserverCheckpoint,
@@ -108,8 +108,6 @@ import {
 } from '../fleet/resolution-observer.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** The fleet's own repository label: observer health is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: one state-damage cell plus the latest-run-outcome cell. */
 export const RESOLUTION_OBSERVER_MAX_ITEMS = 4;
 /**
@@ -154,11 +152,6 @@ export interface ResolutionObserverItemsOptions {
   nowMs?: number;
   /** Most items one call emits (default RESOLUTION_OBSERVER_MAX_ITEMS). */
   limit?: number;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Mirrors the writer's canonicalTimestamp: a short string Date.parse accepts. */

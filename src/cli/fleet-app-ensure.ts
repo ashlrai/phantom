@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { awaitAppState, FLEET_APPS } from '../core/fleet/app-await.js';
 import { findAppControlScript, findInstalledAppControlScript, type FleetAppExecOptions } from './fleet-app.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 const execFileAsync = promisify(execFile);
 const usage = 'Usage: ashlr fleet app-ensure <app> [--root <dir>] [--timeout-ms <n>] [--interval-ms <n>] [--json]';
@@ -101,15 +102,7 @@ export async function cmdFleetAppEnsure(args: string[], deps: FleetAppEnsureDeps
   if (signal?.aborted) stop('cancelled');
   const deadlineTimer = setTimeout(() => stop('timeout'), timeoutMs);
   // The confirmation wait wakes on abort too, so a stopped run leaves no sleep timer behind.
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => {
-    const wake = (): void => {
-      clearTimeout(timer);
-      scope.signal.removeEventListener('abort', wake);
-      resolve();
-    };
-    const timer = setTimeout(wake, ms);
-    scope.signal.addEventListener('abort', wake, { once: true });
-  }));
+  const sleep = deps.sleep ?? ((ms: number) => abortableSleep(ms, scope.signal));
 
   let attempts = 0;
   let running: boolean | null = null;

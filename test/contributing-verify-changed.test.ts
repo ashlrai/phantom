@@ -160,8 +160,8 @@ describe('contributing verify-changed row', () => {
     expect(agentGuide).toContain('`npm run lint:realio-lane`');
     expect(agentGuide).toMatch(/sibling web test\s+in the same `src\/web-ui\/` directory/);
 
-    expect(ci.jobs['mac-isolated-shards']?.strategy?.matrix?.shard).toEqual([1, 2]);
-    expect(contributing).toMatch(/two duration-balanced shards combined into `mac-isolated`/);
+    expect(ci.jobs['mac-isolated-shards']?.strategy?.matrix?.include?.map((row: { shard: number }) => row.shard)).toEqual([1, 2, 3]);
+    expect(contributing).toMatch(/two duration-balanced macOS shards plus a Linux POSIX shard, combined into `mac-isolated`/);
 
     expect(existsSync(resolve(process.cwd(), 'install.sh'))).toBe(true);
     expect(existsSync(resolve(process.cwd(), 'install.ps1'))).toBe(true);

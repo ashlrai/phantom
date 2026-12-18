@@ -97,6 +97,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
 import { notifyVerseSessionsChanged, passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { readMutationBody, sendInvalid } from './api-http.js';
 import { isBrowserMcpPath } from './browser-types.js';
 import { forgetAgentToolsChat, revokeVerseMcpTurn, verseMcpMintSeq, verseMcpTurnActive } from './verse-mcp-grants.js';
 import { isVerseMcpEndpointPath } from './verse-mcp-types.js';
@@ -1006,10 +1007,6 @@ function isSeatNotReadyError(err: unknown): boolean {
   return err !== null && typeof err === 'object' && (err as { code?: unknown }).code === 'VERSE_SEAT_NOT_READY';
 }
 
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
-
 // ---------------------------------------------------------------------------
 // Body helpers
 // ---------------------------------------------------------------------------
@@ -1714,26 +1711,6 @@ const SESSION_POST_ACTIONS: ReadonlySet<string> = new Set([
 const TERMINATE_KEYS: ReadonlySet<string> = new Set(['confirm']);
 
 /**
- * The gate every POST in this file sits behind, in the same order: 404 unless
- * the server allows dispatch, then the constant-time mutation token + JSON
- * Content-Type, then the body cap (64 KB unless `maxBytes` raises it for the
- * one route that needs more). Null after responding.
- */
-async function readMutationBody(
-  ctx: VerseApiContext,
-  req: IncomingMessage,
-  res: ServerResponse,
-  maxBytes?: number,
-): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  return readJsonBody(req, res, maxBytes);
-}
-
-/**
  * The body cap for POST /api/verse/memory ONLY.
  *
  * The memory file may be VERSE_MEMORY_MAX_BYTES of content, and JSON escaping
@@ -1987,7 +1964,7 @@ async function handleContextRoutes(
         sendJson(res, 200, flagSanitizedMemory(memory));
         return true;
       }
-      const body = await readMutationBody(ctx, req, res, VERSE_MEMORY_BODY_MAX_BYTES);
+      const body = await readMutationBody(ctx, req, res, { maxBytes: VERSE_MEMORY_BODY_MAX_BYTES });
       if (!body) return true;
       if (rejectUnknownKeys(body, MEMORY_WRITE_KEYS, res)) return true;
       const guard = await guardRoot(body['projectPath'], 'projectPath');

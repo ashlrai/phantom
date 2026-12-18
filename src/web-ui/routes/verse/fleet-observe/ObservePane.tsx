@@ -40,6 +40,7 @@ import { commsSender } from './comms-sender.js';
 import { incidentWhen } from './incident-when.js';
 import { incidentTellPrefill } from './incident-tell.js';
 import { laneRows } from './lane-rows.js';
+import { laneStarveSummary, laneStarveTellLabel, laneStarveTellPrefill, starvedText } from './lane-starve.js';
 import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
 import { overflowText } from './list-overflow.js';
 import { mergeJobId } from './merge-job.js';
@@ -87,6 +88,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   const sessions = useMemo(() => readSessions(snapshot), [snapshot]);
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
   const rows = useMemo(() => laneRows(lanes), [lanes]);
+  const starveSummary = useMemo(() => laneStarveSummary(lanes), [lanes]);
   const [laneFilter, setLaneFilter] = useState<string | null>(null);
   const [copyLabel, setCopyLabel] = useState<'Copy summary' | 'Copied' | 'Copy failed'>('Copy summary');
   // A filtered lane that left the snapshot no longer filters (derived, no effect).
@@ -164,14 +166,15 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Lanes">
       <h3 className={styles.title}>Lanes</h3>
+      {starveSummary.text !== null ? <p className={styles.meta} role="status" data-starved="true">{starveSummary.text}</p> : null}
       {rows.length === 0 ? <p className={styles.quiet}>No active lanes.</p> : <table className={styles.table}>
         <thead><tr><th>Lane</th><th className={styles.num}>Running</th><th className={styles.num}>Queued</th><th>State</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.lane} data-tone={row.tone}>
+        <tbody>{rows.map((row) => { const starved = lanes.find((l) => l.lane === row.lane); const starvedNote = starved ? starvedText(starved) : null; return <tr key={row.lane} data-tone={row.tone ?? (starvedNote ? 'warn' : undefined)}>
           <td><button type="button" className={styles.job} aria-pressed={activeLane === row.lane} aria-label={`Show sessions for ${row.lane}`} onClick={() => setLaneFilter(activeLane === row.lane ? null : row.lane)}>{row.lane}</button></td>
           <td className={styles.num}>{row.load}</td>
           <td className={styles.num}>{row.queued}</td>
-          <td>{row.stateText}</td>
-        </tr>)}</tbody>
+          <td>{row.stateText}{starved && starvedNote ? <> · {starvedNote} <button type="button" className={styles.job} aria-label={laneStarveTellLabel(starved)} onClick={() => openInterjectDialog({ prefill: laneStarveTellPrefill(starved) })}>Tell the leaders</button></> : null}</td>
+        </tr>; })}</tbody>
       </table>}
     </section>
 

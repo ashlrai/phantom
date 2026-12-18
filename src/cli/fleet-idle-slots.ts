@@ -5,16 +5,22 @@ import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import { localTimestamp } from '../core/fleet/runs-parked-queue.js';
 
-const usage = `Usage: phm fleet idle-slots [--hours N] [--json]
+const usage = `Usage: phm fleet idle-slots [--hours N] [--max-age-seconds N] [--json]
 Per lane, over the last N hours (default 2) of dispatchd.log ticks: average running,
 launch target (queue/slots.json target tightened by the controller's effective_target shed),
 and idle slot-hours (launch target minus running, summed over tick gaps).
 Gaps over 15 minutes are skipped as dispatcher downtime. dispatchd.log is read as a bounded
 tail sized to the window; --json reports logTruncated/windowTruncated/coveredFrom when the
 tail cannot reach the window start. ASHLR_RUNS_DIR overrides the root.
-Exit 2 on bad flags or when dispatchd.log cannot be read; the failure names the
-probed path — a fleet.idle-slots.v1 error envelope under --json, the same
-sentence in text.`;
+--max-age-seconds N adds an observation-freshness check: latestTickAt and
+latestTickAgeSeconds name the newest fully parsed tick at or before now, and the command
+exits 2 — --json still prints the report — when no usable tick exists or its age exceeds
+N seconds, so a readable but stale log cannot pass as current fleet evidence. A fresh
+tick is dispatcher observation age only; it does not prove a task started or a claim
+exists. Without the flag the exit contract is unchanged.
+Exit 2 on bad flags, when dispatchd.log cannot be read, or when --max-age-seconds is
+unmet; the failure names the probed path — a fleet.idle-slots.v1 error envelope under
+--json, the same sentence in text.`;
 const MAX_GAP_MS = 15 * 60_000;
 
 /**
@@ -48,6 +54,18 @@ export interface FleetIdleSlots {
   windowTruncated: boolean;
   /** Earliest tick line retained in dispatchd.log (ISO), or null when none was read; may precede windowStart. */
   coveredFrom: string | null;
+  /** Newest fully parsed tick at or before the report clock (ISO), or null when the
+   * retained log tail holds none — derived from tick records only, never file mtime,
+   * windowEnd, or timestamp-looking lines whose run payload did not parse. */
+  latestTickAt: string | null;
+  /** Age of latestTickAt in seconds at the report clock; null when no usable tick
+   * exists — unknown stays null, never a fabricated 0. */
+  latestTickAgeSeconds: number | null;
+  /** The freshness budget this read was judged against (--max-age-seconds), or null
+   * when none was requested or the supplied value was not a finite nonnegative number. */
+  maxAgeSeconds: number | null;
+  /** Whether latestTickAt is within maxAgeSeconds; null when no budget was requested. */
+  latestTickFresh: boolean | null;
   lanes: FleetIdleSlotsLane[];
   totalIdleSlotHours: number | null;
 }
@@ -55,6 +73,8 @@ export interface FleetIdleSlotsOptions {
   runsDir?: string;
   hours?: number;
   now?: number;
+  /** Optional observation-freshness budget in seconds; non-finite or negative values are treated as no budget. */
+  maxAgeSeconds?: number | null;
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -110,6 +130,7 @@ export async function readFleetIdleSlots(opts: FleetIdleSlotsOptions = {}): Prom
   const hours = opts.hours ?? 2;
   const now = opts.now ?? Date.now();
   const since = now - hours * 3_600_000;
+  const maxAge = nonNeg(opts.maxAgeSeconds);
   const tailBytes = Math.min(IDLE_SLOTS_LOG_TAIL_MAX_BYTES,
     Math.max(IDLE_SLOTS_LOG_TAIL_MIN_BYTES, Math.ceil(hours * IDLE_SLOTS_LOG_TAIL_BYTES_PER_HOUR)));
   const log = await readLogTail(join(root, 'dispatchd.log'), tailBytes);
@@ -119,16 +140,22 @@ export async function readFleetIdleSlots(opts: FleetIdleSlotsOptions = {}): Prom
 
   const ticks: { ms: number; run: Record<string, number> }[] = [];
   let earliestTickMs: number | null = null;
+  let latestTickMs: number | null = null;
   for (const line of log.text.split(/\r?\n/)) {
     const m = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) tick run=(\{.*?\}) q=\d+ launched=\d+/.exec(line);
     if (!m) continue;
     const ms = localTimestamp(m[1]!).ms;
     if (!Number.isFinite(ms)) continue;
     if (earliestTickMs === null || ms < earliestTickMs) earliestTickMs = ms;
-    if (ms < since || ms > now) continue;
+    // The run payload parses before the window check so freshness can be judged
+    // on every fully parsed tick record in the retained tail — a tick outside
+    // the hours window still dates the dispatcher's last observation, while a
+    // malformed payload or a future stamp is never freshness evidence.
     let parsed: unknown;
     try { parsed = JSON.parse(m[2]!); } catch { continue; }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    if (ms <= now && (latestTickMs === null || ms > latestTickMs)) latestTickMs = ms;
+    if (ms < since || ms > now) continue;
     const run: Record<string, number> = {};
     for (const [lane, n] of Object.entries(parsed)) if (typeof n === 'number' && Number.isFinite(n) && n >= 0) run[lane] = n;
     ticks.push({ ms, run });
@@ -159,9 +186,15 @@ export async function readFleetIdleSlots(opts: FleetIdleSlotsOptions = {}): Prom
   const known = lanes.filter(l => l.idleSlotHours !== null);
   const logTruncated = log.truncated;
   const windowTruncated = logTruncated && !(earliestTickMs !== null && earliestTickMs <= since);
+  const latestTickAgeSeconds = latestTickMs === null ? null : (now - latestTickMs) / 1000;
+  const latestTickFresh = maxAge === null ? null
+    : latestTickAgeSeconds !== null && latestTickAgeSeconds <= maxAge;
   return { schema: 'fleet.idle-slots.v1', hours, windowStart: new Date(since).toISOString(), windowEnd: new Date(now).toISOString(),
     ticks: ticks.length, skippedGaps, logTruncated, windowTruncated,
     coveredFrom: earliestTickMs === null ? null : new Date(earliestTickMs).toISOString(),
+    latestTickAt: latestTickMs === null ? null : new Date(latestTickMs).toISOString(),
+    latestTickAgeSeconds: latestTickAgeSeconds === null ? null : round(latestTickAgeSeconds),
+    maxAgeSeconds: maxAge, latestTickFresh,
     lanes, totalIdleSlotHours: known.length ? round(known.reduce((s, l) => s + l.idleSlotHours!, 0)) : null };
 }
 
@@ -207,6 +240,7 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
     return 2;
   };
   let hours = 2, json = false, seenHours = false;
+  let maxAgeSeconds: number | null = null, seenMaxAge = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json' && !json) { json = true; continue; }
@@ -220,9 +254,23 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
       if (inline === undefined) i++; // skip the separate value token
       continue;
     }
+    // --max-age-seconds <n> and --max-age-seconds=<n> take the same spellings.
+    // N must be a finite nonnegative number — duplicate, missing, overflowing
+    // or malformed values are refused here, before any file is read.
+    const ageInline = arg.startsWith('--max-age-seconds=') ? arg.slice('--max-age-seconds='.length) : undefined;
+    const ageRaw = ageInline ?? (arg === '--max-age-seconds' ? args[i + 1] : undefined);
+    if ((arg === '--max-age-seconds' || ageInline !== undefined) && !seenMaxAge &&
+        ageRaw !== undefined && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(ageRaw)) {
+      const parsed = Number(ageRaw);
+      if (Number.isFinite(parsed)) {
+        maxAgeSeconds = parsed; seenMaxAge = true;
+        if (ageInline === undefined) i++; // skip the separate value token
+        continue;
+      }
+    }
     return usageFail();
   }
-  const report = await readFleetIdleSlots({ ...opts, hours });
+  const report = await readFleetIdleSlots({ ...opts, hours, maxAgeSeconds: maxAgeSeconds ?? opts.maxAgeSeconds ?? null });
   if (!report) {
     // The whole report is this one read, so its failure is classified and
     // answered the way every sibling lane report answers a missing
@@ -234,16 +282,25 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
     console.log(json ? JSON.stringify({ schema: 'fleet.idle-slots.v1', readOnly: true, error }) : error);
     return 2;
   }
-  if (json) { console.log(JSON.stringify(report)); return 0; }
+  // --json still prints the full report when the freshness budget is unmet;
+  // exit 2 is the machine-readable verdict, latestTickFresh the reason.
+  if (json) { console.log(JSON.stringify(report)); return report.latestTickFresh === false ? 2 : 0; }
   const cell = (n: number | null) => n === null ? 'unknown' : String(n);
   const note = report.windowTruncated
     ? report.coveredFrom === null
       ? 'Note: dispatchd.log exceeded the read cap and the retained tail has no tick lines; coverage is unknown.'
       : `Note: dispatchd.log exceeded the read cap; tick coverage starts at ${report.coveredFrom}, inside the ${hours} hour window.`
     : null;
+  const freshness = report.maxAgeSeconds === null ? null
+    : report.latestTickFresh === true
+      ? `Freshness: newest dispatcher tick ${report.latestTickAt} is ${report.latestTickAgeSeconds}s old — within the ${report.maxAgeSeconds}s budget (observation age only; a fresh tick does not prove a task started or a claim exists).`
+      : report.latestTickAt === null
+        ? `Freshness unmet: no valid dispatcher tick at or before ${report.windowEnd} — --max-age-seconds ${report.maxAgeSeconds} has no tick evidence to judge.`
+        : `Freshness unmet: newest dispatcher tick ${report.latestTickAt} is ${report.latestTickAgeSeconds}s old — over the ${report.maxAgeSeconds}s budget; a readable log is not current dispatcher evidence.`;
   console.log([`Idle slots over the last ${hours} hours (${report.ticks} ticks):`,
     ...report.lanes.map(l => `${l.lane}: average running ${cell(l.averageRunning)}, target ${cell(l.target)}, idle ${cell(l.idleSlotHours)} slot-hours`),
     `Total idle: ${cell(report.totalIdleSlotHours)} slot-hours`,
-    ...(note ? [note] : [])].join('\n'));
-  return 0;
+    ...(note ? [note] : []),
+    ...(freshness ? [freshness] : [])].join('\n'));
+  return report.latestTickFresh === false ? 2 : 0;
 }

@@ -209,7 +209,7 @@ export function barRows(rows: readonly CapacityRow[], opts: { healthRead: boolea
         ...(exactCreditBalance === undefined ? {} : { exactCreditBalance }),
         summary: `${row.label}${surfaceLabel}: last known usage · current usage unconfirmed${creditSummary}`,
         detail: [`Recorded ${new Date(history.observedAt).toLocaleString()}`, 'Historical reading; current availability and resets are unconfirmed.',
-          ...(row.engine === 'grok' ? ['Grok Build · native CLI; Grok Bot has a separate allowance.'] : []),
+          ...(row.engine === 'grok' ? ['Grok Build · native CLI; on The X Subscription, Grok Bot, Grok Build and the Grok apps draw from the same weekly usage pool.'] : []),
           ...history.windows.map(window => `${window.id}: ${window.limitReached ? 'limit was flagged' : window.usedPercent === null ? 'usage unknown' : `${usedPercentText(window.usedPercent)} used`}${window.resetsAt ? ` · recorded reset ${new Date(window.resetsAt).toLocaleString()}` : ''}`), ...creditDetail],
       });
       continue;
@@ -243,7 +243,7 @@ export function barRows(rows: readonly CapacityRow[], opts: { healthRead: boolea
       return `${w.label.charAt(0).toUpperCase()}${w.label.slice(1)}: ${used}${reset ? ` · ${!display.usage.current ? 'recorded reset' : 'resets'} ${reset}` : ''}`;
     });
     detail.push(...creditDetail);
-    if (row.engine === 'grok') detail.push('Grok Build · native CLI; Grok Bot has a separate allowance.');
+    if (row.engine === 'grok') detail.push('Grok Build · native CLI; on The X Subscription, Grok Bot, Grok Build and the Grok apps draw from the same weekly usage pool.');
     if (row.windows.length === 0) detail.push('Usage is not reported by this resource.');
     if (row.lastReading) detail.push('Last known usage · latest check failed.');
     if (row.reserve) detail.push(row.reserve.label);
@@ -530,7 +530,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
         <div className={styles.tip}>
           <div className={styles.tipHead}><BrandMark brand="grok" size={14} /><strong>{name}</strong></div>
           <div className={styles.tipSummary}>{preference} · usage unknown</div>
-          <div className={styles.tipLine}>Weekly Bot allowance and reset unknown. Separate from Grok Build and xAI API credits.</div>
+          <div className={styles.tipLine}>Weekly Bot allowance and reset unknown. On The X Subscription, Bot usage shares the weekly pool with Grok Build and the Grok apps; xAI API credits are metered separately.</div>
           <div className={styles.tipLine}>Saved account: {profile.identity.accountId} · agent: {profile.identity.agentId}. Provider binding unverified.</div>
           <div className={styles.tipLine}>Bots may share their account's allowance. Dispatch not verified.</div>
           <div className={styles.tipHint}>Open Proactive agents</div>

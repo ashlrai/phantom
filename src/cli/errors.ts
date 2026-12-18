@@ -5,7 +5,7 @@ import { isTty, makeColors } from './ui.js';
 
 const STACK_FRAME = /^\s+at /;
 
-type ErrnoLike = { code?: unknown; syscall?: unknown; path?: unknown; cause?: unknown };
+type ErrnoLike = { code?: unknown; syscall?: unknown; path?: unknown; port?: unknown; cause?: unknown };
 
 function errnoOf(error: unknown): ErrnoLike | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -74,8 +74,18 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
         return { why: 'a required path argument was not given.', fix: 'Pass it explicitly, e.g. `phm <command> path/to/file` (`phm <command> --help` lists arguments).' };
       }
       break;
-    case 'ECONNREFUSED':
+    case 'ECONNREFUSED': {
+      const port = String(e?.port ?? /:(\d{2,5})\s*$/.exec(message)?.[1] ?? '');
+      if (port === '11434') return { why: 'the local Ollama server is not running.', fix: 'Start it with `ollama serve` (or open the Ollama app), then retry.' };
+      if (port === '1234') return { why: 'the LM Studio local server is not running.', fix: 'In LM Studio open Developer and start the server, then retry.' };
       return { why: 'nothing is accepting connections at that address.', fix: 'Start the service, or run `phm doctor` to see which endpoint is down.' };
+    }
+    case 'ENOMEM':
+    case 'ERR_WORKER_OUT_OF_MEMORY':
+      return { why: 'the machine ran out of memory.', fix: 'Close other apps, narrow the scope (fewer files or a smaller `--limit`), or retry with `NODE_OPTIONS=--max-old-space-size=4096`.' };
+    case 'EXDEV':
+      return { why: `a file cannot be moved between two different disks or volumes${target}.`,
+        fix: 'Keep both paths on one disk (for example `mkdir -p ~/.ashlr/tmp && export TMPDIR=~/.ashlr/tmp`), then retry.' };
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
       return { why: 'the host name could not be resolved (offline, DNS or typo).', fix: 'Check your network with `ping -c1 example.com`, then retry.' };
@@ -126,6 +136,30 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
 /** Message-shaped failures (git, HTTP, SQLite) that carry no errno code. First match wins. */
 type Hint = { why: string; fix: string };
 const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> = [
+  [/Author identity unknown|Please tell me who you are|unable to auto-detect email address/i,
+    { why: 'git does not know who is committing.', fix: 'Run `git config --global user.name "<your name>"` and `git config --global user.email "<you@example.com>"`, then retry.' }],
+  [/GH006|Protected branch update failed|protected branch hook declined/i,
+    { why: 'the branch is protected, so direct pushes are refused.', fix: 'Push a new branch with `git switch -c <new-branch> && git push -u origin <new-branch>`, then open a pull request with `gh pr create`.' }],
+  [/hook declined|(?:pre-commit|commit-msg|pre-push) hook (?:failed|exited|returned)/i,
+    { why: 'a git hook or a server-side check rejected the change.', fix: 'Read the hook output just above this error, fix what it reports, and retry (do not bypass hooks with `--no-verify`).' }],
+  [/GH001|exceeds GitHub's file size limit|this exceeds GitHub/i,
+    { why: 'a file in the push is over GitHub\'s 100 MB limit.', fix: 'Untrack it with `git rm --cached <file>`, add it to `.gitignore`, run `git commit --amend`, and push again.' }],
+  [/has no upstream branch|no upstream configured/i,
+    { why: 'this branch has not been pushed yet, so git has nowhere to push or pull.', fix: 'Run `git push --set-upstream origin "$(git branch --show-current)"`, then retry.' }],
+  [/remote: Permission to \S+ denied to|requested URL returned error: 403/i,
+    { why: 'your GitHub account cannot push to that repository.', fix: 'Check the signed-in account with `gh auth status`; without write access fork it with `gh repo fork --remote`, then push there.' }],
+  [/shallow update not allowed|--unshallow|fatal: no merge base/i,
+    { why: 'this clone is shallow, so git is missing the history it needs.', fix: 'Fetch the full history with `git fetch --unshallow`, then retry.' }],
+  [/a pull request for branch "[^"]+" into branch "[^"]+" already exists|pull request[^\n]*already exists/i,
+    { why: 'a pull request for this branch is already open.', fix: 'Open it with `gh pr view --web`, or push more commits to the same branch to update it.' }],
+  [/gpg failed to sign the data|failed to write commit object/i,
+    { why: 'git could not sign the commit (gpg agent not reachable or key missing).', fix: 'Run `export GPG_TTY=$(tty)`, `gpgconf --kill gpg-agent` and check `gpg --list-secret-keys`, then retry (keep signing on).' }],
+  [/SQLITE_CANTOPEN|unable to open database file/i,
+    { why: 'a local database file or its folder cannot be opened (missing folder, permissions or full disk).', fix: 'Run `mkdir -p ~/.ashlr && chmod u+rwx ~/.ashlr`, check space with `df -h`, then `phm doctor`.' }],
+  [/model ['"]?([\w.:/-]+)['"]? not found,? try pulling/i,
+    (m) => ({ why: `the local model ${m[1]} has not been downloaded.`, fix: `Run \`ollama pull ${m[1]}\`, then retry.` })],
+  [/EBADENGINE|Unsupported engine|engine "node" is incompatible/i,
+    { why: 'this Node.js version is too old (Phantom needs 22.15 or newer).', fix: 'Check `node --version`, install Node 22.15+ (for example `nvm install 22`), then reinstall.' }],
   [/not a git repository/i, { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' }],
   [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
     { why: 'another git process is running here, or one crashed and left a lock file.',
@@ -196,6 +230,76 @@ function explainMessage(message: string): Hint | null {
 }
 
 /**
+ * Verbs people type from other CLIs that Phantom spells differently. Checked
+ * before the edit-distance suggestion, which would otherwise answer `kill`
+ * with `phm skills`. Every target is a real command (test/cli-error-hints.test.ts
+ * keeps them in step with the completions list).
+ */
+const VERB_REDIRECTS: Record<string, string> = {
+  stop: 'To halt the loop use `phm daemon pause` (narrow, undo with `phm daemon resume`); to stop everything use `phm authority stop` (undo with `phm authority clear-stop`).',
+  kill: 'To halt the loop use `phm daemon pause` (narrow, undo with `phm daemon resume`); to stop everything use `phm authority stop` (undo with `phm authority clear-stop`).',
+  pause: 'Use `phm daemon pause` to halt autonomous dispatch; undo with `phm daemon resume`.',
+  resume: 'Use `phm daemon resume` to lift a pause, or `phm run --resume <id>` to continue a saved run (`phm runs` lists them).',
+  start: 'Use `phm daemon start --once --dry-run` to preview a tick, or `phm run "<goal>"` to start work.',
+  retry: 'Continue a saved run with `phm run --resume <id>`; `phm runs` lists them.',
+  rerun: 'Continue a saved run with `phm run --resume <id>`; `phm runs` lists them.',
+  history: 'Past runs: `phm runs`. What the fleet did: `phm log --since 6h`.',
+  logs: 'What the fleet did: `phm log --since 6h` (every event: `phm worklog`).',
+  tail: 'What the fleet did: `phm log --since 6h` (every event: `phm worklog`).',
+  cost: 'Spend and usage readings: `phm usage` or `phm spend`.',
+  costs: 'Spend and usage readings: `phm usage` or `phm spend`.',
+  model: 'List the model ids you can use with `phm router models`; local models are under `phm models`.',
+  chat: 'Ask a one-off question with `phm ask "<question>"`.',
+};
+
+/** What to run instead of an unknown top-level verb, or null when it is just a typo. */
+export function unknownCommandRedirect(cmd: string): string | null {
+  return Object.hasOwn(VERB_REDIRECTS, cmd) ? VERB_REDIRECTS[cmd]! : null;
+}
+
+/**
+ * `phm daemon start` refuses with a machine-readable code. Say what it means
+ * and the command that gets past it. Codes this table does not know still
+ * get the generic readiness check. Never loosens the refusal itself.
+ */
+export function explainDaemonRefusal(code: string): { why: string; fix: string } {
+  const doctor = 'Run `phm daemon doctor` to see what the daemon is waiting on.';
+  if (code === 'activation-permit-cannot-authorize-requested-start-shape') {
+    return { why: 'a live start is only authorised for a single plain tick; `--drain` and `--limit` cannot be authorised.',
+      fix: 'Preview with `phm daemon start --once --dry-run`, or drop `--drain`/`--limit` and use `phm daemon start --once`.' };
+  }
+  if (code === 'no-trusted-activation-roots' || code === 'permit-key-not-trusted' || code === 'invalid-trust-root-set') {
+    return { why: 'this build has no trusted key that can authorise a live daemon start.',
+      fix: 'Preview with `phm daemon start --once --dry-run`; for a resident daemon use `phm authority resident status`.' };
+  }
+  if (code === 'kill-switch-is-on') {
+    return { why: 'the global Stop (`~/.ashlr/KILL`) is engaged.', fix: 'Check why it was set, then clear it with `phm authority clear-stop`.' };
+  }
+  if (code === 'daemon-reentrancy-guard') {
+    return { why: 'this shell is already inside a daemon or swarm run (ASHLR_IN_DAEMON or ASHLR_IN_SWARM is set).', fix: 'Open a fresh terminal, or run `unset ASHLR_IN_DAEMON ASHLR_IN_SWARM`, then retry.' };
+  }
+  if (code === 'daemon-singleton-lock-busy' || code === 'persisted-resident-owner-not-stale') {
+    return { why: 'another daemon already holds the lock for this home folder.', fix: 'See who with `phm daemon status`; if it is dead, `phm daemon doctor --clear-stale`.' };
+  }
+  if (code === 'permit-expired') {
+    return { why: 'the activation permit has expired.', fix: `Ask the owner for a fresh permit. ${doctor}` };
+  }
+  if (code === 'activation-permit-v1-unsupported-on-windows') {
+    return { why: 'permit-based activation is not available on Windows.', fix: 'Preview with `phm daemon start --once --dry-run`, or run the daemon on macOS or Linux.' };
+  }
+  if (code === 'standing-runtime-unavailable' || code === 'standing-lane-unavailable') {
+    return { why: 'the standing grant could not be opened or its fleet mirrors installed.', fix: 'Check it with `phm authority resident status`, then retry.' };
+  }
+  if (code.startsWith('daemon-state-') || code === 'stale-resident-state-recovery-failed') {
+    return { why: 'the daemon state file is unreadable or stale.', fix: 'Run `phm daemon doctor --clear-stale`, then retry.' };
+  }
+  if (code === 'guard-health-degraded') {
+    return { why: 'a safety guard reports degraded health, so a live start is refused.', fix: doctor };
+  }
+  return { why: `the start was refused (${code}).`, fix: doctor };
+}
+
+/**
  * The one-line usage error for the first option `command` does not accept, or
  * `null` when every option is accepted. Names the token, suggests the closest
  * accepted option for a typo (`--jsn` -> `--json`) and points at `--help`, so
@@ -218,10 +322,42 @@ export function cliErrorMessage(error: unknown): string {
   return scrubSecrets(hint ? `${base}\nWhy: ${hint.why}\nFix: ${hint.fix}` : base);
 }
 
+export function isCliDebug(): boolean {
+  return process.argv[2] === '--debug';
+}
+
+function debugStackFrames(error: unknown): string | null {
+  if (!isCliDebug() || !(error instanceof Error)) return null;
+  const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
+  return frames?.length ? scrubSecrets(frames.join('\n')) : null;
+}
+
+export function writeDebugStack(error: unknown): void {
+  const frames = debugStackFrames(error);
+  if (frames) process.stderr.write(frames + '\n');
+}
+
+export function writeCliError(message: string, error?: unknown): void {
+  process.stderr.write(makeColors(isTty()).red('error: ') + message + '\n');
+  writeDebugStack(error);
+}
+
 export function reportCliError(message: string, error?: unknown): void {
   console.error(makeColors(isTty()).red('error: ') + message);
-  if (process.argv[2] === '--debug' && error instanceof Error) {
-    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
-    if (frames?.length) console.error(scrubSecrets(frames.join('\n')));
-  }
+  const frames = debugStackFrames(error);
+  if (frames) console.error(frames);
+}
+
+export function configLoadErrorMessage(error: unknown): string {
+  return (
+    `Could not load Phantom configuration (${cliErrorMessage(error)}). ` +
+    'Fix or move aside ~/.ashlr/config.json (under $ASHLR_HOME when set), then verify with `phm config list` or `phm doctor`.'
+  );
+}
+
+export function moduleUnavailableMessage(command: string, moduleLabel: string): string {
+  return (
+    `\`phm ${command}\` could not load ${moduleLabel}, so this Phantom install looks incomplete or out of date. ` +
+    `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`
+  );
 }

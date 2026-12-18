@@ -45,6 +45,13 @@ const USAGE = `Usage:
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
   const val = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
+  // --help / -h print usage on stdout and exit 0 without running the verb.
+  // README points at `phm improve propose`; its `--help` used to exit 2.
+  if (args.includes('--help') || args.includes('-h')) {
+    const usage = { experiment: EXPERIMENT_USAGE, knowledge: KNOWLEDGE_USAGE, nightly: NIGHTLY_USAGE, learning: LEARNING_USAGE }[args[0] ?? ''];
+    console.log(usage ?? USAGE);
+    return 0;
+  }
   switch (args[0]) {
     case 'propose': return propose(args, val);
     case 'register': return register(args[1]);
@@ -841,7 +848,7 @@ function observeEvidenceDegraded(report: ExperimentObserveReport): boolean {
  * Per-experiment arm-outcome evidence (src/core/improve/experiment-observe.ts):
  * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
  * and reports each declared arm's completed count against the record's
- * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
+ * minCompletedPerArm floor plus the standing outcome tallies —
  * the completedPerArm/observedDelta evidence an expand event needs,
  * including each measured column's candidate-minus-control difference so
  * the caller picks the column rather than doing the arithmetic by hand.
@@ -907,7 +914,14 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   } else {
     for (const arm of ['candidate', 'control'] as const) {
       const a = r.arms[arm];
-      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'} ${formatExperimentArmReview(a)}`);
+      console.log([
+        `  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed}`,
+        `resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'}`,
+        `ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`,
+        `launch_fail=${a.launch_fail_rate ?? 'unknown'} launch_retry=${a.launch_retry_rate ?? 'unknown'} launch_give_up=${a.launch_give_up_rate ?? 'unknown'}`,
+        `revert_rate=${a.revert_rate ?? 'unknown'}`,
+        formatExperimentArmReview(a),
+      ].join(' '));
     }
     for (const d of r.arms.deltas) {
       console.log(`  delta ${d.column}: candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} diff=${d.delta ?? 'unknown'} (n=${d.candidate_n}/${d.control_n})`);

@@ -4,6 +4,20 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { enableCompileCache } from 'node:module';
+import { readFileSync } from 'node:fs';
+
+// Version does not need the application graph. Keep help in the dispatcher.
+const args = process.argv.slice(2);
+const worker = args.indexOf('--_worker');
+if (worker !== -1) args.splice(worker, 1);
+if (['version', '--version', '-v'].includes(args[0]) && !args.slice(1).some(arg => arg === '--help' || arg === '-h')) {
+  let version = process.env.ASHLR_VERSION;
+  if (!version) {
+    try { version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; }
+    catch { version = 'unknown'; }
+  }
+  console.log(version);
+} else {
 
 // Warm-start speedup: cache compiled bytecode for the dist/ module graph so
 // V8 skips recompilation on the next run. enableCompileCache exists on every
@@ -16,3 +30,4 @@ const here = dirname(fileURLToPath(import.meta.url));
 // Use a file:// URL, not a raw path: on Windows `import('C:\\...')` throws
 // ERR_UNSUPPORTED_ESM_URL_SCHEME (the drive letter parses as a protocol).
 import(pathToFileURL(resolve(here, '../dist/cli/index.js')).href);
+}

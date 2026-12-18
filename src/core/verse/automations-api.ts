@@ -26,6 +26,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+import { sendInvalid, sendNotFound } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
@@ -67,14 +68,6 @@ export interface AutomationsApiDeps {
   schedulerRunning?: () => boolean;
   /** Tests: bypass the socket-address check (supertest-style fakes). */
   isLoopback?: (req: IncomingMessage) => boolean;
-}
-
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
-
-function sendNotFound(res: ServerResponse, what: string): void {
-  sendJson(res, 404, { error: `not found: ${what}` });
 }
 
 function hasNoQuery(req: IncomingMessage, res: ServerResponse): boolean {

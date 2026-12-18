@@ -9,7 +9,9 @@ import type { PoolUsageSeries } from '../../../../core/fleet/usage-history.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
 import { PoolWindow, type WindowRead } from './PoolWindow.js';
 import { WindowBar } from '../../../components/primitives/WindowBar.js';
+import { openInterjectDialog } from '../fleet/interject-dialog-store.js';
 import { KIND_WORD, poolBar, poolFacts, poolGroup, scopeLine, scopeName } from './pools-board-model.js';
+import { poolNeedsTell, poolTellPrefill } from './pool-tell.js';
 import styles from './fleet-pools.module.css';
 
 export const localTime = (iso: string | null): string => {
@@ -43,6 +45,7 @@ export function PoolItem({ row, view, windows, stale = false }: { row: PoolRow; 
       <span className={styles.summary}>{stale ? 'Current reading unavailable.' : row.summary}</span>
     </div>
     {!stale ? <>
+      {poolNeedsTell(row) ? <button type="button" className={styles.tellButton} aria-label={`Tell the leaders about pool ${row.id}`} onClick={() => openInterjectDialog({ prefill: poolTellPrefill(row) })}>Tell the leaders</button> : null}
       {/* Only a plan window is a share of something: a credit balance or an unmetered lane gets no bar. */}
       {row.kind === 'subscription' ? <p className={styles.pace} data-over={pace.verdict === 'over' || undefined}>{pace.line}</p> : null}
       {row.kind === 'subscription' ? <PoolBar row={row} /> : null}

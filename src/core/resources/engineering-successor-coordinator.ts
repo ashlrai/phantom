@@ -1,11 +1,14 @@
 /** Bounded successor intake. Proposal effects use the existing account ledger;
  * engineering effects remain exclusively owned by the existing supervisor. */
 import { mkdirSync } from 'node:fs';
+import os from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { canonical, digest, inspectPrivateDirectory } from '../universe/artifacts.js';
 import { writeImmutablePrivateRecord } from '../util/immutable-private-record-store.js';
+import { assurePrivateStoragePath } from '../util/private-storage.js';
+import { readDirectoryIdentity, sameDirectoryIdentity } from '../verse/preferences.js';
 import { pinResourceConsoleProject, matchesResourceConsoleProject } from './console-projects.js';
 import { validateResourcePool } from './pool-policy.js';
 import { resourceAdmissionPreflight, resourcePoolStatus, runResourceTask, validateResourceTask } from './pool-runtime.js';
@@ -23,6 +26,36 @@ export { validateResourceEngineeringSuccessorCoordinatorConfig, parseResourceEng
 
 const MAX_OUTPUT = 16 * 1024;
 function fail(message: string): never { failResourceSupervisor('UNAVAILABLE', message); }
+
+function prepareSuccessorDirectories(root: string, parent: string, directory: string): void {
+  inspectPrivateDirectory(root);
+  const windows = os.platform() === 'win32';
+  const pins = new Map<string, ReturnType<typeof readDirectoryIdentity>>();
+  function requireStableDirectories(): void {
+    for (const [path, identity] of pins) {
+      if (!sameDirectoryIdentity(identity, readDirectoryIdentity(path))) fail('Successor directory unavailable');
+    }
+  }
+  if (windows) {
+    pins.set(root, readDirectoryIdentity(root));
+    if (!assurePrivateStoragePath(root, 'directory', 'inspect-owned', { anchorPath: root }).ok) fail('Successor directory unavailable');
+    requireStableDirectories();
+  }
+  for (const path of [parent, directory]) {
+    let created = false;
+    try { mkdirSync(path, { mode: 0o700 }); created = true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    inspectPrivateDirectory(path);
+    if (windows) {
+      pins.set(path, readDirectoryIdentity(path));
+      requireStableDirectories();
+      // Only a successful, non-recursive mkdir authorizes setting this directory's DACL.
+      if (!assurePrivateStoragePath(path, 'directory', created ? 'secure-created' : 'inspect-existing',
+        { anchorPath: root }).ok) fail('Successor directory unavailable');
+      requireStableDirectories();
+    }
+  }
+}
 
 export function createResourceEngineeringSuccessorCoordinator(options: Options): { snapshot(): Snapshot; observationScope(): JournalScope; start(): void; close(): Promise<void> } {
   const required = ['root', 'config', 'pool', 'bindings', 'cwd', 'supervision', 'readAdmissionEvidence', 'host'];
@@ -45,9 +78,8 @@ export function createResourceEngineeringSuccessorCoordinator(options: Options):
   if (initial.sourceState !== 'healthy' || initial.configId !== config.supervisionId || !isEngineeringHash(initial.configDigest) || !initial.admission ||
     !['idle', 'running', 'paused', 'completed', 'timed-out'].includes(initial.state) || !Number.isFinite(Date.parse(initial.deadlineAt))) fail('Successor requires an available appendable supervisor');
   const cwdBinding = pinResourceConsoleProject({ id: 'proposal', label: 'Proposal workspace', workspace: cwd });
-  inspectPrivateDirectory(root);
   const parent = join(root, 'engineering-successors'), directory = join(parent, config.supervisionId);
-  for (const path of [parent, directory]) { try { mkdirSync(path, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; } inspectPrivateDirectory(path); }
+  prepareSuccessorDirectories(root, parent, directory);
   const acquired = acquireLocalStoreLockWithOutcome(join(directory, '.execution.lock'), 0, { anchorPath: directory, exactPrivateStorage: true });
   if (acquired.state !== 'acquired') fail('Successor coordinator already owned or unavailable');
   const records = engineeringSuccessorRecordStore(directory); let started = false, closing = false, faulted = false;

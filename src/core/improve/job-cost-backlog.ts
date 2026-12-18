@@ -89,7 +89,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -128,8 +128,6 @@ export const JOB_COST_MIN_CORRUPT = 3;
  * as a lower bound rather than silently read as complete.
  */
 export const JOB_COST_TAIL_BYTES = 8 * 1024 * 1024;
-/** The fleet's own repository label: cost evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Job ids name log files; the same bounded shape the sibling jobs-ledger readers enforce. */
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Lane ids join in the producer's bounded identifier shape. */
@@ -626,7 +624,7 @@ function jobCostItem(cell: JobCostCell, repo: string): CloudBacklogItem {
 export async function jobCostBacklogItems(opts: JobCostItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || (repo.split('/').pop() ?? repo).trim().toLowerCase() !== FLEET_REPO_NAME) return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const nowMs = opts.now ?? Date.now();
     const windowMs = opts.windowMs !== undefined && Number.isFinite(opts.windowMs) && opts.windowMs > 0
       ? opts.windowMs

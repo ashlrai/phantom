@@ -74,7 +74,7 @@
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { ashlrHome, ashlrHomePath, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, ashlrHomePath, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { quality } from '../metrics/scoring.js';
 import type { PrRef, TelemetryEvent } from '../metrics/telemetry.js';
@@ -99,8 +99,6 @@ export const TELEMETRY_QUALITY_MIN_DAYS = 2;
 export const TELEMETRY_QUALITY_CORRUPT_MIN_ROWS = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: telemetry evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 
 export interface TelemetryQualityItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -410,11 +408,6 @@ function corruptItem(invalidRows: number, journalLabel: string, truncated: boole
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

@@ -78,7 +78,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -108,11 +108,6 @@ export const BOT_HANDOFF_SEAT_MIN_DAYS = 2;
 export const BOT_HANDOFF_REF_MIN_ROWS = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: seat evidence is this install's bots. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 export interface BotHandoffItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */

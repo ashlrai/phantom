@@ -90,7 +90,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { jobKind } from '../fleet/slot-yield.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
@@ -115,8 +115,6 @@ export const QUEUE_STEER_MIN_ROWS = 3;
 export const QUEUE_STEER_MIN_DAYS = 2;
 /** Journal path under the runs dir: queue/dispatch-events.log — the only file the steer writers append to (never the runs-ROOT file, a different stream). */
 export const QUEUE_STEER_EVENTS_RELATIVE = 'queue/dispatch-events.log';
-/** The fleet's own repository label: steer evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Distinct job-id samples quoted on a cell before the remainder is summarized. */
@@ -147,11 +145,6 @@ const REPO_CELL = /^[\w.-]+$/;
 
 const cellText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
 
 /** One parsed in-window steer row. */
 export interface QueueSteerRow {

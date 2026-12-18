@@ -108,7 +108,11 @@ const COORDINATION_SUB_EFFECTS: Readonly<Record<string, FleetVerbEffect>> = {
 //   review-take takeReview claims the picked PR on the coordination ledger
 //               through claimFleetWork (core/fleet/review-take.ts); the
 //               claim is advisory but it is a ledger write.
+// teammate-tasks is a pure alias of imessage-tasks (it delegates to
+// cmdFleetImessageTasks), so its own file carries no write signal; it takes
+// the delegate's effect: enqueue/cancel/dispatch apply only behind --apply.
 const VERB_EFFECT_OVERRIDES: Readonly<Record<string, FleetVerbEffect>> = {
+  'teammate-tasks': 'apply-gated',
   'owner-pull': 'writes',
   'proof': 'writes',
   'open-prs': 'writes',
@@ -181,7 +185,7 @@ const READ_ONLY_HELPERS = new Set([
   // Pure resolvers and projections: read-only git rev-parse probes, path/owner
   // resolution, report-row builders and the read-only update-feed diagnosis.
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
-  'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateFeedDiagnosis',
+  'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateWhy',
   'runPrecheckBatch', 'runCodingEvidenceCli', 'runBranches', 'runHead', 'runEventLogPath',
   // runCommsRequestsCli is the shared comms-requests parse-and-render both
   // `phm comms requests` and `ashlr fleet comms-requests` dispatch through —

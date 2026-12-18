@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { parseBridgeSubject } from './path-job-history.js';
+import { parseBridgeSubject } from './job-path-history.js';
 
 const exec = promisify(execFile);
 type Git = (args: string[]) => Promise<string>;

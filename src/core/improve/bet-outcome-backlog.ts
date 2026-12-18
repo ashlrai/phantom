@@ -72,7 +72,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { foldBets, type Bet } from '../metrics/bets.js';
 import { readTail } from '../metrics/loop-collect.js';
@@ -104,8 +104,6 @@ export const BET_OUTCOME_FUTURE_SKEW_MS = 60_000;
 const BET_OUTCOME_LEDGER_MAX_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: bet evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger-recorded text is unbounded; flatten, scrub and cap before use. */
 const MAX_FIELD_CHARS = 96;
 /** Kill-reason snippet quoted per example bet inside one prompt. */
@@ -163,11 +161,6 @@ export interface BetOutcomeCell {
   /** ISO bounds of the cell's scorer-killed decisions; null when none carried a timestamp. */
   firstDecided: string | null;
   lastDecided: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

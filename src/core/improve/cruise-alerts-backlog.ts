@@ -66,7 +66,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -87,8 +87,6 @@ const CRUISE_ALERTS_JOURNAL_RELATIVE = join('metrics', 'cruise-alerts.jsonl');
 const CRUISE_ALERT_KIND = 'runaway_daemon';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: alert evidence is this install's host and fleet, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Five-minute future skew tolerance for clock drift between the writer's host and the reader, matching the sibling folds. */
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
 /** Process names are comm-style strings (macOS app names carry spaces and parentheses); anything past this bound is foreign and the row is skipped. */
@@ -140,11 +138,6 @@ export interface CruiseAlertCell {
   lastSeen: string | null;
   /** True when the journal's bounded tail cut older records: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const finite = (value: unknown): number | null =>

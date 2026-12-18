@@ -72,7 +72,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   CI_METRICS_SYNC_MIN_AGE_MS,
@@ -82,7 +82,6 @@ import {
 } from '../ci-metrics.js';
 import { FLEET_REPOS } from '../portfolio/restock-lint.js';
 
-const FLEET_REPO_NAME = 'phantom';
 const MAX_TITLE_CHARS = 200;
 const MAX_REPO_CHARS = 120;
 
@@ -110,11 +109,6 @@ export const CI_METRICS_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const NO_CHANGE = 'If the file has rolled forward — a fresh generatedAt, the repo\'s newest pair measured under the bar or a green finally recorded after its reds, the sync writing again, or the repo left the fleet — the newest read holds none of the firing signals, report no-change and name the evidence.';
 
 const EVIDENCE = 'The evidence is ~/.ashlr/ci-metrics.json under the OS home ($ASHLR_HOME when absolute, else ~/.ashlr): one CiMetrics document {v:1, generatedAt, target_s, repos{repo:{repo, daily_ttg_s, lastRedRunId, lastGreenRunId}}} — computeDailyTtgS (src/core/ci-metrics.ts) pairs each fleet repo\'s red \'CI\' event=schedule runs on master to the next green one and records the seconds between their completed_at values as daily_ttg_s (null when no pair was measured), mergeCiMetrics folds each fresh pass over the retained file, and syncCiMetrics is the scheduled leg — the cloud tick\'s hourly ciMetrics job gated on the saved generatedAt stamp against CI_METRICS_SYNC_MIN_AGE_MS (20 h) — while `phm ci-metrics` is the manual verb that prints the same document. Until this feed the file\'s only consumers were point-in-time surfaces — the world model\'s ci.repos / ci.medianDailyTtgSeconds projection (src/core/world/read.ts, src/core/world/project.ts) — so a repo whose scheduled daily CI keeps failing to recover to green, a recovery that took days of cycles, or a sync that stopped refreshing never became work.';
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 

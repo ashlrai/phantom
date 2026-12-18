@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates seventy-seven local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -1844,6 +1844,30 @@
  *               one 'unavailable', and off-contract filenames or
  *               damaged ledger rows 'degraded' with the proven
  *               incidents as a floor. Act: `phm autofix --json`.
+ *   cos-intake  chief-of-staff intake jobs still owed a worker pass, a
+ *               finish or a replay — the unsettled `cos-*` rows of the
+ *               shared job queue (`<runsDir>/queue/queue.v1.json`, the
+ *               store `cosQueueStore`/`phm queue` read). Until now an ask
+ *               queued by `phm fleet cos ask` or a channel receiver was
+ *               invisible here until a draft existed. Each unsettled job
+ *               lists once — warn `cos-intake-waiting` (READY and any other
+ *               unsettled non-claimed status), info `cos-intake-held`
+ *               (HOLD), warn `cos-intake-claimed` (a claim with no
+ *               recorded finish: a pass may be in flight or may have
+ *               died — never guessed), warn `cos-intake-blocked` (a failed
+ *               attempt no covering replay descendant carries) — `since`
+ *               the store's own recorded clock (null where it keeps none,
+ *               e.g. a fresh READY), `expiresAt` null. Cos membership is
+ *               proven as `pickCosJob` proves it: a `cos-intake` route in
+ *               `acceptance` plus a `cos-<32 hex>` root reachable through
+ *               `replayOf`; the `--job` citation is that root id. A
+ *               verified-absent queue document is 'missing'; an unsafe,
+ *               unreadable, oversized or non-`queue.v1` one 'unavailable';
+ *               a malformed row or an unresolvable replay chain
+ *               'degraded' with the proven jobs as a floor. No item is
+ *               Mason-blocking. Act: `phm fleet cos status <id> --json`,
+ *               then `phm fleet cos-work --json` or
+ *               `phm queue replay --failed`.
  *   cos-delivery  chief-of-staff reply deliveries still owed a reconcile
  *               verdict — the `<runsDir>/cos/<id>.delivery.json` claims
  *               `deliverCosResult` writes on approval and
@@ -2108,7 +2132,8 @@ import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJ
 import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
 import { readHolds, readPendingProposals, readStagedPins, readTeamApprovals, type HoldItem, type ProposalApprovalItem, type StagedPinItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
-import { cosDir, isCosJobId } from '../cos/intake.js';
+import { cosDir, isCosJobId, parseCosIntakeRoute, resolveCosRunsDir } from '../cos/intake.js';
+import { isEnoent, QUEUE_JOB_ID_PATTERN, QUEUE_STATUSES } from '../queue/schema.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead, readOwnerApprovals, type OwnerApprovals } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
@@ -2128,6 +2153,7 @@ import { readBusMirrorLag, type BusMirrorLagRead } from '../fleet/bus-mirror-dis
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
 import { readPlanLogReplies } from '../fleet/mason-outbox.js';
+import { readBoardNotifyAttemptsJournal, type BoardNotifyAttemptsRead } from '../fleet/work-board-notify.js';
 import { loadConfigReadOnly, loadConfigReadOnlyStrict } from '../config.js';
 import type { AshlrConfig } from '../types.js';
 import { assertMetadata } from '../connectors/profile.js';
@@ -2289,12 +2315,12 @@ const LEADER_REPLIES_LEDGER_MAX_BYTES = 1024 * 1024;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'teammate-findings', 'owner-thread',
-  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'imessage-ack-sends', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'imessage-ack-sends', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'board-notify', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'slack-outbound', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'channels', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
-  'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
+  'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-intake', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
   'orchestration', 'bus-mirror', 'leader-office', 'store-capacity'
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
@@ -2318,7 +2344,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, the `slack-outbound` source into its unconfirmed-send, refused-send, halted-pass and degraded-pass split, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, the `cos-intake` source into its waiting/held/claimed/blocked split, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, the `slack-outbound` source into its unconfirmed-send, refused-send, halted-pass and degraded-pass split, the `board-notify` source into its refused/unavailable/no-sender send and plan-drop split, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — and `work-claims` reports each expired unsettled journal row once as `work-claim-expired` — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -2326,6 +2352,7 @@ export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'teammate-finding-owed', 'teammate-patch-owed', 'teammate-findings-unreadable', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'imessage-ack-send-failed', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
+  'board-notify-send-refused', 'board-notify-send-unavailable', 'board-notify-send-no-sender', 'board-notify-plan-dropped',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain',
@@ -2334,7 +2361,7 @@ export const UNIFIED_INBOX_KINDS = [
   'leader-reply-failed', 'leader-reply-orphaned', 'leader-reply-unclaimed',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
-  'claim-unbound', 'claim-notice-pending',
+  'claim-unbound', 'claim-notice-pending', 'claim-notice-delivery-unproven',
   'send-gate-kill', 'send-gate-pause', 'devin-consumption-unconfirmed', 'devin-task-waiting', 'devin-task-failed', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
@@ -2346,6 +2373,7 @@ export const UNIFIED_INBOX_KINDS = [
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
   'autofix-incident-failed', 'autofix-incident-open',
+  'cos-intake-waiting', 'cos-intake-held', 'cos-intake-claimed', 'cos-intake-blocked',
   'cos-delivery-uncertain', 'cos-delivery-orphaned',
   'node-pool-blocked', 'node-pool-waiting', 'node-pool-unscoped',
   'staged-pin', 'explicit-hold',
@@ -2948,6 +2976,40 @@ export interface ForumPendingRead {
   mentions: readonly ForumMentionAwaiting[];
   skipped: number;
 }
+/** One chief-of-staff intake job still owed a worker pass, a finish or a
+ * replay — an unsettled `cos-*` row of `<runsDir>/queue/queue.v1.json`. */
+export interface CosIntakePending {
+  /** The queue job's own id: the root `cos-<32 hex>`, or `<root>.replay.<uuid>`. */
+  readonly id: string;
+  /** The root `cos-<32 hex>` id every cos verb keys on — the `--job` citation. */
+  readonly rootId: string;
+  /** The queue status verbatim (READY, CLAIMED, BLOCKED, HOLD, …). */
+  readonly status: string;
+  /** The intake channel the route recorded — never a sender id. */
+  readonly channel: string | null;
+  readonly claimOwner: string | null;
+  readonly claimedAt: string | null;
+  readonly finishedAt: string | null;
+  readonly blockedReason: string | null;
+  readonly replayOf: string | null;
+  /** ISO of the store's own recorded clock for this state; null where it keeps none. */
+  readonly since: string | null;
+  /** Deps not yet DONE. */
+  readonly unfinishedDeps: number;
+}
+
+/** The resolved cos-intake read: 'missing' a verified-absent queue document,
+ * 'unavailable' an unsafe, unreadable, oversized or off-contract one (the
+ * pending set unknown), 'degraded' a read with skipped rows (the listed jobs
+ * are a floor), 'healthy' the full read. */
+export interface CosIntakePendingRead {
+  state: UnifiedInboxSourceState;
+  items: readonly CosIntakePending[];
+  /** Rows the read could not use — a malformed job or a cos-routed job whose
+   * replay chain never reaches a `cos-` root. */
+  skipped: number;
+}
+
 /** One chief-of-staff delivery claim still owed a reconcile verdict — a
  * `<cos-id>.delivery.json` under the runs dir's `cos/` folder whose last
  * recorded state is 'uncertain' (the send's outcome was never written) or
@@ -3029,6 +3091,8 @@ export interface UnifiedInboxOptions {
   readBoard?: (options: { busRoot?: string; now?: () => number }) => BoardPendingRead;
   /** Coordination work-board seam; default reads `listWorkBoard` — the same `classifyWorkItem` projection `phm fleet work-board`, `fleet_work_board` and the cloud work-board route serve — under the same bus root the board's own readers derive. */
   readWorkBoard?: typeof listWorkBoard;
+  /** Board-notify seam; default reads the notifier's attempts.jsonl tail through `readBoardNotifyAttemptsJournal`, the same rows `phm improve`'s backlog fold reads. */
+  readBoardNotifyAttempts?: typeof readBoardNotifyAttemptsJournal;
   /** Work-claim journal seam; default reads `inspectBusWorkClaims` — the `bus` source's taken-check and the `work-claims` source's expired-unsettled rows share it. */
   readClaims?: (root?: string) => BusWorkClaimsInspection;
   readCoordination?: typeof listCoordination;
@@ -3301,6 +3365,10 @@ export interface UnifiedInboxOptions {
   /** Channels-overview seam; default `readChannelsOverview` — the same
    * `phantom.channels.v1` projection `phm channels` serves. */
   readChannelsOverview?: () => Promise<ChannelsOverview>;
+  /** Cos-intake seam; default reads `<runsDir>/queue/queue.v1.json` through
+   * `readCosIntakeSource` — the rows `cosQueueStore`/`pickCosJob` prove cos
+   * membership on. */
+  readCosIntakes?: (options: { runsDir?: string; now?: () => number }) => CosIntakePendingRead;
   /** Cos-delivery seam; default scans `<runsDir>/cos/*.delivery.json`
    * through `readCosDeliverySource` — the same claim files
    * `deliverCosResult`/`reconcileCosDelivery` write and settle, so this
@@ -5668,6 +5736,123 @@ function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
   const degraded = result.truncated || result.claims === 'unavailable' || result.coordination === 'unavailable'
     || (result.skipped !== undefined && result.skipped > 0);
   return { report: { state: degraded ? 'degraded' : 'healthy', pending: pendingCount(degraded ? 'degraded' : 'healthy', items.length) }, items };
+}
+
+/**
+ * Work-board notifier attempt journal: every plan drop and non-delivered
+ * send `phm fleet board-notify` appends to
+ * `<runsDir>/work-board-notify/attempts.jsonl`, read through
+ * `readBoardNotifyAttemptsJournal` (the tail `phm improve`'s board-notify
+ * backlog fold also reads). sent.jsonl owns durable receipts, so a
+ * refused/unavailable/no-sender send or a dropped ASSIGNED/BLOCKED/VERIFIED
+ * notice left no current-state trace on any pending-work surface. Each
+ * adverse cell over the trailing day - send outcomes by (channel, outcome,
+ * reason), plan drops by their evidence signal - lists as one warn,
+ * non-blocking item (agent work, never Mason-blocking). 'already notified'
+ * drops are the sent ledger's dedupe working as designed and never list.
+ * Items carry no job/channel/topic citations (the journal's channel is a
+ * source-channel label, itemId a bus envelope id); `expiresAt` is null - a
+ * failed notice stays pending until a pass delivers it or it ages out.
+ * Source state is the read's own: a cut tail, omitted projection or
+ * damaged rows make coverage a floor ('degraded'); a throwing seam is
+ * 'unavailable' with pending null.
+ */
+const BOARD_NOTIFY_WINDOW_MS = 24 * 3_600_000;
+const BOARD_NOTIFY_FUTURE_SKEW_MS = 60_000;
+const BOARD_NOTIFY_FIELD_MAX = 80;
+/** The planner's fixed drop vocabulary (same mapping improve/board-notify-backlog.ts applies; comms cannot import improve). */
+const BOARD_NOTIFY_PLAN_SIGNALS: Readonly<Record<string, { signal: string; title: string }>> = {
+  'ASSIGNED dropped: no named owner': { signal: 'assigned-no-owner', title: 'Board ASSIGNED notice missing owner' },
+  'ASSIGNED dropped: no durable claim receipt': { signal: 'assigned-no-claim', title: 'Board ASSIGNED notice missing claim receipt' },
+  'BLOCKED dropped: no dependency named': { signal: 'blocked-no-dependency', title: 'Board BLOCKED notice missing dependency' },
+  'VERIFIED dropped: no PR, head or test artifact': { signal: 'verified-no-artifact', title: 'Board VERIFIED notice missing evidence' },
+};
+const BOARD_NOTIFY_SEND: Readonly<Record<string, { kind: UnifiedInboxKind; title: string }>> = {
+  refused: { kind: 'board-notify-send-refused', title: 'Board notices refused' },
+  unavailable: { kind: 'board-notify-send-unavailable', title: 'Board notices unavailable' },
+  'no-sender': { kind: 'board-notify-send-no-sender', title: 'No board-notify sender' },
+};
+
+const boardNotifyClean = (value: string, max: number): string | null => {
+  const cleaned = scrubSecrets(value).replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned === '' ? null : cleaned.slice(0, max);
+};
+
+interface BoardNotifyCell {
+  kind: UnifiedInboxKind;
+  /** Stable identity (never counts or timestamps) - hashed into the item id. */
+  key: string;
+  title: string;
+  /** Detail label: `outcome <o> · channel <c>` for sends, `signal <s>` for plan drops. */
+  label: string;
+  noun: string;
+  reason: string;
+  rows: number;
+  /** Distinct work-item ids - a retried notice for one item is one event. */
+  events: Set<string>;
+  firstMs: number;
+  lastMs: number;
+}
+
+async function boardNotifyItems(read: NonNullable<UnifiedInboxOptions['readBoardNotifyAttempts']>,
+  options: UnifiedInboxOptions, now: () => number): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let journal: BoardNotifyAttemptsRead;
+  try {
+    journal = await read({ ...(options.runsDir !== undefined ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const state: UnifiedInboxSourceState = journal.state === 'ok'
+    ? (journal.truncated === true || journal.projectionOmitted === true || (journal.skipped ?? 0) > 0 ? 'degraded' : 'healthy')
+    : journal.state === 'missing' ? 'missing' : 'degraded';
+  const nowMs = now();
+  const cells = new Map<string, BoardNotifyCell>();
+  for (const entry of journal.entries) {
+    const atMs = Date.parse(entry.at);
+    if (!Number.isFinite(atMs) || atMs < nowMs - BOARD_NOTIFY_WINDOW_MS || atMs > nowMs + BOARD_NOTIFY_FUTURE_SKEW_MS) continue;
+    const reason = boardNotifyClean(entry.reason, BOARD_NOTIFY_FIELD_MAX) ?? 'unrecorded';
+    let key: string; let make: () => Omit<BoardNotifyCell, 'rows' | 'events' | 'firstMs' | 'lastMs'>;
+    if (entry.stage === 'send') {
+      const send = BOARD_NOTIFY_SEND[entry.outcome];
+      if (send === undefined) continue;
+      const channel = boardNotifyClean(entry.channel, 60) ?? 'unknown';
+      key = `send|${channel.toLowerCase()}|${entry.outcome}|${reason.toLowerCase()}`;
+      make = () => ({ kind: send.kind, key, title: `${send.title} on ${channel}`, label: `outcome ${entry.outcome} · channel ${channel}`, noun: 'send outcome', reason });
+    } else {
+      // The sent ledger's dedupe drop is deliberate, never adverse evidence.
+      if (entry.reason.endsWith('dropped: already notified')) continue;
+      const known = BOARD_NOTIFY_PLAN_SIGNALS[entry.reason];
+      const signal = known?.signal ?? 'other';
+      key = `plan|${signal}|${known === undefined ? reason.toLowerCase() : signal}`;
+      make = () => ({ kind: 'board-notify-plan-dropped', key, title: known?.title ?? `Board notice dropped: ${reason}`, label: `signal ${signal}`, noun: 'plan drop', reason });
+    }
+    let cell = cells.get(key);
+    if (cell === undefined) {
+      cell = { ...make(), rows: 0, events: new Set(), firstMs: atMs, lastMs: atMs };
+      cells.set(key, cell);
+    }
+    cell.rows += 1;
+    cell.events.add(entry.itemId);
+    cell.firstMs = Math.min(cell.firstMs, atMs);
+    cell.lastMs = Math.max(cell.lastMs, atMs);
+  }
+  const items = [...cells.values()]
+    .sort((a, b) => b.lastMs - a.lastMs || b.rows - a.rows || a.key.localeCompare(b.key))
+    .map((cell): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `board-notify:${cell.kind}:${createHash('sha256').update(cell.key).digest('hex').slice(0, 24)}`,
+      source: 'board-notify',
+      kind: cell.kind,
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(cell.title, TITLE_MAX) || 'Board notice attention',
+      detail: oneLine(
+        `${cell.rows} ${cell.noun}${cell.rows === 1 ? '' : 's'} across ${cell.events.size} distinct item${cell.events.size === 1 ? '' : 's'}` +
+        ` · ${cell.label} · reason ${cell.reason}` +
+        ` · last ${plainAge(nowMs - cell.lastMs)} ago · first ${plainAge(nowMs - cell.firstMs)} ago`,
+        DETAIL_MAX) || null,
+      since: new Date(cell.lastMs).toISOString(),
+      expiresAt: null,
+      act: ['phm fleet board-notify --dry-run --json', 'phm fleet board-notify --json'],
+    }));
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
 /** The `--thread` label rule `agents bus post` enforces: printable ASCII, 1-128 chars. */
@@ -8226,14 +8411,28 @@ const readClaimNoticesDefault = (o: { runsRoot?: string; now?: () => number }) =
  * ledgers it sent — naming the transition state and bound thread with the
  * generated (already scrubbed) notice text as detail; `since`/`expiresAt`
  * stay null since the plan exposes no per-notice clock — the pass's own
- * interval decides when it sends. The view's section knowledge gates the
- * source: a verified-absent runs root is 'missing', an unreadable sent
- * ledger 'unavailable', a board or ledger/bindings/snapshot read that
- * leaves either section unproven 'degraded' — the proven section's items
- * still list and the pending count is a stated floor — both sections
- * unproven 'unavailable', and a full view window (the pending page at its
- * row bound, or `unbound.total` past its shown rows) degrades the same
- * way since the proven set may continue past the page.
+ * interval decides when it sends. A sent-ledger row whose Slack delivery the
+ * view cannot prove also lists: the pass ledgers a notice sent the moment it
+ * appends the durable bus note, fences that dedupe key forever and never
+ * retries — so a `no-slack-receipt` row (the send store read healthy yet
+ * holds no matching sent receipt) is a warn `claim-notice-delivery-unproven`,
+ * and an `unknown` row (missing or ambiguous binding, unparseable thread key,
+ * or unproven send-store evidence) an info one, each `since` the ledger time
+ * and `expiresAt` null because no clock retries it. Only rows ledgered within
+ * `CHANNEL_BUS_TTL_MS` qualify: a sent receipt lives the envelope ttl past
+ * its drain attempt and a drain cannot precede the ledger append, so inside
+ * that window a missing receipt is proven absence rather than receipt
+ * pruning. The view's section knowledge gates the source: a verified-absent
+ * runs root is 'missing', an unreadable sent ledger 'unavailable', a board or
+ * ledger/bindings/snapshot read that leaves either section unproven
+ * 'degraded' — the proven section's items still list and the pending count
+ * is a stated floor — both sections unproven 'unavailable' unless proven
+ * delivery rows still list, which degrades the same way, a degraded
+ * send-store read degrades the source since every delivery verdict is then
+ * a floor, and a full view window (the pending page at its row bound,
+ * `unbound.total` past its shown rows, or `sent.total` past its shown rows
+ * while unproven deliveries list) degrades the same way since the proven
+ * set may continue past the page.
  */
 async function claimNoticeItems(
   read: NonNullable<UnifiedInboxOptions['readClaimNotices']>,
@@ -8302,13 +8501,46 @@ async function claimNoticeItems(
     }
   }
 
+  // Sent-ledger rows whose Slack delivery is unproven. The sent ledger fences
+  // each dedupe key forever — an unproven row never retries on its own — so
+  // each one is pending work, not history. Rows older than the envelope ttl
+  // are skipped: their sent receipt may have legitimately pruned, so a
+  // missing receipt there proves nothing.
+  let unprovenDeliveries = 0;
+  for (const row of view.sent.recent) {
+    if (row.delivery === 'slack-sent' || !Number.isFinite(row.at)) continue;
+    if (nowMs - row.at > CHANNEL_BUS_TTL_MS) continue;
+    unprovenDeliveries += 1;
+    const rawId = `claim-notices:delivery:${row.claimId}:${row.state}:${row.repo ?? ''}:${row.at}`;
+    const id = rawId.length <= 200 && /^[\x21-\x7e]+$/.test(rawId) ? rawId
+      : `claim-notices:delivery:${createHash('sha256').update(`${row.claimId}\n${row.state}\n${row.repo ?? ''}\n${row.at}`, 'utf8').digest('hex').slice(0, 24)}`;
+    items.push({
+      id,
+      source: 'claim-notices',
+      kind: 'claim-notice-delivery-unproven',
+      severity: row.delivery === 'no-slack-receipt' ? 'warn' : 'info',
+      blocking: false,
+      title: oneLine(row.delivery === 'no-slack-receipt'
+        ? `Claim notice ${row.state} has no Slack delivery receipt`
+        : `Claim notice ${row.state} delivery unverifiable`, TITLE_MAX),
+      detail: oneLine(`claim ${row.claimId}${row.repo !== undefined ? ` · repo ${row.repo}` : ''} · ledgered ${plainAge(Math.max(0, nowMs - row.at))} ago · ${row.delivery === 'no-slack-receipt'
+        ? 'the send store is healthy but holds no matching sent receipt — the bus note may still be queued or the send failed, and the sent ledger will not retry it'
+        : 'the binding or send-store evidence is incomplete, so Slack delivery can be neither proven nor ruled out'}`, DETAIL_MAX) || null,
+      since: new Date(row.at).toISOString(),
+      expiresAt: null,
+      act: ['phm fleet claim-notices --json', 'phm channels slack status --json', 'phm channels slack run --seconds 60 --json'],
+    });
+  }
+
   const pendingKnown = view.pendingObservation.state === 'known';
   const unboundKnown = view.unbound.state === 'known';
   const truncated = view.pending.length >= CLAIM_NOTICE_VIEW_ROWS
-    || (unboundKnown && view.unbound.total > view.unbound.rows.length);
+    || (unboundKnown && view.unbound.total > view.unbound.rows.length)
+    || (unprovenDeliveries > 0 && view.sent.total > view.sent.recent.length);
+  const sendStoreDegraded = view.delivery.sendStore === 'degraded';
   const state: UnifiedInboxSourceState =
-    pendingKnown && unboundKnown ? (truncated ? 'degraded' : 'healthy')
-    : pendingKnown || unboundKnown ? 'degraded'
+    pendingKnown && unboundKnown ? (truncated || sendStoreDegraded ? 'degraded' : 'healthy')
+    : pendingKnown || unboundKnown || unprovenDeliveries > 0 ? 'degraded'
     : 'unavailable';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
@@ -11833,6 +12065,222 @@ async function busMirrorItems(read: NonNullable<UnifiedInboxOptions['readBusMirr
   return { report: { state, pending: items.length }, items };
 }
 
+/** The cos-intake queue document: `queue.v1.json` in the runs dir's `queue/`
+ * folder — the file `cosQueueStore` points `QueueStore` at. One JSON object
+ * `{schema:'queue.v1', jobs:[…]}`: a partial read can never prove the
+ * pending set, so it reads whole under the byte bound or the source is
+ * 'unavailable'. */
+const COS_INTAKE_QUEUE_FILE = 'queue.v1.json';
+const COS_INTAKE_MAX_FILE_BYTES = 8 * 1024 * 1024;
+/** `MAX_REPLAY_HOPS` in src/core/cos/worker.ts, restated for the Tier-1
+ * closure: a longer or cyclic replay chain never proves a cos root. */
+const COS_INTAKE_MAX_REPLAY_HOPS = 8;
+const COS_INTAKE_SETTLED = new Set(['DONE', 'RETIRED', 'DROPPED']);
+/** Descendant statuses that do NOT carry a BLOCKED ancestor's work forward. */
+const COS_INTAKE_NONCOVERING = new Set(['BLOCKED', 'DROPPED', 'RETIRED']);
+
+interface CosIntakeRow {
+  id: string;
+  status: string;
+  cos: boolean;
+  channel: string | null;
+  claimOwner: string | null;
+  claimedAt: string | null;
+  finishedAt: string | null;
+  blockedReason: string | null;
+  replayOf: string | null;
+  replayedAt: string | null;
+  deps: readonly string[];
+}
+
+const cosIntakeText = (value: unknown, max: number): string | null =>
+  typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
+const cosIntakeIso = (value: unknown): string | null =>
+  typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
+const cosIntakeRecord = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+/** One job row mapped onto the fields this source proves, or null when it
+ * cannot be a queue job (counted `skipped` by the caller). */
+function parseCosIntakeRow(raw: unknown): CosIntakeRow | null {
+  const job = cosIntakeRecord(raw);
+  if (job === null) return null;
+  const id = cosIntakeText(job['id'], 256);
+  const status = cosIntakeText(job['status'], 64);
+  const acceptance = typeof job['acceptance'] === 'string' ? job['acceptance'] : null;
+  if (id === null || !QUEUE_JOB_ID_PATTERN.test(id) ||
+      status === null || !(QUEUE_STATUSES as readonly string[]).includes(status) ||
+      acceptance === null) return null;
+  if (!Array.isArray(job['deps']) || job['deps'].some(dep => typeof dep !== 'string') ||
+      !Array.isArray(job['claims'])) return null;
+  if (job['replayOf'] !== undefined && typeof job['replayOf'] !== 'string') return null;
+  if (job['blockedReason'] !== undefined && typeof job['blockedReason'] !== 'string') return null;
+  const claims = job['claims'] as unknown[];
+  const claim = cosIntakeRecord(claims[claims.length - 1]);
+  const route = parseCosIntakeRoute(acceptance);
+  return {
+    id, status,
+    cos: route !== null,
+    channel: route?.origin.channel ?? null,
+    claimOwner: claim === null ? null : cosIntakeText(claim['owner'], 256),
+    claimedAt: claim === null ? null : cosIntakeIso(claim['claimedAt']),
+    finishedAt: claim === null ? null : cosIntakeIso(claim['finishedAt']),
+    blockedReason: cosIntakeText(job['blockedReason'], 512),
+    replayOf: cosIntakeText(job['replayOf'], 512),
+    replayedAt: cosIntakeIso(job['replayedAt']),
+    deps: job['deps'] as string[],
+  };
+}
+
+/** `cosRootId` (src/core/cos/worker.ts) restated for the Tier-1 closure: the
+ * `cos-<32 hex>` id behind a job — its own, or the first along `replayOf`. */
+function cosIntakeRootId(row: CosIntakeRow, byId: ReadonlyMap<string, CosIntakeRow>): string | undefined {
+  const seen = new Set<string>();
+  let current: CosIntakeRow | undefined = row;
+  for (let hop = 0; current !== undefined && hop <= COS_INTAKE_MAX_REPLAY_HOPS; hop += 1) {
+    if (isCosJobId(current.id)) return current.id;
+    if (seen.has(current.id) || current.replayOf === null) return undefined;
+    seen.add(current.id);
+    current = byId.get(current.replayOf);
+  }
+  return undefined;
+}
+
+/**
+ * The real cos-intake read: a bounded, read-only read of the runs dir's
+ * `queue/queue.v1.json`, filtered to the cos jobs `pickCosJob`'s proof
+ * admits (a `cos-intake` route plus a `cos-` root through `replayOf`) whose
+ * status never settled. A BLOCKED row a covering descendant already carries
+ * (any later cos job reaching it via `replayOf` in a status other than
+ * BLOCKED/DROPPED/RETIRED) never lists. `since` is only ever the store's own
+ * clock: the newest claim's claimedAt for CLAIMED, finishedAt then replayedAt
+ * for BLOCKED, replayedAt otherwise; null where the store keeps none.
+ * Absent document: 'missing'; unsafe, unreadable, oversized or off-contract:
+ * 'unavailable'; skipped rows: 'degraded'. Never writes, takes no lock.
+ */
+function readCosIntakeSource(options: { runsDir?: string; now?: () => number }): CosIntakePendingRead {
+  const empty = { items: [] as CosIntakePending[], skipped: 0 };
+  const dir = join(resolveCosRunsDir(options.runsDir), 'queue');
+  const file = join(dir, COS_INTAKE_QUEUE_FILE);
+  try { lstatSync(dir); lstatSync(file); }
+  catch (error) { return { state: isEnoent(error) ? 'missing' : 'unavailable', ...empty }; }
+  const read = readStableRegularFile(file, {
+    anchorPath: dir, maxFileBytes: COS_INTAKE_MAX_FILE_BYTES,
+    remainingBytes: COS_INTAKE_MAX_FILE_BYTES,
+  });
+  if (!read.ok) return { state: 'unavailable', ...empty };
+  let doc: unknown;
+  try { doc = JSON.parse(read.text); }
+  catch { return { state: 'unavailable', ...empty }; }
+  const record = cosIntakeRecord(doc);
+  if (record === null || record['schema'] !== 'queue.v1' || !Array.isArray(record['jobs'])) {
+    return { state: 'unavailable', ...empty };
+  }
+  const rows: CosIntakeRow[] = [];
+  let skipped = 0;
+  for (const raw of record['jobs'] as unknown[]) {
+    const row = parseCosIntakeRow(raw);
+    if (row === null) { skipped += 1; continue; }
+    rows.push(row);
+  }
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const done = new Set(rows.filter(row => row.status === 'DONE').map(row => row.id));
+  const covered = new Set<string>();
+  for (const row of rows) {
+    if (!row.cos || COS_INTAKE_NONCOVERING.has(row.status)) continue;
+    const seen = new Set<string>([row.id]);
+    let parent = row.replayOf;
+    for (let hop = 0; parent !== null && hop < COS_INTAKE_MAX_REPLAY_HOPS; hop += 1) {
+      if (seen.has(parent)) break;
+      seen.add(parent);
+      covered.add(parent);
+      parent = byId.get(parent)?.replayOf ?? null;
+    }
+  }
+  const items: CosIntakePending[] = [];
+  for (const row of rows) {
+    if (!row.cos || COS_INTAKE_SETTLED.has(row.status)) continue;
+    if (row.status === 'BLOCKED' && covered.has(row.id)) continue;
+    const rootId = cosIntakeRootId(row, byId);
+    if (rootId === undefined) { skipped += 1; continue; }
+    const since = row.status === 'CLAIMED' ? row.claimedAt
+      : row.status === 'BLOCKED' ? (row.finishedAt ?? row.replayedAt)
+      : row.replayedAt;
+    items.push({
+      id: row.id, rootId, status: row.status, channel: row.channel,
+      claimOwner: row.claimOwner, claimedAt: row.claimedAt, finishedAt: row.finishedAt,
+      blockedReason: row.blockedReason, replayOf: row.replayOf, since,
+      unfinishedDeps: row.deps.filter(dep => !done.has(dep)).length,
+    });
+  }
+  return { state: skipped > 0 ? 'degraded' : 'healthy', items, skipped };
+}
+
+/**
+ * Chief-of-staff intake jobs still owed a worker pass, a finish or a replay,
+ * read through `readCosIntakeSource`. Each job lists once: warn
+ * `cos-intake-waiting` (READY and other unsettled non-claimed statuses), info
+ * `cos-intake-held` (HOLD), warn `cos-intake-claimed` (no recorded finish; a
+ * pass may be in flight or dead — never guessed), warn `cos-intake-blocked`.
+ * `expiresAt` null; no item is Mason-blocking.
+ */
+function cosIntakeItems(read: NonNullable<UnifiedInboxOptions['readCosIntakes']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: CosIntakePendingRead;
+  try { result = read({ runsDir: options.runsDir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing' || result.state === 'unavailable') {
+    return { report: { state: result.state, pending: pendingCount(result.state, 0) }, items: [] };
+  }
+  const items = result.items.map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+    const replayNote = entry.replayOf === null ? '' : ` · replay of ${entry.replayOf}`;
+    const via = entry.channel === null ? '' : ` via ${entry.channel}`;
+    const deps = entry.unfinishedDeps > 0
+      ? ` · ${entry.unfinishedDeps} dep${entry.unfinishedDeps === 1 ? '' : 's'} unfinished` : '';
+    const base = { id: `cos-intake:${entry.id}`, source: 'cos-intake' as const, blocking: false,
+      since: entry.since, expiresAt: null, ...jobIdsField([entry.rootId, entry.id]) };
+    const status = [`phm fleet cos status ${entry.rootId} --json`];
+    if (entry.status === 'BLOCKED') {
+      return {
+        ...base, kind: 'cos-intake-blocked', severity: 'warn',
+        title: 'Chief-of-staff job blocked',
+        detail: oneLine(`job ${entry.id}${via}${replayNote} · BLOCKED - last pass failed` +
+          (entry.blockedReason === null ? '' : ` (${entry.blockedReason})`) +
+          (entry.finishedAt === null ? '' : ` · finished ${entry.finishedAt}`) +
+          ' - replay with phm queue replay --failed', DETAIL_MAX) || null,
+        act: [...status, `phm queue replay --failed --query ${entry.rootId}`],
+      };
+    }
+    if (entry.status === 'CLAIMED') {
+      return {
+        ...base, kind: 'cos-intake-claimed', severity: 'warn',
+        title: 'Chief-of-staff job claimed, unfinished',
+        detail: oneLine(`job ${entry.id}${via}${replayNote} · CLAIMED` +
+          (entry.claimOwner === null ? '' : ` by ${entry.claimOwner}`) +
+          (entry.claimedAt === null ? '' : ` at ${entry.claimedAt}`) +
+          ' - no finish recorded; a pass may be in flight or may have died', DETAIL_MAX) || null,
+        act: [...status, 'phm fleet cos-work --json'],
+      };
+    }
+    if (entry.status === 'HOLD') {
+      return {
+        ...base, kind: 'cos-intake-held', severity: 'info',
+        title: 'Chief-of-staff job held',
+        detail: oneLine(`job ${entry.id}${via}${replayNote} · HOLD - an operator paused the job; it stays owed until released`, DETAIL_MAX) || null,
+        act: [...status, 'phm queue list --json'],
+      };
+    }
+    return {
+      ...base, kind: 'cos-intake-waiting', severity: 'warn',
+      title: entry.status === 'READY' ? 'Chief-of-staff ask awaiting worker' : `Chief-of-staff job ${entry.status.toLowerCase()}`,
+      detail: oneLine(`job ${entry.id}${via}${deps}${replayNote} · ${entry.status} - awaiting a cos-work pass`, DETAIL_MAX) || null,
+      act: [...status, entry.status === 'READY' ? 'phm fleet cos-work --json' : 'phm queue list --json'],
+    };
+  });
+  const state = result.state === 'healthy' && result.skipped > 0 ? 'degraded' : result.state;
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
 /** The cos-delivery claim file contract: `<cos-id>.delivery.json` inside
  * the runs dir's `cos/` folder — the file `cosDeliveryPath` in
  * src/core/cos/intake.ts hands `deliverCosResult`'s exclusive claim and
@@ -12112,6 +12560,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const contextReplies = contextReplyItems(options.readContextReplies ?? readContextRepliesSource, options);
   const board = boardItems(options.readBoard ?? readBusBoardPending, options);
   const workBoard = workBoardItems(options.readWorkBoard ?? listWorkBoard, options, bus.covered);
+  const boardNotify = await boardNotifyItems(options.readBoardNotifyAttempts ?? readBoardNotifyAttemptsJournal, options, now);
   const conversations = conversationItems(options.readConversations ?? readAgentConversations, options, now, bus.covered);
   const wakes = wakeItems(options.readWakes ?? ((o) => readAllWakes(undefined, { root: o.root, runsRoot: o.runsRoot, now: o.now })), options);
   const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs,
@@ -12168,6 +12617,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const fleetHeld = await fleetHeldItems(options.readFleetHeld ?? readFleetHeldSource, options);
   const mainHealth = await mainHealthItems(options.readMainHealth ?? readFleetMainHealth, options);
   const autofixIncidents = autofixIncidentItems(options.readAutofixIncidents ?? readAutofixIncidentsSource, options);
+  const cosIntakes = cosIntakeItems(options.readCosIntakes ?? readCosIntakeSource, options);
   const cosDeliveries = cosDeliveryItems(options.readCosDeliveries ?? readCosDeliverySource, options);
   const nodePool = await nodePoolItems(options.readNodePool ?? readNodePoolSource, options);
   const pins = stagedPinItems(options.readStagedPins ?? readStagedPins);
@@ -12202,6 +12652,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'context-replies': contextReplies.report,
     board: board.report,
     'work-board': workBoard.report,
+    'board-notify': boardNotify.report,
     conversations: conversations.report,
     wakes: wakes.report,
     seats: seats.report,
@@ -12250,6 +12701,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'fleet-held': fleetHeld.report,
     'main-health': mainHealth.report,
     'autofix-incidents': autofixIncidents.report,
+    'cos-intake': cosIntakes.report,
     'cos-delivery': cosDeliveries.report,
     'node-pool': nodePool.report,
     pins: pins.report,
@@ -12260,7 +12712,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...imessageAckSends.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...channels.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...imessageAckSends.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...boardNotify.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...channels.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosIntakes.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

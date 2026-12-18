@@ -37,7 +37,7 @@ function fixture(remainingPaths = source.remainingPaths) {
     if (args[1] === 'list') afterSearch();
     return { ok: true, stdout: JSON.stringify(result), stderr: '' };
   };
-  const run = (apply = false) => cmdFleetMergeRecover([...(apply ? ['--apply'] : []), '--json', '--runs-dir', runsDir], {
+  const run = (apply = false, args: string[] = []) => cmdFleetMergeRecover([...(apply ? ['--apply'] : []), '--json', '--runs-dir', runsDir, ...args], {
     gh, inspect: async () => [inspected], exists: async (_root, id) => jobs.has(id),
     write: async (_root, job) => { if (state.failWrite) throw new Error('write'); writes++; jobs.add(job.id); body = job.body; return { file: 'fake', bytes: 1, at: '' }; },
     output: text => { output = text; },
@@ -45,6 +45,37 @@ function fixture(remainingPaths = source.remainingPaths) {
   return { run, state, inspected, liveSource, liveReplacement, calls, onSearch(fn: () => void) { afterSearch = fn; }, get writes() { return writes; }, get body() { return body; }, get report() { return JSON.parse(output); } };
 }
 describe('fleet merge-recover', () => {
+  it('reconciles only selected heads, reusing the same recut and normal auto-merge path', async () => {
+    const f = fixture();
+    expect(await f.run(true, ['--only-pr', `42:${'b'.repeat(40)}`])).toBe(0);
+    expect(f.report.rows).toEqual([]);
+    expect(f.calls).toEqual([]);
+    const args = ['--only-pr', `42:${head}`, '--only-pr', `42:${head}`];
+    expect(await f.run(false, args)).toBe(0);
+    expect(f.writes).toBe(0);
+    expect(await f.run(true, args)).toBe(0);
+    expect(await f.run(true, args)).toBe(0);
+    expect(f.writes).toBe(1);
+    expect(f.body).toContain('fresh branch from origin/main');
+    f.state.replacement = true;
+    f.liveReplacement.headRefOid = 'c'.repeat(40);
+    expect(await f.run(true, args)).toBe(0);
+    expect(await f.run(true, args)).toBe(0);
+    expect(f.calls.filter(call => call[1] === 'merge')).toEqual([
+      ['pr', 'merge', '43', '--repo', 'ashlrai/phantom', '--auto', '--match-head-commit', 'c'.repeat(40)],
+    ]);
+    f.inspected.class = 'landed';
+    expect(await f.run(true, args)).toBe(0);
+    expect(f.report.rows[0].action).toBe('already-present-on-base');
+    expect(f.writes).toBe(1);
+  });
+
+  it('rejects malformed selectors before any GitHub reads', async () => {
+    const f = fixture();
+    expect(await f.run(true, ['--only-pr', '42:main'])).toBe(2);
+    expect(f.calls).toEqual([]);
+    expect(f.writes).toBe(0);
+  });
   it.each(['--help', '-h'])('prints usage and exits 0 for %s without calling gh', async flag => {
     let text = '';
     const gh: CloudGh = async () => { throw new Error('help must not call gh'); };

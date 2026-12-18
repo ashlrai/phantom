@@ -2,10 +2,12 @@ from concurrent.futures import ThreadPoolExecutor
 import importlib.machinery
 import importlib.util
 import json
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'metrics-outcomes'
 LOADER = importlib.machinery.SourceFileLoader('metrics_outcomes', str(SCRIPT))
@@ -107,6 +109,53 @@ class ReconcileTests(unittest.TestCase):
             self.assertEqual(metrics.github_pr(url), FIXTURES[url])
             self.assertEqual(run.call_args.args[0],
                              ['gh', 'pr', 'view', url, '--json', 'state,mergedAt,closedAt'])
+
+    def test_recovery_scopes_repeated_reconciliation_to_live_conflicts(self):
+        url = self.rows[0]['prUrl']
+        head = 'a' * 40
+        self.write(self.rows + [dict(self.rows[0], jobId='duplicate')])
+        snapshots = {url: {'state': 'OPEN', 'headRefOid': head, 'mergeable': 'CONFLICTING'},
+                     self.rows[1]['prUrl']: {'state': 'OPEN', 'headRefOid': head, 'mergeStateStatus': 'DIRTY'},
+                     self.rows[2]['prUrl']: {'state': 'OPEN', 'headRefOid': head, 'mergeStateStatus': 'CLEAN'}}
+        before = self.path.read_bytes()
+        for _ in range(2):
+            candidates = set()
+            self.assertEqual(metrics.reconcile(self.path, snapshots.__getitem__, candidates), (0, 0))
+            self.assertEqual(candidates, {f'101:{head}'})
+        self.assertEqual(self.path.read_bytes(), before)
+        snapshots[url] = FIXTURES[url]
+        candidates = set()
+        self.assertEqual(metrics.reconcile(self.path, snapshots.__getitem__, candidates), (2, 0))
+        self.assertEqual(candidates, set())
+        self.assertEqual(metrics.reconcile(self.path, snapshots.__getitem__, candidates), (0, 0))
+
+    def test_conflict_without_head_is_retryable_and_never_submitted(self):
+        self.write(self.rows[:1])
+        candidates = set()
+        self.assertEqual(metrics.reconcile(self.path, lambda _: {'state': 'OPEN', 'mergeStateStatus': 'DIRTY'}, candidates), (0, 1))
+        self.assertEqual(candidates, set())
+
+    def test_recovery_cli_delegates_one_scoped_batch_in_preview_or_apply(self):
+        self.write(self.rows[:1])
+        head = 'a' * 40
+        for apply in (False, True):
+            output = io.StringIO()
+            report = {'schema': 'fleet.merge-recover.v1', 'ok': True, 'dryRun': not apply,
+                      'rows': [{'pr': 101, 'action': 'recut-queued' if apply else 'queue-recut'}]}
+            args = ['metrics-outcomes', 'reconcile', '--jobs', str(self.path), '--recover-conflicts']
+            if apply:
+                args.append('--apply')
+            with patch('sys.argv', args), redirect_stdout(output), patch.object(metrics.subprocess, 'run') as run:
+                run.side_effect = [
+                    Mock(returncode=0, stdout=json.dumps({'state': 'OPEN', 'mergeStateStatus': 'DIRTY', 'headRefOid': head})),
+                    Mock(returncode=0, stdout=json.dumps(report)),
+                ]
+                self.assertEqual(metrics.main(), 0)
+                self.assertEqual(run.call_args_list[0].args[0], ['gh', 'pr', 'view', self.rows[0]['prUrl'], '--json',
+                                 'state,mergedAt,closedAt,headRefOid,mergeable,mergeStateStatus'])
+                self.assertEqual(run.call_args_list[1].args[0], ['phm', 'fleet', 'merge-recover', '--json']
+                                 + (['--apply'] if apply else []) + ['--only-pr', f'101:{head}'])
+            self.assertEqual(json.loads(output.getvalue())['recovery'], {'candidates': 1, 'rows': report['rows'], 'ok': True})
 
 
 if __name__ == '__main__':

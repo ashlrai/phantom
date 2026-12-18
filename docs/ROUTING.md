@@ -1661,7 +1661,9 @@ the counted dimensions of the joined `merge_queue` record:
 `blocked` (any recorded in-vocabulary blocker, summed as the
 distinct recorded reasons per job), `conflict`, `check_observed`
 (check rows of any conclusion), `check_failed`,
-`required_check_failed`, `checks_passed` (the all-required-green
+`required_check_failed`, `optional_check_failed`,
+`unknown_requiredness_check_failed` (failure with no recorded requirement),
+`check_pending`, `check_data_unavailable`, `checks_passed` (the all-required-green
 boundary), `retried`, `retry_failed`, `recut`, and the
 `auto_merge_enabled`/`auto_merge_disabled` toggles (the record's
 last recorded toggle, one observation per job). An outcome joins a
@@ -1701,16 +1703,13 @@ cohort's realized yield, correlation never a causal claim that
 the signal caused the outcome. Outcomes whose `merge_queue` is
 null — no claimed PR, no qualifying merge-events row for it, or
 an unread/cut merge-events tail — and outcomes whose record
-carried only untallied row kinds (bare
-opened/queued/eligible/merged/closed state rows with no counted
-signal) join no cell: the untallied remainder is the
-no-recorded-signal cohort, never guessed onto a kind. Cells sort
+carried no check observations or all-green boundary join
+`check_data_unavailable` with zero observations. Cells sort
 by jobs descending then signal and cap at
 `MERGE_SIGNAL_OUTCOMES_MAX_CELLS` (16 — the vocabulary is the
-fixed eleven-kind table, the cap only bounds a pathological
+fixed fifteen-kind table, the cap only bounds a pathological
 ledger); the block covers the whole retained window, not just
-the `--limit` page, and stays empty when no retained outcome's
-standing PR claim carried a recorded queue signal.
+the `--limit` page.
 The report's `wall_times` block is the same rollup for the
 finish row's recorded run wall time:
 `foldWallTimeOutcomes`
@@ -2072,47 +2071,29 @@ per-job cost figures: `foldCostOutcomes`
 outcome per recorded (signal, band) pair — the outcome's standing
 `cost_usd` (a jobs-row cost field, the api-spend.jsonl join or the
 reward row's `cost.costUsd`), `tokens_total` (the finish row's
-recorded usage total), `acus` (the Devin lane's billed ACU spend)
-and `pool_pct_used` (the reward-signals ledger's
-`cost.pctUsedDelta` subscription-pool percentage points) — banded
-on each signal's fixed roughly-quadrupling ladder running cheap
-to steep: dollars `usd_0_1` … `usd_16_64` then `usd_64_plus`,
+recorded usage total), `acus` (the Devin lane's billed ACU spend),
+`pool_pct_used` (the reward-signals ledger's `cost.pctUsedDelta`
+in subscription-pool percentage points), and `modeled_cost_usd`
+(the summed USD estimate from `metrics/job-cost-model.jsonl`).
+The fixed bands grow roughly fourfold. Recorded dollars use
+`usd_0_1` … `usd_16_64` then `usd_64_plus`,
 tokens `tok_0_250k` … `tok_4m_16m` then `tok_16m_plus`, ACU
 `acu_0_2` … `acu_32_128` then `acu_128_plus`, pool points
 `pct_0_1` … `pct_16_64` then `pct_64_plus` (the figure's bounded
-[0, 100] tail). Each cell reports jobs, resolved, held and
+[0, 100] tail), and modeled dollars `mod_0_1` … `mod_16_64`
+then `mod_64_plus`. Each cell reports jobs, resolved, held and
 reverted merges, the held-merge rate, CI first-pass rate, mean
 `cost_usd`, mean `wall_s`, the recorded empty-finish verdict,
-`figure_known`/`figure_mean` — the exact in-band mean of the
-cell's own signal figure, the unit riding the signal column —
-and nothing else: the four units describe different billing
-evidence and are never summed, averaged or compared as one
-number. This is the per-band cost verdict no other surface
-shows: `phm router outcomes` prints the four cost labels per job
-but no aggregate; the weight fold reads the figures only as
-per-(work_class, lane) group means inside its evidence and
-unknown-cohort diagnostics; every sibling tally reports
-`cost_usd_mean` as a dependent measure — cost as an outcome,
-never cost as the signal under test; and the launch-cost block
-bands the first-minute process/CPU probe, a different evidence
-family from the per-job spend totals this block bands. Whether
-expensive, token-heavy, ACU-burning or pool-draining jobs merge,
-pass CI first time and finish cheap and fast at the same rate
-cheap ones did — and which recorded unit's bands separate held
-merges from reverted ones — had had no aggregate answer. An
-outcome joins one cell per recorded figure, so the same job can
-feed up to four cells across the four units; a null figure
-joins no cell for its signal, the no-recorded-figure cohort per
-unit staying untallied rather than guessed onto a band. Cells
-present signal by signal (`cost_usd`, `tokens_total`, `acus`,
-`pool_pct_used` — the fields' declaration order), each ladder
-cheap to steep, and cap at `COST_OUTCOMES_MAX_CELLS` (24 — the
-vocabulary is closed at twenty cells, the cap only bounds a
-pathological ledger or future band growth); the block covers the
-whole retained window, not just the `--limit` page, and stays
-empty when no retained outcome carried a recorded cost figure.
-The report's `job_costs` block is the same rollup for the
-job-cost-model ledger's modeled per-job spend estimate:
+and `figure_known`/`figure_mean` for the count and mean of its
+own signal. A subscription job with a USD estimate contributes
+to a `mod_*` band. The `usd_*` bands and `cost_usd_mean` use
+recorded USD spend. A job contributes one cell for each known
+signal, up to five. Cells appear in the signal order above and
+from lowest to highest band. The 25 possible cells fit within
+`COST_OUTCOMES_MAX_CELLS` (30). The block covers the whole retained
+window regardless of `--limit` and is empty when every figure is
+unknown.
+The report's `job_costs` block groups modeled spend by lane.
 `foldJobCostOutcomes` (`src/core/router/job-cost-outcomes.ts`)
 tallies every retained-window outcome per recorded lane over the
 modeled-spend cohort — the outcomes carrying both a lane and a
@@ -3534,8 +3515,10 @@ recorded in-vocabulary `reason`, a `check_observed` row a recorded
 every type outside the state/terminal set a parseable `at` — and
 collapses them per PR to `events` (qualifying row count),
 `blocked_reasons` (distinct recorded blockers in first-seen order),
-`conflicts`, `check_failures` and `required_check_failures` (failed
-check observations split on recorded `required: true`),
+`conflicts`, `check_failures`, `required_check_failures` and
+`optional_check_failures` (failed check observations split on recorded
+`required: true` or `required: false`; absent requiredness stays unknown),
+`pending_checks` (pending check observations),
 `checks_passed` (recorded all-required-green boundary rows) and
 `check_observations` (recorded check observations of any conclusion —
 the coverage `check_failures` counts the failure subset of),

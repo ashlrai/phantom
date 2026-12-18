@@ -26,7 +26,6 @@
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import {
@@ -40,7 +39,7 @@ import {
 import { isEnrolled, isEnrolledAsync, readEnrollmentRegistry } from '../sandbox/policy.js';
 import { mapLimited, withFolderIo } from './folder-io.js';
 import { checkWorkspaceRootPath, checkWorkspaceRootPathAsync, isDirectoryPath, isDirectoryPathAsync } from './path-guard.js';
-import { writePrivateFileAtomic } from './preferences.js';
+import { defaultVerseRoot, writePrivateFileAtomic } from './preferences.js';
 import {
   VERSE_DEFAULT_ROOT_PRIORITY,
   VERSE_MAX_WORKSPACE_ROOTS,
@@ -455,7 +454,7 @@ export interface VerseWorkspaceStoreOptions {
 }
 
 export function createVerseWorkspaceStore(opts: VerseWorkspaceStoreOptions = {}): VerseWorkspaceStore {
-  const root = opts.root ?? join(homedir(), '.ashlr', 'verse');
+  const root = opts.root ?? defaultVerseRoot();
   const now = opts.now ?? (() => new Date());
   const file = join(root, WORKSPACES_FILE);
   const rootOpts = opts.artifactsRoot === undefined ? {} : { artifactsRoot: opts.artifactsRoot };

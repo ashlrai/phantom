@@ -29,9 +29,9 @@
  */
 
 import { readdir, lstat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { classifyAgentDiagnosticError } from '../run/agent-diagnostics.js';
+import { defaultVerseRoot } from '../verse/preferences.js';
 import { isTransientVerseEvent, type VerseEvent, type VerseSession } from '../verse/types.js';
 import { TurnAccumulator, asString, type ToolHandle, type TurnFeaturesV1 } from './extractors.js';
 import {
@@ -477,10 +477,6 @@ export interface VerseBackfillResult {
   sessionsChanged: number;
   steps: number;
   features: number;
-}
-
-export function defaultVerseRoot(): string {
-  return join(homedir(), '.ashlr', 'verse');
 }
 
 async function readSessionRecord(path: string): Promise<VerseSessionLike | null> {

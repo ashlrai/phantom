@@ -9,6 +9,8 @@
  *   Claude Max  - metrics/claude-quota.json through `usableClaudeWeekly`, the
  *                 resource-live `claude-weekly` reading, and the account
  *                 collector's routing/capacity.json seat through `capacitySource`.
+ *   Burn        - state/resource-live-history.json through `summarizeHistory`,
+ *                 the same measured burn the drawer's lane cards use.
  *   Dot         - the iMessage teammate log (`readTeammateLatency`, newest text
  *                 from Dot) and the ack journal (`readImessageAckEvidence`, newest
  *                 reply). Timestamps only; message text never leaves the reader.
@@ -22,6 +24,7 @@
  */
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { LaneHistory, ResourceHistoryPoint } from '../usage/resource-live/types.js';
 
 /** One verified usage window from an existing reader. */
 export interface WindowReading {
@@ -42,13 +45,35 @@ export interface DotCommsEvidence {
   lastReplyAt: string | null;
 }
 
+/**
+ * A measured burn for one resource-live allowance, from its recorded history
+ * (`summarizeHistory`: at least fifteen minutes of contiguous readings within
+ * six hours, in one reset window). Percent of the allowance per hour.
+ */
+export interface BurnReading {
+  allowance: string;
+  pctPerHour: number;
+  /** The reset window the burn was measured in: the newest history point's reset_at. */
+  resetsAt: string | null;
+  /** The first and last readings the rate spans. */
+  from: string;
+  to: string;
+}
+
 export interface ProviderReadings {
   codex: WindowReading[];
   claude: WindowReading[];
   dot: DotCommsEvidence | null;
+  /** Measured burn per allowance id; absent or empty = no measured burn (older callers, pure builds). */
+  burn?: Readonly<Record<string, BurnReading>>;
 }
 
-export const EMPTY_PROVIDER_READINGS: ProviderReadings = { codex: [], claude: [], dot: null };
+export const EMPTY_PROVIDER_READINGS: ProviderReadings = { codex: [], claude: [], dot: null, burn: {} };
+
+/** Allowances whose history can pace a provider row (provider-resources.ts maps rows onto these ids). */
+export const BURN_ALLOWANCES = ['codex-personal', 'claude-weekly', 'devin', 'glm-lite', 'grok-bot', 'openai-api'] as const;
+/** A burn whose newest reading is older than this describes another moment: the sensor rows' one-hour bound. */
+export const BURN_FRESH_MS = 60 * 60_000;
 
 /** A session-log reading stays current this long; the reading is the provider's own header at that instant. */
 const SESSION_READING_FRESH_MS = 30 * 60_000;
@@ -159,6 +184,42 @@ export async function readDotComms(runsDir: string, nowMs: number): Promise<DotC
   return lastInboundAt === null && lastReplyAt === null ? null : { lastInboundAt, lastReplyAt };
 }
 
+/* ── measured burn (resource-live history) ─────────────────────────────── */
+
+/**
+ * Measured burn per allowance from state/resource-live-history.json. Only a
+ * burn whose newest reading is under an hour old and whose limit is known is
+ * kept; anything else is absent, so the row says its pace is unknown.
+ */
+export async function readResourceBurn(runsDir: string, nowMs: number): Promise<Record<string, BurnReading>> {
+  const [{ parseResourceHistory, readResourceHistoryFile }, { summarizeHistory }] = await Promise.all([
+    import('../usage/resource-live/store.js'), import('../usage/resource-live/history.js'),
+  ]);
+  return burnFromHistory(parseResourceHistory(await readResourceHistoryFile(runsDir), nowMs).allowances, nowMs, summarizeHistory);
+}
+
+/** Pure half of readResourceBurn (exported for tests). */
+export function burnFromHistory(
+  allowances: Readonly<Record<string, readonly ResourceHistoryPoint[] | undefined>>,
+  nowMs: number,
+  summarize: (points: readonly ResourceHistoryPoint[], nowMs: number) => LaneHistory,
+): Record<string, BurnReading> {
+  const out: Record<string, BurnReading> = {};
+  for (const id of BURN_ALLOWANCES) {
+    const points = allowances[id];
+    const latest = points?.at(-1);
+    if (!points?.length || !latest || !(latest.limit > 0)) continue;
+    const { burn, resetAt } = summarize(points, nowMs);
+    const to = burn ? Date.parse(burn.to) : NaN;
+    if (!burn || !Number.isFinite(burn.perHour) || burn.perHour < 0 || !Number.isFinite(to) || to > nowMs + 60_000 || nowMs - to > BURN_FRESH_MS) continue;
+    const from = finiteIso(burn.from);
+    const last = finiteIso(burn.to);
+    if (!from || !last) continue;
+    out[id] = { allowance: id, pctPerHour: burn.perHour / latest.limit * 100, resetsAt: finiteIso(resetAt), from, to: last };
+  }
+  return out;
+}
+
 /* ── all together ──────────────────────────────────────────────────────── */
 
 export interface ProviderReadingDeps {
@@ -167,18 +228,20 @@ export interface ProviderReadingDeps {
   claudeQuota?: (runsDir: string, nowMs: number) => Promise<WindowReading[]>;
   claudeCapacity?: (nowMs: number) => Promise<WindowReading[]>;
   dot?: (runsDir: string, nowMs: number) => Promise<DotCommsEvidence | null>;
+  burn?: (runsDir: string, nowMs: number) => Promise<Record<string, BurnReading>>;
 }
 
 /** Every reader in parallel; each failure only drops its own candidates. */
 export async function readProviderReadings(runsDir: string, nowMs: number, deps: ProviderReadingDeps = {}): Promise<ProviderReadings> {
-  const [codexSessions, live, claudeQuota, claudeCapacity, dot] = await Promise.all([
+  const [codexSessions, live, claudeQuota, claudeCapacity, dot, burn] = await Promise.all([
     attempt(() => (deps.codexSessions ?? readCodexSessionWindows)(nowMs), []),
     attempt(() => (deps.resourceLive ?? readResourceLiveWindows)(runsDir), { codex: [], claude: [] }),
     attempt(() => (deps.claudeQuota ?? readClaudeQuotaWindow)(runsDir, nowMs), []),
     attempt(() => (deps.claudeCapacity ?? readClaudeCapacityWindow)(nowMs), []),
     attempt(() => (deps.dot ?? readDotComms)(runsDir, nowMs), null),
+    attempt(() => (deps.burn ?? readResourceBurn)(runsDir, nowMs), {}),
   ]);
-  return { codex: [...codexSessions, ...live.codex], claude: [...claudeQuota, ...live.claude, ...claudeCapacity], dot };
+  return { codex: [...codexSessions, ...live.codex], claude: [...claudeQuota, ...live.claude, ...claudeCapacity], dot, burn };
 }
 
 const memo = new Map<string, { at: number; value: Promise<ProviderReadings> }>();

@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promoteWithEval, type EvalCandidate } from '../learn/eval-gate.js';
+import { readJsonSyncOrNull } from '../util/json-read.js';
 import { closeFrictionItems } from './friction-ledger.js';
 
 export type GradeWindow = '24h' | '7d';
@@ -154,10 +155,6 @@ export const pickGraderPaths = (home: string) => {
   return { dir, grades: join(dir, 'grades.jsonl'), weights: join(dir, 'weights.json') };
 };
 
-function readJson<T>(path: string, fallback: T): T {
-  try { return JSON.parse(readFileSync(path, 'utf8')) as T; } catch { return fallback; }
-}
-
 export function readGrades(path: string): PickGrade[] {
   let text = '';
   try { text = readFileSync(path, 'utf8'); } catch { return []; }
@@ -275,7 +272,7 @@ export async function runPickGrader(opts: {
 }): Promise<PickGraderRun> {
   const paths = pickGraderPaths(opts.home);
   const prior = readGrades(paths.grades);
-  const weights = readJson<Weights>(paths.weights, opts.defaultWeights ?? {});
+  const weights = readJsonSyncOrNull<Weights>(paths.weights) ?? opts.defaultWeights ?? {};
   const newGrades = gradePicks(opts.picks, prior, weights, opts.readSignals, opts.now);
   const updated = updateWeights(weights, newGrades);
   let persisted = weights;

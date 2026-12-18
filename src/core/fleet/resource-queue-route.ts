@@ -50,7 +50,8 @@ export async function routeExpiringCapacity(runsDir: string, plan: Plan, now: ()
       for (const { index, row, spec } of rows) {
         if (needed <= 0) break;
         if (spec === null || allocated.has(index) || row.hint === dest.lane ||
-          (row.hint !== null && (rank.get(row.hint) ?? Infinity) <= order) || !queue.eligible(row, dest.lane, true)) continue;
+          (row.hint !== null && (rank.get(row.hint) ?? Infinity) <= order && !queue.sourceUnavailable(row)) ||
+          !queue.eligible(row, dest.lane, true)) continue;
         const cells = lines[index]!.replace(/\r$/, '').split('\t');
         cells[2] = dest.lane;
         cells[5] = JSON.stringify({ ...spec, preferred_lane: dest.lane, max_cost_class: 'included' });

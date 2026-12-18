@@ -107,7 +107,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
 import { readLedgerFile } from '../router/outcomes.js';
@@ -146,8 +146,6 @@ export const ORCHESTRATION_STALE_ADMITTED_MS = 7 * 24 * 60 * 60 * 1000;
 export const ORCHESTRATION_CAPACITY_WARN = 1600;
 /** Read bound for one journal file; the schema's 2000-receipt cap keeps legitimate files well under it. */
 const ORCHESTRATION_JOURNAL_MAX_BYTES = 4 * 1024 * 1024;
-/** The fleet's own repository label: orchestration evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Receipts named inside one item prompt before the remainder is summarized. */
@@ -175,11 +173,6 @@ type Receipt = OrchestrationJournal['receipts'][number];
 /** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
 function fieldText(value: string, max: number): string {
   return scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
-}
-
-/** The fleet's own repository label: the last owner/name segment both vocabularies record. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const ageText = (ageMs: number): string =>

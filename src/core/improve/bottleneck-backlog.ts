@@ -111,7 +111,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -158,8 +158,6 @@ export const BOTTLENECK_MIN_EO_STALE_ROWS = 24;
 export const BOTTLENECK_MIN_EO_STALE_DAYS = 2;
 /** Contract-failing lines the corrupt-lines cell needs inside the retained tail. */
 export const BOTTLENECK_MIN_CORRUPT = 3;
-/** The fleet's own repository label: the journal describes this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's schema literal (bottleneck_hourly.py main()). */
 const BOTTLENECK_SCHEMA = 'ashlr.bottleneck-hourly/v1';
 /** Lane ids join in the producer's bounded identifier shape. */
@@ -1000,7 +998,7 @@ function bottleneckItem(cell: BottleneckCell, repo: string, fold: BottleneckFold
 export async function bottleneckBacklogItems(opts: BottleneckItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || (repo.split('/').pop() ?? repo).trim().toLowerCase() !== FLEET_REPO_NAME) return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const nowMs = opts.now ?? Date.now();
     const windowMs = opts.windowMs !== undefined && Number.isFinite(opts.windowMs) && opts.windowMs > 0
       ? opts.windowMs

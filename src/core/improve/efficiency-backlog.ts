@@ -77,7 +77,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -102,8 +102,6 @@ const EFFICIENCY_LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
 /** The writer's schema tag; anything else is not this ledger's evidence. */
 const EFFICIENCY_SCHEMA = 'ashlr.efficiency-hourly/v1';
 const EFFICIENCY_LEDGER_RELATIVE = join('ledger', 'efficiency-hourly.jsonl');
-/** The fleet's own repository label: efficiency evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on ledger timestamps. */
 const SKEW_MS = 300_000;
 const HOUR_MS = 3_600_000;
@@ -563,11 +561,6 @@ function efficiencyItem(id: string, title: string, prompt: string, repo: string)
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

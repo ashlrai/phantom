@@ -85,7 +85,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -113,8 +113,6 @@ export const AMPLIFY_TAIL_BYTES = 8 * 1024 * 1024;
 const AMPLIFY_JOURNAL_RELATIVE = join('metrics', 'amplify.jsonl');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: amplify evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's pool-key contract (name() in src/core/amplify/snapshot.ts), inlined so this reader validates the persisted shape without importing the projection. */
 const POOL_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const POOL_FORBIDDEN_RE = /token|secret|password/;
@@ -417,11 +415,6 @@ function amplifyItem(cell: AmplifyCell, repo: string, invalidRows: number): Clou
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

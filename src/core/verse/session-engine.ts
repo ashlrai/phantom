@@ -66,8 +66,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, sep } from 'node:path';
 
 import { loadConfigReadOnly } from '../config.js';
 import {
@@ -77,6 +76,7 @@ import {
 } from '../policy/local-only.js';
 import type { AshlrConfig } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { defaultVerseRoot } from './preferences.js';
 
 import { classifyVerseCliError, pinnedClaudeVersion } from './adapters/claude.js';
 import {
@@ -593,7 +593,7 @@ export interface VerseEngineOptions {
  *
  *   claude / codex / grok — a Verse engine id IS the registry engine id, so
  *     `enginePermitted` classifies it directly (cli-agent → cloud for claude and
- *     codex, api-model at api.x.ai → cloud for grok).
+ *     codex, api-model at api.grok.com → cloud for grok).
  *
  *   local — a local seat is discovered from a serving runtime and has no
  *     registry engine to name, so the ENDPOINT it dispatches to is the truth
@@ -1131,7 +1131,7 @@ function redact(text: string, redactions: Redaction[]): string {
 // ---------------------------------------------------------------------------
 
 export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHandle {
-  const root = opts.root ?? join(homedir(), '.ashlr', 'verse');
+  const root = opts.root ?? defaultVerseRoot();
   const spawn = opts.spawn ?? nodeSpawn;
   const now = opts.now ?? (() => new Date());
   const turnTimeoutMs = opts.turnTimeoutMs ?? VERSE_TURN_TIMEOUT_MS;

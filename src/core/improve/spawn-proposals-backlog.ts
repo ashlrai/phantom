@@ -78,7 +78,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -96,8 +96,6 @@ export const SPAWN_MIN_FLEET_DUP_ROWS = 4;
 export const SPAWN_MIN_FLEET_PARENTS = 2;
 /** Bounded no-follow tail; the writer caps the file at 4096 entries, so 1 MiB covers the whole journal. */
 export const SPAWN_PROPOSALS_TAIL_BYTES = 1024 * 1024;
-/** The fleet's own repository label: spawn evidence is this install's queue, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
 const SKEW_MS = 300_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -128,11 +126,6 @@ export interface SpawnProposalsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

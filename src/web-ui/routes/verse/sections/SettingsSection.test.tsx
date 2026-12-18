@@ -7,7 +7,7 @@
  *   - reset puts every one of them back;
  *   - the panel NEVER renders a token, even when the tab is holding one.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { APP_NAME, APP_VERSION, installedDesktopVersion } from './app-version.js';
@@ -21,6 +21,11 @@ import { ACCENT_PRESETS } from '../../../data/appearance-presets.js';
 import { clearMutationToken, setMutationToken } from '../../../data/auth-store.js';
 import { darkScope, lightScope, resolveToken } from '../../../design/token-probe.test-support.js';
 import { setSettingsView } from './settings-groups.js';
+
+// FleetPaneShortcuts (Settings > Shortcuts) fires import('../panes/index.js') from an
+// effect. Load that graph before any render so the effect resolves from the module
+// cache instead of loading pane chunks after the environment is torn down.
+beforeAll(async () => { await import('../panes/index.js'); });
 
 const root = () => document.documentElement;
 

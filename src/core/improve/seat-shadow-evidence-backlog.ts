@@ -102,7 +102,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { decisionsLogPath, DECISIONS_LOG_MAX_BYTES } from '../routing/budget-store.js';
@@ -118,8 +118,6 @@ export const SEAT_SHADOW_EVIDENCE_WINDOW_HOURS = 168;
 export const SEAT_SHADOW_EVIDENCE_MIN_ROWS = 3;
 /** ...across at least this many distinct UTC days — recurring means recorded across days. */
 export const SEAT_SHADOW_EVIDENCE_MIN_DAYS = 2;
-/** The fleet's own repository label: seat-shadow evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Exclusion reason kinds that mean the seat's eligibility EVIDENCE is broken or missing — the same set the runtime-journal feed applies, never ordinary capacity or policy states. */
 export const SEAT_SHADOW_EVIDENCE_ADVERSE_KINDS: ReadonlySet<string> = new Set([
   'unknown-usage',
@@ -164,11 +162,6 @@ export interface SeatShadowEvidenceItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

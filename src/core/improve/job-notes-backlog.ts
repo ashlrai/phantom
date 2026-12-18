@@ -57,7 +57,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
 import { JOB_NOTES_FILE, JOB_SAY_SCHEMA } from '../fleet/job-notes-types.js';
@@ -79,8 +79,6 @@ export const JOB_NOTES_WINDOW_HOURS = 168;
 export const JOB_NOTES_MAX_BYTES = 256 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: note evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** `by` is caller-controlled surface text; only ledger-shaped tokens count as distinct senders. */
 const SAFE_SENDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
@@ -112,11 +110,6 @@ export interface JobNotesCell {
   lastSeen: string;
   /** The jobs-ledger lifecycle verdict; 'unknown' when no row exists. */
   outcome: string;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 interface NoteRow {

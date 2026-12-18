@@ -9,7 +9,7 @@ import { realHome } from '../real-home.js';
 import type { TeamIdentity } from '../agents/channel-policy.js';
 import { parseCommsConfirmation, parseTeamIdentities } from '../agents/channel-policy.js';
 import { parseMasonIdentities } from '../agents/leader-network.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
+import { readStableRegularTextOrEmpty } from '../util/stable-file-read.js';
 import {
   OWNER_CHANNELS,
   OWNER_THREAD_ID,
@@ -232,16 +232,9 @@ export function busIdentity(channel: OwnerChannel, ownerId: string): TeamIdentit
   return { channel: ownerChannelToBus(channel), id: ownerId };
 }
 
-function readToml(directory: string, name: string): string {
-  const result = readStableRegularFile(join(directory, name), {
-    anchorPath: directory, maxFileBytes: 64 * 1024, remainingBytes: 64 * 1024,
-  });
-  return result.ok ? result.text : '';
-}
-
 /** Fail closed. Malformed files yield an empty allowlist and disabled adapters. */
 export function loadOwnerThreadSettings(configDir: string): OwnerThreadSettings {
-  const network = readToml(configDir, 'agent-network.toml');
+  const network = readStableRegularTextOrEmpty(configDir, 'agent-network.toml', 64 * 1024);
   const owners: Partial<Record<OwnerChannel, string>> = {};
   for (const identity of parseMasonIdentities(network)) {
     if (identity.channel === 'bus') owners.desktop = identity.id;
@@ -252,7 +245,7 @@ export function loadOwnerThreadSettings(configDir: string): OwnerThreadSettings 
   let secretHandles: OwnerThreadSettings['secretHandles'] = {};
   let imessageBridge: OwnerThreadSettings['imessageBridge'] = 'off';
   try {
-    const doc = parse(readToml(join(configDir, 'comms'), 'owner-adapters.toml'), { unsafeKeyBehaviour: 'throw' });
+    const doc = parse(readStableRegularTextOrEmpty(join(configDir, 'comms'), 'owner-adapters.toml', 64 * 1024), { unsafeKeyBehaviour: 'throw' });
     for (const channel of Object.keys(OWNER_SECRET_HANDLES) as OwnerSecretChannel[]) {
       const section = doc[channel];
       if (!record(section)) continue;
@@ -269,7 +262,7 @@ export function loadOwnerThreadSettings(configDir: string): OwnerThreadSettings 
     owners,
     secretHandles,
     imessageBridge,
-    confirmed: parseCommsConfirmation(readToml(configDir, 'comms.toml')),
+    confirmed: parseCommsConfirmation(readStableRegularTextOrEmpty(configDir, 'comms.toml', 64 * 1024)),
     team: parseTeamIdentities(network),
   };
 }

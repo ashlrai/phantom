@@ -7,7 +7,7 @@
  * fixtures are plainly fake and no real message ever leaves a sender:
  * channel senders are injected spies, and the one real transport
  * (postBusReply) lands only in the private tmp bus root. */
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,8 +20,8 @@ import { collectBusWorkItemEvidence } from '../src/core/comms/work-item-bus-evid
 import { cmdFleetBoardNotify } from '../src/cli/fleet-board-notify.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import {
-  appendBoardNotifyAttempts, appendBoardNotifyLedger, boardNotifyAttemptRow, boardNotifyAttemptRows,
-  boardNotifyAttemptsPath, boardNotifyLedgerKey, boardNotifyLedgerPath, boardNotifySnapshotPath,
+  appendBoardNotifyAttempts, appendBoardNotifyLedger, readBoardNotifyAttemptsJournal, boardNotifyAttemptRow, boardNotifyAttemptRows,
+  boardNotifyAttemptsPath, boardNotifyDir as boardNotifyDirFor, boardNotifyLedgerKey, boardNotifyLedgerPath, boardNotifySnapshotPath,
   boardNoticeText, diffBoard, planNotifications, readBoardNotifySent, readBoardNotifySnapshot,
   sendNotifications, snapshotAfterSend, snapshotBoard, writeBoardNotifySnapshot,
   type BoardNotice, type BoardNotifyLedgerRow, type BoardSnapshotItem, type BoardTransition,
@@ -314,6 +314,62 @@ describe('attempt journal', () => {
     const file = join(dir, 'not-a-dir');
     writeFileSync(file, 'x');
     expect(appendBoardNotifyAttempts(file, [row])).toEqual({ ok: false });
+  });
+});
+
+describe('readBoardNotifyAttemptsJournal', () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'board-notify-read-')); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+  const mk = (over: Record<string, string> = {}) => boardNotifyAttemptRow({
+    at: AT, itemId: 'req-fake-1', state: 'BLOCKED', channel: 'slack', thread: TS_A,
+    stage: 'send', outcome: 'refused', reason: 'unmapped-channel', ...over,
+  })!;
+
+  it('reports a verified-absent journal as missing', async () => {
+    expect(await readBoardNotifyAttemptsJournal({ runsDir: dir })).toEqual({ state: 'missing', entries: [] });
+  });
+
+  it('reads written rows newest first and honours the projection limit', async () => {
+    const stateDir = boardNotifyDirFor(dir);
+    appendBoardNotifyAttempts(stateDir, [mk({ itemId: 'a' }), mk({ itemId: 'b' }), mk({ itemId: 'c' })]);
+    const all = await readBoardNotifyAttemptsJournal({ runsDir: dir });
+    expect(all.state).toBe('ok');
+    expect(all.entries.map(e => e.itemId)).toEqual(['c', 'b', 'a']);
+    expect(all.skipped).toBe(0);
+    const limited = await readBoardNotifyAttemptsJournal({ runsDir: dir, limit: 2 });
+    expect(limited.entries.map(e => e.itemId)).toEqual(['c', 'b']);
+    expect(limited.projectionOmitted).toBe(true);
+  });
+
+  it('skips and counts damaged or off-contract rows and degrades', async () => {
+    const stateDir = boardNotifyDirFor(dir);
+    appendBoardNotifyAttempts(stateDir, [mk()]);
+    const path = boardNotifyAttemptsPath(stateDir);
+    const bad = [
+      '{not json',
+      JSON.stringify({ ...mk(), v: 2 }),
+      JSON.stringify({ ...mk(), outcome: 'sent' }),
+      JSON.stringify({ ...mk(), stage: 'plan' }),
+      JSON.stringify({ ...mk(), state: 'RUNNING' }),
+      JSON.stringify({ ...mk(), at: 'nope' }),
+    ];
+    writeFileSync(path, `${readFileSync(path, 'utf8')}${bad.join('\n')}\n`);
+    const read = await readBoardNotifyAttemptsJournal({ runsDir: dir });
+    expect(read.state).toBe('degraded');
+    expect(read.entries).toHaveLength(1);
+    expect(read.skipped).toBe(bad.length);
+  });
+
+  it('degrades on a torn final line and on a non-file journal', async () => {
+    const stateDir = boardNotifyDirFor(dir);
+    appendBoardNotifyAttempts(stateDir, [mk()]);
+    const path = boardNotifyAttemptsPath(stateDir);
+    writeFileSync(path, `${readFileSync(path, 'utf8')}{"v":1`);
+    expect((await readBoardNotifyAttemptsJournal({ runsDir: dir })).state).toBe('degraded');
+    rmSync(path);
+    mkdirSync(path);
+    expect((await readBoardNotifyAttemptsJournal({ runsDir: dir })).state).toBe('degraded');
   });
 });
 

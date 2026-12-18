@@ -82,6 +82,13 @@ describe('issue template chooser config', () => {
     expect(bugReport).toContain('source');
   });
 
+  it('routes vulnerabilities to SECURITY.md across every issue template', () => {
+    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md', 'feedback.yml']) {
+      const text = readFileSync(`${TEMPLATE_DIR}/${name}`, 'utf8');
+      expect(text, name).toContain('https://github.com/ashlrai/phantom/blob/master/SECURITY.md');
+    }
+  });
+
   it('ships a valid feedback issue form YAML', () => {
     const feedback = parse(readFileSync(`${TEMPLATE_DIR}/feedback.yml`, 'utf8')) as {
       name?: unknown;

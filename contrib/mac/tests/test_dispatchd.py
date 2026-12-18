@@ -1947,6 +1947,36 @@ class DispatchPriorityTests(unittest.TestCase):
             self.assertEqual(reaps, [expected[count - 1]], result.stdout)
             self.assertEqual(self.published(home, count), expected[:count])
 
+    def test_verify_pr_queue_and_finished_worktree_route_to_report_only(self):
+        home, env = self.fixture()
+        self.publish_stubs(home)
+        r = home / '.ashlr-runs'
+        ledger = r / 'metrics/jobs.jsonl'
+        observed = dict(event='outcome', state='MERGED', job='RQ-SOURCE',
+                        url='https://github.com/ashlrai/phantom/pull/1088', ts='2026-01-01T00:00:00Z')
+        ledger.write_text(json.dumps(observed) + '\n')
+        jobs = ('RQ-VERIFY-PR1088', 'VERIFY-PR_1089', 'RQ-VERIFY-PR-1090')
+        for job in (*jobs[:2], 'RQ-VERIFY-PROD1114'):
+            queue_job(home, job, 'codex-personal')
+        self.finished_worktree(home, jobs[2])
+        (r / f'{jobs[2]}.publish').write_text('RESULT EMPTY\n')
+        (r / 'bin/reap-one.sh').write_text('#!/bin/bash\necho "EMPTY_DONE $1" >> "$HOME/.ashlr-runs/dispatch-events.log"\n')
+        ready = r / 'queue/ready.tsv'
+        replay = ready_lines(home)[0] + '\n'
+        self.run_tick(home, env)
+        ready.write_text(replay)
+        self.run_tick(home, env)
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        self.assertEqual([(row['job'], row['report_source'], row['pr_state']) for row in rows
+                          if row['event'] == 'report' and row['state'] == 'REPORTED'],
+                         [(jobs[0], 'queue', 'MERGED'), (jobs[1], 'queue', 'unknown'),
+                          (jobs[2], 'worktree', 'unknown')])
+        self.assertEqual([row['event'] for row in rows if row['job'] in jobs], ['report'] * 3)
+        self.assertEqual(self.claims(home), ['RQ-VERIFY-PROD1114'])
+        self.assertEqual(ready_lines(home), [])
+        self.assertNotIn('EMPTY_DONE', (r / 'dispatch-events.log').read_text())
+        self.assertTrue((home / 'Projects/ashlrai/wt' / jobs[2]).is_dir())
+
     def test_job_finished_after_an_overrun_priority_sort_is_still_published(self):
         """RQ-DISPATCHD-AUTOPUBLISH-1214: a sort that overruns its budget must not freeze the candidate list."""
         home, env = self.fixture(())

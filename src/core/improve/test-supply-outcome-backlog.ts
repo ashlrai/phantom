@@ -88,7 +88,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readRouterOutcomes,
@@ -119,8 +119,6 @@ export const TEST_SUPPLY_OUTCOME_MIN_ADVERSE = 2;
 export const TEST_SUPPLY_OUTCOME_MAX_EXAMPLES = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: outcome evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * Job ids are quoted verbatim into the agent-facing prompt, so only the
  * bounded identifier shape the sibling job-id quoting feeds apply may
@@ -440,7 +438,3 @@ export async function testSupplyOutcomeBacklogItems(
   }
 }
 
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}

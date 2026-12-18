@@ -111,7 +111,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -128,8 +128,6 @@ const IDEATION_TICK_ITEM_HARD_MAX = 8;
 export const IDEATION_TICK_TAIL_BYTES = 1024 * 1024;
 /** Consecutive recorded runs an adverse verdict needs before it counts as recurring. */
 export const IDEATION_TICK_MIN_RUNS = 3;
-/** The fleet's own repository label: ideation evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /**
@@ -365,11 +363,6 @@ export function foldIdeationTickEvidence(runs: readonly IdeationTickRun[]): Idea
 
   const order = { failure: 0, planned: 1 } as const;
   return cells.sort((a, b) => b.runs - a.runs || order[a.kind] - order[b.kind]);
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function coverageNote(coverage: IdeationTickCoverage): string {
