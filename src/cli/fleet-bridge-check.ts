@@ -49,7 +49,8 @@ export async function cmdFleetBridgeCheck(args: string[], deps: FleetBridgeCheck
     }
     return result.verdict === 'READY' ? 0 : 3;
   } catch {
-    console.error('Bridge: BLOCKED (missing: bridge-check)');
+    if (seen.has('--json')) console.log(JSON.stringify({ verdict: 'BLOCKED', missing: ['bridge-check'], reason: 'reader-failed' }));
+    else console.error('Bridge: BLOCKED (missing: bridge-check)');
     return 3;
   }
 }
