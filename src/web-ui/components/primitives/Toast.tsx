@@ -3,7 +3,7 @@
  * aria-live region so screen readers announce toasts once, not per-toast
  * duplicate regions.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import styles from './Toast.module.css';
 
 export type ToastTone = 'neutral' | 'success' | 'danger';
@@ -34,36 +34,16 @@ const AUTO_DISMISS_MS = 5000;
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(0);
-  const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
   const dismiss = useCallback((id: number) => {
-    const timer = timers.current.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timers.current.delete(id);
-    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  useEffect(() => {
-    const active = timers.current;
-    return () => {
-      for (const timer of active.values()) clearTimeout(timer);
-      active.clear();
-    };
   }, []);
 
   const show = useCallback(
     (message: string, tone: ToastTone = 'neutral', actions?: readonly ToastAction[], durationMs = AUTO_DISMISS_MS) => {
       const id = nextId.current++;
       setToasts((prev) => [...prev, { id, message, tone, actions }]);
-      if (!actions?.length) {
-        const timer = setTimeout(() => {
-          timers.current.delete(id);
-          dismiss(id);
-        }, durationMs);
-        timers.current.set(id, timer);
-      }
+      if (!actions?.length) setTimeout(() => dismiss(id), durationMs);
     },
     [dismiss],
   );
