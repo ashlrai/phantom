@@ -1051,8 +1051,10 @@ asks you to paste them:
 
 > **Linux desktop quarantine:** every fresh Tauri dev, debug, release, and
 > direct Cargo source build targeting Linux fails in `src-tauri/build.rs` before
-> `tauri_build::build()`. Tauri v2 currently resolves GTK3 and vulnerable
-> `glib 0.18.5` (`GHSA-wrw7-89jp-8q8g` / `RUSTSEC-2024-0429`). This does not
+> `tauri_build::build()`. The quarantine began while Tauri v2 resolved
+> vulnerable `glib 0.18.5` (`GHSA-wrw7-89jp-8q8g` / `RUSTSEC-2024-0429`). The
+> lockfile now resolves `glib 0.22` through Tauri 2.13, but the quarantine stays
+> until its exit review below passes. This does not
 > block the root `ashlr` CLI, Bun sidecar, or web dashboard on Linux.
 > Default Tauri configuration also disables Linux bundling and runs a
 > fail-closed pre-bundle policy (`scripts/assert-desktop-bundle-policy.mjs`,
@@ -1521,24 +1523,20 @@ Delete `~/.ashlr/desktop/window-state.json` and relaunch.
 Expected without notarization — see
 [First open on an unsigned build](#first-open-on-an-unsigned-build-gatekeeper).
 
-## The open `glib` advisory, and why it stays open
+## The `glib` advisory, resolved in the lockfile
 
-Dependabot reports a moderate advisory against `glib` 0.18.5 in
+Dependabot reported a moderate advisory against `glib` 0.18.5 in
 `src-tauri/Cargo.lock` (unsoundness in the `Iterator` and `DoubleEndedIterator`
-impls for `glib::VariantStrIter`), fixed upstream in 0.20.0. It is left open
-deliberately, for two reasons that are worth writing down rather than
-rediscovering every time the alert resurfaces.
+impls for `glib::VariantStrIter`, `GHSA-wrw7-89jp-8q8g` /
+`RUSTSEC-2024-0429`), fixed upstream in 0.20.0. The gtk-rs 0.18 line pinned
+`glib` to 0.18, so only a Tauri release on a newer gtk-rs line could move it.
+Tauri 2.13 is that release: it depends on `gtk` 0.19, `webkit2gtk` 3,
+`wry` 0.58 and `tao` 0.38, and the lockfile now resolves `glib` 0.22 from
+crates.io. The desktop Cargo audit runs with no RustSec exception.
 
-**It is not reachable on macOS.** `glib` arrives through
-`gtk` → `libappindicator` → `tray-icon` → `tauri`, all of which are Linux-only.
-`cargo tree -i glib` on a Mac prints *nothing to print*; the crate has to be
-asked for with `--target all` before it appears at all. The bundle in
-`/Applications` never compiles it.
+`glib` was never reachable on macOS: it arrives only through Linux-only
+crates, and `cargo tree -i glib` on a Mac still prints *nothing to print*.
 
-**We cannot move it.** The `gtk-rs` 0.18 line pins `glib` to 0.18, so
-`cargo update -p glib` locks 0 packages and changes nothing. Reaching 0.20 means
-`gtk` 0.19+, which is `tauri`'s dependency to raise, not ours. The alert lifts
-when Tauri ships a release on the newer gtk-rs line.
-
-If a Linux desktop build is ever produced from this directory, re-check this
-first — the reasoning above stops holding the moment the Linux target is real.
+Clearing the advisory is a precondition for a Linux desktop build, not
+permission for one. The Linux quarantine above stays in force until its exit
+review passes.

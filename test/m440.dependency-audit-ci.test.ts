@@ -181,7 +181,7 @@ describe('M440 dependency audit CI', () => {
             {
               name: 'Audit desktop Cargo dependencies',
               if: '${{ !cancelled() }}',
-              run: 'cargo-audit audit --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2024-0429',
+              run: 'cargo-audit audit --file desktop/src-tauri/Cargo.lock',
             },
           ],
         },
@@ -898,7 +898,7 @@ exit 0
     }
   });
 
-  it('pins RustSec tooling and fails on every vulnerability except the open GLib quarantine', () => {
+  it('pins RustSec tooling and fails on every RustSec vulnerability', () => {
     expect(steps[4]).toEqual({
       name: 'Install pinned cargo-audit',
       shell: 'bash',
@@ -911,9 +911,9 @@ exit 0
     expect(steps[11]).toEqual({
       name: 'Audit desktop Cargo dependencies',
       if: '${{ !cancelled() }}',
-      run: 'cargo-audit audit --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2024-0429',
+      run: 'cargo-audit audit --file desktop/src-tauri/Cargo.lock',
     });
-    expect(String(steps[11]?.run).match(/--ignore\s+RUSTSEC-/g)).toHaveLength(1);
+    expect(String(steps[11]?.run)).not.toMatch(/--ignore/);
     expect(String(steps[11]?.run)).not.toMatch(/continue|allow|deny warnings/i);
     expect(steps.some((step) => step['continue-on-error'] === true)).toBe(false);
   });

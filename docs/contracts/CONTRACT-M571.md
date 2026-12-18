@@ -77,8 +77,7 @@ in order:
    and `types`/`core` export smoke tests;
 7. a locked Cargo dependency fetch, followed by offline Cargo format, all-target
    check, all-target clippy with warnings denied, and locked tests; and
-8. Cargo audit with only the documented, still-open
-   `RUSTSEC-2024-0429` Linux GLib exception.
+8. Cargo audit with no RustSec exceptions.
 
 Every subprocess runs against a fresh detached exact-SHA worktree with
 `HOME`, `USERPROFILE`, `ASHLR_HOME`, npm cache/config, Cargo home, Cargo target,
