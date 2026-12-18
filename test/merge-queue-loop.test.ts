@@ -299,6 +299,125 @@ describe('runMergeQueueCycle', () => {
     expect(fake.lines).toHaveLength(1);
   });
 
+  it('releases a stalled conflicting queue entry, recuts once and admits the checked replacement head', () => {
+    let at = NOW;
+    const dirty = pr({ inMergeQueue: true, mergeable: 'CONFLICTING', mergeState: 'DIRTY' });
+    const snapshots = only([dirty, dirty]); // duplicate observations of the same PR
+    const fake = makeIo({ snapshots, now: () => at });
+    const events: MergeQueueEvent[] = [];
+    fake.io.recordEvents = rows => events.push(...rows);
+    let releases = 0;
+    fake.io.dequeue = (_repo, current) => {
+      expect(current.headSha).toBe(dirty.headSha);
+      expect(Object.values(fake.state()!.attempts)).toContainEqual({ pr: 'phantom#1', action: 'resolve', at });
+      releases++;
+      snapshots.set(REPO, snap([{ ...dirty, inMergeQueue: false }]));
+    };
+    const cycle = () => runMergeQueueCycle(fake.io, { repos: [REPO] });
+    expect(cycle().drained).toBe(0);
+    at += 60 * MIN;
+    expect(cycle()).toMatchObject({ drained: 1, enqueued: 0 });
+    expect(JSON.parse(fake.lines[0]!).id).toBe(drainKey(REPO, 1, dirty.headSha));
+    // A repeated old event cannot release or dispatch the same conflict again.
+    snapshots.set(REPO, snap([dirty]));
+    at += 16 * MIN;
+    expect(cycle().drained).toBe(0);
+    expect(releases).toBe(1);
+    expect(events.filter(event => event.type === 'conflict')).toHaveLength(1);
+    snapshots.set(REPO, snap([pr({ headSha: sha('b'), checks: 'PENDING' })]));
+    expect(cycle().enqueued).toBe(0);
+    snapshots.set(REPO, snap([pr({ headSha: sha('b') })]));
+    expect(cycle().enqueued).toBe(1);
+    expect(cycle().enqueued).toBe(0);
+    expect(fake.calls.filter(call => call.startsWith('enqueue'))).toEqual([`enqueue ${REPO}#1@bbbbbbb`]);
+    expect(fake.lines).toHaveLength(1);
+  });
+
+  it('reconciles a lost dequeue response on the next eligible tick before repairing', () => {
+    let at = NOW, releases = 0;
+    const dirty = pr({ inMergeQueue: true, mergeState: 'DIRTY' });
+    const snapshots = only([dirty]), fake = makeIo({ snapshots, now: () => at });
+    fake.io.dequeue = () => {
+      releases++;
+      snapshots.set(REPO, snap([{ ...dirty, inMergeQueue: false }]));
+      throw new Error('provider response lost');
+    };
+    const cycle = () => runMergeQueueCycle(fake.io, { repos: [REPO] });
+    cycle(); at += 60 * MIN;
+    expect(cycle()).toMatchObject({ failed: 1, drained: 0 });
+    expect(cycle().drained).toBe(0);
+    at += 15 * MIN;
+    expect(cycle()).toMatchObject({ failed: 0, drained: 1 });
+    expect(cycle().drained).toBe(0);
+    expect(releases).toBe(1);
+  });
+
+  it('waits for queue release to be observed before attempting mechanical repair', () => {
+    let at = NOW, releases = 0, repairs = 0;
+    const dirty = pr({ inMergeQueue: true, mergeState: 'DIRTY' });
+    const snapshots = only([dirty]), fake = makeIo({ snapshots, now: () => at });
+    fake.io.dequeue = () => { releases++; }; // GitHub still reports the old membership.
+    fake.io.resolveConflict = () => {
+      repairs++;
+      snapshots.set(REPO, snap([pr({ headSha: sha('b') })]));
+      return 'resolved';
+    };
+    const cycle = () => runMergeQueueCycle(fake.io, { repos: [REPO] });
+    cycle(); at += 60 * MIN;
+    expect(cycle()).toMatchObject({ resolved: 0, drained: 0, enqueued: 0 });
+    expect(cycle().resolved).toBe(0);
+    expect(repairs).toBe(0);
+    snapshots.set(REPO, snap([{ ...dirty, inMergeQueue: false }]));
+    at += 15 * MIN;
+    expect(cycle()).toMatchObject({ resolved: 1, enqueued: 1, drained: 0 });
+    expect(releases).toBe(1);
+    expect(repairs).toBe(1);
+  });
+
+  it('bounds stalled conflict release retries across duplicate observations and restarts', () => {
+    let at = NOW, releases = 0;
+    const dirty = pr({ inMergeQueue: true, mergeState: 'DIRTY' });
+    const snapshots = only([dirty, dirty]);
+    const fake = makeIo({ snapshots, now: () => at });
+    fake.io.dequeue = () => { releases++; throw new Error('provider refused'); };
+    const cycle = () => runMergeQueueCycle(fake.io, { repos: [REPO] });
+    cycle(); at += 60 * MIN;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(cycle()).toMatchObject({ failed: 1, drained: 0, enqueued: 0 });
+      expect(cycle().failed).toBe(0);
+      at += 15 * MIN;
+    }
+    const restart = makeIo({ snapshots, state: fake.state(), now: () => at });
+    restart.io.dequeue = () => { releases++; };
+    expect(runMergeQueueCycle(restart.io, { repos: [REPO] })).toMatchObject({
+      failed: 0, drained: 0, enqueued: 0, repos: [{ conflictRetryExhausted: [1] }],
+    });
+    expect(releases).toBe(3);
+    expect(Object.values(restart.state()!.attempts)).toHaveLength(3);
+  });
+
+  it.each(['moved', 'held', 'owned', 'pinned', 'truncated', 'review', 'no-queue', 'clean', 'closed'])(
+    'revalidates a stalled conflicting entry before releasing it: %s', status => {
+      let at = NOW, reads = 0, releases = 0;
+      const dirty = pr({ inMergeQueue: true, mergeState: 'DIRTY' });
+      const fake = makeIo({ now: () => at });
+      fake.io.dequeue = () => { releases++; };
+      fake.io.readHoldList = () => new Set(reads >= 3 && status === 'held' ? ['phantom#1'] : []);
+      fake.io.readSnapshot = () => ++reads < 3 ? snap([dirty]) : snap(status === 'closed' ? [] : [{
+        ...dirty,
+        ...(status === 'moved' ? { headSha: sha('b') } : {}),
+        ...(status === 'owned' ? { activeOwner: true } : {}),
+        ...(status === 'pinned' ? { files: ['.github/workflows/ci.yml'] } : {}),
+        ...(status === 'truncated' ? { filesTruncated: true } : {}),
+        ...(status === 'review' ? { reviewDecision: 'REVIEW_REQUIRED' } : {}),
+        ...(status === 'clean' ? { mergeState: 'CLEAN' } : {}),
+      }], { mergeQueue: status !== 'no-queue' });
+      const cycle = () => runMergeQueueCycle(fake.io, { repos: [REPO] });
+      cycle(); at += 60 * MIN;
+      expect(cycle()).toMatchObject({ drained: 0, enqueued: 0, failed: 0 });
+      expect(releases).toBe(0);
+    });
+
   it('reports sampled state milliseconds as JSON, resets on new heads and omits closed PRs', () => {
     let at = NOW;
     const snapshots = only([pr({ checks: 'PENDING' })]), fake = makeIo({ snapshots, now: () => at });

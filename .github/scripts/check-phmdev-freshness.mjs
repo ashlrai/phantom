@@ -31,9 +31,10 @@ export async function checkPhmDev(site = 'https://phm.dev', request = globalThis
 
   const displayed = homepage.match(/data-workbench-version="([\d.]+)"/)?.[1]
     ?? homepage.match(/npm install -g @ashlr\/phantom@([\d.]+)</)?.[1];
-  const published = manifest.publishedWorkbenchRelease?.version;
-  assert(displayed === version && published === version,
-    `phm.dev homepage displays ${displayed ?? 'no version'} and its manifest reports ${published ?? 'no version'}. npm latest is ${version}.`);
+  // The manifest retains publishedWorkbenchRelease as the release audit record.
+  const current = manifest.currentWorkbenchRelease?.version;
+  assert(displayed === version && current === version,
+    `phm.dev homepage displays ${displayed ?? 'no version'} and its manifest reports ${current ?? 'no version'}. npm latest is ${version}.`);
   assert(homepage.includes('npm install -g @ashlr/phantom@latest'),
     'phm.dev homepage is missing the @latest install command');
   return version;

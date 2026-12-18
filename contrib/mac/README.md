@@ -447,6 +447,14 @@ Thus a historical backfill belongs to the actual merge/close window rather than
 the time the repair ran. Existing MERGED or CLOSED job/PR pairs are never appended
 again. This command reconciles published jobs only, not every PR in a repository.
 
+Add `--recover-conflicts` to preview recuts for published Phantom PRs that are
+still conflicting. Add `--apply` to submit those plans. Reconciliation passes
+the observed PR numbers and head SHAs to `phm fleet merge-recover`, which checks
+the current base for already-landed work, deduplicates replacement jobs, and
+requests head-pinned auto-merge after a replacement is published. Run the same
+command again to resume recovery. Required checks and the merge queue still
+govern landing. The JSON summary includes a `recovery` result when requested.
+
 A sibling `jobs.jsonl.reconcile.lock` serializes reconciler processes. Each append
 is flushed and synced. Other ledger writers should use the same advisory lock
 when appending to avoid racing reconciliation. The command rereads the ledger

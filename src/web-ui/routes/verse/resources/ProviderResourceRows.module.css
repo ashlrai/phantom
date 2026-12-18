@@ -185,6 +185,8 @@
   overflow-wrap: anywhere;
 }
 .awaiting { color: var(--text-secondary); font-style: italic; }
+/* A forecast to run dry before the reset, or a used-up short cap: the meta line says it in the warning colour. */
+.meta[data-warn] { color: var(--status-warning-fg); }
 
 .status {
   display: flex;

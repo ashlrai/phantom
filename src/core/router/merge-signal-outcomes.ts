@@ -54,13 +54,11 @@
  *    honestly evidences several kinds at once (`check_failed`
  *    inside `check_observed`, `required_check_failed` inside
  *    `check_failed`, `retry_failed` beside `retried`, `blocked`
- *    beside whichever friction the block recorded). Outcomes with
- *    `merge_queue` null — no claimed PR, no qualifying merge-events
- *    row for it, or an unread/cut merge-events tail — and outcomes
- *    whose record carried only untallied row kinds (bare
- *    opened/queued/eligible/merged/closed state rows with no
- *    counted signal) join no cell; the untallied remainder is the
- *    no-recorded-signal cohort, never guessed onto a kind.
+ *    beside whichever friction the block recorded). The
+ *    `check_data_unavailable` cohort counts jobs with neither a
+ *    check observation nor an all-required-green boundary, including
+ *    jobs without an attributed PR or a readable merge-events ledger.
+ *    Its observation count is zero.
  *  - `observations` counts the recorded instances of the cell's
  *    kind across its jobs — the sum of each job's own recorded
  *    magnitude: `blocked` sums the distinct recorded blocker
@@ -100,7 +98,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
  * Most merge-signal cells one fold returns. The recorded signal
- * vocabulary is the fixed eleven-kind table below — every counted
+ * vocabulary has fifteen kinds — every counted
  * dimension of MergeQueueEvidence; the cap only bounds a
  * pathological ledger or future vocabulary growth, never the
  * honest kinds.
@@ -125,10 +123,8 @@ interface MergeSignalSpec {
  * (the qualifying row count every non-null record carries) and the
  * untimed state/terminal row types (`opened`, `queued`,
  * `eligible`, `merged`, `closed`) have no dedicated collapsed
- * field and so produce no kind; `check_observed` rows count under
- * their own coverage kind and again under `check_failed`/
- * `required_check_failed`/`checks_passed` when their conclusion
- * resolves one of those.
+ * field; `check_observed` rows count under their own coverage kind
+ * and under the recorded failure or pending classification.
  */
 const MERGE_SIGNAL_SPECS: readonly MergeSignalSpec[] = [
   { signal: 'blocked', observe: (mq) => mq.blocked_reasons.length },
@@ -136,6 +132,10 @@ const MERGE_SIGNAL_SPECS: readonly MergeSignalSpec[] = [
   { signal: 'check_observed', observe: (mq) => mq.check_observations },
   { signal: 'check_failed', observe: (mq) => mq.check_failures },
   { signal: 'required_check_failed', observe: (mq) => mq.required_check_failures },
+  { signal: 'optional_check_failed', observe: (mq) => mq.optional_check_failures ?? 0 },
+  { signal: 'unknown_requiredness_check_failed', observe: (mq) =>
+    Math.max(0, mq.check_failures - mq.required_check_failures - (mq.optional_check_failures ?? 0)) },
+  { signal: 'check_pending', observe: (mq) => mq.pending_checks ?? 0 },
   { signal: 'checks_passed', observe: (mq) => mq.checks_passed },
   { signal: 'retried', observe: (mq) => mq.retries },
   { signal: 'retry_failed', observe: (mq) => mq.retry_failures },
@@ -149,7 +149,9 @@ export interface MergeSignalOutcomeTally {
    * The recorded merge-queue signal kind — one of the closed
    * vocabulary: `blocked` (any recorded in-vocabulary blocker),
    * `conflict`, `check_observed` (check rows of any conclusion),
-   * `check_failed`, `required_check_failed`, `checks_passed` (the
+   * `check_failed`, `required_check_failed`, `optional_check_failed`,
+   * `unknown_requiredness_check_failed`, `check_pending`,
+   * `check_data_unavailable`, `checks_passed` (the
    * all-required-green boundary), `retried`, `retry_failed`,
    * `recut`, `auto_merge_enabled` and `auto_merge_disabled` (the
    * record's last recorded toggle).
@@ -165,7 +167,7 @@ export interface MergeSignalOutcomeTally {
    * Recorded instances of this kind across the cell's jobs — the
    * summed per-job magnitudes (blocker-reason counts for `blocked`,
    * row counts for the count kinds, one per job for the auto-merge
-   * states). A count, never a rate.
+   * states). Zero for the unavailable-data cohort.
    */
   observations: number;
   /** Of those, outcomes whose standing merge verdict is recorded (`merged` non-null). */
@@ -227,12 +229,15 @@ export function foldMergeSignalOutcomes(outcomes: readonly RouterOutcome[]): Mer
   const cells = new Map<string, MergeSignalCell>();
   for (const o of outcomes) {
     const mq = o.merge_queue;
-    if (mq === null) continue;
-    for (const spec of MERGE_SIGNAL_SPECS) {
-      const observed = spec.observe(mq);
-      if (observed <= 0) continue;
-      const cell = cells.get(spec.signal) ?? {
-        signal: spec.signal, jobs: 0, observations: 0, resolved: 0, held: 0, reverted: 0,
+    const signals = mq === null ? [] : MERGE_SIGNAL_SPECS
+      .map(spec => ({ signal: spec.signal, observed: spec.observe(mq) }))
+      .filter(s => s.observed > 0);
+    if (!mq || (!mq.check_observations && !mq.checks_passed)) {
+      signals.push({ signal: 'check_data_unavailable', observed: 0 });
+    }
+    for (const { signal, observed } of signals) {
+      const cell = cells.get(signal) ?? {
+        signal, jobs: 0, observations: 0, resolved: 0, held: 0, reverted: 0,
         ciKnown: 0, ciPass: 0, costKnown: 0, costSum: 0,
         wallKnown: 0, wallSum: 0, emptyKnown: 0, empty: 0,
       };
@@ -249,7 +254,7 @@ export function foldMergeSignalOutcomes(outcomes: readonly RouterOutcome[]): Mer
       if (o.cost_usd !== null) { cell.costKnown += 1; cell.costSum += o.cost_usd; }
       if (o.wall_s !== null) { cell.wallKnown += 1; cell.wallSum += o.wall_s; }
       if (o.empty !== null) { cell.emptyKnown += 1; if (o.empty) cell.empty += 1; }
-      cells.set(spec.signal, cell);
+      cells.set(signal, cell);
     }
   }
   return [...cells.values()]

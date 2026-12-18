@@ -25,7 +25,8 @@
  * refix-loop and are only reported.
  *
  * Queued entries observed for an hour are refreshed, then safely dequeued and
- * re-enrolled if all head gates still pass. Recovery shares enqueue budgets.
+ * re-enrolled if all head gates still pass. Conflicting entries are released
+ * for repair under the same resolve budget as unqueued conflicts.
  *
  * Every real cycle also records the merge-queue transitions it sampled as
  * merge-events.jsonl rows (planMergeQueueEvents) through the optional
@@ -213,6 +214,8 @@ export interface MergeQueueRepoResult {
   enqueued: number[];
   /** PRs whose continuous sampled queue residence reached the timeout. */
   stalled: number[];
+  /** Conflicting PRs that spent their resolve budget within the retry window. */
+  conflictRetryExhausted: number[];
   /** Successful re-enrollment requests, not completed merges. */
   recovered: number[];
   rebased: number[];
@@ -279,6 +282,15 @@ export function classifyMergeQueuePr(
   if (green) return 'no-queue';
   if (pr.mergeState === 'BLOCKED') return 'blocked';
   return 'wait';
+}
+
+/** Decide which stalled queue entry can be released after a fresh observation. */
+function stalledRecoveryAction(pr: MergeQueuePr, repo: MergeQueueRepoSnapshot,
+  scope: { fleet: boolean; held: boolean }): 'enqueue' | 'conflict' | null {
+  if (!repo.mergeQueue || isPrSecurityPinned(pr)
+    || ['CHANGES_REQUESTED', 'REVIEW_REQUIRED'].includes(pr.reviewDecision ?? '')) return null;
+  const action = classifyMergeQueuePr({ ...pr, inMergeQueue: false }, repo, scope);
+  return action === 'enqueue' || action === 'conflict' ? action : null;
 }
 
 const CHECKS_CONCLUSION: Record<MergeQueueChecks, MergeQueueCheckConclusion | null> = {
@@ -358,7 +370,7 @@ export function planMergeQueueEvents(input: MergeQueueEventPlanInput): MergeQueu
   };
   if (input.action === 'enqueue') emitOnce('eligible');
   if (input.action === 'queued') emitOnce('queued');
-  if (input.action === 'conflict' && !plan.conflictRecorded) {
+  if ((input.action === 'conflict' || input.blockers.includes('conflict')) && !plan.conflictRecorded) {
     plan.conflictRecorded = true;
     plan.events.push({ ...base, type: 'conflict' });
   }
@@ -466,16 +478,16 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
     v: 1, dryRun, enqueued: 0, rebased: 0, resolved: 0, drained: 0, failed: 0, capped: false, repoErrors: 0, repos: [],
   };
   const spent = { enqueue: 0, rebase: 0, resolve: 0, conflict: 0 };
-  const budgetAllows = (action: 'enqueue' | 'rebase' | 'resolve', tag: string): boolean => {
-    const prior = Object.values(state.attempts).filter((e) => e.pr === tag && e.action === action);
-    return prRetryBudgetAllows(prior, now, prWindowCap, retryMs);
-  };
+  const priorAttempts = (action: 'enqueue' | 'rebase' | 'resolve', tag: string) =>
+    Object.values(state.attempts).filter((e) => e.pr === tag && e.action === action);
+  const budgetAllows = (action: 'enqueue' | 'rebase', tag: string): boolean =>
+    prRetryBudgetAllows(priorAttempts(action, tag), now, prWindowCap, retryMs);
   const pendingEvents: MergeQueueEvent[] = [];
 
   try {
     for (const repo of repos) {
       const result: MergeQueueRepoResult = {
-        repo, ok: false, mergeQueue: false, totals: {}, enqueued: [], stalled: [], recovered: [], rebased: [], resolved: [], drained: [], failed: [], latency: [],
+        repo, ok: false, mergeQueue: false, totals: {}, enqueued: [], stalled: [], conflictRetryExhausted: [], recovered: [], rebased: [], resolved: [], drained: [], failed: [], latency: [],
       };
       summary.repos.push(result);
       let snapshot: MergeQueueRepoSnapshot;
@@ -555,38 +567,60 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
         result.totals[action] = (result.totals[action] ?? 0) + 1;
         const stalled = action === 'queued' && observedAt - latency.since >= stalledMs;
         if (stalled) result.stalled.push(pr.number);
-        const recover = stalled && Boolean(io.dequeue) && classifyMergeQueuePr({ ...pr, inMergeQueue: false }, snapshot, {
+        const recoveryAction = stalled && io.dequeue ? stalledRecoveryAction(pr, snapshot, {
           fleet: authors.has(bareLogin(pr.author)), held: hold.has(tag),
-        }) === 'enqueue';
+        }) : null;
+        const recover = recoveryAction === 'enqueue';
         if (dryRun) continue;
-        if (recover) action = 'enqueue';
+        if (recoveryAction) action = recoveryAction;
         if (action !== 'enqueue' && action !== 'rebase' && action !== 'conflict') continue;
 
         if (action === 'conflict') {
           const initialKey = drainKey(repo, pr.number, pr.headSha);
           if (queueIds.has(initialKey) || initialKey in state.drained) continue;
-          if (!budgetAllows('resolve', tag)) continue;
+          const prior = priorAttempts('resolve', tag);
+          if (!prRetryBudgetAllows(prior, now, prWindowCap, retryMs)) {
+            if (prior.length >= prWindowCap) result.conflictRetryExhausted.push(pr.number);
+            continue;
+          }
           if (spent.resolve >= cycleCap) { summary.capped = true; continue; }
           // Reserve the whole recovery, including reads, before any provider call.
           spent.resolve++;
           state.attempts[`resolve:${tag}:${now}`] = { pr: tag, action: 'resolve', at: now };
           io.saveState(state);
-          const reread = (): { pr: MergeQueuePr; action: MergeQueueAction } | null => {
+          const reread = (): { pr: MergeQueuePr; action: MergeQueueAction; recovery: 'enqueue' | 'conflict' | null } | null => {
             try {
               const fresh = io.readSnapshot(repo);
               const current = fresh.prs.find(p => p.number === pr.number && p.id === pr.id);
               const held = io.readHoldList();
-              return current ? { pr: current, action: classifyMergeQueuePr(current, fresh, {
-                fleet: authors.has(bareLogin(current.author)), held: held.has(tag),
-              }) } : null; // Already merged/closed: no repair or requeue.
+              if (!current) return null; // Already merged/closed: no repair or requeue.
+              const scope = { fleet: authors.has(bareLogin(current.author)), held: held.has(tag) };
+              return { pr: current, action: classifyMergeQueuePr(current, fresh, scope),
+                recovery: stalledRecoveryAction(current, fresh, scope) };
             } catch {
               result.failed.push(pr.number); summary.failed++;
               io.log(`MERGEQ_GH_ERROR recovery-read ${repo}#${pr.number}`);
               return null;
             }
           };
-          const current = reread();
+          let current = reread();
           if (!current) continue;
+          if (recoveryAction === 'conflict') {
+            const sourceHead = pr.headSha;
+            if (current.pr.headSha !== sourceHead || !current.recovery) continue;
+            if (current.pr.inMergeQueue) {
+              if (current.recovery !== 'conflict') continue;
+              try { io.dequeue!(repo, current.pr); }
+              catch {
+                result.failed.push(pr.number); summary.failed++;
+                io.log(`MERGEQ_GH_ERROR conflict-dequeue ${repo}#${pr.number}`);
+                continue;
+              }
+              // Do not repair a head until GitHub confirms it has left the queue.
+              current = reread();
+              if (!current || current.pr.inMergeQueue || current.pr.headSha !== sourceHead || !current.recovery) continue;
+            }
+          }
           ({ pr, action } = current);
           // Mechanical first: lockfile, generated and changelog conflicts never need a model.
           if (action === 'conflict' && io.resolveConflict) {
