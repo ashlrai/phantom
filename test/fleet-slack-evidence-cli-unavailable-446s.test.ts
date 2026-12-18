@@ -26,9 +26,16 @@ describe('fleet slack-evidence CLI collector boundary', () => {
     expect(await cmdFleetSlackEvidence(args, { ...roots, readBundle })).toBe(1);
     const output = String(log.mock.calls[0]?.[0]);
     expect(JSON.parse(output)).toEqual({
-      schema: healthy.schema, scope: healthy.scope, thread, asOf: now().toISOString(), rows: [],
+      schema: healthy.schema,
+      scope: healthy.scope,
+      thread,
+      collectionScope: { thread, channelId: 'C12345678' },
+      asOf: now().toISOString(),
+      rows: [],
       counts: { total: 0, answered: 0, uncertain: 0, busFailed: 0, unanswered: 0 },
-      sources: { journal: 'degraded', sends: 'degraded' }, sourceState: 'unavailable',
+      sources: { journal: 'degraded', sends: 'degraded' },
+      sourceState: 'unavailable',
+      failureReason: 'slack-evidence-unavailable',
     });
     expect(output).not.toContain('private-marker');
     expect(output).not.toContain('stack');

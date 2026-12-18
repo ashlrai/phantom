@@ -55,9 +55,15 @@ export async function cmdFleetSlackEvidence(args: string[], deps: Deps = {}): Pr
     console.log(JSON.stringify({
       schema: 'phantom.fleet.slack-evidence.v1',
       scope: 'Local journal and send evidence only; does not prove current runtime reachability, durable task ownership, or execution.',
-      thread, ...(message !== undefined ? { selection: { channelId, messageTs: message } } : {}), asOf, rows: [],
+      thread,
+      collectionScope: { thread, ...(channelId !== undefined ? { channelId } : {}) },
+      ...(message !== undefined ? { selection: { channelId, messageTs: message } } : {}),
+      asOf,
+      rows: [],
       counts: { total: 0, answered: 0, uncertain: 0, busFailed: 0, unanswered: 0 },
-      sources: { journal: 'degraded', sends: 'degraded' }, sourceState: 'unavailable',
+      sources: { journal: 'degraded', sends: 'degraded' },
+      sourceState: 'unavailable',
+      failureReason: 'slack-evidence-unavailable',
     }));
     return 1;
   }
