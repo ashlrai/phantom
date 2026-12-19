@@ -20,7 +20,9 @@
 // hash, so a blob read from the alternate is the same blob a lazy fetch would
 // return. If the prefetch fails, times out or is still running, the alternate
 // is simply not there (or not yet complete) and git falls back to the same
-// lazy fetch the job used before. `wait` always exits 0.
+// lazy fetch the job used before. A fetch that lands after `wait` gave up may
+// still attach; later reads then turn local, with the same bytes. Neither
+// `start` nor `wait` ever fails its step.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -100,31 +102,40 @@ export function runPrefetch({ repo, dir, head, url, timeoutMs = FETCH_TIMEOUT_MS
   }
   const tree = spawnSync('git', ['cat-file', '-e', `${head}^{tree}`], { cwd: dir, env: gitEnv() });
   if (tree.status !== 0) return finish({ ok: false, reason: 'fetched pack does not hold the head tree' });
-  attachAlternate(repo, resolve(dir, 'objects'));
+  try {
+    attachAlternate(repo, resolve(dir, 'objects'));
+  } catch (error) {
+    return finish({ ok: false, reason: `could not attach the alternate: ${String(error.message).split('\n')[0]}` });
+  }
   return finish({ ok: true, reason: 'attached' });
 }
 
 /** Init the scratch store and detach the fetch. Never fails the step. */
 export function startPrefetch({ repo, dir, node = process.execPath, script = fileURLToPath(import.meta.url) }) {
-  mkdirSync(dir, { recursive: true });
   let head = '';
-  let url = '';
+  const notStarted = (error) => {
+    const reason = `could not start: ${String(error?.message ?? error).split('\n')[0]}`;
+    // Best effort: a status lets `wait` return at once instead of at its bound.
+    try { writeStatus(dir, { ok: false, head, ms: 0, reason }); } catch { /* wait still ends at its bound */ }
+    return { started: false, head, reason };
+  };
   try {
+    mkdirSync(dir, { recursive: true });
     head = git(repo, ['rev-parse', 'HEAD']);
-    url = git(repo, ['remote', 'get-url', 'origin']);
+    const url = git(repo, ['remote', 'get-url', 'origin']);
     git(dir, ['init', '--quiet', '--bare', '.']);
+    const log = openSync(join(dir, 'prefetch.log'), 'a');
+    const child = spawn(node, [script, 'run', '--repo', repo, '--dir', dir, '--head', head, '--url', url], {
+      detached: true,
+      stdio: ['ignore', log, log],
+      env: gitEnv(),
+    });
+    child.on('error', (error) => { notStarted(error); });
+    child.unref();
+    return { started: true, head };
   } catch (error) {
-    writeStatus(dir, { ok: false, head, ms: 0, reason: `could not start: ${error.message.split('\n')[0]}` });
-    return { started: false, head };
+    return notStarted(error);
   }
-  const log = openSync(join(dir, 'prefetch.log'), 'a');
-  const child = spawn(node, [script, 'run', '--repo', repo, '--dir', dir, '--head', head, '--url', url], {
-    detached: true,
-    stdio: ['ignore', log, log],
-    env: gitEnv(),
-  });
-  child.unref();
-  return { started: true, head };
 }
 
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
@@ -136,7 +147,7 @@ export async function waitPrefetch({ dir, maxMs = DEFAULT_WAIT_MS, pollMs = 200 
     const status = readStatus(dir);
     if (status) return { ...status, waitedMs: Date.now() - started, timedOut: false };
     if (Date.now() - started >= maxMs) {
-      return { ok: false, reason: `still running after ${maxMs} ms; reads fall back to lazy fetch`, waitedMs: Date.now() - started, timedOut: true };
+      return { ok: false, reason: `still running after ${maxMs} ms; reads use the lazy fetch until it lands`, waitedMs: Date.now() - started, timedOut: true };
     }
     await sleep(pollMs);
   }
@@ -152,10 +163,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const dir = resolve(argValue(argv, '--dir') ?? join(process.env.RUNNER_TEMP ?? '.', 'head-objects'));
   const repo = resolve(argValue(argv, '--repo') ?? process.cwd());
   if (command === 'start') {
-    const { started, head } = startPrefetch({ repo, dir });
-    console.log(started ? `head blob prefetch started for ${head}` : 'head blob prefetch did not start; reads fall back to lazy fetch');
+    const { started, head, reason } = startPrefetch({ repo, dir });
+    console.log(started ? `head blob prefetch started for ${head}` : `head blob prefetch did not start (${reason}); reads fall back to lazy fetch`);
   } else if (command === 'run') {
-    runPrefetch({ repo, dir, head: argValue(argv, '--head'), url: argValue(argv, '--url') });
+    try {
+      runPrefetch({ repo, dir, head: argValue(argv, '--head'), url: argValue(argv, '--url') });
+    } catch (error) {
+      try { writeStatus(dir, { ok: false, head: argValue(argv, '--head') ?? '', ms: 0, reason: `prefetch failed: ${String(error.message).split('\n')[0]}` }); } catch { /* wait ends at its bound */ }
+    }
   } else if (command === 'wait') {
     const maxMs = Number(argValue(argv, '--max-ms') ?? DEFAULT_WAIT_MS);
     const result = await waitPrefetch({ dir, maxMs: Number.isFinite(maxMs) && maxMs >= 0 ? maxMs : DEFAULT_WAIT_MS });

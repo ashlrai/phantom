@@ -98,6 +98,31 @@ test('start detaches the fetch and wait reports it; wait never throws on a miss'
   assert.equal(miss.timedOut, true);
 });
 
+test('startup and attach failures never throw and leave a status so wait returns at once', async (t) => {
+  const { origin, clone, head, root } = partialCheckout(t);
+  // A scratch path under a regular file cannot be created.
+  const blocker = join(root, 'not-a-dir');
+  writeFileSync(blocker, 'x');
+  const blocked = startPrefetch({ repo: clone, dir: join(blocker, 'head-objects') });
+  assert.equal(blocked.started, false);
+  assert.match(blocked.reason, /^could not start:/);
+  // A repository git cannot read fails startup the same way, with a status.
+  const badRepo = join(root, 'missing-repo');
+  const noRepo = startPrefetch({ repo: badRepo, dir: join(root, 'no-repo-objects') });
+  assert.equal(noRepo.started, false);
+  const fast = await waitPrefetch({ dir: join(root, 'no-repo-objects'), maxMs: 5_000, pollMs: 20 });
+  assert.equal(fast.ok, false);
+  assert.equal(fast.timedOut, false);
+  // The fetch lands but the alternate cannot be listed: the status says so.
+  const dir = join(root, 'head-objects');
+  sh(root, 'init', '-q', '--bare', dir);
+  const status = runPrefetch({ repo: badRepo, dir, head, url: `file://${origin}` });
+  assert.equal(status.ok, false);
+  assert.match(status.reason, /^could not attach the alternate:/);
+  assert.equal(readStatus(dir)?.ok, false);
+  assert.equal(existsSync(join(objectsDir(clone), 'info', 'alternates')), false);
+});
+
 test('the alternate is listed once and keeps lines already there', (t) => {
   const { clone } = partialCheckout(t);
   const file = join(objectsDir(clone), 'info', 'alternates');
