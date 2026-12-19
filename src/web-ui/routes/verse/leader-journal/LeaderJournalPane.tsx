@@ -13,6 +13,7 @@ import type { PaneProps } from '../panes/pane-registry.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { formatRelative } from '../verse-model.js';
 import { filterNotes, filterPasses, groupRejects, ingestTone, passFilterLabel, passIngestCounts, passSchedule, passSummary, passWroteText } from './leader-journal-model.js';
+import { journalReadState, keptRuns } from './journal-read-state.js';
 import { leaderJournalQuery } from './leader-journal-queries.js';
 import { fateLine, passFates } from './pass-fate-model.js';
 import type { DropIngestedRow } from './leader-journal-model.js';
@@ -54,7 +55,8 @@ export function LeaderJournalPane({ visible, host }: PaneProps) {
       if (count) ingestedByPass.set(at, [...(ingestedByPass.get(at) ?? []), row]);
     }
   }
-  const runs = runsRead.status === 'error' ? null : runsRead.data;
+  const runs = keptRuns(runsRead.status, runsRead.data);
+  const readState = journalReadState({ status: read.status, hasData: data !== undefined && data !== null, dataIsNull: data === null, error: read.error, updatedAt: read.updatedAt ?? undefined, nowMs });
   const schedule = data ? passSchedule(passes, nowMs) : null;
   const searching = query.trim().length > 0;
   const filtered = filterPasses(passes, query);
@@ -71,10 +73,11 @@ export function LeaderJournalPane({ visible, host }: PaneProps) {
       <input type="search" aria-label="Search journal" value={query} onChange={(event) => setQuery(event.target.value)} />
       <Button size="sm" variant="ghost" onClick={refresh}>Refresh</Button>
     </header>
-    {read.status === 'error' ? <p className={styles.note} role="alert">{read.error instanceof Error ? read.error.message : String(read.error)}</p>
-      : data === null ? <p className={styles.note}>The leader journal API has not landed in this build yet.</p>
-        : data === undefined ? <div className={styles.section} aria-label="Loading leader journal" aria-busy="true"><SkeletonLine /><SkeletonLine /></div>
+    {readState.show === 'error-only' ? <p className={styles.note} role="alert">{readState.failureNote}</p>
+      : readState.show === 'not-landed' ? <p className={styles.note}>The leader journal API has not landed in this build yet.</p>
+        : readState.show === 'loading' || data === undefined || data === null ? <div className={styles.section} aria-label="Loading leader journal" aria-busy="true"><SkeletonLine /><SkeletonLine /></div>
           : <>
+            {readState.failureNote ? <p className={styles.note} role="status" data-tone="warning">{readState.failureNote}</p> : null}
             <section className={styles.section} aria-labelledby="journal-notes">
               <h3 id="journal-notes">Leader notes</h3>
               {data.sources.orchestration !== 'healthy' ? <p className={styles.note}>Leader notes source missing.</p> : null}

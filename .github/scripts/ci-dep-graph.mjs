@@ -494,9 +494,13 @@ function nodeFor(entry, edges) {
   };
 }
 
-/** A blob without a stored scan is reused as-is only within this history
- * (reresolve false); otherwise it is reparsed. */
-export function updateGraph(previous, listing, { reresolve = false } = {}) {
+/** A node is reused only when its blob hash matches and it carries a stored
+ * content scan; that scan is re-resolved against this listing, so the edges
+ * equal a fresh parse whatever commit or history the prior graph came from.
+ * A node without a scan (written before #14417) is reparsed, which also
+ * stores its scan, so a cached graph heals once instead of making every run
+ * outside its history reparse the whole tree. */
+export function updateGraph(previous, listing) {
   const prior = normalizeGraph(previous);
   const available = new Set(listing.map((entry) => entry.path));
   const files = {};
@@ -504,22 +508,10 @@ export function updateGraph(previous, listing, { reresolve = false } = {}) {
   for (const entry of listing) {
     const old = prior.files[entry.path];
     if (old && old.hash === entry.hash && old.scan) {
-      // Same bytes: reuse the content scan, but resolve it against this
-      // listing, so the edges equal a fresh parse whatever commit the prior
-      // graph was built at.
       files[entry.path] = nodeFor(entry, resolveScan(old.scan, entry.path, available));
       continue;
     }
-    if (old && old.hash === entry.hash && !reresolve) {
-      files[entry.path] = {
-        hash: entry.hash,
-        imports: old.imports.filter((item) => available.has(item)),
-        ...(old.unresolved?.length ? { unresolved: old.unresolved } : {}),
-        ...(old.dynamic === true ? { dynamic: true } : {}),
-      };
-      continue;
-    }
-    if (typeof entry.text !== 'string') throw new Error(`missing text for changed graph file ${entry.path}`);
+    if (typeof entry.text !== 'string') throw new Error(`missing text for changed or unscanned graph file ${entry.path}`);
     reparsed += 1;
     files[entry.path] = nodeFor(entry, importEdges(entry.text, entry.path, available));
   }
@@ -653,16 +645,6 @@ function headSha(cwd) {
   return git(cwd, ['rev-parse', 'HEAD']).trim();
 }
 
-function isAncestor(cwd, ancestor, descendant) {
-  if (!/^[0-9a-f]{40}$/.test(ancestor) || !/^[0-9a-f]{40}$/.test(descendant)) return false;
-  try {
-    execFileSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd, stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function updateFromGit(cwd, outPath) {
   let previous = emptyGraph();
   try { previous = normalizeGraph(JSON.parse(readFileSync(outPath, 'utf8'))); } catch { /* first build */ }
@@ -674,21 +656,18 @@ function updateFromGit(cwd, outPath) {
     console.log(`dependency graph: reused ${Object.keys(previous.files).length} files at ${head}`);
     return previous;
   }
-  const priorCommit = previous.commit ?? '';
-  const sameHistory = priorCommit === head || isAncestor(cwd, priorCommit, head);
   if (previous.resolver !== RESOLVER) previous = emptyGraph();
-  // A shallow CI checkout cannot prove the master-published graph's commit is
-  // an ancestor. Stored content scans are history-free, so those blobs are
-  // re-resolved against this listing; legacy nodes without a scan are reparsed.
-  const reresolve = !sameHistory;
+  // Stored content scans are history-free, so a graph from any commit (a
+  // shallow CI checkout cannot prove the master-published one is an
+  // ancestor) is re-resolved against this listing. Only blobs whose hash
+  // changed, or that have no stored scan yet, are read and parsed.
   const entries = listing(cwd);
   const prior = previous.files;
-  const missing = entries.filter((entry) => prior[entry.path]?.hash !== entry.hash ||
-    (reresolve && !prior[entry.path]?.scan));
+  const missing = entries.filter((entry) => prior[entry.path]?.hash !== entry.hash || !prior[entry.path]?.scan);
   ensureLocalBlobs(cwd, missing.length);
   const texts = blobTexts(cwd, missing.map((entry) => entry.hash));
   for (const entry of missing) entry.text = texts.get(entry.hash) ?? '';
-  const { graph, reparsed } = updateGraph(previous, entries, { reresolve });
+  const { graph, reparsed } = updateGraph(previous, entries);
   const stamped = { ...graph, commit: head, resolver: RESOLVER };
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, JSON.stringify(stamped));

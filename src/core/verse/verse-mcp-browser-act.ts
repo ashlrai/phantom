@@ -62,6 +62,7 @@ import {
 import type { BrowserConfirmOutcome, BrowserOutcome } from './browser-bridge.js';
 import { agentUrlVerdict, type VerseBrowserAgentOp, type VerseBrowserConfirmRequest } from './browser-types.js';
 import { isRecord } from '../util/is-record.js';
+import { intArg } from './verse-mcp.js';
 
 // ---------------------------------------------------------------------------
 // The registry shape (structurally identical to verse-mcp.ts's; see the header)
@@ -164,11 +165,6 @@ function str(value: unknown, max = 500): string {
   return typeof value === 'string' ? value.slice(0, max) : '';
 }
 
-function intArg(args: Record<string, unknown>, key: string, min: number, max: number, fallback: number): number {
-  const v = args[key];
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(v)));
-}
 
 /** Page text → scrubbed, neutralised, framed. The preface sits outside the block. */
 function untrusted(ctx: BrowserToolContext, body: string): string {

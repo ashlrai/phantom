@@ -103,6 +103,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { backpressureStatePath } from '../fleet/backpressure.js';
 import { routeKey } from '../fleet/route-demotion.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is live demotions plus bounded mark cells plus one unreadable cell. */
 export const BACKPRESSURE_BACKLOG_MAX_ITEMS = 8;
@@ -184,10 +185,6 @@ function isIso(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Parse one BackpressureStateV1 document the way loadBackpressureState
  * accepts it — object with v === 1 — while counting the damage the
@@ -203,7 +200,7 @@ export function parseBackpressureState(text: string): BackpressureStateDoc | nul
   } catch {
     return null;
   }
-  if (!isPlainObject(raw) || raw['v'] !== 1) return null;
+  if (!isRecord(raw) || raw['v'] !== 1) return null;
 
   let malformed = 0;
   let capped = 0;
@@ -219,7 +216,7 @@ export function parseBackpressureState(text: string): BackpressureStateDoc | nul
     // the slice are invisible to it — count them as capped, not parsed.
     if (rawDemotions.length > MAX_DEMOTIONS) capped += rawDemotions.length - MAX_DEMOTIONS;
     for (const d of rawDemotions.slice(0, MAX_DEMOTIONS)) {
-      if (!isPlainObject(d)) {
+      if (!isRecord(d)) {
         malformed += 1;
         continue;
       }
@@ -247,7 +244,7 @@ export function parseBackpressureState(text: string): BackpressureStateDoc | nul
 
   const watermarks = (value: unknown): { map: Record<string, string>; bad: number; over: number } => {
     if (value === undefined || value === null) return { map: {}, bad: 0, over: 0 };
-    if (!isPlainObject(value)) return { map: {}, bad: 1, over: 0 };
+    if (!isRecord(value)) return { map: {}, bad: 1, over: 0 };
     const map: Record<string, string> = {};
     let bad = 0;
     let over = 0;

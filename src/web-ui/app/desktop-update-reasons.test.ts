@@ -4,6 +4,8 @@ import { describeDesktopUpdateReason } from './desktop-update-reasons.js';
 describe('describeDesktopUpdateReason', () => {
   it('explains known reasons', () => {
     expect(describeDesktopUpdateReason('work-active-or-unknown')).toBe('Local work is active or its state could not be confirmed. Installation waits.');
+    expect(describeDesktopUpdateReason('drain-interlock-unsupported')).toContain('Stop alone does not clear a grant hold');
+    expect(describeDesktopUpdateReason('update-grant-unavailable')).toContain('Stop alone does not clear a grant hold');
   });
   it('humanises unknown reasons, including inherited object keys', () => {
     expect(describeDesktopUpdateReason('new-update-reason')).toBe('New update reason');

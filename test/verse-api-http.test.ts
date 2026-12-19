@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 
-import { hasNoQuery, readMutationBody, readQuery, sendInvalid, sendNotFound, sendRefused } from '../src/core/verse/api-http.js';
+import { hasNoQuery, queryOf, readMutationBody, readQuery, sendInvalid, sendNotFound, sendRefused } from '../src/core/verse/api-http.js';
 
 function fakeRes() {
   const out = { status: 0, body: null as unknown, res: null as unknown as ServerResponse };
@@ -107,5 +107,12 @@ describe('verse api-http helpers', () => {
     const okOut = fakeRes();
     expect(await readMutationBody(CTX, fakeReq({ headers: HEADERS, body: '{"action":"arm","ok":true}' }), okOut.res)).toEqual({ action: 'arm', ok: true });
     expect(okOut.status).toBe(0);
+  });
+
+  it('queryOf maps single-valued parameters and answers null for repeats or a bad URL', () => {
+    expect(queryOf(fakeReq({ url: '/x' }))).toEqual(new Map());
+    expect(queryOf(fakeReq({ url: '/x?session=abc&port=3000' }))).toEqual(new Map([['session', 'abc'], ['port', '3000']]));
+    expect(queryOf(fakeReq({ url: '/x?a=1&a=2' }))).toBeNull();
+    expect(queryOf(fakeReq({ url: 'http://[' }))).toBeNull();
   });
 });

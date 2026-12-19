@@ -3685,7 +3685,6 @@
     "test/onboard-index-step.test.ts": 1359,
     "test/one-ask-reward-cli-31.test.ts": 137,
     "test/one-ask-reward.test.ts": 36,
-    "test/open-pr-recovery.test.ts": 15,
     "test/open.test.ts": 10,
     "test/openai-agents-read.test.ts": 67,
     "test/operator-glance-slow-prs-09.test.ts": 25,

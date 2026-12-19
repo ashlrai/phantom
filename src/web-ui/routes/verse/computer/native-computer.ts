@@ -27,6 +27,7 @@ import type {
   NativeComputerEvent,
   NativeComputerOp,
 } from '../../../../core/verse/computer-types.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const NATIVE_COMPUTER_EVENT = 'ashlr:computer';
 export const NATIVE_COMPUTER_MIN_VERSION = 1;
@@ -59,10 +60,6 @@ interface RawBridge {
   version?: unknown;
   capabilities?: unknown;
   send?: unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 const ERROR_CODES: ReadonlySet<string> = new Set<ComputerErrorCode>([

@@ -562,35 +562,6 @@ export function parseDevinBalance(result: unknown, nowMs: number): PoolBalanceRo
   }, fetchedMs, nowMs);
 }
 
-/** Strict CLI-shaped percent object. The live gemini and cursor paths do not spawn a CLI. */
-export function parseSubscriptionPercent(
-  pool: 'gemini' | 'cursor',
-  payload: unknown,
-  nowMs: number,
-  source: string,
-): PoolBalanceRow | null {
-  if (!isRecord(payload)) return null;
-  const used = payload['usedPercent'];
-  const resetAt = payload['resetAt'];
-  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return null;
-  if (typeof resetAt !== 'string') return null;
-  const resetMs = Date.parse(resetAt);
-  if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
-  const observed = typeof payload['observedAt'] === 'string' ? Date.parse(payload['observedAt']) : nowMs;
-  const observedMs = Number.isFinite(observed) ? observed : nowMs;
-  return withConfidence({
-    pool,
-    remaining: percentLeft(used),
-    unit: 'percent',
-    reset_at: isoInstant(resetMs),
-    hard_limit_confirmed: false,
-    expires_at: null,
-    read_at: isoInstant(observedMs) ?? new Date(0).toISOString(),
-    source,
-    confidence: 'verified',
-  }, observedMs, nowMs);
-}
-
 /** Local dispatcher `zai` row. Not an official balance, so the hard limit stays unconfirmed. */
 export function parseZaiResources(payload: unknown, observedMs: number | null, nowMs: number): PoolBalanceRow | null {
   if (!isRecord(payload) || observedMs === null || !Number.isFinite(observedMs)) return null;

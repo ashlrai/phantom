@@ -6,29 +6,22 @@
  * the first non-zero exit and appends every attempt to
  * <runsDir>/queue/superseded-closes.jsonl.
  *
- * NOTE (bridge): defaultGh, listPrs and readPrompts are deliberately
- * duplicated from src/cli/fleet-superseded.ts — that file is owned by another
- * job and stays untouched. Both call sites share the same bounded reader
- * (defaultGitRunner with the same limits) so the answers cannot drift.
+ * The gh listing, its transport and the job-prompt reader are the shared ones
+ * in src/core/fleet/superseded-read.ts, so this verb, `fleet superseded` and
+ * the Verse read cannot drift.
  */
-import { readdir, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CloudGh } from '../core/cloud/pr-actions.js';
 import { closeSupersededPrs, planSupersededClose, supersededCloseLimit, type SupersededCloseResult, type SupersededCloseRunner } from '../core/fleet/superseded-close.js';
 import type { MergedFleetPr, OpenFleetPr } from '../core/fleet/superseded-prs.js';
+import {
+  defaultSupersededGh as defaultGh, listFleetPrs as listPrs, readSupersededPrompts as readPrompts,
+  SUPERSEDED_REPO as REPO,
+} from '../core/fleet/superseded-read.js';
 import { defaultGitRunner } from '../core/verse/git-ops.js';
 
-const REPO = 'ashlrai/phantom';
-const LIMIT = 1000;
 const USAGE = 'Usage: ashlr fleet superseded-close [--apply] [--limit N] [--json]';
-
-const defaultGh: CloudGh = async args => {
-  const result = await defaultGitRunner('gh', args, {
-    cwd: tmpdir(), timeoutMs: 60_000, maxStdoutBytes: 16 * 1024 * 1024,
-  });
-  return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
-};
 
 const defaultRunner: SupersededCloseRunner = async (file, args) => {
   const result = await defaultGitRunner(file === 'git' ? 'git' : 'gh', args, {
@@ -43,41 +36,12 @@ const defaultRunner: SupersededCloseRunner = async (file, args) => {
 
 const defaultRunsDir = (): string => join(homedir(), '.ashlr-runs');
 
-async function readPrompts(): Promise<ReadonlyMap<string, string>> {
-  const directory = join(defaultRunsDir(), 'queue', 'prompts');
-  const entries = await readdir(directory, { withFileTypes: true });
-  const prompts = new Map<string, string>();
-  for (const entry of entries) {
-    const match = /^(RQ-[A-Za-z0-9_-]+)\.md$/.exec(entry.name);
-    if (match && entry.isFile()) prompts.set(match[1]!, await readFile(join(directory, entry.name), 'utf8'));
-  }
-  return prompts;
-}
-
 export interface FleetSupersededCloseDeps {
   gh?: CloudGh;
   prompts?: () => Promise<ReadonlyMap<string, string>>;
   runner?: SupersededCloseRunner;
   runsDir?: string;
   now?: () => number;
-}
-
-function isPr(value: unknown): value is MergedFleetPr {
-  if (typeof value !== 'object' || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return Number.isSafeInteger(row.number) && (row.number as number) > 0 && typeof row.title === 'string';
-}
-
-async function listPrs(gh: CloudGh, state: 'open'): Promise<OpenFleetPr[]>;
-async function listPrs(gh: CloudGh, state: 'merged'): Promise<MergedFleetPr[]>;
-async function listPrs(gh: CloudGh, state: 'open' | 'merged'): Promise<MergedFleetPr[]> {
-  const fields = state === 'open' ? 'number,title,mergeStateStatus' : 'number,title';
-  const result = await gh(['pr', 'list', '--repo', REPO, '--state', state, '--limit', String(LIMIT), '--json', fields]);
-  if (!result.ok) throw new Error('gh unavailable');
-  const rows: unknown = JSON.parse(result.stdout);
-  if (!Array.isArray(rows) || !rows.every(row => isPr(row) &&
-    (state !== 'open' || typeof (row as OpenFleetPr).mergeStateStatus === 'string'))) throw new Error('invalid gh output');
-  return rows;
 }
 
 interface ParsedArgs { apply: boolean; json: boolean; limit?: number }

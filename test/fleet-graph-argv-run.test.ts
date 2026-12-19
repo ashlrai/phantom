@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { graphArgvRun } from '../src/core/fleet/graph-argv-run.js';
+import { graphArgvRun, readGraphManifest } from '../src/core/fleet/graph-argv-run.js';
 
 let dir: string;
 let marker: string;
@@ -71,4 +71,17 @@ it('cancellation prevents subsequent starts and removes listeners', async () => 
   expect(r.nodes.map(n => n.status)).toEqual(['cancelled', 'cancelled']);
   expect(process.listenerCount('SIGINT')).toBe(before);
   expect(existsSync(marker)).toBe(false);
+});
+
+it('readGraphManifest returns a stable manifest and refuses links and oversized files', () => {
+  const file = join(dir, 'graph.json');
+  writeFileSync(file, '{"nodes":[]}');
+  expect(readGraphManifest(file)).toBe('{"nodes":[]}');
+  const link = join(dir, 'link.json');
+  symlinkSync(file, link);
+  expect(() => readGraphManifest(link)).toThrow('unsafe file');
+  const big = join(dir, 'big.json');
+  writeFileSync(big, 'x'.repeat(262145));
+  expect(() => readGraphManifest(big)).toThrow('unsafe file');
+  expect(() => readGraphManifest(join(dir, 'absent.json'))).toThrow('unsafe file');
 });
