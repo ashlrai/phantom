@@ -1266,6 +1266,27 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      # Pull requests and the merge queue reuse the latest master tsc build info
+      # and dist/ that linux-general shard 1 saves, pruned to what a clean build
+      # keeps before its non-tsc steps run, so the prepack `npm run build` below
+      # recompiles only changed files. Every build step, the pack lifecycle and
+      # the install still run. Read-only here: this job never saves the state.
+      # Scheduled and dispatched smokes keep building from an empty tree.
+      - name: Restore incremental build state
+        id: incremental
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Install this commit and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs commit
       - name: Install the published release and run phm --version
