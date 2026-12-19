@@ -73,6 +73,7 @@ import {
   type VerseHandoffPreview,
   type VerseSession,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -146,12 +147,8 @@ const EDIT_TOOLS = new Set([
 const COMMAND_TOOLS = new Set(['Bash', 'command_execution', 'run_terminal_command', 'PowerShell', 'shell']);
 const PATH_KEYS = ['file_path', 'notebook_path', 'target_file', 'path', 'filePath', 'filename'] as const;
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function pathFromInput(input: unknown): string | null {
-  if (!isObject(input)) return null;
+  if (!isRecord(input)) return null;
   for (const key of PATH_KEYS) {
     const value = input[key];
     if (typeof value === 'string' && value.trim().length > 0 && !value.includes('\0')) return value.trim();
@@ -160,7 +157,7 @@ function pathFromInput(input: unknown): string | null {
 }
 
 function commandFromInput(input: unknown): string | null {
-  if (!isObject(input)) return null;
+  if (!isRecord(input)) return null;
   const command = input['command'];
   if (typeof command === 'string') return command;
   if (Array.isArray(command) && command.every((part) => typeof part === 'string')) return command.join(' ');
@@ -319,10 +316,10 @@ function extract(session: VerseSession, events: readonly VerseEvent[]): Extracte
         } else if (EDIT_TOOLS.has(event.name)) {
           const path = pathFromInput(event.input);
           if (path) noteEdited(path);
-        } else if (event.name === 'file_change' && isObject(event.input) && Array.isArray(event.input['changes'])) {
+        } else if (event.name === 'file_change' && isRecord(event.input) && Array.isArray(event.input['changes'])) {
           // codex: one item can touch several files.
           for (const change of event.input['changes']) {
-            if (isObject(change) && typeof change['path'] === 'string' && change['path'].length > 0) noteEdited(change['path']);
+            if (isRecord(change) && typeof change['path'] === 'string' && change['path'].length > 0) noteEdited(change['path']);
           }
         } else if (COMMAND_TOOLS.has(event.name)) {
           const command = commandFromInput(event.input);

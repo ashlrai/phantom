@@ -53,6 +53,7 @@ import {
   workedEventIsCooling,
 } from './worked-ledger.js';
 import type { WorkedOutcome, WorkedEvent } from './worked-ledger.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Shared store schema
@@ -368,10 +369,6 @@ function emptyQueue(): SharedFleetQueue {
   return { claims: Object.create(null) as Record<string, ItemClaim>, worked: [], usage: [] };
 }
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
 function ownerTokenHash(ownerToken: string): string {
   return createHash('sha256')
     .update('ashlr:shared-queue-owner:v2\0')
@@ -423,8 +420,8 @@ function logicalMachineId(value: string): string {
 
 function parseQueue(raw: string): { queue: SharedFleetQueue; valid: boolean } {
   const parsed = JSON.parse(raw) as unknown;
-  if (!isPlainObject(parsed)) return { queue: emptyQueue(), valid: false };
-  const claims = isPlainObject(parsed['claims'])
+  if (!isRecord(parsed)) return { queue: emptyQueue(), valid: false };
+  const claims = isRecord(parsed['claims'])
     ? (parsed['claims'] as Record<string, unknown>)
     : null;
   if (!claims || !Array.isArray(parsed['worked']) || !Array.isArray(parsed['usage'])) {
@@ -440,7 +437,7 @@ function parseQueue(raw: string): { queue: SharedFleetQueue; valid: boolean } {
   let modernClaims = 0;
   for (const [k, v] of Object.entries(claims)) {
     if (
-      isPlainObject(v) &&
+      isRecord(v) &&
       Buffer.byteLength(k, 'utf8') <= MAX_ITEM_ID_BYTES &&
       typeof v['machineId'] === 'string' &&
       v['machineId'].length > 0 &&
@@ -465,7 +462,7 @@ function parseQueue(raw: string): { queue: SharedFleetQueue; valid: boolean } {
   }
   const worked = parsed['worked'] as unknown[];
   if (!worked.every((e): e is WorkedEvent =>
-    isPlainObject(e) &&
+    isRecord(e) &&
     typeof e['itemId'] === 'string' &&
     Buffer.byteLength(e['itemId'], 'utf8') <= MAX_ITEM_ID_BYTES &&
     typeof e['ts'] === 'string' &&
@@ -478,7 +475,7 @@ function parseQueue(raw: string): { queue: SharedFleetQueue; valid: boolean } {
   )) return { queue: emptyQueue(), valid: false };
   const usage = parsed['usage'] as unknown[];
   if (!usage.every((e): e is UsageEntry =>
-    isPlainObject(e) &&
+    isRecord(e) &&
     typeof e['machineId'] === 'string' &&
     e['machineId'].length > 0 &&
     Buffer.byteLength(e['machineId'], 'utf8') <= MAX_MACHINE_ID_BYTES &&
