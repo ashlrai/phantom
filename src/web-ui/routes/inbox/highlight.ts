@@ -33,12 +33,8 @@ const EXT_TO_FAMILY: Record<string, LangFamily> = {
 
 export function languageForPath(path: string | null | undefined): LangFamily {
   if (!path) return 'plain';
-  // The extension of the last path segment only: a bare `go` or `sh` file,
-  // or a `conf.d/json` directory part, has no extension to map.
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  const dot = name.lastIndexOf('.');
-  if (dot <= 0) return 'plain';
-  return EXT_TO_FAMILY[name.slice(dot + 1).toLowerCase()] ?? 'plain';
+  const ext = path.split('.').pop()?.toLowerCase() ?? '';
+  return EXT_TO_FAMILY[ext] ?? 'plain';
 }
 
 const KEYWORDS: Record<LangFamily, Set<string>> = {
@@ -74,12 +70,10 @@ const RULES: Partial<Record<LangFamily, RegExp>> = {
     /(?<comment>\/\/.*$|\/\*.*?\*\/)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(?<number>\b\d+(?:\.\d+)?\b)|(?<word>[A-Za-z_$][A-Za-z0-9_$]*)/g,
   python:
     /(?<comment>#.*$)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<number>\b\d+(?:\.\d+)?\b)|(?<word>[A-Za-z_][A-Za-z0-9_]*)/g,
-  // A shell or YAML `#` starts a comment only at line start or after
-  // whitespace: `${#arr[@]}`, `a#b` and `url#frag` are not comments.
-  shell: /(?<comment>(?<!\S)#.*$)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<word>[A-Za-z_][A-Za-z0-9_]*)/g,
+  shell: /(?<comment>#.*$)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<word>[A-Za-z_][A-Za-z0-9_]*)/g,
   css: /(?<comment>\/\*.*?\*\/)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(?<number>\b\d+(?:\.\d+)?\b)|(?<word>[A-Za-z_-][A-Za-z0-9_-]*)/g,
   json: /(?<string>"(?:[^"\\]|\\.)*")|(?<number>-?\b\d+(?:\.\d+)?\b)|(?<word>\btrue\b|\bfalse\b|\bnull\b)/g,
-  yaml: /(?<comment>(?<!\S)#.*$)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g,
+  yaml: /(?<comment>#.*$)|(?<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g,
 };
 
 export function tokenizeLine(text: string, family: LangFamily): Token[] {
