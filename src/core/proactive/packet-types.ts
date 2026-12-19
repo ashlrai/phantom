@@ -34,13 +34,3 @@ export interface CompanionPacketAuthorization {
   accountRefs: readonly string[]; allowedDestination: CompanionPacketDestination;
   stillAuthorized: (packet: Readonly<CompanionPacketV1>) => boolean;
 }
-export interface CompanionPacketFreshness {
-  asOf: string;
-  freshness: 'fresh' | 'stale' | 'unknown';
-  staleEvidenceIndexes: number[];
-  futureEvidenceIndexes: number[];
-  partial: boolean;
-  sourceState: CompanionPacketV1['coverage']['sourceState'];
-  stopReasons: string[];
-  deadlineExceeded: boolean;
-}

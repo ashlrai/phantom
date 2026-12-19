@@ -30,20 +30,20 @@ export interface SupersededReadV1 {
   openDirty: number;
 }
 
-// The gh listing below duplicates src/cli/fleet-superseded.ts — same repo,
-// --json fields, limit, transport and row validation — because that file
-// belongs to another job and this read needs the identical backlog query.
-const REPO = 'ashlrai/phantom';
-const LIMIT = 1000;
+// The one gh backlog listing (repo, --json fields, limit, transport and row
+// validation) shared by this read, `fleet superseded` and `fleet superseded-close`.
+export const SUPERSEDED_REPO = 'ashlrai/phantom';
+export const SUPERSEDED_LIST_LIMIT = 1000;
 
-const defaultGh: CloudGh = async args => {
+export const defaultSupersededGh: CloudGh = async args => {
   const result = await defaultGitRunner('gh', args, {
     cwd: tmpdir(), timeoutMs: 60_000, maxStdoutBytes: 16 * 1024 * 1024,
   });
   return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
 };
 
-async function readPrompts(): Promise<ReadonlyMap<string, string>> {
+/** Job prompts under ~/.ashlr-runs/queue/prompts, keyed by RQ id. */
+export async function readSupersededPrompts(): Promise<ReadonlyMap<string, string>> {
   const directory = join(homedir(), '.ashlr-runs', 'queue', 'prompts');
   const entries = await readdir(directory, { withFileTypes: true });
   const prompts = new Map<string, string>();
@@ -60,18 +60,17 @@ function isPr(value: unknown): value is MergedFleetPr {
   return Number.isSafeInteger(row.number) && (row.number as number) > 0 && typeof row.title === 'string';
 }
 
-async function listPrs(gh: CloudGh, state: 'open'): Promise<OpenFleetPr[]>;
-async function listPrs(gh: CloudGh, state: 'merged'): Promise<MergedFleetPr[]>;
-async function listPrs(gh: CloudGh, state: 'open' | 'merged'): Promise<MergedFleetPr[]> {
+export async function listFleetPrs(gh: CloudGh, state: 'open'): Promise<OpenFleetPr[]>;
+export async function listFleetPrs(gh: CloudGh, state: 'merged'): Promise<MergedFleetPr[]>;
+export async function listFleetPrs(gh: CloudGh, state: 'open' | 'merged'): Promise<MergedFleetPr[]> {
   const fields = state === 'open' ? 'number,title,mergeStateStatus' : 'number,title';
-  const result = await gh(['pr', 'list', '--repo', REPO, '--state', state, '--limit', String(LIMIT), '--json', fields]);
+  const result = await gh(['pr', 'list', '--repo', SUPERSEDED_REPO, '--state', state, '--limit', String(SUPERSEDED_LIST_LIMIT), '--json', fields]);
   if (!result.ok) throw new Error('gh unavailable');
   const rows: unknown = JSON.parse(result.stdout);
   if (!Array.isArray(rows) || !rows.every(row => isPr(row) &&
     (state !== 'open' || typeof (row as OpenFleetPr).mergeStateStatus === 'string'))) throw new Error('invalid gh output');
   return rows;
 }
-// End of the duplicated gh listing.
 
 /** The pane polls: the last good read is served for a minute before gh runs again. */
 const CACHE_MS = 60_000;
@@ -90,9 +89,9 @@ export async function readSuperseded(deps: {
   let merged: MergedFleetPr[];
   let prompts: ReadonlyMap<string, string>;
   try {
-    const gh = deps.gh ?? defaultGh;
-    [open, merged] = await Promise.all([listPrs(gh, 'open'), listPrs(gh, 'merged')]);
-    prompts = await (deps.prompts ?? readPrompts)();
+    const gh = deps.gh ?? defaultSupersededGh;
+    [open, merged] = await Promise.all([listFleetPrs(gh, 'open'), listFleetPrs(gh, 'merged')]);
+    prompts = await (deps.prompts ?? readSupersededPrompts)();
   } catch {
     return unavailable();
   }

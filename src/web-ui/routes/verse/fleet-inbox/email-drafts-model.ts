@@ -1,3 +1,5 @@
+import { isRecord } from '../../../../core/util/is-record.js';
+
 /** Pending outbound email drafts the Comms agent wrote (GET/POST /api/verse/comms/inbox/email-drafts). */
 export const EMAIL_DRAFTS_PATH = '/api/verse/comms/inbox/email-drafts';
 export const EMAIL_APPROVE_PATH = `${EMAIL_DRAFTS_PATH}/approve`;
@@ -16,9 +18,6 @@ export interface EmailDraft {
 const ID_RE = /^d-[0-9a-f]{16}$/;
 // The server labels the digest `sha256:` because its JSON scrubber redacts a bare 64-hex string.
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function readDraft(row: unknown): EmailDraft | null {
   if (!isRecord(row)) return null;

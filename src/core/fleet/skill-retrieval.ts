@@ -16,6 +16,7 @@ import {
   POST_MERGE_CREDIT_RELEASE_LABEL,
 } from './post-merge-credit.js';
 import { verifyAttestedSkillCard } from './skill-attestation.js';
+import { isRecord } from '../util/is-record.js';
 
 export const SKILL_RETRIEVAL_POLICY_VERSION = 'verified-skills-v1';
 export const MAX_SELECTED_SKILLS = 2;
@@ -221,10 +222,6 @@ function asciiCompare(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function hasControlCharacter(value: string): boolean {
   for (const character of value) {
     const code = character.charCodeAt(0);
@@ -234,7 +231,7 @@ function hasControlCharacter(value: string): boolean {
 }
 
 function snapshotScoringCandidate(value: unknown): Record<string, unknown> | null {
-  if (!isObject(value)) return null;
+  if (!isRecord(value)) return null;
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return null;
   const descriptors = Object.getOwnPropertyDescriptors(value);
@@ -263,7 +260,7 @@ function metadataChecksum(value: string): string {
 }
 
 function parseCard(value: unknown): ParsedCard | null {
-  if (!isObject(value)) return null;
+  if (!isRecord(value)) return null;
   try {
     if (!verifyAttestedSkillCard(value as unknown as SkillCard)) return null;
     if (value['schemaVersion'] !== 1) return null;
@@ -311,22 +308,22 @@ function parseCard(value: unknown): ParsedCard | null {
     const creditReleased = hasReleasedPostMergeCredit(value['labelBasis']);
 
     const verification = value['verification'];
-    const verificationPassed = isObject(verification) && verification['passed'] === true;
-    const verificationCommandKinds = isObject(verification)
+    const verificationPassed = isRecord(verification) && verification['passed'] === true;
+    const verificationCommandKinds = isRecord(verification)
       ? safeList(verification['commandKinds'], 12)
       : { values: [], tainted: false };
     if (!verificationCommandKinds) return null;
 
     const proposalId = safeText(value['proposalId'], MAX_ID_CHARS);
-    const rawDiffHash = isObject(verification) ? verification['diffHash'] : undefined;
-    const evidenceCount = isObject(verification) ? verification['evidenceCount'] : undefined;
+    const rawDiffHash = isRecord(verification) ? verification['diffHash'] : undefined;
+    const evidenceCount = isRecord(verification) ? verification['evidenceCount'] : undefined;
     const diffHashValid = typeof rawDiffHash === 'string' && /^[a-f0-9]{64}$/.test(rawDiffHash);
     const evidenceCountValid = Number.isSafeInteger(evidenceCount) && (evidenceCount as number) > 0;
     const proposalIdValid = proposalId.value.length > 0 && !proposalId.tainted && !proposalId.truncated;
 
     const routeSnapshot = value['routeSnapshot'];
-    const routeSnapshotValid = routeSnapshot === undefined || isObject(routeSnapshot);
-    const hasSelectedSkillIds = isObject(routeSnapshot)
+    const routeSnapshotValid = routeSnapshot === undefined || isRecord(routeSnapshot);
+    const hasSelectedSkillIds = isRecord(routeSnapshot)
       && Object.prototype.hasOwnProperty.call(routeSnapshot, 'selectedSkillIds');
 
     const commandKinds = [...new Set([
@@ -407,7 +404,7 @@ function addQueryTerms(
 
 function queryTerms(query: SkillRetrievalQuery | null | undefined): Map<string, number> {
   const terms = new Map<string, number>();
-  if (!isObject(query)) return terms;
+  if (!isRecord(query)) return terms;
   try {
     addQueryTerms(terms, query.title, QUERY_FIELD_WEIGHTS.title);
     if (Array.isArray(query.tags)) {
@@ -417,7 +414,7 @@ function queryTerms(query: SkillRetrievalQuery | null | undefined): Map<string, 
     }
     addQueryTerms(terms, query.source, QUERY_FIELD_WEIGHTS.source, MAX_LIST_ITEM_CHARS);
     addQueryTerms(terms, query.detail, QUERY_FIELD_WEIGHTS.detail);
-    if (isObject(query.route)) {
+    if (isRecord(query.route)) {
       addQueryTerms(terms, query.route.backend, QUERY_FIELD_WEIGHTS.route, MAX_LIST_ITEM_CHARS);
       addQueryTerms(terms, query.route.tier, QUERY_FIELD_WEIGHTS.route, MAX_LIST_ITEM_CHARS);
       addQueryTerms(terms, query.route.model, QUERY_FIELD_WEIGHTS.route, MAX_LIST_ITEM_CHARS);
