@@ -195,6 +195,10 @@ describe('phm knowledge', () => {
 
 describe('phm stack add/apply', () => {
   function mockStack(code: number | null): void {
+    // stack reaches the knowledge index through verify-commands. Vitest keeps the
+    // knowledge test's throwing factory across doUnmock and resetModules, so the
+    // real module is put back explicitly with a pass-through factory.
+    vi.doMock('../src/core/knowledge/index.js', async (orig) => await orig<object>());
     vi.doMock('../src/core/integrations/stack.js', async (orig) => ({
       ...(await orig<object>()),
       stackInstalled: () => true,

@@ -88,7 +88,7 @@ describe('knowledge CLI machine contract', () => {
     unavailable = true;
     expect(await run(['impact', 'needle', '--json'])).toBe(1);
     expectJson({ error: true, exitCode: 1 });
-    expect(err).toContain('impact requires');
+    expect(err).toContain('`phm knowledge impact` could not load its knowledge graph module');
   });
 
   it('returns the graph payload without diagnostics', async () => {
