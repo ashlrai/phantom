@@ -94,7 +94,7 @@ async function cmdNotifyTest(args: string[]): Promise<number> {
     if (jsonMode) {
       process.stdout.write(JSON.stringify({ sent: false, detail: `config load failed: ${msg}` }, null, 2) + '\n');
     } else {
-      process.stderr.write(red('error: ') + `Could not load config: ${msg}\nFix: repair or move aside ~/.ashlr/config.json, then run \`phm doctor\`.\n`);
+      process.stderr.write(red('error: ') + `Could not load config: ${msg}\n`);
     }
     return 1;
   }

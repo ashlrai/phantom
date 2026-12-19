@@ -55,7 +55,7 @@ export async function cmdLoop(args: string[]): Promise<number> {
   const goalIndex = goalFlags[0];
   const explicitGoalId = goalIndex === undefined ? undefined : args[goalIndex + 1];
   if (goalIndex !== undefined && (!explicitGoalId || explicitGoalId.startsWith('-'))) {
-    console.error(col.red('error: ') + '--goal requires an explicit goal id. Fix: run `phm goal --help` to find your goal ids, then `phm loop --goal <id>`.');
+    console.error(col.red('error: ') + '--goal requires an explicit goal id.');
     return 2;
   }
   if (explicitGoalId && (watch || dryRun || allowCloud)) {
