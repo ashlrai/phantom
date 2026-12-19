@@ -47,6 +47,7 @@ import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { diagnoseGuardHealth } from './guard-health.js';
 import { isRecord } from '../util/is-record.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 
 const POLICY_VERSION = 'm461-proposal-once-v1';
 const SIGNING_DOMAIN = 'ashlr:daemon-activation-permit:m461:v1\0';
@@ -323,10 +324,6 @@ function hasExactKeys(value: Record<string, unknown>, expected: readonly string[
  */
 export function canonicalizeDaemonActivationValue(value: unknown): string {
   return canonicalJson(value);
-}
-
-function sha256(value: string | Buffer): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function signingBytes(payload: DaemonActivationPermitPayload): Buffer {
