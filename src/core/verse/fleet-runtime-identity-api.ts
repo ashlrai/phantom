@@ -2,6 +2,7 @@
  * read-only evidence of which host and build is answering and how fresh its
  * fleet-state read is. Never writes; never returns env values, an absolute
  * home path or an IP address (readRuntimeIdentity redacts them). */
+import { PROCESS_SNAPSHOT_MAX_AGE_MS } from '../fleet/claim-execution-evidence.js';
 import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import {
@@ -44,13 +45,13 @@ export interface FleetRuntimeIdentityApiDeps {
 }
 
 /** Every field "unknown" plus a reason; never carries the thrown message. */
-function unknownIdentity(asOf: string): RuntimeIdentity {
+function unknownIdentity(asOf: string, reason = 'runtime identity: reader failed; all fields unknown'): RuntimeIdentity {
   return {
     host: UNKNOWN, platform: UNKNOWN, asOf,
     installedVersion: UNKNOWN, sourceVersion: UNKNOWN, versionDrift: false,
     fleetState: { path: UNKNOWN, mtime: UNKNOWN, ageSeconds: UNKNOWN, stale: UNKNOWN },
     tailnetName: UNKNOWN,
-    reasons: ['runtime identity: reader failed; all fields unknown'],
+    reasons: [reason],
   };
 }
 
@@ -77,15 +78,24 @@ export function createFleetRuntimeIdentityApi(deps: FleetRuntimeIdentityApiDeps 
       sendJson(res, 405, { error: 'method not allowed' });
       return true;
     }
-    const generatedAt = now().toISOString();
-    let identity: RuntimeIdentity;
+    let identity: RuntimeIdentity | undefined;
     try {
       identity = readRuntimeIdentity(deps.identityDeps ?? defaultRuntimeIdentityDeps());
     } catch {
-      identity = unknownIdentity(generatedAt);
+      // Defer the fallback timestamp until the response is complete.
     }
     let nodes: NodeReachRow[] = [];
     try { nodes = nodeReachView(readNodeReachSources(), now().getTime()); } catch { /* nodes stay empty: unknown, not offline */ }
+    const completedAt = now();
+    const generatedAt = completedAt.toISOString();
+    if (identity === undefined) {
+      identity = unknownIdentity(generatedAt);
+    } else {
+      const age = completedAt.getTime() - Date.parse(identity.asOf);
+      if (!Number.isFinite(age) || age < 0 || age > PROCESS_SNAPSHOT_MAX_AGE_MS) {
+        identity = unknownIdentity(UNKNOWN, 'runtime identity: invalid or stale observation; all fields unknown');
+      }
+    }
     sendJson(res, 200, { v: 1, generatedAt, identity, nodes });
     return true;
   };

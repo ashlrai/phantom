@@ -1,4 +1,5 @@
-import { canonical, digest, isSha256Hex } from './artifacts.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonical, digest } from './artifacts.js';
 import type { ControlGraphHandlerRegistration, ControlHandlerResult } from './control-graph.js';
 import type { DecisionTraceKeyOptions, DecisionTraceV1 } from './decision-trace.js';
 import { executeFirmResourceTask, type FirmResourceExecutionHost, type FirmResourceExecutionRequest } from './firm-resource-execution.js';

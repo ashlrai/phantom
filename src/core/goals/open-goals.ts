@@ -23,7 +23,6 @@ import type { Goal, RunBudget } from '../types.js';
 // ---------------------------------------------------------------------------
 
 const GOAL_ID_PATTERN = /^[\w.-]+$/;
-const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
 export const GOAL_MAX_LIST = 200;
 export const GOAL_MAX_DIRECTORY_ENTRIES = 512;
 export const GOAL_MAX_FILE_BYTES = 256 * 1024;
@@ -42,10 +41,6 @@ export function isGoalRecordObject(value: unknown): value is Record<string, unkn
 
 export function isValidGoalId(value: unknown): value is string {
   return typeof value === 'string' && GOAL_ID_PATTERN.test(value);
-}
-
-export function isSha256Hex(value: unknown): value is string {
-  return typeof value === 'string' && SHA256_HEX_PATTERN.test(value);
 }
 
 export function parseIsoTimeMs(value: unknown): number | null {

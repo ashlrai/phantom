@@ -46,6 +46,7 @@ import {
   type RepoStage,
 } from './fleet-types.js';
 import type { AshlrConfig } from '../types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // graph.v1 document
@@ -221,10 +222,6 @@ export function isSecretLikeFieldName(name: string): boolean {
 // Small guards
 // ---------------------------------------------------------------------------
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isScalar(value: unknown): value is string | number | boolean {
   return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean';
 }
@@ -395,7 +392,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
   const laneIds = new Set<string>();
   const seatById = new Map<string, FleetGraphNodeV1>();
 
-  const fleet = isPlainObject(input.fleet) ? input.fleet : undefined;
+  const fleet = isRecord(input.fleet) ? input.fleet : undefined;
   if (input.fleet !== undefined && fleet === undefined) {
     seed.sources.fleetJson.state = 'malformed';
     issue('malformed', 'fleet.json is not a JSON object; only seat evidence was seeded.');
@@ -409,7 +406,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
   // -- repos ---------------------------------------------------------------
   for (const record of section(fleet ?? {}, 'repos')) {
     const where = 'A fleet.json repos[] record';
-    if (!isPlainObject(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
+    if (!isRecord(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
     const secret = secretFieldOf(record);
     if (secret !== null) {
       reject('secret-field', `${where} carries a secret-like field name ("${secret}"); the record was rejected (digest ${fieldDigest(record)}).`);
@@ -429,7 +426,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
   // -- lanes ---------------------------------------------------------------
   for (const record of section(fleet ?? {}, 'lanes')) {
     const where = 'A fleet.json lanes[] record';
-    if (!isPlainObject(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
+    if (!isRecord(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
     const secret = secretFieldOf(record);
     if (secret !== null) {
       reject('secret-field', `${where} carries a secret-like field name ("${secret}"); the record was rejected (digest ${fieldDigest(record)}).`);
@@ -448,7 +445,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
   const holdNodes: { id: string; repo: string }[] = [];
   for (const record of section(fleet ?? {}, 'holds')) {
     const where = 'A fleet.json holds[] record';
-    if (!isPlainObject(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
+    if (!isRecord(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
     const secret = secretFieldOf(record);
     if (secret !== null) {
       reject('secret-field', `${where} carries a secret-like field name ("${secret}"); the record was rejected (digest ${fieldDigest(record)}).`);
@@ -475,7 +472,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
   }
   for (const record of seatSlice) {
     const where = 'A phm seats row';
-    if (!isPlainObject(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
+    if (!isRecord(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
     const secret = secretFieldOf(record);
     if (secret !== null) {
       reject('secret-field', `${where} carries a secret-like field name ("${secret}"); the row was rejected (digest ${fieldDigest(record)}).`);
@@ -494,7 +491,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
       if (value === null || value === undefined) continue;
       if (key === 'health') {
         // VerseSeat.health is an object — the seat's STATE string is the ref.
-        if (isPlainObject(value) && typeof value['state'] === 'string' && refString(value['state']) !== null) refs['health'] = value['state'];
+        if (isRecord(value) && typeof value['state'] === 'string' && refString(value['state']) !== null) refs['health'] = value['state'];
         else if (typeof value === 'string' && refString(value) !== null) refs['health'] = value;
         continue;
       }
@@ -505,7 +502,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
     const models = record['models'];
     if (refs['model'] === undefined && Array.isArray(models)) {
       const first = models[0] as unknown;
-      if (isPlainObject(first)) {
+      if (isRecord(first)) {
         const modelId = refString(first['id']);
         if (modelId !== null) refs['model'] = modelId;
       }
@@ -530,7 +527,7 @@ export function buildFleetGraphSeed(input: FleetGraphSeedInput = {}, deps: Fleet
   const binds: { node: string; lane: string }[] = [];
   for (const record of section(fleet ?? {}, 'seats')) {
     const where = 'A fleet.json seats[] record';
-    if (!isPlainObject(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
+    if (!isRecord(record)) { reject('malformed', `${where} is not an object; it was rejected.`); continue; }
     const secret = secretFieldOf(record);
     if (secret !== null) {
       reject('secret-field', `${where} carries a secret-like field name ("${secret}"); the record was rejected (digest ${fieldDigest(record)}).`);

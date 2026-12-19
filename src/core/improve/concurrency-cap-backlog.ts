@@ -75,6 +75,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are bounded by danger-zone signature diversity. */
 export const CAP_BACKOFF_MAX_ITEMS = 10;
@@ -150,10 +151,6 @@ interface CapRow {
   to: number;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Validate one ledger row under the producer's contract. Returns null
  * when the row is not a usable cap-adjustment receipt: the event name
@@ -173,7 +170,7 @@ function parseCapRow(row: Record<string, unknown>): CapRow | null {
   const reason = row['reason'];
   if (typeof reason !== 'string') return null;
   const zonesRaw = row['zones'];
-  if (!isPlainObject(zonesRaw)) return null;
+  if (!isRecord(zonesRaw)) return null;
   const zones = new Map<string, string>();
   for (const [name, zone] of Object.entries(zonesRaw)) {
     if (!SIGNAL_NAMES.has(name) || typeof zone !== 'string' || !ZONE_VALUES.has(zone)) return null;

@@ -25,18 +25,10 @@ import { localPrincipalSchema, ownerPrincipalSchema, type LocalPrincipal } from 
 
 const AGENT_ROSTER_SCHEMA = 'agent-roster.v1' as const;
 const ROSTER_PROBE_TIMEOUT_MS = 5_000;
-export const ROSTER_SOURCES = [
-  'phantom',
-  'devin-cloud',
-  'devin-desktop',
-  'codex',
-  'claude',
-  'cursor',
-  'grok',
-  'ollama',
-  'omlx',
-] as const;
-export type RosterSourceId = (typeof ROSTER_SOURCES)[number];
+// The source-id enum is pure data in roster-sources.ts so tool schemas can name
+// it without importing this probe graph; re-exported to keep the import surface.
+export { ROSTER_SOURCES, type RosterSourceId } from './roster-sources.js';
+import { ROSTER_SOURCES, type RosterSourceId } from './roster-sources.js';
 
 export interface RosterClaimRef {
   store: 'claim-store' | 'bus-work-fallback';

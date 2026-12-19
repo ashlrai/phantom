@@ -27,6 +27,8 @@
  * `operator` event, which pauses the agent (BrowserPanel).
  */
 
+import { isRecord } from '../../../../core/util/is-record.js';
+
 export const NATIVE_BROWSER_EVENT = 'ashlr:browser';
 export const NATIVE_BROWSER_MIN_VERSION = 1;
 
@@ -109,10 +111,6 @@ interface RawBridge {
   version?: unknown;
   capabilities?: unknown;
   send?: unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** The shell's browser bridge, or null (a browser tab, or a shell older than contract v1). */

@@ -1,6 +1,7 @@
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { computersQuery, type ComputerCard } from '../fleet-host/computers-model.js';
+import { machinesReadState } from './machines-read.js';
 import styles from './fleet-org.module.css';
 
 /** "2 free", "full", or "slots unknown" in plain words. */
@@ -26,8 +27,10 @@ export function MachinesRow({ visible }: { visible: boolean }) {
   const read = useQuery(computersQuery, { enabled: visible, freshMs: 0 });
   const refetch = useRefetch(computersQuery);
   usePollWhileVisible(refetch, 15_000, { enabled: visible, refreshOnShow: false });
+  const shown = machinesReadState(read, Date.now());
   return <section className={styles.tier} aria-label="Machines">
     <h3 className={styles.title}>Machines</h3>
-    <MachinesChips computers={read.status === 'error' ? [] : read.data?.computers} />
+    <MachinesChips computers={shown.computers} />
+    {shown.note !== null && <p className={styles.quiet} role="status">{shown.note}</p>}
   </section>;
 }

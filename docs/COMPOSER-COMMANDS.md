@@ -63,7 +63,7 @@ Posts a message to the agent bus (recipient = leaders, an agent name, or a job i
 - "Enter a printable ASCII recipient of at most 128 characters." (invalid `to`)
 - "Enter a message to post to the agent bus." (no text)
 
-**Landing:** POST /api/verse/fleet/agent-bus (the agent bus).
+**Landing:** POST /api/verse/agent-bus (the agent bus).
 
 ## /fleet
 
@@ -87,7 +87,7 @@ Sets a fleet lane's worker target.
 - "Enter a valid lane name (2–40 lowercase letters, digits or hyphens)." (bad lane)
 - "Enter a whole-number target from 0 to 999." (bad target)
 
-**Landing:** POST /api/verse/fleet/lane/targets (see `composer/lane-target-command.ts`,
+**Landing:** POST /api/verse/fleet/control/lanes (see `composer/lane-target-command.ts`,
 confirmation on a second send).
 
 ## /release

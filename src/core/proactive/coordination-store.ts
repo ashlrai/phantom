@@ -10,7 +10,8 @@ import {
   type CompanionIdentity, type CompanionLedger, type CompanionRecord, type CompanionReviewer, type CompanionTask,
   type CompanionTaskInput, type CompanionWrite,
 } from './coordination-types.js';
-import { canonicalJson, hasNoControlChars, hasPlainDataKeys, isCanonicalIsoTimestamp, isProactiveSlug, isSha256Hex, isUniqueStringList } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonicalJson, hasNoControlChars, hasPlainDataKeys, isCanonicalIsoTimestamp, isProactiveSlug, isUniqueStringList } from './validation.js';
 
 export const companionToken = (value: unknown): value is string => typeof value === 'string' &&
   /^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/.test(value) && scrubSecrets(value) === value;

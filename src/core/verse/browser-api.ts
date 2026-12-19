@@ -53,6 +53,7 @@ import { firstPendingFolder } from './folder-io.js';
 import { discoverDevServers, sessionRoots } from './preview.js';
 import { getVerseEngine } from './verse-api.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
+import { queryOf } from './api-http.js';
 import { isRecord } from '../util/is-record.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
@@ -65,20 +66,6 @@ export function setBrowserDevServerListerForTest(next: BrowserMcpDeps['devServer
   devServerLister = next;
 }
 
-function queryOf(req: IncomingMessage): Map<string, string> | null {
-  let url: URL;
-  try {
-    url = new URL(req.url ?? '/', 'http://localhost');
-  } catch {
-    return null;
-  }
-  const out = new Map<string, string>();
-  for (const [key, value] of url.searchParams.entries()) {
-    if (out.has(key)) return null;
-    out.set(key, value);
-  }
-  return out;
-}
 
 function invalid(res: ServerResponse, error: string): true {
   sendJson(res, 400, { code: 'VERSE_INVALID', error });

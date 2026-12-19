@@ -25,7 +25,8 @@
  * not counterfactual certainty.
  */
 
-import { asRecord, fail, optString, parseV1DatasetLines, sha256Hex } from './dataset-jsonl.js';
+import { sha256Hex } from '../util/sha256.js';
+import { asRecord, fail, optString, parseV1DatasetLines } from './dataset-jsonl.js';
 
 // ---------------------------------------------------------------------------
 // Dataset schema (router-eval.v1)
