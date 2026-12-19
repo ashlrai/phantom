@@ -5,6 +5,7 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { SurfaceActions } from '../command/actions.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { describeOutcomeFailure } from './outcome-failure-model.js';
+import { orderOutcomes, outcomesCountLine } from './outcomes-attention.js';
 import { outcomeTellPrefill } from './outcome-tell.js';
 import { openInterjectDialog } from './interject-dialog-store.js';
 import { outcomesQuery, writeOutcome } from './outcomes-queries.js';
@@ -66,6 +67,7 @@ export function OutcomesPanel({ actions }: { actions: SurfaceActions }) {
   // Keep the exact configure body until confirmed or explicitly replace its revision.
   const [managerCommands, setManagerCommands] = useState<Record<string, { id: string; revision: number }>>({});
   const value = read.data;
+  const countLine = read.status !== 'error' && value?.outcomes ? outcomesCountLine(value.outcomes) : '';
   const available = read.status !== 'error' && value?.sourceState !== 'degraded' && value?.outcomes !== null && value?.enrollment.sourceState === 'healthy';
   const disabled = !available || actions.busy || actions.readOnly;
   const repos = value?.enrollment.repos ?? [];
@@ -112,6 +114,7 @@ export function OutcomesPanel({ actions }: { actions: SurfaceActions }) {
         <Button size="sm" variant="primary" disabled={disabled} onClick={() => { setEditor(fresh()); pendingCommand.current = null; }}>New outcome</Button>
       </div>
     </div>
+    {countLine ? <p className={styles.note} aria-label="Outcome counts">{countLine}</p> : null}
     {read.status === 'error' || !value ? <p role="status">{read.status === 'error' ? 'Outcome records are unavailable. Refresh to reconnect.' : 'Reading outcomes…'}</p>
       : value.sourceState === 'degraded' || value.outcomes === null ? <p role="status">Outcome history is incomplete. Current work and completion are unknown.</p>
         : value.outcomes.length === 0 ? <p className={styles.note}>No saved outcomes. Start with the result you want to achieve.</p> : null}
@@ -138,7 +141,7 @@ export function OutcomesPanel({ actions }: { actions: SurfaceActions }) {
       <div className={styles.actions}><Button type="submit" size="sm" variant="primary" disabled={disabled || !valid}>{editor.existing ? 'Save outcome' : 'Start outcome'}</Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => setEditor(null)}>Cancel outcome edit</Button></div>
     </form> : null}
-    {read.status !== 'error' && value?.outcomes ? <div className={styles.list}>{value.outcomes.map(outcome => <details key={outcome.id} className={styles.row}>
+    {read.status !== 'error' && value?.outcomes ? <div className={styles.list}>{orderOutcomes(value.outcomes).map(outcome => <details key={outcome.id} className={styles.row}>
       <summary><strong>{formatProductDisplayText(outcome.scope.desiredOutcome)}</strong><span data-status={outcome.status}>{LABEL[outcome.status]}</span></summary>
       <div className={styles.detail}>
         {outcome.status === 'waiting-plan' && !outcome.manager ? <p className={styles.note}>The desired result is saved. Waiting for the Leader to refine a plan.</p> : null}
