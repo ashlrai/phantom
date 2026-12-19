@@ -11,6 +11,8 @@
 
 import type { AshlrConfig, GenomeEntry, RecallHit } from '../types.js';
 import { loadGenome } from './store.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
+import { leaseOllamaModel, OLLAMA_KEEP_ALIVE } from '../run/ollama-lifecycle.js';
 
 const SKILL_TAG = 'm243:skill';
 const ANTI_PLAYBOOK_TAG = 'm235:anti-playbook';
@@ -144,7 +146,6 @@ async function detectEmbeddingModel(
 
 /**
  * Fetch an embedding vector for `text` from local Ollama.
- * Uses POST /api/embeddings with { model, prompt }.
  * Returns null on any error (never throws).
  */
 async function fetchEmbedding(
@@ -154,12 +155,15 @@ async function fetchEmbedding(
 ): Promise<number[] | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), EMBED_TIMEOUT_MS);
+  let releaseApp: (() => void) | undefined;
   try {
+    if (restrictedModelMac()) return null;
+    releaseApp = await leaseOllamaModel(ollamaBase, model, controller.signal);
     const res = await fetch(`${ollamaBase.replace(/\/+$/, '')}/api/embeddings`, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, prompt: text }),
+      body: JSON.stringify({ model, prompt: text, keep_alive: OLLAMA_KEEP_ALIVE }),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as unknown;
@@ -178,6 +182,7 @@ async function fetchEmbedding(
     return null;
   } finally {
     clearTimeout(timer);
+    releaseApp?.();
   }
 }
 

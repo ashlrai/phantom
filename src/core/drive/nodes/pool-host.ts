@@ -1,40 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from '../../cloud/store.js';
 import { canonicalPath, privateDirectory } from '../../universe/artifacts.js';
-import { readStableRegularFile } from '../../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../../util/private-file-write.js';
 import { LocalNodesStore } from './local-store.js';
 import { executePool, initializePool, poolSnapshot, type PoolReply, type PoolRequest } from './pool.js';
 import { callNodeSsh, validSshHost } from './ssh.js';
 import { validId } from './state.js';
+import { readPoolConfig, type PoolConfig } from './pool-config.js';
 
-export interface PoolConfig {
-  role: 'primary' | 'backup' | 'worker';
-  primary: string;
-  backup: string;
-  owner: string;
-  node: string;
-}
+export { readPoolConfig, type PoolConfig } from './pool-config.js';
+
 export function poolDirectory(): string { return privateDirectory(canonicalPath(join(ashlrHome(), 'node-pool'))); }
 function writePrivate(name: string, value: unknown): void {
   const root = poolDirectory();
   writePrivateFileAtomically(join(root, `${name}.${randomUUID()}.tmp`), join(root, name), JSON.stringify(value) + '\n',
     { anchorPath: root, label: 'Node pool state' });
-}
-export function readPoolConfig(): PoolConfig | null {
-  // A missing config is not a write. poolDirectory() creates the directory,
-  // so a read must not call it until the file is known to exist.
-  const root = join(ashlrHome(), 'node-pool'), path = join(root, 'config.json');
-  if (!existsSync(path)) return null;
-  const read = readStableRegularFile(path, { anchorPath: root, maxFileBytes: 4096, remainingBytes: 4096 });
-  if (!read.ok) throw new Error('Invalid node pool config');
-  const config: PoolConfig = JSON.parse(read.text);
-  if (!config || !['primary', 'backup', 'worker'].includes(config.role) || !validSshHost(config.primary) ||
-      !validSshHost(config.backup) || config.primary === config.backup || !validId(config.owner) || !validId(config.node) ||
-      Object.keys(config).sort().join() !== 'backup,node,owner,primary,role') throw new Error('Invalid node pool config');
-  return config;
 }
 export function canWriteStandingGrantHere(): boolean {
   try { return readPoolConfig()?.role !== 'worker'; }

@@ -126,6 +126,8 @@ import {
 import { runTask, type ReserveModelStep } from './agent-loop.js';
 import { MAX_GOVERNED_OUTPUT_TOKENS } from './model-call-authority.js';
 import { adaptivePromptsEnabled } from './model-profile.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
+import { leaseOllamaModel } from './ollama-lifecycle.js';
 import {
   buildEngineerToolSpecs,
   type EngineerContext,
@@ -3983,6 +3985,7 @@ export async function runApiModelSandboxed(
     markLocalFleetAgentRunning(id);
   };
 
+  let releaseLocalApp: (() => void) | undefined;
   try {
     // A verified local shadow supplies an immutable numeric-loopback binding.
     // Ordinary callers preserve the historical env/default resolution path.
@@ -4091,6 +4094,12 @@ export async function runApiModelSandboxed(
     // Shadow transport is immutable: no added metadata requests there.
     // Other runtimes keep their existing unknown-window behavior.
     if (!shadowBinding) assertSelectedOutcomeAdmission(opts.selectedOutcomeAdmission);
+    if (engine === 'local-coder' || (engine as string) === 'openai-compat') {
+      if (restrictedModelMac()) throw new Error('Local coding jobs are held on this pool Mac');
+      if (engine === 'local-coder' && !shadowBinding) {
+        releaseLocalApp = await leaseOllamaModel(baseUrl.replace(/\/+$/, '').replace(/\/v1$/, ''), model, opts.signal);
+      }
+    }
     const contextWindowTokens = engine === 'local-coder' && !shadowBinding
       ? await client.getContextWindowTokens?.(opts.signal) : undefined;
     if (runCancelled()) throw new SelectedOutcomeAdmissionRefusal();
@@ -4500,6 +4509,7 @@ export async function runApiModelSandboxed(
     failStreamSink(streamSink, error);
     throw error;
   } finally {
+    releaseLocalApp?.();
     if (!streamFailed) {
       const terminal = runCancelled()
         ? 'cancelled'

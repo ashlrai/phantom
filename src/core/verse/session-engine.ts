@@ -69,6 +69,7 @@ import { connect as netConnect } from 'node:net';
 import { basename, dirname, isAbsolute, sep } from 'node:path';
 
 import { loadConfigReadOnly } from '../config.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
 import {
   endpointPermitted,
   enginePermitted,
@@ -610,7 +611,9 @@ export function verseSeatPermitted(
 ): LocalOnlyVerdict {
   if (engine === 'local') {
     const dispatchUrl = launch.anthropicBaseUrl?.trim() || launch.ollamaBaseUrl;
-    return endpointPermitted(dispatchUrl, cfg);
+    const verdict = endpointPermitted(dispatchUrl, cfg);
+    return verdict.permitted && restrictedModelMac()
+      ? { ...verdict, permitted: false, reason: 'Local desktop coding sessions are held on this pool Mac.' } : verdict;
   }
   return enginePermitted(engine, cfg);
 }
