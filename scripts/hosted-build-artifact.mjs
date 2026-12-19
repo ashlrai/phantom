@@ -400,15 +400,35 @@ function requiredCiOnSha(read, repository, commitSha) {
   return pending ? 'pending' : 'green';
 }
 
-/** Master tip stays on refs/heads/master. Any other attestor must be the candidate. */
-export function resolveReleaseSourceRef({ read, repository, masterSha, attestorSha, candidateSha, version }) {
+/**
+ * The ref an attestor run signed from, read from its `head_branch`: `master`
+ * maps to `refs/heads/master` and a stable `vX.Y.Z` tag to `refs/tags/vX.Y.Z`.
+ * Anything else is unknown (undefined) and keeps the master-tip default.
+ */
+export function attestorSourceRef(run) {
+  const branch = typeof run?.head_branch === 'string' ? run.head_branch : '';
+  if (branch === 'master') return 'refs/heads/master';
+  const ref = `refs/tags/${branch}`;
+  return RELEASE_TAG_REF.test(ref) ? ref : undefined;
+}
+
+/**
+ * Master tip stays on refs/heads/master unless the attestor signed from the
+ * release tag. The release train always attests on the tag ref, also when the
+ * tagged commit is still master HEAD, so a tag-ref attestor on the tip is
+ * verified as that tag (compare `identical`, same peel and CI checks) rather
+ * than as refs/heads/master. Any other attestor must be the candidate.
+ */
+export function resolveReleaseSourceRef({ read, repository, masterSha, attestorSha, candidateSha, version, attestorRef }) {
   assert.match(masterSha, SHA);
   assert.match(attestorSha, SHA);
   assert.match(candidateSha, SHA);
-  if (attestorSha === masterSha) return { ref: 'refs/heads/master', tagSha: attestorSha, compareStatus: 'identical', ci: 'green' };
+  const tagAttestor = RELEASE_TAG_REF.test(String(attestorRef ?? ''));
+  if (attestorSha === masterSha && !tagAttestor) return { ref: 'refs/heads/master', tagSha: attestorSha, compareStatus: 'identical', ci: 'green' };
   if (attestorSha !== candidateSha) throw new Error('attestor is not current trusted master');
   assert.match(version ?? '', RELEASE_VERSION);
   const ref = `refs/tags/v${version}`;
+  if (tagAttestor) assert.equal(attestorRef, ref, 'attestor tag is not the release version');
   const tagSha = peelTagCommit(read, repository, `v${version}`);
   const compare = read(`repos/${repository}/compare/${candidateSha}...${masterSha}`);
   const source = acceptReleaseSourceRef({
@@ -818,13 +838,14 @@ function verifyArtifactBody({ root, revision, bundle, policy, githubRead, attest
     officialArtifact(read, producer.repository, policy.runId, revision, name, { id: lane.artifactId, name, digest: lane.artifactDigest });
   }
   const master = read(`${base}/branches/master`); checkMaster(master, policy);
+  const attestor = read(`${base}/actions/runs/${policy.attestorRun}/attempts/${policy.attestorAttempt}`);
   const sourceRef = resolveReleaseSourceRef({
     read, repository: producer.repository, masterSha: master.commit.sha, attestorSha: policy.attestorSha,
     candidateSha: revision, version: JSON.parse(boundedBytes(join(root, 'package.json'), 1024 * 1024)).version,
+    attestorRef: attestorSourceRef(attestor),
   });
   const attestorCommit = read(`${base}/git/commits/${policy.attestorSha}`);
   assert.equal(attestorCommit.tree?.sha, source.tree, 'master/candidate tree differs');
-  const attestor = read(`${base}/actions/runs/${policy.attestorRun}/attempts/${policy.attestorAttempt}`);
   assert.equal(attestor.id, policy.attestorRun); assert.equal(attestor.run_attempt, policy.attestorAttempt);
   requireRepositoryReference(producer.repository, attestor.repository); assert.equal(attestor.head_sha, policy.attestorSha);
   if (fast) {

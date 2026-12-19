@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parse} from 'yaml';
 import {assertWorkflowCurrent, publisherInput, bindAttestedArtifact, acceptPackageIdentity, verifyHandoff, assertRegistryPackage, assertLatestPromotion, verifyCanonicalProvenance, publicationStatus, reconcileRegistry, reconcileLatest, installPublishedPackage, installPublishedArgs, INSTALL_ETARGET_ATTEMPTS, INSTALL_ETARGET_DELAY_MS} from '../scripts/canonical-npm-publisher.mjs';
-import {resolveReleaseSourceRef} from '../scripts/hosted-build-artifact.mjs';
+import {resolveReleaseSourceRef, attestorSourceRef} from '../scripts/hosted-build-artifact.mjs';
 const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const env = {GITHUB_REPOSITORY: 'ashlrai/phantom', GITHUB_REPOSITORY_ID: '1263526319', GITHUB_REPOSITORY_OWNER_ID: '258113726',
   GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/master', GITHUB_SHA: '1'.repeat(40), CANDIDATE_SHA: '2'.repeat(40),
@@ -52,6 +52,33 @@ describe('canonical npm publication admission', () => {
     const peeledWrong = {...annotated, [`repos/ashlrai/phantom/git/tags/${annotation}`]: {sha: annotation, object: {type: 'commit', sha: master}}};
     expect(() => resolveReleaseSourceRef({read: (endpoint: string) => peeledWrong[endpoint as keyof typeof peeledWrong], repository: 'ashlrai/phantom', masterSha: master, attestorSha: candidate, candidateSha: candidate, version: env.VERSION})).toThrow(/tag sha mismatches/);
     expect(() => resolveReleaseSourceRef({read: (endpoint: string) => red[endpoint as keyof typeof red], repository: 'ashlrai/phantom', masterSha: master, attestorSha: candidate, candidateSha: candidate, version: env.VERSION})).toThrow(/required CI is not green/);
+  });
+  it('verifies a tag-ref attestor on the master tip as the release tag', () => {
+    const candidate = env.CANDIDATE_SHA;
+    const tip = {
+      [`repos/ashlrai/phantom/git/ref/tags/v${env.VERSION}`]: {ref: `refs/tags/v${env.VERSION}`, object: {type: 'commit', sha: candidate}},
+      [`repos/ashlrai/phantom/compare/${candidate}...${candidate}`]: {status: 'identical'},
+      'repos/ashlrai/phantom/rules/branches/master': [{type: 'required_status_checks', parameters: {required_status_checks: [{context: 'Merge Gate'}]}}],
+      'repos/ashlrai/phantom/branches/master': {protection: {required_status_checks: {contexts: []}}},
+      [`repos/ashlrai/phantom/commits/${candidate}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: {total_count: 1, check_runs: [{name: 'Merge Gate', status: 'completed', conclusion: 'success', app: {id: 15368}}]},
+    };
+    const read = (endpoint: string) => tip[endpoint as keyof typeof tip];
+    const base = {read, repository: 'ashlrai/phantom', masterSha: candidate, attestorSha: candidate, candidateSha: candidate, version: env.VERSION};
+    expect(resolveReleaseSourceRef({...base, attestorRef: `refs/tags/v${env.VERSION}`})).toEqual({ref: `refs/tags/v${env.VERSION}`, tagSha: candidate, compareStatus: 'identical', ci: 'green'});
+    expect(resolveReleaseSourceRef({...base, attestorRef: 'refs/heads/master'}).ref).toBe('refs/heads/master');
+    expect(resolveReleaseSourceRef(base).ref).toBe('refs/heads/master');
+    expect(() => resolveReleaseSourceRef({...base, attestorRef: 'refs/tags/v3.26.9'})).toThrow(/not the release version/);
+    const red = {...tip, [`repos/ashlrai/phantom/commits/${candidate}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: {total_count: 1, check_runs: [{name: 'Merge Gate', status: 'completed', conclusion: 'failure', app: {id: 15368}}]}};
+    expect(() => resolveReleaseSourceRef({...base, read: (endpoint: string) => red[endpoint as keyof typeof red], attestorRef: `refs/tags/v${env.VERSION}`})).toThrow(/required CI is not green/);
+    const moved = {...tip, [`repos/ashlrai/phantom/git/ref/tags/v${env.VERSION}`]: {ref: `refs/tags/v${env.VERSION}`, object: {type: 'commit', sha: 'a'.repeat(40)}}};
+    expect(() => resolveReleaseSourceRef({...base, read: (endpoint: string) => moved[endpoint as keyof typeof moved], attestorRef: `refs/tags/v${env.VERSION}`})).toThrow(/tag sha mismatches/);
+  });
+  it('maps attestor head branches to signing refs', () => {
+    expect(attestorSourceRef({head_branch: 'master'})).toBe('refs/heads/master');
+    expect(attestorSourceRef({head_branch: 'v4.0.25'})).toBe('refs/tags/v4.0.25');
+    expect(attestorSourceRef({head_branch: 'v4.0'})).toBeUndefined();
+    expect(attestorSourceRef({head_branch: 'feature'})).toBeUndefined();
+    expect(attestorSourceRef(null)).toBeUndefined();
   });
   it('refuses a non-release attestor branch', () => {
     expect(() => bindAttestedArtifact(input, {...run, head_branch: 'feature'}, artifact)).toThrow(/stable release tag/);
