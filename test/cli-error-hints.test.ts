@@ -181,6 +181,31 @@ describe('cliErrorMessage hints for common git, local-model and OS failures', ()
     expect(out).toContain(fix);
   });
 
+  it.each([
+    ['remote: Repository not found.', 'gh repo view'],
+    ['fatal: Could not read from remote repository.', 'git remote -v'],
+    ["fatal: bad revision 'origin/nope'", 'git fetch --all --prune'],
+    ['nothing to commit, working tree clean', 'git status'],
+    ['error: src refspec main does not match any', 'git branch -a'],
+    ["error: cannot lock ref 'refs/remotes/origin/x'", 'git fetch --all --prune'],
+    ['gh: Validation Failed: No commits between master and x', 'gh pr list'],
+    ['Resource not accessible by integration', 'gh auth status'],
+    ['Incorrect API key provided: sk-...', 'API_KEY'],
+    ['413 Payload Too Large', '--limit'],
+    ["Cannot find module 'foo' imported from x", 'npm ci && npm run build'],
+    ['gh: set the GH_TOKEN environment variable to use gh', 'gh auth login'],
+  ])('message %j gets a why and a fix (batch 2)', (text, fix) => {
+    const out = cliErrorMessage(new Error(text));
+    expect(out).toContain('\nWhy: ');
+    expect(out).toContain(fix);
+  });
+
+  it('tells a spawn permission failure to make the program executable', () => {
+    const out = cliErrorMessage(Object.assign(new Error('spawn ./bin/tool EACCES'), { code: 'EACCES', syscall: 'spawn ./bin/tool' }));
+    expect(out).toContain('chmod +x ./bin/tool');
+    expect(out).not.toContain('chmod u+rw');
+  });
+
   it('never tells anyone to switch commit signing off', () => {
     const out = cliErrorMessage(new Error('error: gpg failed to sign the data'));
     expect(out).not.toMatch(/gpgsign\s+false/);
