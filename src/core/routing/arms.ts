@@ -2,7 +2,15 @@ import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { routingDir } from './budget-store.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
-import { LEARNED_ROUTING_MIN_SAMPLES, type EngineScore } from '../run/learned-router.js';
+import type { EngineScore } from '../run/learned-router.js';
+
+/**
+ * Minimum judged decisions per (engine, model, taskClass) before a score moves a
+ * prior. Owned here, a near-leaf, so the bandit does not statically load the
+ * whole run/fleet router graph (~370 modules) for one number; learned-router
+ * re-exports it.
+ */
+export const LEARNED_ROUTING_MIN_SAMPLES = 5;
 
 /** A distinct execution choice. Model and effort are explicit, even for local models. */
 export interface ArmKey { provider: string; model: string; effort: string }

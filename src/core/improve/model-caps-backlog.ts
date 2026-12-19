@@ -91,6 +91,7 @@ import {
   type ModelCap,
 } from '../fleet/model-caps.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is bounded marks plus bounded chain cells plus one unreadable cell. */
 export const MODEL_CAPS_BACKLOG_MAX_ITEMS = 8;
@@ -147,10 +148,6 @@ function stamp(value: unknown): number {
   return value ? Date.parse(value as string) : NaN;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Parse one model-caps.v1 document the way readModelCaps accepts it —
  * any JSON whose `caps` member is an array, keeping only entries that
@@ -167,12 +164,12 @@ export function parseModelCaps(text: string): ModelCapsDoc | null {
   } catch {
     return null;
   }
-  const list = isPlainObject(raw) ? raw['caps'] : undefined;
+  const list = isRecord(raw) ? raw['caps'] : undefined;
   if (!Array.isArray(list)) return null;
   const caps: ModelCap[] = [];
   let malformed = 0;
   for (const entry of list) {
-    if (!isPlainObject(entry)) {
+    if (!isRecord(entry)) {
       malformed += 1;
       continue;
     }

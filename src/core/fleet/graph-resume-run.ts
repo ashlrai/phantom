@@ -1,36 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
-import { graphArgvRun } from './graph-argv-run.js';
+import { graphArgvRun, readGraphManifest as read } from './graph-argv-run.js';
 
 type Row = { id: string; status: string; exitCode: number | null };
 type Task = { id: string; dependsOn?: string[]; argv: string[] };
 type Result = { status: string; nodes: Row[]; retained: string[]; retried: string[] };
 const invalid = (): Result => ({ status: 'invalid', nodes: [], retained: [], retried: [] });
-const limit = 262144;
-function read(file: string): string {
-  const value = readStableRegularFile(file, { anchorPath: dirname(file), maxFileBytes: limit, remainingBytes: limit });
-  if (!value.ok) throw Error('unsafe file');
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > limit) throw Error('unsafe file');
-    const bytes = Buffer.alloc(limit + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const count = readSync(fd, bytes, length, bytes.length - length, length);
-      if (!count) break;
-      length += count;
-    }
-    const again = readStableRegularFile(file, { anchorPath: dirname(file), maxFileBytes: limit, remainingBytes: limit });
-    if (!again.ok || again.text !== value.text || !bytes.subarray(0, length).equals(Buffer.from(value.text, 'utf8'))) throw Error('changed file');
-    return value.text;
-  } finally { closeSync(fd); }
-}
 function existing(file: string): string | null {
   try { lstatSync(file); } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;

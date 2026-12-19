@@ -23,7 +23,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
 
 import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
@@ -45,6 +45,7 @@ import {
 import type { VerseSession } from './types.js';
 import { getVerseEngine } from './verse-api.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
+import { queryOf } from './api-http.js';
 import {
   VERSE_PREVIEW_RAW_PATH,
   VERSE_PREVIEW_TARGETS_PATH,
@@ -59,21 +60,6 @@ export function setPreviewDiscoveryDepsForTest(deps: DevServerDiscoveryDeps | nu
   discoveryDeps = deps ?? undefined;
 }
 
-/** Single-valued query parameters; a repeated key is ambiguous and refused. */
-function queryOf(req: IncomingMessage): Map<string, string> | null {
-  let url: URL;
-  try {
-    url = new URL(req.url ?? '/', 'http://localhost');
-  } catch {
-    return null;
-  }
-  const out = new Map<string, string>();
-  for (const [key, value] of url.searchParams.entries()) {
-    if (out.has(key)) return null;
-    out.set(key, value);
-  }
-  return out;
-}
 
 /**
  * Everything below reads the chat's roots synchronously (launch.json,

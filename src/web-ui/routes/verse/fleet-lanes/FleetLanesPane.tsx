@@ -5,7 +5,7 @@
  * GET /api/verse/fleet/runs, the read `phm fleet runs --json` prints, but the work line: jobs launched and PRs merged
  * on the lane hour by hour, from `phm throughput --by lane` (LaneWork.tsx).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../../components/primitives/clipboard.js';
 import { Button } from '../../../components/primitives/index.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
@@ -15,6 +15,7 @@ import { openDockPane } from '../dock/dock-store.js';
 import { JOB_ID_RE } from '../fleet-job-log/worker-log-model.js';
 import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { opsRunsQuery } from '../ops/ops-runs-queries.js';
+import type { FleetRuns } from '../ops/ops-runs-model.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { claudeLaneFix, parseClaudeLane } from './claude-lane-state.js';
 import { burnLine, burnTotals, isPhantomRepo, repoMix, repoMixLine, repoShort, workerRows } from './fleet-lanes-model.js';
@@ -33,7 +34,10 @@ import { LanePauseButton } from './LanePauseButton.js';
 import { LaneHoldReleaseButton } from './LaneHoldReleaseButton.js';
 import { LaneTargetStepper } from './LaneTargetStepper.js';
 import { LaunchStallBanner } from './LaunchStallBanner.js';
+import { mergeMarkLabel, mergeRevertMarks } from './merge-revert-marks.js';
 import styles from './fleet-lanes.module.css';
+
+type MergeItem = FleetRuns['mergesLastHour']['items'][number];
 
 function pullUrl(repo: string, number: number): string | null {
   if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) || !Number.isSafeInteger(number) || number <= 0) return null;
@@ -105,6 +109,14 @@ export function FleetLanesPane({ visible }: Pick<PaneProps, 'visible'>) {
   const claude = parseClaudeLane(data?.claudeLane, now);
   const cards = data ? data.lanes.map((lane) => laneCard(lane, claude.down)) : [];
   const strip = fleetStrip(cards);
+  const mergeItems: readonly MergeItem[] = data?.mergesLastHour.items ?? [];
+  const mergeMarks = useMemo(() => mergeRevertMarks(mergeItems), [mergeItems]);
+  const mergeMarkCounts = useMemo(() => Array.from(mergeMarks.values()).reduce((counts, mark) => {
+    counts[mark.kind] += 1;
+    return counts;
+  }, { revert: 0, reverted: 0 }), [mergeMarks]);
+  const revertedCount = mergeMarkCounts.reverted;
+  const originalMergeCount = mergeItems.length - mergeMarkCounts.revert;
   // When each lane worked, hour by hour: `phm throughput --by lane`, on the read Home and the Throughput pane share.
   const work = useLaneWork(cards.map((lane) => lane.lane), { read: active && !!data, poll: visible && !!data });
 
@@ -182,13 +194,20 @@ export function FleetLanesPane({ visible }: Pick<PaneProps, 'visible'>) {
         </section>
         <section className={styles.section} aria-labelledby="fleet-lanes-merges">
           <h3 id="fleet-lanes-merges" className={styles.title}>Merged last hour</h3>
-          {data.mergesLastHour.items.length === 0 ? <p className={styles.muted}>No merges reported.</p> : <ul className={styles.list}>
-            {data.mergesLastHour.items.map((merge, i) => {
-              const url = pullUrl(merge.repo, merge.number);
-              const label = `${merge.repo} #${merge.number} ${merge.title}`;
-              return <li className={styles.merge} key={`${merge.repo}:${merge.number}:${i}`}>{url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}</li>;
-            })}
-          </ul>}
+          {mergeItems.length === 0 ? <p className={styles.muted}>No merges reported.</p> : <>
+            <ul className={styles.list}>
+              {mergeItems.map((merge, i) => {
+                const url = pullUrl(merge.repo, merge.number);
+                const label = `${merge.repo} #${merge.number} ${merge.title}`;
+                const mark = mergeMarks.get(`${merge.repo}#${merge.number}`);
+                return <li className={styles.merge} key={`${merge.repo}:${merge.number}:${i}`} data-reverted={mark?.kind === 'reverted' ? 'true' : undefined}>
+                  {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}
+                  {mark ? <> <span className={styles.badge} data-tone="danger">{mergeMarkLabel(mark)}</span></> : null}
+                </li>;
+              })}
+            </ul>
+            {revertedCount > 0 ? <p className={styles.muted}>{revertedCount} of {originalMergeCount} merges reverted in this hour</p> : null}
+          </>}
         </section>
       </>}
   </div>;

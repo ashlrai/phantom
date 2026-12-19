@@ -43,7 +43,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Source } from './runs-parked-queue.js';
 import {
-  defaultFs as wtAuditDefaultFs, readWtAudit,
+  defaultFs as wtAuditDefaultFs, formatGb, readWtAudit,
   type ReadWtAuditOptions, type WtAuditEntry, type WtAuditState, type WtReapVia,
 } from './wt-audit.js';
 import {
@@ -493,14 +493,6 @@ export async function readWtCensus(deps: WtCensusDeps = {}): Promise<WtCensusRep
 /* ---------------------------------------------------------------------- */
 /* Human formatting — pure.                                                */
 /* ---------------------------------------------------------------------- */
-
-const round1 = (n: number): number => Math.round(n * 10) / 10;
-
-function formatGb(bytes: number | null): string {
-  if (bytes === null) return 'unknown';
-  const gb = round1(bytes / 1e9);
-  return `${gb === 0 && bytes > 0 ? '<0.1' : gb} GB`;
-}
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 

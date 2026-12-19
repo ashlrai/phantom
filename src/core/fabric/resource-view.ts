@@ -130,38 +130,3 @@ export function buildResourceView(value: unknown, nowMs = Date.now(), previousVa
     localModels: { status: modelFresh ? 'known' : 'unknown', count: modelFresh ? (models.models as unknown[]).length : null,
       fetchedAt: instant(models.measuredAt) ? models.measuredAt : null } };
 }
-
-/** Structural subset of #938's PacePlan. No solver or horizon policy is duplicated here. */
-export interface ResourcePacePlan { allowance: number; periods: readonly { startMs: number; endMs: number }[] }
-export interface ResourcePacingDecision { pool: ResourcePool; action: 'open' | 'throttle' | 'hold' | 'unknown'; slots: number | null }
-
-/** Consume signal-slots' admitted ceilings and #938's current plans; never create admission. */
-export function paceResourceSlots(view: ResourceView, admittedSlots: Readonly<Partial<Record<ResourcePool, number>>>,
-  plans: Readonly<Partial<Record<ResourcePool, ResourcePacePlan>>>, nowMs = Date.now()): ResourcePacingDecision[] {
-  return view.pools.map(pool => {
-    const ceiling = admittedSlots[pool.pool], plan = plans[pool.pool], first = plan?.periods[0];
-    const result: ResourcePacingDecision = { pool: pool.pool, action: 'unknown', slots: null };
-    if (!Number.isSafeInteger(nowMs)) return result;
-    if (ceiling === 0) return { ...result, action: 'hold', slots: 0 };
-    if (!fresh(view.machine.fetchedAt, nowMs, MACHINE_MAX_AGE_MS)) return result;
-    if (view.machine.admission === 'held') return { ...result, action: 'hold', slots: 0 };
-    if (view.machine.admission !== 'open' || !fresh(view.machine.fetchedAt, nowMs, MACHINE_MAX_AGE_MS) ||
-      !fresh(pool.fetchedAt, nowMs, pool.pool === 'devin' ? 300_000 : RESOURCE_MAX_AGE_MS) ||
-      pool.resetAt === null || Date.parse(pool.resetAt) <= nowMs || pool.status === 'unknown' ||
-      !Number.isSafeInteger(ceiling) || ceiling! < 0 || !plan || !nonnegative(plan.allowance) || plan.allowance > 1 ||
-      !first || !Number.isSafeInteger(first.startMs) || !Number.isSafeInteger(first.endMs) ||
-      first.startMs > nowMs || first.endMs <= nowMs || first.endMs > Date.parse(pool.resetAt)) return result;
-    if (pool.status === 'red' || pool.projectedExhaustionAt !== null && Date.parse(pool.projectedExhaustionAt) <= nowMs) {
-      return { ...result, action: 'hold', slots: 0 };
-    }
-    if (plan.allowance === 0) return { ...result, action: 'hold', slots: 0 };
-    if (pool.paceRatio === null) return result;
-    const rate = plan.allowance * 100 * 3_600_000 / (first.endMs - first.startMs);
-    const burn = pool.burnRatePerHour;
-    if (burn === null || !Number.isFinite(rate) || rate <= 0) return result;
-    // Reopen only within the upstream admitted ceiling and the pacer's current allowance.
-    const scale = Math.min(1, pool.paceRatio > 1 ? 1 / pool.paceRatio : 1, burn > 0 ? rate / burn : 1);
-    const slots = Math.floor(ceiling! * scale);
-    return { pool: pool.pool, action: slots < ceiling! ? 'throttle' : 'open', slots };
-  });
-}
