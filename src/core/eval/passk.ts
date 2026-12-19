@@ -45,8 +45,8 @@ import {
   optString,
   parseV1DatasetLines,
   resolveEvalRoot,
-  sha256Hex,
 } from './dataset-jsonl.js';
+import { sha256Hex } from '../util/sha256.js';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';

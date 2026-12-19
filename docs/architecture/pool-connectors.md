@@ -27,7 +27,7 @@ pool down before it resets, inside hard limits, with no human in the loop.
 In-flight rows this design must not duplicate: **RQ-PHX-POOLS-LIVE-READERS-1215**
 (ingests pool-usage.json into pools-view, `phm pools`, `poolHeadroom(lane)`) and
 **RQ-PHX-POOLS-DESKTOP-VIEW-1215** (wires the sidebar ResourcesBar to
-`GET /api/pools/usage`). Connector rows build on whatever of theirs has merged.
+`GET /api/app/pools`). Connector rows build on whatever of theirs has merged.
 
 ## 3. The interface
 
@@ -133,8 +133,7 @@ back to the caller) and a `session` driver when the node holds the login.
   only), and the node/session inventory (§5).
 - CLI: `phm pools` (table, `--json`, `--watch`), `phm pools add <id|file>`,
   `phm pools test <id>` (runs every reader once, shows which one won and why),
-  `phm pools discover`, `phm pools remove <id>`. Same JSON at `GET /api/pools/usage`
-  and an MCP tool `pools_usage` so any agent can read it.
+  `phm pools discover`, `phm pools remove <id>`. Same JSON at `GET /api/app/pools`.
 
 ### Register a visible usage page
 

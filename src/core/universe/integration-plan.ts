@@ -1,5 +1,6 @@
+import { isSha256Hex } from '../util/sha256.js';
 import {
-  canonical, digest, hasExactOwnKeys as exact, isPlainObject as object, isSha256Hex,
+  canonical, digest, hasExactOwnKeys as exact, isPlainObject as object,
   MAX_ARTIFACT_BYTES, UNIVERSE_GIT_OID_RE as OID, UNIVERSE_ID_RE as ID,
 } from './artifacts.js';
 import * as delivery from './delivery.js';

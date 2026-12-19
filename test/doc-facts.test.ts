@@ -217,6 +217,7 @@ const DOCS = [
   'docs/CHANNELS.md',
   'docs/CONSOLE-LAYOUT.md',
   'docs/FLEET-COORDINATION.md',
+  'docs/FLEET-LOOP.md',
   'docs/FLEET-MCP-ONRAMP.md',
   'docs/LEADER.md',
   'docs/OWNER-THREAD.md',

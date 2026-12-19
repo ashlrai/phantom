@@ -9,7 +9,6 @@ import {
   isNonNegativeDecimal,
   isPlainDataObject,
   isProactiveSlug,
-  isSha256Hex,
   isUniqueStringList,
 } from '../src/core/proactive/validation.js';
 import { createRevisionRecordCodec } from '../src/core/proactive/replay-watermark.js';
@@ -22,12 +21,7 @@ import {
 import { hasEligibleRoutingCandidate, isQualifiedRoutingCandidate } from '../src/core/proactive/routing-lab-store.js';
 
 describe('proactive validation helpers', () => {
-  it('validates SHA-256 hex digests, canonical ISO timestamps, slugs, and control characters', () => {
-    expect(isSha256Hex('a'.repeat(64))).toBe(true);
-    expect(isSha256Hex('A'.repeat(64))).toBe(false);
-    expect(isSha256Hex('a'.repeat(63))).toBe(false);
-    expect(isSha256Hex(123)).toBe(false);
-
+  it('validates canonical ISO timestamps, slugs, and control characters', () => {
     expect(isCanonicalIsoTimestamp('2026-10-12T12:00:00.000Z')).toBe(true);
     expect(isCanonicalIsoTimestamp('2026-10-12T12:00:00Z')).toBe(false);
     expect(isCanonicalIsoTimestamp('2026-10-12T12:00:00.000+00:00')).toBe(false);

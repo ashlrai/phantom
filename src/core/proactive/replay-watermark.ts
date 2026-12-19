@@ -13,7 +13,8 @@ import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStore
 import { inspectPrivateDirectory, privateDirectory } from '../universe/artifacts.js';
 import { readImmutablePrivateRecords, recoverImmutablePrivateRecordStore, writeImmutablePrivateRecord,
   type ImmutablePrivateRecordCodec, type ImmutablePrivateRecordStoreConfig } from '../util/immutable-private-record-store.js';
-import { canonicalJson, hasPlainDataKeys, isSha256Hex } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonicalJson, hasPlainDataKeys } from './validation.js';
 
 export interface ReplayWatermarkLimits { maxRecords: number; maxBytes?: number }
 export interface ReplayWatermarkReservation { revision: number; ledgerDigest: string; previousLedgerDigest: string | null }

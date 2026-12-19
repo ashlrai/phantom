@@ -11,11 +11,11 @@
  * 2026-08 daemon.json incident). Async only — Verse routes read this.
  */
 
-import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
+import { sha256Hex } from '../../util/sha256.js';
 import type { WikiFileIndex, WikiManifest } from './types.js';
 
 export interface WikiGenomeNote {
@@ -31,10 +31,6 @@ const KEY_RE = /^[a-z0-9][a-z0-9._-]{0,80}-[0-9a-f]{12}$/;
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function sha256Hex(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
 }
 
 export function wikiRoot(): string {
