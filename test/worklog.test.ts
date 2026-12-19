@@ -78,7 +78,10 @@ describe('work log', () => {
     expect(await cmdWorklog(['--lane', 'none'], async () => worklog('', 0, now))).toBe(0);
     expect(output).toHaveBeenLastCalledWith('No work events match these filters.');
     expect(await cmdWorklog(['--json'], async () => { throw new Error('private path'); })).toBe(1);
-    expect(error).toHaveBeenCalledWith('Unable to read the work log.');
+    const failure = String(error.mock.calls.at(-1)?.[0]);
+    expect(failure).toMatch(/^Unable to read the work log: /);
+    expect(failure).toContain('Fix: check the folder with `ls -la ~/.ashlr-runs`');
+    expect(failure).not.toContain('private path');
   });
   it('prints the feed as one bounded block under the WORKLOG markers with --frame', async () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
