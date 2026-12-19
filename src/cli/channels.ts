@@ -38,6 +38,7 @@ import {
 import { channelsOverviewLines, readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
+import { failureMessage } from './errors.js';
 
 const USAGE = `usage: phm channels [--json]
        phm channels status [--json]
@@ -131,7 +132,7 @@ async function cmdAdd(args: string[]): Promise<number> {
   try {
     result = await addChannel(kind as InboundChannel, input);
   } catch (error) {
-    console.error(`channels add ${kind} failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(failureMessage(`channels add ${kind}`, error, `check the arguments with \`phm channels add --help\`, then run \`phm doctor\`.`));
     return 1;
   }
 
