@@ -96,7 +96,8 @@ it('answers BLOCKED on a corrupt claims ledger, then READY with fresh claims on 
   expect(blocked.answer).toEqual({ answered: true, reason: 'answered in-thread' });
   const bad = postBody(call, 0); expect(bad).toMatchObject({ channel: CHANNEL, thread_ts: THREAD_TS });
   expect(bad.text).toBe(`Leader: Bridge: BLOCKED as of ${iso(now)} · missing runtime.coordination, runtime.execution, claims\n` +
-    `Runtime: ok · fleet-state age 40s · host fake-host-481s · stateRoot ~/fleet-state\nClaims: unknown\nPeers: ok\n${FOOTER}`);
+    `Runtime: ok · fleet-state age 40s · host fake-host-481s · stateRoot ~/fleet-state · reason runtime-coordination-unknown\n` +
+    `Claims: unknown · reason coordination ledger: reader failed\nPeers: ok\n${FOOTER}`);
   for (const leak of ['private-corrupt-481s', 'ASSIGNED', 'RUNNING', 'VERIFIED']) expect(bad.text).not.toContain(leak);
   expect(sentReceipts()).toEqual([expect.objectContaining({ channel: CHANNEL, thread: THREAD_TS, ts: POST_TS })]);
 
