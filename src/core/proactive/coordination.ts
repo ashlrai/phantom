@@ -8,7 +8,8 @@ import { COMPANION_LIMITS, companionDigest, companionIdentityEqual, companionTas
   type CompanionAttempt, type CompanionCommand, type CompanionCoordinator, type CompanionEvent, type CompanionFailure,
   type CompanionHostHooks, type CompanionHostObservation, type CompanionLedger, type CompanionNotification,
   type CompanionTask, type CompanionWrite } from './coordination-types.js';
-import { canonicalJson, hasPlainDataKeys, isCanonicalIsoTimestamp, isSha256Hex } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonicalJson, hasPlainDataKeys, isCanonicalIsoTimestamp } from './validation.js';
 
 function refuse(reason: CompanionFailure): never { throw { reason }; }
 function failure(reason: CompanionFailure): CompanionWrite { return { ok: false, reason, dispatchAuthorized: false }; }

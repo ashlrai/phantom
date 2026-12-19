@@ -1,3 +1,5 @@
+import { isRecord } from '../../../../core/util/is-record.js';
+
 /** The "off Grok Bot" cutover checklist from GET /api/verse/fleet/comms-status (`cutover`). Narrowed defensively; unknown ids and states are dropped, never repaired. */
 export type CutoverState = 'ready' | 'blocked' | 'unsupported' | 'unverified';
 
@@ -31,8 +33,6 @@ export interface CutoverView {
 }
 
 const CAPABILITY_TOTAL = Object.keys(CUTOVER_LABELS).length;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const isState = (value: unknown): value is CutoverState => typeof value === 'string' && value in CUTOVER_STATE_WORDS;
 
 export function readCutover(data: unknown): CutoverView | null {

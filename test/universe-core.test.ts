@@ -7,7 +7,7 @@ import { initUniverse, readUniverseOverview, runUniverse, validateUniverseManife
   type UniverseManifest } from '../src/core/universe/index.js';
 import {
   canonical, hasExactDataKeys, hasExactOwnKeys, hasOnlyAllowedKeys, isDataObject,
-  isIsoTimestamp, isPlainObject, isSafeIntegerInRange, isSha256Hex,
+  isIsoTimestamp, isPlainObject, isSafeIntegerInRange,
   isStrictIsoTimestamp, isUniverseId, isValidMetricsMap, UNIVERSE_GIT_OID_RE,
   UNIVERSE_UUID_V4_RE,
 } from '../src/core/universe/artifacts.js';
@@ -274,8 +274,6 @@ describe.runIf(process.platform === 'darwin')('Universe confined local execution
 
     expect(isUniverseId('universe_1-a')).toBe(true);
     expect(isUniverseId('UpperCase')).toBe(false);
-    expect(isSha256Hex('a'.repeat(64))).toBe(true);
-    expect(isSha256Hex('A'.repeat(64))).toBe(false);
     expect(UNIVERSE_GIT_OID_RE.test('b'.repeat(40))).toBe(true);
     expect(UNIVERSE_GIT_OID_RE.test('b'.repeat(64))).toBe(true);
     expect(UNIVERSE_GIT_OID_RE.test('b'.repeat(41))).toBe(false);

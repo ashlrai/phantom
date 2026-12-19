@@ -52,7 +52,7 @@ import {
   tabAccess,
   tabTakenOver,
 } from './verse-mcp-grants.js';
-import { textContent, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
+import { intArg, textContent, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
 import type { VerseTerminalBlock, VerseTerminalStreamFrame, VerseTerminalTab } from './workbench-types.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
 
@@ -117,11 +117,6 @@ function seatLabel(ctx: VerseMcpToolContext): string {
   return (ctx.engine && SEAT_LABELS[ctx.engine]) || 'Agent';
 }
 
-function intArg(args: Record<string, unknown>, key: string, min: number, max: number, fallback: number): number {
-  const v = args[key];
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(v)));
-}
 
 function strArg(args: Record<string, unknown>, key: string, max: number): string | null {
   const v = args[key];

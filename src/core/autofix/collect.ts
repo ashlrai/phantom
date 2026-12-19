@@ -5,7 +5,8 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isDispatchdBinary, isSandboxProfileName, sha256Hex } from './fixers.js';
+import { sha256Hex } from '../util/sha256.js';
+import { isDispatchdBinary, isSandboxProfileName } from './fixers.js';
 import { launchdRunsLedgerPath, parseJsonlRecords } from './guard.js';
 import { launchAgentsDir, newestRollbackMtime } from './launchd.js';
 import {

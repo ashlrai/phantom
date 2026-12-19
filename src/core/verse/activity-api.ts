@@ -19,8 +19,7 @@
  *
  * `{surface:'mind'}` is an additive form of the seen route: B-U8's memos are
  * "unseen" until the operator opens Mind, and that fact belongs with the rest
- * of the read state rather than in a second route family. (C0 request:
- * add `VerseActivitySeenSurfaceRequest` to workbench-types §3.)
+ * of the read state rather than in a second route family.
  *
  * FAILURES ARE NAMED, NOT EMPTIED. If the chat engine cannot start, the
  * session-meta routes and the seen route answer 503 `{ code:
@@ -64,14 +63,10 @@ import {
   type VerseActivityTerminal,
   type VerseAutonomyBadge,
 } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 const BODY_MAX_BYTES = 4 * 1024;
 const SESSION_ID_RE = /^[\w.-]{1,200}$/;
-
-/** Additive seen form (see header). */
-export interface VerseActivitySeenSurfaceRequest {
-  surface: 'mind';
-}
 
 // ===========================================================================
 // Wiring (module singletons, with test seams)
@@ -312,10 +307,6 @@ function engineUnavailable(res: ServerResponse): true {
   return true;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 async function readJson(req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
   let text: string;
   try {
@@ -331,7 +322,7 @@ async function readJson(req: IncomingMessage, res: ServerResponse): Promise<Reco
     bad(res, 'body must be JSON');
     return null;
   }
-  if (!isObject(parsed)) {
+  if (!isRecord(parsed)) {
     bad(res, 'body must be a JSON object');
     return null;
   }

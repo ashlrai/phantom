@@ -4,14 +4,18 @@ import { z } from 'zod';
 import { appendBusInbox, scanBusInbox, type BusInboxOptions } from '../fleet/bus-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentAddress, agentHandleSchema, readAgentRegistry, registerAgentIdentity, resolveAgent } from './bus-identity.js';
-import { BUS_READ_CONTAINS_MAX, busReadContains, busReadTextMatch, contextBodySchema, PROVIDERS, providerSchema } from './bus-v2-schema.js';
+import { busReadContains, busReadTextMatch, contextBodySchema, providerSchema } from './bus-v2-schema.js';
+import { AGENT_MESH_INPUT_SCHEMA, MESH_LANE_PATTERN, MESH_STATUSES } from './mesh-input-schema.js';
 import { localWriteGate } from './send-gate.js';
+
+// The tools/list input schema is pure JSON in mesh-input-schema.ts so the MCP
+// catalog can advertise it without importing this zod + bus-store graph;
+// re-exported to keep the established import surface.
+export { AGENT_MESH_INPUT_SCHEMA } from './mesh-input-schema.js';
 
 export const MESH_TTL_MS = 600_000;
 export const MESH_FRESH_MS = 120_000;
-const MESH_STATUSES = ['active', 'idle', 'offline', 'unknown'] as const;
 const meshStatusSchema = z.enum(MESH_STATUSES);
-const lanePattern = /^[\x21-\x7e]{1,128}(?![\s\S])/;
 const epoch = z.number().int().nonnegative().safe();
 const observationSchema = z.object({
   source: z.enum(['desktop', 'cli', 'imessage']),
@@ -27,25 +31,13 @@ export interface MeshAgent extends Omit<MeshObservation, 'expiresAt' | 'source'>
 
 const meshFiltersSchema = z.object({
   provider: providerSchema.optional(),
-  lane: z.string().regex(lanePattern).optional(),
+  lane: z.string().regex(MESH_LANE_PATTERN).optional(),
   status: meshStatusSchema.optional(),
   contains: z.string().optional(),
 }).strict();
 
 /** Validated row selectors. `contains` is normalized by parseAgentMeshFilters. */
 export type MeshFilters = z.infer<typeof meshFiltersSchema>;
-
-export const AGENT_MESH_INPUT_SCHEMA = {
-  type: 'object',
-  properties: {
-    provider: { type: 'string', enum: [...PROVIDERS] },
-    lane: { type: 'string', pattern: lanePattern.source },
-    status: { type: 'string', enum: [...MESH_STATUSES] },
-    contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX,
-      description: 'Case-insensitive substring of the display name, lane or current task.' },
-  },
-  additionalProperties: false,
-};
 
 export function parseAgentMeshFilters(args: Record<string, unknown>): MeshFilters | null {
   if (Object.keys(args).some(key => !Object.hasOwn(AGENT_MESH_INPUT_SCHEMA.properties, key))) return null;

@@ -42,6 +42,23 @@ export function readQuery(req: IncomingMessage, res: ServerResponse, allowed: re
   return params;
 }
 
+/** Single-valued query parameters as a map; a malformed URL or a repeated key
+ * is ambiguous and answers null so the route can refuse it. */
+export function queryOf(req: IncomingMessage): Map<string, string> | null {
+  let url: URL;
+  try {
+    url = new URL(req.url ?? '/', 'http://localhost');
+  } catch {
+    return null;
+  }
+  const out = new Map<string, string>();
+  for (const [key, value] of url.searchParams.entries()) {
+    if (out.has(key)) return null;
+    out.set(key, value);
+  }
+  return out;
+}
+
 /** Refuse any query parameter on routes that accept none. */
 export function hasNoQuery(req: IncomingMessage, res: ServerResponse): boolean {
   return readQuery(req, res, []) !== null;
