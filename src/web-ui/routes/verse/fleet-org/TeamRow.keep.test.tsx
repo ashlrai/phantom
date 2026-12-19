@@ -6,7 +6,7 @@ import { useRefetch } from '../../../data/hooks.js';
 import { teamQuery } from '../fleet-team/TeamPane.js';
 import { TeamRow } from './TeamRow.js';
 
-const sam = { id: 'person:sam', displayName: 'Sam', role: 'engineer', identities: [], lanes: ['claude'], seats: [], status: 'member' } as const;
+const sam: TeamDirectory['people'][number] = { id: 'person:sam', displayName: 'Sam', role: 'engineer', identities: [], lanes: ['claude'], seats: [], status: 'member' };
 const directory = (people: TeamDirectory['people']): TeamDirectory => ({ schema: 'phantom.team.v1', version: 1, team: 'default', orgState: 'available', people });
 const fetcher = vi.fn();
 
