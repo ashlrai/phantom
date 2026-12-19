@@ -32,6 +32,7 @@ import {
 } from '../util/immutable-private-record-store.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
+import { isSha256Hex } from '../util/sha256.js';
 import {
   GOAL_LOCK_WAIT_MS,
   GOAL_MAX_DIRECTORY_ENTRIES,
@@ -39,7 +40,6 @@ import {
   GOAL_MAX_LIST,
   goalIdIdentity,
   isGoalRecordObject,
-  isSha256Hex,
   isValidGoalId,
   isValidIsoTimestamp,
 } from './open-goals.js';

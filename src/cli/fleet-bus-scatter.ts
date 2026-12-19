@@ -12,6 +12,7 @@ import { BUS_SCATTER_DEFAULT_CONCURRENCY, BUS_SCATTER_DEFAULT_TIMEOUT_MS, BUS_SC
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { redactFields } from './fleet-bus-follow.js';
 import { fsyncDirectory } from '../core/util/durability.js';
 import { writePrivateFileAtomically } from '../core/util/private-file-write.js';
 import { assurePrivateStoragePath, trustAnchorFor } from '../core/util/private-storage.js';
@@ -139,13 +140,6 @@ function checkReservation(reservation: Reservation): void {
       !assurePrivateStoragePath(reservation.path, 'file', 'inspect-existing', { anchorPath: reservation.parent }).ok) throw new Error('reservation changed');
 }
 
-function redactFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactFields);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
-    /(?:api[_-]?key|token|secret|password|passwd|pwd|credentials?|private[_-]?key|access[_-]?key|auth(?:orization)?|connection[_-]?string)$/i.test(key)
-      ? '[REDACTED]' : redactFields(item)]));
-}
 
 function statusReport(mode: 'preview' | 'apply', status: BusScatterReport['status'], startedAt: number): BusScatterReport {
   return { schema: 'fleet.bus-scatter.v1', mode, status, correlation: 'untrusted-routing-only',

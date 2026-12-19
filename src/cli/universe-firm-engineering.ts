@@ -1,4 +1,5 @@
-import { canonical, digest, inspectPrivateDirectory, isSha256Hex } from '../core/universe/artifacts.js';
+import { canonical, digest, inspectPrivateDirectory } from '../core/universe/artifacts.js';
+import { isSha256Hex } from '../core/util/sha256.js';
 import { containsControlChars, isCanonicalAbsolutePath } from '../core/universe/input-guards.js';
 import { readResourceJson } from '../core/resources/pool-runtime.js';
 import { createFirmEngineeringControlHandler, type FirmEngineeringControlHost } from '../core/universe/firm-engineering-control-handler.js';

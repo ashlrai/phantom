@@ -27,7 +27,8 @@ import {
 import { generatedRepairGenerationId } from '../fleet/generated-repair-lifecycle.js';
 import { repairTreatmentForUnitId, repairTreatmentUnitId } from '../fleet/generated-repair-identity.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
-import { isPlainRecord, isSha256Hex, isWorkSource } from './scoring.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { isPlainRecord, isWorkSource } from './scoring.js';
 
 const ENGINE_IDS = new Set<EngineId>([
   'builtin', 'local-coder', 'ashlrcode', 'aw', 'claude', 'codex', 'hermes', 'kimi', 'nim', 'opencode', 'meta-muse', 'grok',

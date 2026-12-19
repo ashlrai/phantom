@@ -1,5 +1,6 @@
 /** The last Gmail triage result for the Inbox pane (GET /api/verse/comms/gmail-triage). Read only; narrowing is defensive, never repairing. */
 import { relativeTime } from '../../../lib/relative-time.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 export const GMAIL_TRIAGE_PATH = '/api/verse/comms/gmail-triage';
 /** The CLI that writes the record this card reads. */
 export const GMAIL_TRIAGE_COMMAND = 'ashlr fleet gmail-triage --dir <eml dir>';
@@ -15,7 +16,6 @@ export type GmailTriageView =
     unreadInSample: number; target: number; archiveCandidateCount: number; overTarget: boolean;
   };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
 export type GmailEvidence = { scope: 'saved-export-sample' | 'unknown'; liveInbox: 'unknown'; archiveRun: 'unverified' };

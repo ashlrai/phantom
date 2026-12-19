@@ -14,8 +14,48 @@ export function usableSha(value) {
   return SHA.test(value ?? '') && value !== ZERO;
 }
 
+/**
+ * Environment for one git call. A sparse actions/checkout is a blob:none
+ * partial clone, so a probe of a commit that is not local yet (the first
+ * merge-base, before any deepen) makes git lazily fetch it from the promisor
+ * remote with no negotiation: the whole history of commits and trees behind
+ * it, about 105k objects and 8-12 s per job on ashlrai/phantom, which the
+ * deepen then downloads again. Probes only read local state; a missing object
+ * is "not ready yet" and the ladder below fetches it. Explicit fetches keep
+ * git's default. Git older than 2.44 ignores the variable and behaves as before.
+ */
+export function gitEnv(args, env = process.env) {
+  if (args[0] === 'fetch') return env;
+  return { ...env, GIT_NO_LAZY_FETCH: '1' };
+}
+
 function runGit(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv(args), stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+/**
+ * What a deepen asks the server for. With no refspec, `git fetch --deepen=N
+ * origin` uses the checkout's default `+refs/heads/*` refspec and downloads
+ * every branch on the remote: 61 branches and ~15.9k commits with all their
+ * trees (105k objects, 10-16 s) when the range needs a few dozen commits.
+ * Naming the head, and the base once it is local, deepens exactly the two
+ * histories merge-base(base, head) walks (about 130 objects, under 1 s).
+ * A base that is not local yet is not named here: `--deepen` on a new want
+ * has no shallow boundary to count from and sends its whole history (104k
+ * objects, measured), so ensureRange fetches it with `--depth` instead.
+ */
+export function deepenWants(head, base, baseIsLocal) {
+  return usableSha(base) && base !== head && baseIsLocal ? [head, base] : [head];
+}
+
+export function hasCommit(cwd, sha, git = runGit) {
+  if (!usableSha(sha)) return false;
+  try {
+    git(cwd, ['cat-file', '-e', `${sha}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function mergeBase(cwd, base, head, git = runGit) {
@@ -92,8 +132,21 @@ export function ensureRange({ cwd = process.cwd(), base = '', head, baseRef = ''
   const ready = () => (wantBase ? mergeBase(cwd, base, head, git) : parentExists(cwd, head, git));
   if (ready()) return settle(cwd, base, head, git, 0);
   let deepened = 0;
+  // Targeted first (deepenWants). If the server refuses a want, for example a
+  // push `before` that a force push made unreachable, the untargeted deepen
+  // still runs, so no range that resolved before can fail now.
   const deepen = (step) => {
-    git(cwd, ['fetch', '--no-tags', '--filter=blob:none', `--deepen=${step}`, 'origin']);
+    const args = ['fetch', '--no-tags', '--filter=blob:none', `--deepen=${step}`, 'origin'];
+    try {
+      // Head (and a local base) first: on a merge group or a PR on the current
+      // base, the deepened head already brings the base in.
+      git(cwd, [...args, ...deepenWants(head, wantBase ? base : '', wantBase && hasCommit(cwd, base, git))]);
+      if (wantBase && !hasCommit(cwd, base, git)) {
+        git(cwd, ['fetch', '--no-tags', '--filter=blob:none', `--depth=${step}`, 'origin', base]);
+      }
+    } catch {
+      git(cwd, args);
+    }
     deepened += step;
   };
   // A pull request is usually a short stack on the already checked-out
@@ -111,8 +164,7 @@ export function ensureRange({ cwd = process.cwd(), base = '', head, baseRef = ''
   try { fetchBase(); } catch { /* a later deepen or unshallow still has to find the range */ }
   for (const step of [50, 100, 200]) {
     if (ready()) return settle(cwd, base, head, git, deepened);
-    git(cwd, ['fetch', '--no-tags', '--filter=blob:none', `--deepen=${step}`, 'origin']);
-    deepened += step;
+    deepen(step);
   }
   if (ready()) return settle(cwd, base, head, git, deepened);
   git(cwd, ['fetch', '--no-tags', '--filter=blob:none', '--unshallow', 'origin']);

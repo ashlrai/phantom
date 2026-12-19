@@ -11,7 +11,7 @@ import {
 } from '../src/core/knowledge/index.js';
 import { stripCitationLinks } from '../src/core/knowledge/wiki/citations.js';
 import { countLines, lineOfIndex } from '../src/core/knowledge/wiki/facts.js';
-import { isPlainRecord, sha256Hex } from '../src/core/knowledge/wiki/store.js';
+import { isPlainRecord } from '../src/core/knowledge/wiki/store.js';
 import { extractMapFacts, isMapSourcePath, mapFactsKey } from '../src/core/knowledge/wiki/system-map-facts.js';
 import { resolveMapCommit } from '../src/core/knowledge/wiki/system-map-git.js';
 
@@ -63,12 +63,11 @@ describe('knowledge shared helpers', () => {
     expect(withoutFleetMirrors(['/tmp/example-repo'])).toEqual(['/tmp/example-repo']);
   });
 
-  it('guards plain JSON objects and hashes deterministically', () => {
+  it('guards plain JSON objects', () => {
     expect(isPlainRecord({ a: 1 })).toBe(true);
     expect(isPlainRecord(null)).toBe(false);
     expect(isPlainRecord([])).toBe(false);
     expect(isPlainRecord('str')).toBe(false);
-    expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 
   it('strips wiki citation and page link wrappers while keeping external markdown links', () => {

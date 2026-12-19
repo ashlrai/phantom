@@ -124,6 +124,7 @@ import {
   discoverFleetRepos,
   FLEET_BOT_LOGINS,
   FLEET_BRANCH_PREFIX,
+  mapConcurrent,
   repoLabel,
   type FleetRepoDiscoveryOptions,
   type OutsidePrsGhRunner,
@@ -859,18 +860,6 @@ function parseMergedList(parsed: unknown): RawMergedPr[] {
       createdAt: isoTime(raw['createdAt']), reviews: parseReviewEvidence(raw), diff: parseDiffEvidence(raw),
     });
   }
-  return out;
-}
-
-async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length) as R[];
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]!);
-    }
-  }));
   return out;
 }
 

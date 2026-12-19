@@ -83,6 +83,7 @@ export async function composeSlackDotEvidenceReply(
       'Claims: UNAVAILABLE',
       `Bridge owner: ${normalizedOwner}`,
       'Transport: unknown',
+      'Suggested read-only test (on runtime host): phm fleet bridge-check --json',
       `Missing: ${normalizedOwner === 'unknown' ? 'bridge-owner-unknown, ' : ''}${FACTORY_FAILURE_REASON}`,
     ].join('\n');
   }

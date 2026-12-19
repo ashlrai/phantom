@@ -12,7 +12,8 @@ import {
   type AuthenticationResponseJSON,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { REMOTE_TOKEN_RE, parseRemoteAccessConfig, sha256Hex, type RemoteAccessIdentity } from './remote-access.js';
+import { sha256Hex } from '../util/sha256.js';
+import { REMOTE_TOKEN_RE, parseRemoteAccessConfig, type RemoteAccessIdentity } from './remote-access.js';
 import type { RemoteDevice, RemoteDeviceStore } from './remote-device-store.js';
 
 const PAIR_TTL_MS = 5 * 60_000;

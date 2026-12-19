@@ -39,10 +39,10 @@ const defaultGh: CloudGh = async (args) => {
   return { ok: r.code === 0 && !r.timedOut && !r.truncated, stdout: r.stdout, stderr: r.stderr };
 };
 
-type GhJson = { ok: true; value: unknown } | { ok: false; reason: string };
+export type GhJson = { ok: true; value: unknown } | { ok: false; reason: string };
 
 /** One read-only `gh api <endpoint>` GET returning parsed JSON. */
-async function ghApiJson(gh: CloudGh, endpoint: string): Promise<GhJson> {
+export async function ghApiJson(gh: CloudGh, endpoint: string): Promise<GhJson> {
   const result = await gh(['api', endpoint]);
   if (!result.ok) {
     const detail = result.stderr.split('\n').map((line) => line.trim()).find(Boolean);

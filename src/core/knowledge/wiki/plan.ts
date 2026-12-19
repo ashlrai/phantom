@@ -12,9 +12,9 @@
  * inputs leaves it fresh — only stale pages are regenerated.
  */
 
+import { sha256Hex } from '../../util/sha256.js';
 import type { RepoFacts, ModuleInfo } from './facts.js';
 import type { WikiSteering } from './steering.js';
-import { sha256Hex } from './store.js';
 import { WIKI_GENERATOR_VERSION, type WikiPageSpec } from './types.js';
 import { isTestFile } from './scan.js';
 

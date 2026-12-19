@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isSha256Hex } from './artifacts.js';
+import { isSha256Hex } from '../util/sha256.js';
 
 const PAYMENT_BROKER_MAX_ENTRIES = 512;
 const DAY_MS = 86_400_000;
