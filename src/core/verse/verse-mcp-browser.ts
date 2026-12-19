@@ -28,7 +28,7 @@ import {
   formatBrowserConsole,
   isLoopbackHost,
 } from './browser-types.js';
-import { textContent as text, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
+import { intArg, textContent as text, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
 import { isRecord } from '../util/is-record.js';
 
 /** A screenshot larger than this (base64 chars) is refused rather than forwarded. */
@@ -38,11 +38,6 @@ function str(value: unknown, max = 500): string {
   return typeof value === 'string' ? value.slice(0, max) : '';
 }
 
-function intArg(args: Record<string, unknown>, key: string, min: number, max: number, fallback: number): number {
-  const v = args[key];
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(v)));
-}
 
 /**
  * The page an answer describes must be one this chat may observe. A pane that

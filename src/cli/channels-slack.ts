@@ -30,9 +30,7 @@ import { listBusInboxAfter } from '../core/fleet/bus-inbox.js';
 import { createSlackLeaderAdapter, flushSlackLeaderReplies, readSlackDeliveryPolicy } from '../core/agents/slack-leader.js';
 import { ownerStatusReply } from '../core/agents/owner-status-reply.js';
 import { defaultRuntimeLine } from '../core/agents/owner-status-runtime-line.js';
-import { buildDotEvidencePacket } from '../core/comms/dot-evidence-packet.js';
-import { formatDotEvidenceReply } from '../core/comms/dot-evidence-reply.js';
-import { resolveDotBridgeOwner } from '../core/comms/dot-bridge-owner.js';
+import { composeSlackDotEvidenceReply } from '../core/comms/slack-dot-evidence-reply.js';
 import { defaultDotEvidenceDeps } from './fleet-dot-evidence.js';
 import { createClaimNoticeTick } from './channels-slack-claim-tick.js';
 import { createSlackNoticeHealth } from './slack-notice-health.js';
@@ -40,7 +38,7 @@ import { abortableSleep } from '../core/util/await-support.js';
 
 /** Read-only Dot evidence for a long live-evidence ask (runtime, claims, bridge owner). */
 const dotEvidenceReply = async (now: Date): Promise<string> =>
-  formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
+  composeSlackDotEvidenceReply(now, { packetDeps: defaultDotEvidenceDeps });
 
 function connectSlackSocket(url: string): SlackSocketSession {
   const ws = new WebSocket(url);
@@ -82,8 +80,18 @@ async function cmdSlackStatus(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--frame'] });
   if (bad) return refuseRead(args, bad.message);
   let frame: string | undefined;
+  let json = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--frame') frame = args[++i];
+    const arg = args[i]!;
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (arg === '--frame') {
+      frame = args[++i];
+      continue;
+    }
+    return refuseRead(args, 'status accepts only --json and --frame <cli>');
   }
   const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
   if (frame !== undefined && adapter === undefined) return refuseRead(args, `unknown --frame cli: ${frame}`);
@@ -91,14 +99,14 @@ async function cmdSlackStatus(args: string[]): Promise<number> {
   const lines = slackBridgeStatusLines(status);
   if (adapter !== undefined) {
     const framed = frameSlackStatus(adapter.cli, lines);
-    if (args.includes('--json')) {
+    if (json) {
       console.log(JSON.stringify({ ...status, framed }));
     } else {
       console.log(framed);
     }
     return 0;
   }
-  if (args.includes('--json')) {
+  if (json) {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }

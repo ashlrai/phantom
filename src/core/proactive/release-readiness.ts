@@ -3,8 +3,9 @@ import type {
   ReleaseBinding, ReleaseEvidenceKind, ReleaseEvidenceReceipt, ReleaseReadinessGate,
   ReleaseReadinessHost, ReleaseReadinessInput, ReleaseReadinessResult,
 } from './release-readiness-types.js';
+import { isSha256Hex } from '../util/sha256.js';
 import {
-  canonicalJson, hasNoControlChars, isCanonicalIsoTimestamp, isDenseDataArray, isPlainDataObject, isSha256Hex,
+  canonicalJson, hasNoControlChars, isCanonicalIsoTimestamp, isDenseDataArray, isPlainDataObject,
 } from './validation.js';
 
 const SHA = /^[a-f0-9]{40}$/;

@@ -2,7 +2,8 @@
 import { buildPortfolioShadowV1, digestResourceEnvelopeV1, verifyPortfolioShadowV1,
   type OutcomeEvidenceVerifierV1, type PortfolioShadowV1, type ResourceEnvelopeV1,
   type ValueHypothesisV1 } from '../vision/value-portfolio.js';
-import { canonical, digest, isDataObject, isSha256Hex as hash } from './artifacts.js';
+import { isSha256Hex as hash } from '../util/sha256.js';
+import { canonical, digest, isDataObject } from './artifacts.js';
 import { signDecisionTraceV1, validateDecisionTraceV1, verifyDecisionTraceV1,
   type DecisionTraceKeyOptions, type DecisionTraceV1, type UnsignedDecisionTraceV1 } from './decision-trace.js';
 import { snapshotBoundedJson } from './input-guards.js';

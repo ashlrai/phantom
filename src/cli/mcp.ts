@@ -116,12 +116,18 @@ async function discoverRegistryForMcpHost(discoverMcpServers: () => Promise<McpR
 // ---------------------------------------------------------------------------
 
 async function cmdMcpRun(lazy = false): Promise<number> {
-  await registerFleetTools();
-  // Pure stdio — log only to stderr, never stdout
-  try {
+  // Pure stdio — log only to stderr, never stdout.
+  // Overlap the three independent inputs — fleet-native tool registration
+  // (the mcp-native import graph), the MCP SDK gateway module, and config
+  // discovery — instead of paying each import graph serially before the
+  // gateway can answer its first request.
+  const registryP = (async () => {
     const { discoverMcpServersAsync } = await importRegistry();
-    const { startGateway } = await importGateway();
-    const registry = await discoverRegistryForMcpHost(discoverMcpServersAsync);
+    return discoverRegistryForMcpHost(discoverMcpServersAsync);
+  })();
+  const gatewayP = importGateway();
+  try {
+    const [registry, { startGateway }] = await Promise.all([registryP, gatewayP, registerFleetTools()]);
     process.stderr.write(`[ashlr mcp] starting gateway with ${registry.servers.length} discovered server(s)\n`);
     await startGateway(registry, undefined, { lazy });
     // The CLI dispatcher only sets exitCode; unrelated handles may still exist.

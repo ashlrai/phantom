@@ -9,7 +9,8 @@ import type {
   RoutingLabCandidate, RoutingLabCommand, RoutingLabEvaluation, RoutingLabPreferenceProposal, RoutingLabRecord,
   RoutingLabState, RoutingLabView, RoutingLabWrite,
 } from './routing-lab-types.js';
-import { canonicalJson, hasNoControlChars, hasPlainDataKeys, isCanonicalIsoTimestamp, isSha256Hex } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonicalJson, hasNoControlChars, hasPlainDataKeys, isCanonicalIsoTimestamp } from './validation.js';
 
 export const ROUTING_LAB_POLICY = 'companion-routing-lab-v1' as const;
 export const ROUTING_LAB_MODEL = 'jev-1.13.0' as const;

@@ -29,6 +29,7 @@ import { validateGatewayBaseUrl } from './run/gateway-target.js';
 import { localInferenceConfigProblems, parseLocalInferenceConfig } from './run/local-inference.js';
 import { parseLiveSources } from './usage/resource-live/config.js';
 import { ownedByCurrentUser } from './util/stable-file-read.js';
+import { isRecord } from './util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Path constants (exported, resolved immediately)
@@ -732,10 +733,6 @@ const KNOWN_FOUNDRY_KEYS: ReadonlySet<string> = new Set([
   'testSupplyApply', 'timeoutMs', 'usePhantom', 'verifyToGreen', 'visualGrounding',
 ]);
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /**
  * Non-fatal typo guard: warn (never throw) when the raw persisted config's
  * `foundry` block has a key this version does not recognize. A silently-off
@@ -746,7 +743,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 function warnUnknownFoundryKeys(parsed: Record<string, unknown>, configPath: string): void {
   const foundry = parsed['foundry'];
-  if (!isPlainObject(foundry)) return;
+  if (!isRecord(foundry)) return;
   const unknown = Object.keys(foundry).filter((k) => !KNOWN_FOUNDRY_KEYS.has(k)).sort();
   if (unknown.length === 0) return;
   console.warn(
@@ -792,7 +789,7 @@ function readConfigObject(configPath: string): Record<string, unknown> {
     throw new Error(`Config file at ${configPath} is not valid JSON. Run \`${editConfigCommand(configPath)}\` and correct the JSON syntax.`);
   }
 
-  if (!isPlainObject(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error(`Config file at ${configPath} does not contain a JSON object. Run \`${editConfigCommand(configPath)}\` and put the settings inside { }.`);
   }
   return parsed;

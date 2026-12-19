@@ -1,5 +1,5 @@
 /** Cloudflare Access identity check and shared helpers for the opt-in phone gateway. */
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeSync, type Stats } from 'node:fs';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { isIP } from 'node:net';
@@ -29,10 +29,6 @@ export function isPublicHttpsOrigin(value: unknown): value is string {
 export function isBase64UrlOfByteLength(value: unknown, byteLength: number): value is string {
   return typeof value === 'string' && REMOTE_BASE64URL_RE.test(value)
     && Buffer.from(value, 'base64url').length === byteLength;
-}
-
-export function sha256Hex(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 export function lstatOrNull(path: string): Stats | null {

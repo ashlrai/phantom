@@ -5,10 +5,11 @@ import {
   readImmutablePrivateRecordPoint, readImmutablePrivateRecords, writeImmutablePrivateRecord,
   type ImmutablePrivateRecordCodec, type ImmutablePrivateRecordStoreConfig,
 } from '../util/immutable-private-record-store.js';
+import { isSha256Hex as hash } from '../util/sha256.js';
 import {
   canonical, defaultUniverseRoot, digest, ensureUniverseRoot, hasExactDataKeys as exact,
   inspectPrivateDirectory, isPlainObject as object, isSafeIntegerInRange as integer,
-  isSha256Hex as hash, isStrictIsoTimestamp as iso, isUniverseId as identifier, privateDirectory,
+  isStrictIsoTimestamp as iso, isUniverseId as identifier, privateDirectory,
   UNIVERSE_UUID_V4_RE as UUID,
 } from './artifacts.js';
 import { parseEvaluation, projectUniverse, scheduledVariants, universePath } from './store.js';

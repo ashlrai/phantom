@@ -16,7 +16,6 @@ import { planRestock } from '../src/core/portfolio/restock-plan.js';
 import * as rqBacklog from '../src/core/portfolio/rq-backlog.js';
 import {
   isPlainRecord,
-  isSha256Hex,
   isWorkSource,
   normalizePathSeparators,
   WORK_SOURCES,
@@ -50,13 +49,6 @@ describe('portfolio shared vocabulary, guards, snapshot-read, and CLI helpers', 
     expect(isPlainRecord(null)).toBe(false);
     expect(isPlainRecord(['a'])).toBe(false);
     expect(isPlainRecord('str')).toBe(false);
-
-    const validHash = rqBacklog.rqDigest('portfolio');
-    expect(isSha256Hex(validHash)).toBe(true);
-    expect(isSha256Hex(validHash.toUpperCase())).toBe(false);
-    expect(isSha256Hex(validHash.slice(0, 63))).toBe(false);
-    expect(isSha256Hex('z'.repeat(64))).toBe(false);
-    expect(isSha256Hex(123)).toBe(false);
 
     expect(normalizePathSeparators('C:\\repo\\src\\index.ts')).toBe('C:/repo/src/index.ts');
     expect(normalizePathSeparators('src/core/portfolio/scoring.ts')).toBe('src/core/portfolio/scoring.ts');

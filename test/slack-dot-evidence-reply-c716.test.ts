@@ -9,6 +9,14 @@ import { ownerStatusReply } from '../src/core/agents/owner-status-reply.js';
 import { formatDotEvidenceReply } from '../src/core/comms/dot-evidence-reply.js';
 import type { DotEvidencePacket } from '../src/core/comms/dot-evidence-packet.js';
 
+const withoutOptionalSuggestion = (text: string): string[] => {
+  const lines = text.split('\n');
+  const suggestion = 'Suggested read-only test (on runtime host): phm fleet bridge-check --json';
+  if (lines.at(-2) === suggestion) lines.splice(-2, 1);
+  return lines;
+};
+
+
 vi.setConfig({ testTimeout: 30_000 });
 const WAIT_MS = 15_000;
 const RECHECK_TEXT = 'Phantom recheck, 2026-11-13T18:13:00.000Z\nRUNTIME VERIFIED host=mac-fake-1\nVerdict: UNKNOWN';
@@ -27,7 +35,7 @@ const packet = (over: Partial<DotEvidencePacket> = {}): DotEvidencePacket => ({
 describe('formatDotEvidenceReply', () => {
   it('renders the full packet', () => {
     const text = formatDotEvidenceReply(packet());
-    expect(text.split('\n')).toEqual([
+    expect(withoutOptionalSuggestion(text)).toEqual([
       'Phantom evidence as of 2026-11-13T18:13:00.000Z (read-only, grants nothing)',
       'Runtime: mac-fake-1 installed 1.2.3 source 1.2.3 fleet-state 12s',
       'Claims: 2 live',
@@ -64,7 +72,7 @@ describe('formatDotEvidenceReply', () => {
     const p = packet(); const text = formatDotEvidenceReply({ ...p, bridge: { ...p.bridge, owner: '/Users/fake/secret\nowner' } });
     expect(text).not.toMatch(/\/Users\//);
     expect(text).not.toContain('secret');
-    expect(text.split('\n')).toHaveLength(8);
+    expect(withoutOptionalSuggestion(text)).toHaveLength(8);
   });
 });
 

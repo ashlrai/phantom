@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { Readable } from 'node:stream';
@@ -28,6 +28,32 @@ export interface GraphArgvRunOptions {
 /** Written to the diagnostic destination once per run when the shared output
  * budget is spent. Charged to a separate small allowance, never to the data
  * budget, so byte accounting for child output stays exact. */
+const MANIFEST_LIMIT_BYTES = 262144;
+
+/** Read a graph manifest (at most 262144 bytes) with two bounded stable reads
+ * plus a raw byte check: an unsafe or mutating manifest throws. Shared by the
+ * goals, resume and target runners. */
+export function readGraphManifest(file: string): string {
+  const limit = MANIFEST_LIMIT_BYTES;
+  const value = readStableRegularFile(file, { anchorPath: dirname(file), maxFileBytes: limit, remainingBytes: limit });
+  if (!value.ok) throw Error('unsafe file');
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > limit) throw Error('unsafe file');
+    const bytes = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, length);
+      if (!count) break;
+      length += count;
+    }
+    const again = readStableRegularFile(file, { anchorPath: dirname(file), maxFileBytes: limit, remainingBytes: limit });
+    if (!again.ok || again.text !== value.text || !bytes.subarray(0, length).equals(Buffer.from(value.text, 'utf8'))) throw Error('changed file');
+    return value.text;
+  } finally { closeSync(fd); }
+}
+
 const OUTPUT_TRUNCATION_MARKER = '\n[phm] graph child output truncated: shared diagnostic budget exhausted\n';
 /** SIGTERM to SIGKILL escalation once a node is stopped. Bounded so a child
  * that swallows SIGTERM still dies shortly after the deadline or a cancel. */

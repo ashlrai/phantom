@@ -1,6 +1,5 @@
 /** Browser-safe pure validation and canonical-JSON primitives shared across proactive modules. */
 
-const SHA256_HEX = /^[a-f0-9]{64}$/;
 const PROACTIVE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const NON_NEGATIVE_DECIMAL = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
 
@@ -10,9 +9,6 @@ export interface ControlCharOptions { allowMultiline?: boolean; rejectC1?: boole
 
 export function compareLex(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-export function isSha256Hex(value: unknown): value is string {
-  return typeof value === 'string' && SHA256_HEX.test(value);
 }
 export function isCanonicalIsoTimestamp(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 32 &&
