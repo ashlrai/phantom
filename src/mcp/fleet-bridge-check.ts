@@ -1,6 +1,7 @@
 /** Read-only live-runtime reachability verdict for the isolated fleet MCP server. */
 import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
 import { projectCoordinationClaims } from '../core/fleet/coordination-claims-view.js';
+import { PROCESS_SNAPSHOT_MAX_AGE_MS } from '../core/fleet/claim-execution-evidence.js';
 import { STALE_AFTER_SECONDS } from '../core/fleet/runtime-identity.js';
 import { readFleetPeerLedger } from './fleet-peer-ledger.js';
 import { readFleetRuntime } from './fleet-runtime.js';
@@ -132,11 +133,6 @@ export async function readFleetBridgeCheck(deps: FleetBridgeCheckDeps = {}): Pro
   if (!Number.isFinite(entryMs)) throw new RangeError('bridge-check clock unreadable');
   const missing: string[] = [];
 
-  // The default claims reader is this check's own adapter, not independent
-  // producer evidence: its projection is stamped at entry, so the section
-  // reports the answer instant instead. An injected claims reader keeps its
-  // own producer asOf.
-  const defaultClaims = deps.claims === undefined;
   const readClaims = deps.claims ?? (() => {
     let board: FleetBoard | null;
     try {
@@ -144,7 +140,7 @@ export async function readFleetBridgeCheck(deps: FleetBridgeCheckDeps = {}): Pro
     } catch {
       board = null;
     }
-    return projectCoordinationClaims(board, entryMs);
+    return projectCoordinationClaims(board, sampleClock());
   });
 
   const deadlineMs = deps.deadlineMs ?? BRIDGE_CHECK_READER_DEADLINE_MS;
@@ -257,9 +253,16 @@ export async function readFleetBridgeCheck(deps: FleetBridgeCheckDeps = {}): Pro
       : null;
     const base = {
       source: typeof projection['source'] === 'string' ? projection['source'] : 'coordination-ledger',
-      asOf: !defaultClaims && typeof projection['asOf'] === 'string' ? projection['asOf'] : asOf,
+      asOf: typeof projection['asOf'] === 'string' ? projection['asOf'] : 'unknown',
     };
-    if (state !== 'known' || list === null) {
+    const observedMs = typeof projection['asOf'] === 'string' ? Date.parse(projection['asOf']) : Number.NaN;
+    const observationFresh = Number.isFinite(observedMs) && observedMs <= doneMs
+      && doneMs - observedMs <= PROCESS_SNAPSHOT_MAX_AGE_MS;
+    if (state === 'known' && !observationFresh) {
+      claimsSection = { ...base, status: 'unavailable', state: 'unknown', live: null, newestAgeSec: null,
+        reason: 'claims-observation-unreadable-or-stale' };
+      missing.push('claims');
+    } else if (state !== 'known' || list === null) {
       claimsSection = {
         ...base, status: 'unavailable', state: state === 'known' ? 'unknown' : state,
         live: null, newestAgeSec: null,
