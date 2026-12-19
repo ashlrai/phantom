@@ -52,6 +52,7 @@ import { fixedOwnerConfigDir, loadOwnerThreadSettings, NOTIFY_CHANNELS,
   type NotifyAvailability, type NotifyChannel } from './owner-channel.js';
 import { NOTIFY_UPDATE_FILE_MAX_BYTES, planUpdateDelivery, readNotifyRules } from './notify-rules.js';
 import type { NotifyDeliveryPlan, NotifyRulesView, NotifyUpdate } from './notify-rules-schema.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The CLI's update-file bound: `phm notify route <update.json>` refuses larger files. */
 export const COMMS_NOTIFY_UPDATE_MAX_BYTES = NOTIFY_UPDATE_FILE_MAX_BYTES;
@@ -60,9 +61,6 @@ const UPDATE_FIELDS = new Set(['id', 'type', 'source', 'text', 'status', 'to']);
 const UPDATE_STRING_FIELDS = new Set(['id', 'type', 'source', 'text', 'status']);
 const AVAILABILITY_VALUES: ReadonlySet<string> = new Set(['available', 'unavailable', 'unknown']);
 const CHANNEL_SET: ReadonlySet<string> = new Set(NOTIFY_CHANNELS);
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
 /** The rules view takes no caller input — the rules file stays server-owned. */
 export function parseCommsNotifyRulesArgs(args: Record<string, unknown>): Record<string, never> | null {
   return Object.keys(args).length === 0 ? {} : null;

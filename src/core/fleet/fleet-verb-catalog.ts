@@ -142,7 +142,7 @@ const HELPER_INNER = '(?:Claim|Continue|Retry)';
 const SEND_HELPER_RE = new RegExp(`\\b${HELPER_LEAD}[A-Z][A-Za-z0-9]*\\b|\\b[a-z][a-zA-Z0-9]*${HELPER_INNER}[A-Za-z0-9]*\\b`, 'g');
 const READ_ONLY_HELPERS = new Set([
   'addEventListener', 'removeEventListener', 'removeListener', 'removeSignalListeners', 'removeAllListeners',
-  'setImmediate', 'setInterval', 'setTimeout', 'queueMicrotask', 'closeSync', 'openSync', 'readSync',
+  'setImmediate', 'setInterval', 'setTimeout', 'scheduleTimeout', 'cancelTimeout', 'queueMicrotask', 'closeSync', 'openSync', 'readSync',
   'createHash', 'createHmac', 'createReadStream', 'createInterface', 'createRequire', 'createGunzip',
   'createBrotliDecompress', 'createInflate', 'createUnzip', 'createDecipheriv', 'createDecipher', 'createSign',
   'createVerify', 'createSecretKey', 'createPrivateKey', 'createPublicKey', 'createDiffieHellman', 'createECDH',
@@ -185,7 +185,7 @@ const READ_ONLY_HELPERS = new Set([
   // Pure resolvers and projections: read-only git rev-parse probes, path/owner
   // resolution, report-row builders and the read-only update-feed diagnosis.
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
-  'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateWhy',
+  'resolveDotBridgeOwner', 'resolveOwner', 'resolveOwnerWithDeadline', 'reserveRows', 'archivePlan', 'updateWhy',
   'runPrecheckBatch', 'runCodingEvidenceCli', 'runBranches', 'runHead', 'runEventLogPath',
   // runCommsRequestsCli is the shared comms-requests parse-and-render both
   // `phm comms requests` and `ashlr fleet comms-requests` dispatch through —

@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.18 |
-| Latest dated changelog release (2026-12-18) | 4.0.18 |
+| Source package | 4.0.23 |
+| Latest dated changelog release (2026-12-19) | 4.0.23 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -39,6 +39,7 @@ Merged after v4.0.7 and the 4.0.8 task-id one-liners below, written here in plai
 
 **Desktop**
 
+- Keep an unsent session guidance message when you leave the fleet view or reload. The draft is saved per job in session storage, shows "Draft restored" when it comes back, is cleared once the message is queued, and is wiped when controls lock or you sign out ([#14643](https://github.com/ashlrai/phantom/pull/14643)).
 - Show repeated launches of the same job in the Launches card ([#14424](https://github.com/ashlrai/phantom/pull/14424)).
 - Show the Slack bridge journal in the fleet view: how many messages were taken in and how many ignored, with a warning when every message was ignored ([#14422](https://github.com/ashlrai/phantom/pull/14422)).
 
@@ -228,6 +229,56 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.23] - 2026-12-19
+
+
+### Changes
+
+* **RQ-LF-ERRMSG-PHANTOM-1219040923:** RQ-LF-ERRMSG-PHANTOM-1219040923 ([#14680](https://github.com/ashlrai/phantom/issues/14680)) ([9611015](https://github.com/ashlrai/phantom/commit/96110153faf277f84bac250aa720d7a0012ccd89))
+* **RQ-LF-TESTGAP-PHANTOM-1219023288:** RQ-LF-TESTGAP-PHANTOM-1219023288 ([#14677](https://github.com/ashlrai/phantom/issues/14677)) ([d7aa84f](https://github.com/ashlrai/phantom/commit/d7aa84fde678b2fe6270ad3a85b980f346b79bda))
+* **RQ-LF-TESTGAP-PHANTOM-1219053614:** RQ-LF-TESTGAP-PHANTOM-1219053614 ([#14685](https://github.com/ashlrai/phantom/issues/14685)) ([0802ca6](https://github.com/ashlrai/phantom/commit/0802ca6c977b5d6f4d6b95dd7023af20190fd18a))
+* **RQ-PHX-JOURNALKEEPC1534:** RQ-PHX-JOURNALKEEPC1534 — Leader journal keeps its last read ([#14679](https://github.com/ashlrai/phantom/issues/14679)) ([3ba8f2f](https://github.com/ashlrai/phantom/commit/3ba8f2f303bbb3c0b7a49197eb768b611638df78))
+* **RQ-PHX-MACHINESKEEPC1538:** RQ-PHX-MACHINESKEEPC1538 ([#14682](https://github.com/ashlrai/phantom/issues/14682)) ([8ed6ba0](https://github.com/ashlrai/phantom/commit/8ed6ba083538f3811e10dcb0cc797edb458b378b))
+* **RQ-PHX-RELEASEKEEPC1541:** RQ-PHX-RELEASEKEEPC1541 ([#14684](https://github.com/ashlrai/phantom/issues/14684)) ([e156fd5](https://github.com/ashlrai/phantom/commit/e156fd5faf232920d7246f8114575ea47f907e64))
+* **RQ-PHX-TEAMPANEKEEPC1542:** RQ-PHX-TEAMPANEKEEPC1542 ([#14687](https://github.com/ashlrai/phantom/issues/14687)) ([0e24d37](https://github.com/ashlrai/phantom/commit/0e24d37f9858488cecc4bc844ce3fa9a91417435))
+
+## [4.0.22] - 2026-12-19
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1219002546:** RQ-LF-CONSOLIDATE-PHANTOM-1219002546 ([#14669](https://github.com/ashlrai/phantom/issues/14669)) ([a5e9b33](https://github.com/ashlrai/phantom/commit/a5e9b33d61f661125d5b3d61973e857df1b1f1d1))
+* **RQ-LF-PERF-PHANTOM-1219000739:** RQ-LF-PERF-PHANTOM-1219000739 ([#14670](https://github.com/ashlrai/phantom/issues/14670)) ([361d02f](https://github.com/ashlrai/phantom/commit/361d02f01edc134bb2da90f76381af09f8748f6a))
+* **RQ-PHX-MERGEREVERTMARKC1528:** BRIDGE_NOTES ([#14671](https://github.com/ashlrai/phantom/issues/14671)) ([ea7fcb3](https://github.com/ashlrai/phantom/commit/ea7fcb3cf78ccf178b7d185fc16d3ec35bd6b6d2))
+* **RQ-PHX-RUNSNOWREADAGEC1531:** RQ-PHX-RUNSNOWREADAGEC1531 ([#14673](https://github.com/ashlrai/phantom/issues/14673)) ([6b723a9](https://github.com/ashlrai/phantom/commit/6b723a9627a4ba3e3600b094847d7c76f8025433))
+
+## [4.0.21] - 2026-12-19
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1218225476:** RQ-LF-CONSOLIDATE-PHANTOM-1218225476 ([#14660](https://github.com/ashlrai/phantom/issues/14660)) ([4d56561](https://github.com/ashlrai/phantom/commit/4d56561c6dae8e0dca3af3c450cb68729e33b84f))
+* **RQ-LF-PERF-PHANTOM-1218230983:** RQ-LF-PERF-PHANTOM-1218230983: first-run verbs stop loading ([#14661](https://github.com/ashlrai/phantom/issues/14661)) ([f2635e9](https://github.com/ashlrai/phantom/commit/f2635e93aaac20a3a9f4202bac5b19423d83cf73))
+* **RQ-LF-TESTGAP-PHANTOM-1218223362:** RQ-LF-TESTGAP-PHANTOM-1218223362 ([#14656](https://github.com/ashlrai/phantom/issues/14656)) ([7710a7c](https://github.com/ashlrai/phantom/commit/7710a7ccbd1f527e9109d513f9970c0ec2f3528c))
+* **RQ-PHX-OUTCOMESATTENTIONC1522:** RQ-PHX-OUTCOMESATTENTIONC1522 ([#14654](https://github.com/ashlrai/phantom/issues/14654)) ([121a567](https://github.com/ashlrai/phantom/commit/121a5670c63bc6fb2a0c6582cf261154828d1636))
+* **RQ-PHX-SLACKNATIVEPARTIAL1218S57:** Native Slack replies partial-disk qualification ([#14659](https://github.com/ashlrai/phantom/issues/14659)) ([df9b076](https://github.com/ashlrai/phantom/commit/df9b0760ea83e7ee560b5c396b691804d266e6fa))
+
+## [4.0.20] - 2026-12-19
+
+
+### Changes
+
+* **RQ-LF-TESTGAP-PHANTOM-121818186:** RQ-LF-TESTGAP-PHANTOM-121818186: testgap ([#14640](https://github.com/ashlrai/phantom/issues/14640)) ([c951278](https://github.com/ashlrai/phantom/commit/c9512789c77e0a5d813d3231dabc727e61765ab6))
+
+## [4.0.19] - 2026-12-18
+
+
+### Changes
+
+* **RQ-PHX-SLACKFACTORYTEST1218S43:** RQ-PHX-SLACKFACTORYTEST1218S43 handoff ([#14628](https://github.com/ashlrai/phantom/issues/14628)) ([d0ff1b2](https://github.com/ashlrai/phantom/commit/d0ff1b256c9290c5acaa710510cb71cc857d5862))
+* **RQ-PHX-SLACKMAPFACTORY1218S45:** Slack map default factory qualification ([#14630](https://github.com/ashlrai/phantom/issues/14630)) ([b176086](https://github.com/ashlrai/phantom/commit/b176086b4f21224c7e18a7290c1d9e149fb3c53c))
+* **RQ-PHX-SLACKSTATUSFACTORY1218S44:** Slack status default factory qualification ([#14629](https://github.com/ashlrai/phantom/issues/14629)) ([a85c07a](https://github.com/ashlrai/phantom/commit/a85c07a113f137f9d883501950d23f303d41cfbf))
 
 ## [4.0.18] - 2026-12-18
 

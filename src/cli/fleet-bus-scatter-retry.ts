@@ -10,6 +10,7 @@ import { BUS_SCATTER_RETRY_MAX_REPORT_BYTES, parseBusScatterRetryFile, previewBu
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { redactFields } from './fleet-bus-follow.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
 interface Dependencies extends ScatterDependencies { output?: (text: string) => void }
@@ -38,13 +39,6 @@ posted keep their full TTL. Without --apply nothing is posted, and every emitted
 report carries the evidence needed to feed the next retry.
 --frame <cli> (${BUS_CLIS.join(', ')}) marks every peer-authored reply this run's report carries: the replied rows' receipts render as one bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block — the same scrub and 32 KiB clip bound comms bus read --frame produces — appended after the text report and carried as the framed field beside the --json result, so the answers a next turn acts on are marked untrusted data exactly like every bus read; rows without a reply frame nothing.`;
 
-function redactFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactFields);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
-    /(?:api[_-]?key|token|secret|password|passwd|pwd|credentials?|private[_-]?key|access[_-]?key|auth(?:orization)?|connection[_-]?string)$/i.test(key)
-      ? '[REDACTED]' : redactFields(item)]));
-}
 
 function statusReport(mode: 'preview' | 'apply', status: ScatterStatus, startedAt: number): BusScatterRetryReport {
   return { schema: 'fleet.bus-scatter-retry.v1', mode, status, correlation: 'untrusted-routing-only',

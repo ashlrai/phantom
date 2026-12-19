@@ -65,6 +65,7 @@ import {
   writePrivateFileAtomic,
 } from './preferences.js';
 import type { VerseSessionMeta, VerseSessionMetaUpdate } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 export const VERSE_SESSION_META_FILE = 'session-meta.json';
 /** More chats than anyone keeps; past it, entries for deleted chats are pruned first. */
@@ -194,14 +195,14 @@ function readSessionMetaFile(file: string): FileRead {
   } catch {
     return { kind: 'unreadable', reason: 'is not valid JSON', fingerprint };
   }
-  if (!isObject(parsed)) return { kind: 'unreadable', reason: 'is not a JSON object', fingerprint };
+  if (!isRecord(parsed)) return { kind: 'unreadable', reason: 'is not a JSON object', fingerprint };
   // A newer build's format: rewriting it as v1 would drop whatever it added.
   if ('version' in parsed && parsed['version'] !== 1) {
     return { kind: 'unreadable', reason: 'has an unknown version', fingerprint };
   }
   // A `sessions` that is not a map would parse to "no pins at all" and the
   // next write would make that permanent.
-  if ('sessions' in parsed && !isObject(parsed['sessions'])) {
+  if ('sessions' in parsed && !isRecord(parsed['sessions'])) {
     return { kind: 'unreadable', reason: 'has a malformed sessions map', fingerprint };
   }
   return { kind: 'ok', parsed };
@@ -269,10 +270,6 @@ function archiveUnreadableCopy(file: string, stamp: number): string | null {
   }
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isIso(value: unknown): value is string {
   return typeof value === 'string' && ISO_RE.test(value) && !Number.isNaN(Date.parse(value));
 }
@@ -280,15 +277,15 @@ function isIso(value: unknown): value is string {
 /** Total parse: anything unreadable becomes the default for that field only. */
 export function parseSessionMetaFile(raw: unknown, fallbackBaseline: string): StoredFile {
   const out: StoredFile = { version: 1, baselineAt: fallbackBaseline, mindSeenAt: null, sessions: {} };
-  if (!isObject(raw)) return out;
+  if (!isRecord(raw)) return out;
   if (isIso(raw['baselineAt'])) out.baselineAt = raw['baselineAt'];
   if (isIso(raw['mindSeenAt'])) out.mindSeenAt = raw['mindSeenAt'];
   const sessions = raw['sessions'];
-  if (!isObject(sessions)) return out;
+  if (!isRecord(sessions)) return out;
   let kept = 0;
   for (const [id, value] of Object.entries(sessions)) {
     if (kept >= VERSE_SESSION_META_MAX) break;
-    if (!SESSION_ID_RE.test(id) || !isObject(value)) continue;
+    if (!SESSION_ID_RE.test(id) || !isRecord(value)) continue;
     const entry: StoredEntry = {};
     if (value['pinned'] === true) entry.pinned = true;
     if (value['archived'] === true) entry.archived = true;

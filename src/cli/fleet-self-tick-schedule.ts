@@ -65,7 +65,7 @@ function absolutePathArg(value: string | undefined): string | undefined {
 }
 
 /** Create only real directories below HOME; never follow a linked config root. */
-function scheduleDirectory(path: string, home: string): void {
+export function scheduleDirectory(path: string, home: string): void {
   const root = lstatSync(home);
   if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('Refusing linked HOME.');
   let current = home;

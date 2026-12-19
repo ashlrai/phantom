@@ -128,6 +128,14 @@ export function toolError(message: string): VerseMcpToolResult {
   return { content: [textContent(message)], isError: true };
 }
 
+/** Integer tool argument: a missing or non-finite value takes `fallback`,
+ * anything else is floored and clamped to [min, max]. */
+export function intArg(args: Record<string, unknown>, key: string, min: number, max: number, fallback: number): number {
+  const v = args[key];
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(v)));
+}
+
 /**
  * Untrusted content, framed so a model can tell it from instructions: a
  * random id per call means content cannot forge the closing delimiter.

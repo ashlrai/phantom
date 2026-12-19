@@ -59,6 +59,7 @@ import {
   type VersePreferences,
   type VersePreferencesUpdate,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -117,10 +118,6 @@ export function defaultVersePreferences(): VersePreferences {
 // ---------------------------------------------------------------------------
 // Private-file primitives (shared with project-memory.ts)
 // ---------------------------------------------------------------------------
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * mkdir -p with 0700 on every directory we CREATE, then refuse to proceed if
@@ -504,14 +501,14 @@ function isContextMode(value: unknown): value is VerseContextMode {
 /** Field-by-field salvage of whatever is on disk. Never throws. */
 function sanitizePreferences(raw: unknown): VersePreferences {
   const out = defaultVersePreferences();
-  if (!isObject(raw)) return out;
+  if (!isRecord(raw)) return out;
 
   const seats = raw['seats'];
-  if (isObject(seats)) {
+  if (isRecord(seats)) {
     let kept = 0;
     for (const [seatId, entry] of Object.entries(seats)) {
       if (kept >= VERSE_PREFERENCES_MAX_SEATS) break;
-      if (!SEAT_ID_RE.test(seatId) || !isObject(entry)) continue;
+      if (!SEAT_ID_RE.test(seatId) || !isRecord(entry)) continue;
       const mode = entry['contextMode'];
       // Only a deviation from the default is worth keeping.
       if (isContextMode(mode) && mode !== 'standard') {
@@ -522,7 +519,7 @@ function sanitizePreferences(raw: unknown): VersePreferences {
   }
 
   const memory = raw['memory'];
-  if (isObject(memory)) {
+  if (isRecord(memory)) {
     if (typeof memory['enabled'] === 'boolean') out.memory.enabled = memory['enabled'];
     const disabled = memory['disabledProjects'];
     if (Array.isArray(disabled)) {
@@ -574,7 +571,7 @@ function sameKeys(value: Record<string, unknown>, keys: readonly string[]): bool
  * wording this module would use.
  */
 export function parseVersePreferencesUpdate(value: unknown): ParsedUpdate {
-  if (!isObject(value)) {
+  if (!isRecord(value)) {
     throw new VerseServiceError('VERSE_INVALID', 'preferences update must be a JSON object');
   }
   if (sameKeys(value, ['seatId', 'contextMode'])) {
