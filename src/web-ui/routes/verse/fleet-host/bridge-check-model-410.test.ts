@@ -63,7 +63,9 @@ it('unparseable timestamps stay unknown', () => {
 export async function serverBody(read: () => unknown): Promise<unknown> {
   let text = '';
   const res = { writeHead() { return this; }, end(b: string) { text = b; } } as unknown as ServerResponse;
-  const api = createFleetBridgeCheckApi({ read, now: () => new Date('2026-11-15T12:00:00.000Z') });
+  // The route answers at the moment the ready check is stamped: evidence from
+  // the future is rejected as invalid since the response-time freshness check.
+  const api = createFleetBridgeCheckApi({ read, now: () => new Date('2026-11-15T12:00:05.000Z') });
   await api({} as VerseApiContext, { url: VERSE_FLEET_BRIDGE_CHECK_PATH } as IncomingMessage, res, VERSE_FLEET_BRIDGE_CHECK_PATH, 'GET');
   return JSON.parse(text);
 }
