@@ -7,7 +7,9 @@ import type { QueryDef } from '../../../data/queries.js';
 import { openDockPane } from '../dock/dock-store.js';
 import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
+import { launchRepeatTellPrefill } from './launch-repeat-tell.js';
 import { launchRepeatRows } from './launch-repeats.js';
+import { openInterjectDialog } from './interject-dialog-store.js';
 import styles from './runs-lanes.module.css';
 
 export const launchesQuery: QueryDef<LaunchRateReport> = {
@@ -48,6 +50,7 @@ export function LaunchesCard() {
           {repeats.rows.map(row => <li key={row.job} title={row.title}>
             <button type="button" className={styles.linkButton} onClick={() => { requestWorkerLogJob(row.job); openDockPane('worker-log'); }}>{row.job}</button>
             {row.line.slice(row.job.length)}
+            {read.status !== 'error' && <> <button type="button" className={styles.linkButton} aria-label={`Tell the leaders about job ${row.job}`} onClick={() => openInterjectDialog({ prefill: launchRepeatTellPrefill(row) })}>Tell the leaders</button></>}
           </li>)}
         </ul>
         {repeats.more > 0 && <p>and {repeats.more} more (<code>phm fleet relaunches --json</code> lists all)</p>}
