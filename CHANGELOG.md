@@ -16,6 +16,17 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.21](https://github.com/ashlrai/phantom/compare/v4.0.20...v4.0.21) (2026-12-19)
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1218225476:** RQ-LF-CONSOLIDATE-PHANTOM-1218225476 ([#14660](https://github.com/ashlrai/phantom/issues/14660)) ([4d56561](https://github.com/ashlrai/phantom/commit/4d56561c6dae8e0dca3af3c450cb68729e33b84f))
+* **RQ-LF-PERF-PHANTOM-1218230983:** RQ-LF-PERF-PHANTOM-1218230983: first-run verbs stop loading ([#14661](https://github.com/ashlrai/phantom/issues/14661)) ([f2635e9](https://github.com/ashlrai/phantom/commit/f2635e93aaac20a3a9f4202bac5b19423d83cf73))
+* **RQ-LF-TESTGAP-PHANTOM-1218223362:** RQ-LF-TESTGAP-PHANTOM-1218223362 ([#14656](https://github.com/ashlrai/phantom/issues/14656)) ([7710a7c](https://github.com/ashlrai/phantom/commit/7710a7ccbd1f527e9109d513f9970c0ec2f3528c))
+* **RQ-PHX-OUTCOMESATTENTIONC1522:** RQ-PHX-OUTCOMESATTENTIONC1522 ([#14654](https://github.com/ashlrai/phantom/issues/14654)) ([121a567](https://github.com/ashlrai/phantom/commit/121a5670c63bc6fb2a0c6582cf261154828d1636))
+* **RQ-PHX-SLACKNATIVEPARTIAL1218S57:** Native Slack replies partial-disk qualification ([#14659](https://github.com/ashlrai/phantom/issues/14659)) ([df9b076](https://github.com/ashlrai/phantom/commit/df9b0760ea83e7ee560b5c396b691804d266e6fa))
+
 ## [Unreleased]
 
 ### Documentation
