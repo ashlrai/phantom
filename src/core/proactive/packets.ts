@@ -2,7 +2,7 @@ import { taskContextTimestamp } from '../context/task-temporal-context.js';
 import { outcomeToken } from '../goals/outcome-types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { companionDigest, companionIdentityEqual } from './coordination-types.js';
-import type { CompanionPacketAuthorization, CompanionPacketDestination, CompanionPacketFreshness,
+import type { CompanionPacketAuthorization, CompanionPacketDestination,
   CompanionPacketInput, CompanionPacketV1 } from './packet-types.js';
 import { canonicalJson, compareLex, hasNoControlChars, hasPlainDataKeys, isDenseDataArray } from './validation.js';
 
@@ -121,22 +121,4 @@ export function buildScopedCompanionPacket(input: CompanionPacketInput, authoriz
   // perform its own final check; this second check does not confer lasting permission.
   if (!isScopedCompanionPacketAuthorized(packet, authorization)) throw new Error('Companion packet scope is no longer authorized.');
   return { packet, digest };
-}
-
-/** Freshness is an explicit projection, never an inferred promise of source completeness. */
-export function reportCompanionPacketFreshness(packet: CompanionPacketV1, input: { asOf: string; maxAgeMs: number }): CompanionPacketFreshness {
-  const parsed = parseScopedCompanionPacket(packet);
-  const asOf = taskContextTimestamp(input.asOf);
-  if (!parsed || !asOf || !Number.isSafeInteger(input.maxAgeMs) || input.maxAgeMs < 0) throw new Error('Invalid companion freshness query.');
-  const staleEvidenceIndexes: number[] = [], futureEvidenceIndexes: number[] = [];
-  parsed.evidence.forEach((item, index) => {
-    const age = Date.parse(asOf) - Date.parse(item.observedAt);
-    if (age < 0) futureEvidenceIndexes.push(index);
-    else if (age > input.maxAgeMs) staleEvidenceIndexes.push(index);
-  });
-  const partial = !parsed.coverage.complete || parsed.coverage.sourceState !== 'healthy';
-  return { asOf, freshness: staleEvidenceIndexes.length ? 'stale' :
-    partial || !parsed.evidence.length || futureEvidenceIndexes.length ? 'unknown' : 'fresh',
-  staleEvidenceIndexes, futureEvidenceIndexes, partial, sourceState: parsed.coverage.sourceState,
-  stopReasons: [...parsed.coverage.stopReasons], deadlineExceeded: parsed.deadline !== null && parsed.deadline <= asOf };
 }

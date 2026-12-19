@@ -12,13 +12,15 @@ import { getMutationToken } from '../../../data/auth-store.js';
 import { strategyForLane, GUIDANCE_TEXT_MAX_BYTES } from '../../../../core/fleet/session-guidance.js';
 import { ackLabel, type GuidanceSessionSummary } from './session-guidance-model.js';
 import { postSessionGuidance } from './session-guidance-queries.js';
+import { clearGuidanceDraft, readGuidanceDraft, saveGuidanceDraft } from './session-guidance-draft.js';
 import styles from './session-guidance.module.css';
 import { keyHint } from '../shell/command-keys.js';
 
 export function SessionGuidanceBox({ job, lane, summary }: { job: string; lane: string; summary: GuidanceSessionSummary | null }) {
   const id = useId();
   const strategy = strategyForLane(lane);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => readGuidanceDraft(job) ?? '');
+  const [restored, setRestored] = useState(() => draft.length > 0);
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState('');
   const token = getMutationToken();
@@ -31,7 +33,9 @@ export function SessionGuidanceBox({ job, lane, summary }: { job: string; lane: 
     setNote('');
     try {
       const result = await postSessionGuidance(job, text);
+      if (readGuidanceDraft(job) === draft) clearGuidanceDraft(job);
       setDraft('');
+      setRestored(false);
       setNote(result.truncated ? 'Queued (trimmed to 4 KB)' : 'Queued');
     } catch (error) {
       setNote(error instanceof ApiError ? error.detail ?? error.message
@@ -57,7 +61,11 @@ export function SessionGuidanceBox({ job, lane, summary }: { job: string; lane: 
         maxLength={GUIDANCE_TEXT_MAX_BYTES}
         disabled={sending}
         placeholder="e.g. Prefer the existing helper; do not touch the CLI flags."
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          saveGuidanceDraft(job, event.target.value);
+          setRestored(false);
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -70,6 +78,7 @@ export function SessionGuidanceBox({ job, lane, summary }: { job: string; lane: 
         <span className={styles.meta}>
           {token === null ? 'Unlock controls to send guidance.' : `${keyHint('⌘↵')} sends · 4 KB per message`}
         </span>
+        {restored ? <span className={styles.meta}>Draft restored</span> : null}
         {summary?.latest ? (
           <span className={styles.ack} data-state={summary.latest.state}>
             {ackLabel(summary.latest)}

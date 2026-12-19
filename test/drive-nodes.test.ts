@@ -4067,7 +4067,11 @@ describe('standalone store-state error honesty', () => {
     const lines = capture();
     try {
       writeFileSync(join(dir, 'nodes.json'), '{"version":"bogus"}', { mode: 0o600 });
-      const code = await cmdNodeFleet('join', ['--owner', 'acme', '--json'], { store: new LocalNodesStore(dir) });
+      // A bare join reads this machine's sign-in lanes before it reaches the
+      // store; pin them so the case never spawns the host's provider CLIs or
+      // real `gh auth status`.
+      const code = await cmdNodeFleet('join', ['--owner', 'acme', '--json'], { store: new LocalNodesStore(dir),
+        providerLanes: () => [] as string[], probeAuth: () => 'missing' as const });
       expect(code).toBe(1);
       const out = JSON.parse(lines.at(-1)!);
       expect(out.error).toMatchObject({ code: 'rejected', message: 'Drive nodes state file is corrupt' });

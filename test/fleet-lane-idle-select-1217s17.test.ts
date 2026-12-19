@@ -6,7 +6,7 @@ import { cmdFleetLaneIdle } from '../src/cli/fleet-lane-idle.js';
 const lane = (o = {}) => ({ running: 1, target: 3, queued: 2, held: false, ...o });
 const NOW = Date.parse('2026-12-17T12:00:00.000Z');
 const doc = (lanes: Record<string, unknown>, over: Record<string, unknown> = {}) =>
-  JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(NOW).toISOString(), ...over, lanes });
+  JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(NOW).toISOString(), admission: { cap: 8, running: 1 }, ...over, lanes });
 afterEach(() => vi.restoreAllMocks());
 
 it('selects one exact lane key among similarly named lanes, in both flag forms and orders', async () => {

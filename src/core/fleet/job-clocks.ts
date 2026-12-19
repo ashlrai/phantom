@@ -28,6 +28,7 @@ import { dirname } from 'node:path';
 import { readTail } from '../metrics/loop-collect.js';
 import { ledgerEventName } from './empty-cause.js';
 import { ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
+import { isRecord } from '../util/is-record.js';
 
 export const JOB_CLOCKS_SCHEMA = 'fleet.job-clocks.v1';
 export const JOB_CLOCKS = ['queue_wait', 'lane_start', 'first_token', 'tool_dispatch', 'verify', 'merge'] as const;
@@ -79,9 +80,6 @@ function rowBoundary(row: Record<string, unknown>): { boundary: Boundary; phase:
   const boundary = EVENT_BOUNDARY[name];
   return boundary === undefined ? null : { boundary, phase: null };
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** One parsed object per line; blank, oversized and malformed lines are skipped. */
 export function parseJsonLines(text: string): Record<string, unknown>[] {

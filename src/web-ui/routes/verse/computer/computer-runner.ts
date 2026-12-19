@@ -50,6 +50,7 @@ import {
   type NativeComputer,
   type NativeComputerRequestOp,
 } from './native-computer.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const BACKOFF_START_MS = 2_000;
 export const BACKOFF_MAX_MS = 30_000;
@@ -114,10 +115,6 @@ export function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener('abort', done);
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Only commands whose id we could answer are handled; the rest are dropped. */
