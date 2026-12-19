@@ -104,6 +104,7 @@ import type {
   RepoEnforcement,
 } from './fleet-types.js';
 import { releaseTmpScratchOwner, writeTmpScratchOwner } from '../inbox/temp-worktree-reaper.js';
+import { sha256Hex } from '../util/sha256.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1138,10 +1139,6 @@ type PinnedMergeOutcome =
       /** The PUT was sent: GitHub's answer decides (a network loss here must be reconciled, not retried blind). */
       mergeCalled: boolean;
     };
-
-function sha256Hex(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
 
 type AppliedWrite = Extract<HostMergeRevocationWriteResult, { status: 'applied' | 'replayed' }>;
 

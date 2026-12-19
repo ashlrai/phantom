@@ -43,6 +43,7 @@ import { pauseReleaseTrainForStop, resumeReleaseTrainAfterStop } from '../core/r
 import { resolveBinAbsolute } from '../core/run/engines.js';
 import type { ResidentAdmission, ResidentPlistState } from '../core/authority/resident.js';
 import type { RepoEnforcement } from '../core/fleet/fleet-types.js';
+import { sha256Hex } from '../core/util/sha256.js';
 import type {
   AuthoritySetupNeed,
   AuthoritySetupReportV1,
@@ -1756,10 +1757,6 @@ interface ProvenanceRotationRecord {
 
 function provenanceRotationRecordPath(keyPath: string): string {
   return `${keyPath}.rotation.json`;
-}
-
-function sha256Hex(bytes: Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function readRotationRecord(keyPath: string): ProvenanceRotationRecord | null {

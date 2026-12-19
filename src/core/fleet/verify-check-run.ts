@@ -42,11 +42,11 @@
  * prints where to grant it.
  */
 import { hubRepositoryEffectRefusal } from '../authority/github-repository-admission.js';
-import { createHash } from 'node:crypto';
 
 import { scrubSecrets } from '../util/scrub.js';
 import type { FleetMergeStateV1, FleetPrMemo } from './fleet-merge-state.js';
 import type { GithubCall, GithubReply, HostMergeDeps } from './host-merge.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 
 /** The check-run name rulesets require and G7 demands on local-enforcement repos. */
 export const ASHLR_VERIFY_CHECK_NAME = 'ashlr/verify';
@@ -105,10 +105,6 @@ export type VerifyCheckResult =
   | { ok: false; code: 'permission' | 'github' | 'invalid'; reason: string; retryable: boolean };
 
 type Deps = Pick<HostMergeDeps, 'transport' | 'token' | 'nowMs'> & { beforeDispatch?: () => void };
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
 
 function obj(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
