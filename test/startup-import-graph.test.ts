@@ -267,4 +267,16 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files).toContain('src/core/router-gateway/config.ts');
     expect(files.size).toBeLessThan(360);
   });
+
+  it('keeps the daemon loop off the first-run verbs (onboard, demo, stack)', () => {
+    // `phm onboard` and `phm demo` only need tick() on one branch, and
+    // `phm stack` reaches onboard.ts for promptConfirm. The loop pulled about
+    // 450 modules in up front: 614/672/616 source modules before, 164/263/166
+    // after (cold import 450 ms -> 125 ms for onboard and stack).
+    for (const [root, max] of [['src/cli/onboard.ts', 220], ['src/cli/demo.ts', 320], ['src/cli/stack.ts', 220]] as const) {
+      const { files } = startupClosure([root]);
+      expect(files, `${root} loads the daemon loop up front again`).not.toContain('src/core/daemon/loop.ts');
+      expect(files.size).toBeLessThan(max);
+    }
+  });
 });
