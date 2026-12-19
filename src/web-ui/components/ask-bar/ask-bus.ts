@@ -18,6 +18,7 @@
  * Framework-free; AskBar wires the React half.
  */
 import { scrubSecrets } from '../../../core/util/scrub.js';
+import { isRecord } from '../../../core/util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // ask.v1 / ask.status.v1 — mirrored from the frozen schema pair
@@ -95,10 +96,6 @@ const ASK_REPO_PATTERN = /^ashlrai\/[a-z0-9][a-z0-9-]{0,60}$/;
 /** The schema's timestamp: seconds precision, Z or an ±HH:MM offset. `toISOString()`'s `.sssZ` is NOT valid. */
 const ASK_TS_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{2}:?[0-9]{2}|Z)$/;
 export const ASK_TEXT_MAX_CHARS = 4_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const nullableStr = (v: unknown): v is string | null => v === null || typeof v === 'string';

@@ -2,6 +2,7 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { formatAge } from './runtime-identity-model.js';
 import { snapshotAge, summarizePeers, type TailnetPeerRow, type TailnetPeersView } from './tailnet-peers-model.js';
+import { tailnetPeersReadState } from './tailnet-peers-read.js';
 import { tailnetPeersQuery } from './tailnet-peers-query.js';
 import styles from './fleet-host.module.css';
 
@@ -38,7 +39,9 @@ export function TailnetPeersCard({ visible }: { visible: boolean }) {
   const read = useQuery(tailnetPeersQuery, { enabled: visible && sectionVisible && documentVisible, freshMs: 30_000 });
   const refetch = useRefetch(tailnetPeersQuery);
   usePollWhileVisible(refetch, 30_000, { enabled: visible, refreshOnShow: false });
+  const shown = tailnetPeersReadState(read, Date.now());
   return <section className={styles.section} aria-label="Fleet computers">
-    <TailnetPeersBody view={read.status === 'error' ? null : read.data ?? null} />
+    <TailnetPeersBody view={shown.view} />
+    {shown.note !== null && <p className={styles.muted} role="status">{shown.note}</p>}
   </section>;
 }

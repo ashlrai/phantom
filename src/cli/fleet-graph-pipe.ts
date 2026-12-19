@@ -16,13 +16,14 @@ const help = `${usage}\n` +
 
 type Input = Readable & { isTTY?: boolean };
 interface PipeIO { stdin?: Input; output?: (text: string) => void; tempRoot?: string }
-type ReadResult = { bytes: Buffer } | { status: 'invalid' | 'failed'; error: string };
+export type PipeReadResult = { bytes: Buffer } | { status: 'invalid' | 'failed'; error: string };
 
-function readInput(input: Input, deadline: number): Promise<ReadResult> {
+/** Read one bounded UTF-8 payload from a pipe through EOF; shared with graph-context-pipe. */
+export function readPipeInput(input: Input, deadline: number): Promise<PipeReadResult> {
   return new Promise(resolve => {
     const chunks: Buffer[] = [];
     let size = 0;
-    const finish = (result: ReadResult): void => {
+    const finish = (result: PipeReadResult): void => {
       clearTimeout(timer);
       input.removeListener('data', data); input.removeListener('end', end);
       input.removeListener('error', error); input.removeListener('close', close);
@@ -79,7 +80,7 @@ export async function cmdFleetGraphPipe(args: string[], io: PipeIO = {}): Promis
   const input = io.stdin ?? process.stdin;
   if (input.isTTY) return report('invalid', 'stdin must be a pipe');
   const deadline = performance.now() + timeout;
-  const read = await readInput(input, deadline);
+  const read = await readPipeInput(input, deadline);
   if ('status' in read) return report(read.status, read.error);
   let dir: string | undefined;
   let result: Awaited<ReturnType<typeof graphArgvRun>> | undefined;

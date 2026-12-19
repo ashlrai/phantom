@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
@@ -16,7 +16,10 @@ const job = { id: 'MCPDROPTEST01', lane: 'codex-personal', tier: 'mid', body: 'G
 let root: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'fake-drop-job-'));
+  // The writer reports the physical path it proved containment on, so pin the
+  // root to its real spelling: macOS's tmpdir() is under /var, a symlink to
+  // /private/var, and the unresolved spelling never equals the reported file.
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'fake-drop-job-')));
   vi.stubEnv('ASHLR_RUNS_DIR', root);
   gate.killed = false;
 });

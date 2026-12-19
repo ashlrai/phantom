@@ -366,7 +366,7 @@ async function guarded<T>(read: () => T | Promise<T>, fallback: () => T): Promis
  * synchronous reader blocked in I/O, so it is applied to the asynchronous
  * reads (claimed.tsv, live workers, gh) and not pretended for the rest.
  */
-function boundedRead<T>(read: () => T | Promise<T>, fallback: () => T, timeoutMs: number): Promise<T> {
+export function boundedRead<T>(read: () => T | Promise<T>, fallback: () => T, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {

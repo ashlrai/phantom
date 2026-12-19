@@ -26,7 +26,7 @@ export type JobIdStdin = AsyncIterable<Uint8Array | string>;
  * inside the for-await loop, which closes the source at once so no further
  * chunks are pulled. Stream errors propagate to the caller.
  */
-async function readBoundedStdin(input: JobIdStdin): Promise<Buffer | 'overflow'> {
+export async function readBoundedStdin(input: JobIdStdin): Promise<Buffer | 'overflow'> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of input) {

@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.22 |
-| Latest dated changelog release (2026-12-19) | 4.0.22 |
+| Source package | 4.0.24 |
+| Latest dated changelog release (2026-12-19) | 4.0.24 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -229,6 +229,30 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.24] - 2026-12-19
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1219061298:** RQ-LF-CONSOLIDATE-PHANTOM-1219061298 ([#14696](https://github.com/ashlrai/phantom/issues/14696)) ([c33bdba](https://github.com/ashlrai/phantom/commit/c33bdba84fbfc0baaa59f57670fb4667af8d1e9b))
+* **RQ-LF-DEADCODE-PHANTOM-1219063726:** BRIDGE_NOTES — RQ-LF-DEADCODE-PHANTOM-1219063726 ([#14699](https://github.com/ashlrai/phantom/issues/14699)) ([b6b9239](https://github.com/ashlrai/phantom/commit/b6b9239ccdb3a68ca0a18b0bc9f399bbdb0e1b2b))
+* **RQ-LF-ERRMSG-PHANTOM-1219062819:** RQ-LF-ERRMSG-PHANTOM-1219062819 ([#14695](https://github.com/ashlrai/phantom/issues/14695)) ([d2a9d22](https://github.com/ashlrai/phantom/commit/d2a9d223dedeb6cfed36fa5fe675b950359d6a21))
+* **RQ-LF-PERF-PHANTOM-1219060991:** RQ-LF-PERF-PHANTOM-1219060991: phantom perf ([#14693](https://github.com/ashlrai/phantom/issues/14693)) ([79a70ad](https://github.com/ashlrai/phantom/commit/79a70ad54bb962a258c91409d51cf4f5e1679619))
+* **RQ-PHX-POOLREACHKEEPC1545:** RQ-PHX-POOLREACHKEEPC1545 ([#14698](https://github.com/ashlrai/phantom/issues/14698)) ([a94459f](https://github.com/ashlrai/phantom/commit/a94459f57001bc860cf96384ed4afa64b721c1e7))
+
+## [4.0.23] - 2026-12-19
+
+
+### Changes
+
+* **RQ-LF-ERRMSG-PHANTOM-1219040923:** RQ-LF-ERRMSG-PHANTOM-1219040923 ([#14680](https://github.com/ashlrai/phantom/issues/14680)) ([9611015](https://github.com/ashlrai/phantom/commit/96110153faf277f84bac250aa720d7a0012ccd89))
+* **RQ-LF-TESTGAP-PHANTOM-1219023288:** RQ-LF-TESTGAP-PHANTOM-1219023288 ([#14677](https://github.com/ashlrai/phantom/issues/14677)) ([d7aa84f](https://github.com/ashlrai/phantom/commit/d7aa84fde678b2fe6270ad3a85b980f346b79bda))
+* **RQ-LF-TESTGAP-PHANTOM-1219053614:** RQ-LF-TESTGAP-PHANTOM-1219053614 ([#14685](https://github.com/ashlrai/phantom/issues/14685)) ([0802ca6](https://github.com/ashlrai/phantom/commit/0802ca6c977b5d6f4d6b95dd7023af20190fd18a))
+* **RQ-PHX-JOURNALKEEPC1534:** RQ-PHX-JOURNALKEEPC1534 — Leader journal keeps its last read ([#14679](https://github.com/ashlrai/phantom/issues/14679)) ([3ba8f2f](https://github.com/ashlrai/phantom/commit/3ba8f2f303bbb3c0b7a49197eb768b611638df78))
+* **RQ-PHX-MACHINESKEEPC1538:** RQ-PHX-MACHINESKEEPC1538 ([#14682](https://github.com/ashlrai/phantom/issues/14682)) ([8ed6ba0](https://github.com/ashlrai/phantom/commit/8ed6ba083538f3811e10dcb0cc797edb458b378b))
+* **RQ-PHX-RELEASEKEEPC1541:** RQ-PHX-RELEASEKEEPC1541 ([#14684](https://github.com/ashlrai/phantom/issues/14684)) ([e156fd5](https://github.com/ashlrai/phantom/commit/e156fd5faf232920d7246f8114575ea47f907e64))
+* **RQ-PHX-TEAMPANEKEEPC1542:** RQ-PHX-TEAMPANEKEEPC1542 ([#14687](https://github.com/ashlrai/phantom/issues/14687)) ([0e24d37](https://github.com/ashlrai/phantom/commit/0e24d37f9858488cecc4bc844ce3fa9a91417435))
 
 ## [4.0.22] - 2026-12-19
 
