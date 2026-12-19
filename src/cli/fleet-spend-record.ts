@@ -77,7 +77,7 @@ function armInputDeadline(timeoutMs: number, onTimeout: () => void): () => void 
 function eventedInput(input: NodeJS.ReadableStream): NodeJS.ReadableStream {
   if (typeof input.on === 'function' && typeof input.once === 'function' && typeof input.removeListener === 'function'
     && typeof input.pause === 'function' && typeof input.resume === 'function') return input;
-  return Readable.from(input as unknown as AsyncIterable<Buffer | string>) as unknown as NodeJS.ReadableStream;
+  return Readable.from(input as NodeJS.ReadableStream & AsyncIterable<Buffer | string>);
 }
 
 function bestEffort(action: () => void): void {

@@ -74,10 +74,13 @@ it.each(['{', '{}', 'x'.repeat(8193)])('refuses corrupt or unrelated state (%#) 
 it('fails clearly on filter mismatch without overwriting state', async () => {
   const { root, path } = setup();
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let stderrText = '';
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { stderrText += String(chunk); return true; });
   expect(await cmdCommsBus(['read', '--checkpoint', path, '--to', 'worker'], { root }, { emit: () => {} })).toBe(0);
   const previous = readFileSync(path, 'utf8');
   expect(await cmdCommsBus(['read', '--checkpoint', path], { root })).toBe(1);
-  expect(String(error.mock.calls.at(-1))).toContain('filter mismatch');
+  const errText = error.mock.calls.map(call => String(call)).join('\n') + stderrText;
+  expect(errText).toContain('filter mismatch');
   expect(readFileSync(path, 'utf8')).toBe(previous);
 });
 

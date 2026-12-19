@@ -1,5 +1,5 @@
 /** `phm jobs yield`: which job kinds are worth a launch slot. Read-only, except `--stop-file`, which writes the stop file. */
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { YieldLineReader } from '../core/fleet/ledger-lines.js';
 import { readJobYieldParts } from '../core/fleet/metrics-series.js';
 import { JOB_KEEP_RATE, JOB_RECENT_LAUNCHES, JOB_STOP_MIN_LAUNCHES, JOB_STOP_RATE, type JobYieldReport } from '../core/fleet/slot-yield.js';
@@ -22,7 +22,7 @@ async function writeStops(parts: Awaited<ReturnType<typeof readJobYieldParts>>, 
   const plan = planStopFile(before ?? '', rows, opts.now);
   let written = false, error = problem;
   if (!problem && path && !opts.dryRun) {
-    try { await writeStopFile(path, plan.text); written = true; } catch { error = 'Stop file: could not be written'; }
+    try { await writeStopFile(path, plan.text); written = true; } catch { error = `Stop file: could not be written to ${path} — check the folder is writable (\`ls -ld ${dirname(path)}\`), then retry`; }
   }
   if (opts.json) {
     console.log(JSON.stringify(sanitizePublicJson({ schema: STOP_FILE_SCHEMA, version: 1, path, dry_run: opts.dryRun, written, ttl_hours: opts.ttl,

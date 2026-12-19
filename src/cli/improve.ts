@@ -24,6 +24,7 @@ import type { ExperimentObserveReport } from '../core/improve/experiment-observe
 import { formatExperimentArmReview } from '../core/router/experiment-arms.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
+import { cliErrorMessage, writeCliError } from './errors.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
 
 const USAGE = `Usage:
@@ -126,9 +127,13 @@ async function propose(args: string[], val: (n: string) => string | undefined): 
       if (json) opened.push({ id: p.id, pr });
       else console.log(pr);
     } catch (err) {
-      const error = `${p.id}: ${err instanceof Error ? err.message : String(err)}`;
+      const error = `${p.id}: ${cliErrorMessage(err)}`;
       if (json) console.log(JSON.stringify({ opened, skipped, error }, null, 2));
-      else console.error(error);
+      else writeCliError(
+        `Could not open a PR for proposal ${p.id} (${cliErrorMessage(err)}). ` +
+        `Check \`gh auth status\` and that ${repo} is a checkout of the right repository, then retry.`,
+        err,
+      );
       return 1;
     }
   }
@@ -165,7 +170,14 @@ async function register(file: string | undefined): Promise<number> {
     if (prEvent && !mine.some((r) => r.type === 'pr' && r.repository === prEvent.repository && r.number === prEvent.number)) appendLedger(prEvent);
     console.log(`ok registered ${proposalId}`);
     return 0;
-  } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
+  } catch (err) {
+    writeCliError(
+      `Could not register the proposal (${cliErrorMessage(err)}). ` +
+      `Check ${file} is readable proposal JSON, then retry.`,
+      err,
+    );
+    return 1;
+  }
 }
 
 async function outcomeFor(id: string | undefined) {
@@ -195,7 +207,14 @@ async function measure(id: string | undefined, repo: string | undefined, repeatA
         if (m.value === null) break;
       }
     }
-  } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
+  } catch (err) {
+    writeCliError(
+      `Could not measure proposal ${id} (${cliErrorMessage(err)}). ` +
+      `Check \`gh auth status\` and the checkout at ${repo}, then retry.`,
+      err,
+    );
+    return 1;
+  }
   const after = await outcomeFor(id);
   console.log(`ok ${after.outcome?.status ?? 'unknown'}${after.outcome?.effect != null ? ` (effect ${after.outcome.effect})` : ''}`);
   return 0;
@@ -216,7 +235,14 @@ async function syncBacklog(): Promise<number> {
     console.log(res.registered ? `ok registered ${res.registered} cloud backlog PR(s); measure them with phm improve measure <id> --repo <dir>` : 'No new cloud backlog PRs with a declared metric.');
     if (obs.appended > 0) console.log(`ok recorded ${obs.appended} post-merge observation(s) (${obs.merged} merged, ${obs.reverted} reverted, ${obs.brokeMaster} broke-master)`);
     return 0;
-  } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
+  } catch (err) {
+    writeCliError(
+      `Could not sync the outcomes backlog (${cliErrorMessage(err)}). ` +
+      'Check the cloud task store and outcome ledger with `phm doctor`, then retry.',
+      err,
+    );
+    return 1;
+  }
 }
 
 async function observe(repo: string | undefined): Promise<number> {
@@ -253,7 +279,14 @@ async function observe(repo: string | undefined): Promise<number> {
     const cloudReverts = cloud.changes.filter((c) => c.revertedBy).length;
     console.log(`ok ${cloudReverts} cloud task revert(s) and ${written - cloudReverts} re-land(s) recorded`);
     return 0;
-  } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
+  } catch (err) {
+    writeCliError(
+      `Could not observe outcomes in ${repo} (${cliErrorMessage(err)}). ` +
+      `Check \`gh auth status\` and that ${repo} is a clean checkout, then retry.`,
+      err,
+    );
+    return 1;
+  }
 }
 
 async function discover(repoArg: string | undefined, dryRun: boolean, json: boolean): Promise<number> {
@@ -416,7 +449,14 @@ async function promote(id: string | undefined, repo: string | undefined, dryRun:
     else if (decision.admit) console.log(dryRun ? 'ok gate admits; pass --queue-merge to queue auto-merge' : `ok auto-merge queued for ${repository}#${pr.number} at ${pr.headRefOid.slice(0, 12)}`);
     else console.log(['! not promoted:', ...decision.reasons.map((r) => `  - ${r}`)].join('\n'));
     return decision.admit ? 0 : 1;
-  } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
+  } catch (err) {
+    writeCliError(
+      `Could not promote proposal ${id} (${cliErrorMessage(err)}). ` +
+      `Check \`gh auth status\` and the checkout at ${repo}, then retry.`,
+      err,
+    );
+    return 1;
+  }
 }
 
 async function lessons(json: boolean): Promise<number> {

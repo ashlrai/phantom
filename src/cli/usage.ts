@@ -22,6 +22,7 @@ import { cmdUsageResourceLive } from './usage-resource-live.js';
 import { cmdUsageResourceEvidence } from './usage-resource-evidence.js';
 import { cmdUsageHistory } from './usage-history.js';
 import { makeColors, isTty } from './ui.js';
+import { cliErrorMessage, writeCliError } from './errors.js';
 import type { FrontierUsage } from '../core/usage/frontier-usage.js';
 import type { SpendSnapshot } from '../core/usage/spend.js';
 
@@ -262,7 +263,11 @@ export async function cmdUsage(args: string[]): Promise<number> {
     };
     usage = await getFrontierUsage(cfg);
   } catch (err) {
-    console.error(red('error: ') + 'Failed to get frontier usage: ' + String(err));
+    writeCliError(
+      `Could not read frontier usage (${cliErrorMessage(err)}). ` +
+      'Check the provider session files and ledgers with `phm doctor`, then retry (`phm --debug usage` for a stack trace).',
+      err,
+    );
     return 1;
   }
 

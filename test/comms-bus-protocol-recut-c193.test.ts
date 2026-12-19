@@ -70,10 +70,11 @@ it('checkpoint identity includes protocol filters and rejects reuse under differ
   expect(second.out[0]!.messages).toEqual([]);
   const errors: string[] = [];
   const spy = vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { errors.push(parts.join(' ')); });
+  const writeSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { errors.push(String(chunk)); return true; });
   try {
     const mismatched = await cmdCommsBus(['read', '--checkpoint', checkpoint, '--kind', 'status'], { root: f.root });
     expect(mismatched).toBe(1);
-  } finally { spy.mockRestore(); }
+  } finally { spy.mockRestore(); writeSpy.mockRestore(); }
   expect(errors.join('\n')).toContain('checkpoint filter mismatch');
 });
 
