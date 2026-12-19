@@ -94,6 +94,11 @@ describe('candidate version synchronization', () => {
     expect(html).toContain('"softwareVersion": "3.28.0"');
     expect(html).toContain('"dateModified": "2026-11-06"');
     expect(['index.html', 'ecosystem.html'].map(file => prose(read(root, `site/${file}`)))).toEqual(beforeProse);
+    // The release sync regenerates site/sitemap.xml in the same commit as the
+    // rewritten site facts, so a release no longer leaves the sitemap stale.
+    const sitemap = read(root, 'site/sitemap.xml');
+    expect(sitemap).toContain('<loc>https://verse.ashlr.ai/</loc>');
+    expect(sitemap).toContain('<loc>https://verse.ashlr.ai/ecosystem</loc>');
   });
 
   it('derives only read-only checks from the root and reports CLI drift without editing', () => {

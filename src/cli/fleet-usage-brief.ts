@@ -108,7 +108,7 @@ async function runUsageBrief(args: string[], read: UsageBriefReader): Promise<nu
     history = runsDir !== undefined ? await read(pool, true, runsDir) : storedOnly ? await read(pool, true) : await read(pool);
   } catch {
     // Fixed diagnostic only: a thrown read can carry paths or account identifiers.
-    const error = 'Unable to read the usage briefing.';
+    const error = 'Unable to read the usage briefing. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.';
     if (json) console.log(JSON.stringify({ schema: USAGE_BRIEF_SCHEMA, error }));
     else console.error(error);
     return 1;

@@ -19,6 +19,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { pad, makeColors, isTty } from './ui.js';
+import { cliErrorMessage, writeCliError } from './errors.js';
 import { isEnrolled } from '../core/sandbox/policy.js';
 import { deriveAskStatusEvents, type AskStatusEvent } from '../core/ask/status-stream.js';
 
@@ -379,7 +380,11 @@ export async function cmdAsk(args: string[]): Promise<number> {
       return 1;
     }
 
-    process.stderr.write(red('error: ') + msg + '\n');
+    writeCliError(
+      `Ask could not answer (${cliErrorMessage(err)}). ` +
+      'Check the local model with `phm doctor`, then retry (`phm --debug ask` for a stack trace).',
+      err,
+    );
     return 1;
   }
 

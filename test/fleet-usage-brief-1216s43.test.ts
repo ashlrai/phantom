@@ -81,7 +81,7 @@ describe('phm fleet usage-brief', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const read = vi.fn(async (): Promise<UsageHistoryV1> => { throw new Error('synthetic'); });
     expect(await cmdFleetUsageBrief(['--json'], read)).toBe(1);
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: USAGE_BRIEF_SCHEMA, error: 'Unable to read the usage briefing.' });
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: USAGE_BRIEF_SCHEMA, error: 'Unable to read the usage briefing. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.' });
     expect(await cmdFleetUsageBrief([], read)).toBe(1);
   });
 
@@ -195,9 +195,9 @@ describe('phm fleet usage-brief', () => {
     const read = vi.fn(async (): Promise<UsageHistoryV1> => { throw new Error(privateDetail); });
     expect(await cmdFleetUsageBrief(['--json'], read)).toBe(1);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: USAGE_BRIEF_SCHEMA, error: 'Unable to read the usage briefing.' });
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: USAGE_BRIEF_SCHEMA, error: 'Unable to read the usage briefing. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.' });
     expect(await cmdFleetUsageBrief([], read)).toBe(1);
-    expect(err).toHaveBeenCalledExactlyOnceWith('Unable to read the usage briefing.');
+    expect(err).toHaveBeenCalledExactlyOnceWith('Unable to read the usage briefing. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.');
     const all = JSON.stringify([...log.mock.calls, ...err.mock.calls]);
     expect(all).not.toContain('/private/brief-secret');
     expect(all).not.toContain('ghp_');

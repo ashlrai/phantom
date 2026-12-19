@@ -15,9 +15,8 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const siteDir = resolve(root, 'site');
-const sitemapPath = resolve(siteDir, 'sitemap.xml');
+const defaultRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const sitemapPathFor = (rootDir) => resolve(rootDir, 'site', 'sitemap.xml');
 
 function* htmlFiles(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -27,17 +26,17 @@ function* htmlFiles(dir) {
   }
 }
 
-function canonicalOf(path) {
+function canonicalOf(path, rootDir = defaultRoot) {
   const html = readFileSync(path, 'utf8');
   const match = html.match(/<link\s+rel="canonical"\s+href="([^"]+)"\s*\/?>/i)
     ?? html.match(/<link\s+href="([^"]+)"\s+rel="canonical"\s*\/?>/i);
-  if (!match) throw new Error(`no canonical link in ${relative(root, path)}`);
+  if (!match) throw new Error(`no canonical link in ${relative(rootDir, path)}`);
   return match[1];
 }
 
-function git(args) {
+function git(rootDir, args) {
   try {
-    return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', args, { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return '';
   }
@@ -62,31 +61,35 @@ export function chooseLastmod({ committed, dirty, shallow, recorded, today }) {
   return committed;
 }
 
-let shallowCache;
-let recordedCache;
-function lastmodOf(path, loc) {
-  const rel = relative(root, path);
-  const committed = git(['log', '-1', '--format=%cs', '--', rel]);
-  const dirty = committed !== '' && git(['status', '--porcelain', '--', rel]) !== '';
-  shallowCache ??= git(['rev-parse', '--is-shallow-repository']) === 'true';
-  if (shallowCache && recordedCache === undefined) {
-    try {
-      recordedCache = committedLastmods(readFileSync(sitemapPath, 'utf8'));
-    } catch {
-      recordedCache = new Map();
+// Each root gets its own git and recorded-sitemap lookups, so one process can
+// build the repository's sitemap and a fixture's without sharing caches.
+function lastmodReader(rootDir) {
+  let shallow;
+  let recorded;
+  return (path, loc) => {
+    const rel = relative(rootDir, path);
+    const committed = git(rootDir, ['log', '-1', '--format=%cs', '--', rel]);
+    const dirty = committed !== '' && git(rootDir, ['status', '--porcelain', '--', rel]) !== '';
+    shallow ??= git(rootDir, ['rev-parse', '--is-shallow-repository']) === 'true';
+    if (shallow && recorded === undefined) {
+      try {
+        recorded = committedLastmods(readFileSync(sitemapPathFor(rootDir), 'utf8'));
+      } catch {
+        recorded = new Map();
+      }
     }
-  }
-  return chooseLastmod({
-    committed,
-    dirty,
-    shallow: shallowCache,
-    recorded: recordedCache?.get(loc),
-    today: new Date().toISOString().slice(0, 10),
-  });
+    return chooseLastmod({
+      committed,
+      dirty,
+      shallow,
+      recorded: recorded?.get(loc),
+      today: new Date().toISOString().slice(0, 10),
+    });
+  };
 }
 
-export function buildSitemap({ readFile = canonicalOf, readLastmod = lastmodOf } = {}) {
-  const urls = [...htmlFiles(siteDir)].map((path) => {
+export function buildSitemap({ root: rootDir = defaultRoot, readFile = (path) => canonicalOf(path, rootDir), readLastmod = lastmodReader(rootDir) } = {}) {
+  const urls = [...htmlFiles(resolve(rootDir, 'site'))].map((path) => {
     const loc = readFile(path);
     return { loc, lastmod: readLastmod(path, loc) };
   }).sort((a, b) => a.loc.localeCompare(b.loc));
@@ -100,7 +103,28 @@ export function buildSitemap({ readFile = canonicalOf, readLastmod = lastmodOf }
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;
 }
 
+/**
+ * Rewrite site/sitemap.xml under rootDir. The release sync calls this after
+ * it rewrites the site/*.html release facts, so the release commit carries
+ * the home page's new lastmod instead of leaving the sitemap check red on
+ * master after every release. Returns true when the file changed.
+ */
+export function writeSitemap(rootDir = defaultRoot) {
+  const path = sitemapPathFor(rootDir);
+  const next = buildSitemap({ root: rootDir });
+  let current = '';
+  try {
+    current = readFileSync(path, 'utf8');
+  } catch {
+    current = '';
+  }
+  if (current === next) return false;
+  writeFileSync(path, next);
+  return true;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const sitemapPath = sitemapPathFor(defaultRoot);
   const next = buildSitemap();
   if (process.argv.includes('--check')) {
     const current = readFileSync(sitemapPath, 'utf8');
@@ -111,6 +135,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log('site/sitemap.xml is current');
   } else {
     writeFileSync(sitemapPath, next);
-    console.log(`wrote ${relative(root, sitemapPath)}`);
+    console.log(`wrote ${relative(defaultRoot, sitemapPath)}`);
   }
 }

@@ -40,6 +40,7 @@
 import { resolve } from 'node:path';
 
 import { pad, makeColors, isTty } from './ui.js';
+import { commandFailureMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 import type {
   HealthOptions,
   HealthReport,
@@ -341,10 +342,7 @@ export async function cmdHealth(args: string[]): Promise<number> {
 
   const core = await importCore();
   if (!core) {
-    process.stderr.write(
-      red('error: ') +
-        'health command requires src/core/quality/* (M27 modules not yet built).\n',
-    );
+    writeCliError(moduleUnavailableMessage('health', 'its repo-quality modules'));
     return 1;
   }
 
@@ -376,7 +374,7 @@ export async function cmdHealth(args: string[]): Promise<number> {
         scores = report.scores;
       }
     } catch (err) {
-      process.stderr.write(red('error: ') + (err instanceof Error ? err.message : String(err)) + '\n');
+      writeCliError(commandFailureMessage('Could not compute repo health', err, 'Check the repo is enrolled with `phm enroll list`, then run `phm doctor`.', 'health propose'), err);
       return 1;
     }
 
@@ -417,7 +415,7 @@ export async function cmdHealth(args: string[]): Promise<number> {
     try {
       score = await core.computeHealth(resolve(parsed.repo));
     } catch (err) {
-      process.stderr.write(red('error: ') + (err instanceof Error ? err.message : String(err)) + '\n');
+      writeCliError(commandFailureMessage('Could not compute repo health', err, 'Check the repo is enrolled with `phm enroll list`, then run `phm doctor`.', 'health detail <repo>'), err);
       return 1;
     }
     if (parsed.json) {
@@ -433,7 +431,7 @@ export async function cmdHealth(args: string[]): Promise<number> {
   try {
     report = await core.computeReport();
   } catch (err) {
-    process.stderr.write(red('error: ') + (err instanceof Error ? err.message : String(err)) + '\n');
+    writeCliError(commandFailureMessage('Could not compute the health report', err, 'Check the repo is enrolled with `phm enroll list`, then run `phm doctor`.', 'health'), err);
     return 1;
   }
 

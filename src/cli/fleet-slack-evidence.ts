@@ -7,6 +7,13 @@ const usage = 'Usage: phm fleet slack-evidence --thread <ts> [--channel <channel
 type Deps = SlackRequestTraceOptions & { readBundle?: typeof readSlackEvidenceBundle };
 
 export async function cmdFleetSlackEvidence(args: string[], deps: Deps = {}): Promise<number> {
+  const refuse = (): number => {
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ v: 1, readOnly: true, error: 'Invalid slack-evidence arguments' }));
+      console.error(usage);
+    } else console.log(usage);
+    return 2;
+  };
   let thread: string | undefined;
   let channelId: string | undefined;
   let message: string | undefined;
@@ -16,20 +23,20 @@ export async function cmdFleetSlackEvidence(args: string[], deps: Deps = {}): Pr
     const arg = args[i];
     if (arg === '--thread' && thread === undefined) {
       const value = args[++i];
-      if (!isSlackTs(value)) { console.log(usage); return 2; }
+      if (!isSlackTs(value)) { return refuse(); }
       thread = value;
     } else if (arg === '--channel' && channelId === undefined) {
       const value = args[++i];
-      if (!isSlackChannelId(value)) { console.log(usage); return 2; }
+      if (!isSlackChannelId(value)) { return refuse(); }
       channelId = value;
     } else if (arg === '--message' && message === undefined) {
       const value = args[++i];
-      if (!isSlackTs(value)) { console.log(usage); return 2; }
+      if (!isSlackTs(value)) { return refuse(); }
       message = value;
     } else if (arg === '--max-age-seconds' && maxAgeSeconds === undefined) {
       const value = args[++i];
       if (value === undefined || !/^[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
-        console.log(usage); return 2;
+        return refuse();
       }
       maxAgeSeconds = Number(value);
     } else if ((arg === '--help' || arg === '-h') && args.length === 1) {
@@ -37,11 +44,10 @@ export async function cmdFleetSlackEvidence(args: string[], deps: Deps = {}): Pr
     } else if (arg === '--json' && !json) {
       json = true;
     } else {
-      console.log(usage);
-      return 2;
+      return refuse();
     }
   }
-  if (thread === undefined || !json || (message !== undefined && channelId === undefined)) { console.log(usage); return 2; }
+  if (thread === undefined || !json || (message !== undefined && channelId === undefined)) { return refuse(); }
   const { readBundle = readSlackEvidenceBundle, ...options } = deps;
   let bundle: ReturnType<typeof readSlackEvidenceBundle>;
   try {

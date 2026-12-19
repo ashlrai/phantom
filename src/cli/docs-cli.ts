@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { cliErrorMessage, reportCliError } from './errors.js';
 import { CLI_REFERENCE_PATH, NO_HELP_TEXT, syncCliReference } from '../core/commands/cli-reference.js';
 import type { CommandRow } from '../core/commands/catalog.js';
 import { buildFleetVerbCatalog } from '../core/fleet/fleet-verb-catalog.js';
@@ -44,9 +45,9 @@ export async function cmdDocsCli(args: string[], rows: readonly CommandRow[], ro
     }
     return report.ok ? 0 : 1;
   } catch (cause) {
-    const error = cause instanceof Error ? cause.message : String(cause);
+    const error = `Could not sync ${CLI_REFERENCE_PATH} (${cliErrorMessage(cause)}). Check the repository checkout is writable, then retry.`;
     if (json) console.log(JSON.stringify({ ok: false, error }));
-    else console.error(error);
+    else reportCliError(error, cause);
     return 1;
   }
 }

@@ -3,6 +3,7 @@ import { composeSlackDotEvidenceReply, type SlackDotEvidenceReplyDeps } from '..
 import type { DotEvidenceDeps } from '../src/core/comms/dot-evidence-packet.js';
 
 const NOW = new Date('2026-12-18T05:06:00.000Z');
+// Replies complete at NOW too: the packet ages runtime evidence against the completion clock.
 
 const packetDeps = (owner: string | null): DotEvidenceDeps => ({
   now: () => NOW,
@@ -37,6 +38,7 @@ describe('slack dot evidence owner deadline', () => {
   it('times out a stalled owner lookup and preserves the standard missing-owner blocker', async () => {
     const timers = controlledTimeout();
     const pending = composeSlackDotEvidenceReply(NOW, {
+      completionNow: () => NOW,
       resolveOwner: () => new Promise<string | null>(() => {}),
       packetDeps,
       ownerLookupTimeoutMs: 1,
@@ -56,6 +58,7 @@ describe('slack dot evidence owner deadline', () => {
   it('retains a successful owner lookup and clears its timer', async () => {
     const timers = controlledTimeout();
     const text = await composeSlackDotEvidenceReply(NOW, {
+      completionNow: () => NOW,
       resolveOwner: async () => 'agent-fake-1', packetDeps, ownerLookupTimeoutMs: 1,
       scheduleTimeout: timers.scheduleTimeout, cancelTimeout: timers.cancelTimeout,
     });
@@ -66,6 +69,7 @@ describe('slack dot evidence owner deadline', () => {
 
   it('treats rejection and late rejection as unknown without leaking sentinel text or unhandled rejections', async () => {
     const rejected = await composeSlackDotEvidenceReply(NOW, {
+      completionNow: () => NOW,
       resolveOwner: async () => { throw new Error('OWNER_SENTINEL'); }, packetDeps,
     });
     expect(rejected).toContain('Bridge owner: unknown');
@@ -77,6 +81,7 @@ describe('slack dot evidence owner deadline', () => {
     process.on('unhandledRejection', onUnhandled);
     let rejectOwner: ((reason?: unknown) => void) | undefined;
     const pending = composeSlackDotEvidenceReply(NOW, {
+      completionNow: () => NOW,
       resolveOwner: () => new Promise<string | null>((_resolve, reject) => { rejectOwner = reject; }),
       packetDeps, ownerLookupTimeoutMs: 1, scheduleTimeout: timers.scheduleTimeout, cancelTimeout: timers.cancelTimeout,
     });

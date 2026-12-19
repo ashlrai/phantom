@@ -39,7 +39,6 @@
  * proposal stops · `owner-lane` PR for Mason, never auto-merged · `wait`
  * retry later (the reason says until when).
  */
-import { createHash } from 'node:crypto';
 
 import { canonicalizeDaemonActivationValue } from '../daemon/activation-permit.js';
 import {
@@ -70,6 +69,7 @@ import {
 } from './reviewer-independence.js';
 import type { FleetMergeStateV1 } from './fleet-merge-state.js';
 import { ASHLR_VERIFY_CHECK_NAME, GITHUB_ACTIONS_APP_ID, partitionBlockingCheckContexts, type ObservedCheckContext } from './verify-check-run.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import {
   GATE_ORDER,
   MERGE_RISK_RANK,
@@ -126,10 +126,6 @@ function evaluation(
 function clampReason(reason: string): string {
   const scrubbed = scrubSecrets(reason).replace(/\s+/g, ' ').trim();
   return scrubbed.length <= MAX_REASON_CHARS ? scrubbed : `${scrubbed.slice(0, MAX_REASON_CHARS - 1)}…`;
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
 function iso(ms: number): string {

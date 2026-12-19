@@ -1,6 +1,7 @@
 /** `phm ci risk-tier`: thin argv layer over core/ci/risk-tier.ts and core/ci/diff-paths.ts. */
 import { classifyCiRiskTier, type CiRiskDecision } from '../core/ci/risk-tier.js';
 import { collectCiDiffPaths, readCiPathsFile } from '../core/ci/diff-paths.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const USAGE = `usage: phm ci risk-tier (<path>... | --paths-file <file> | --base <ref> [--head <ref>] [--cwd <dir>]) [--json]
 
@@ -87,7 +88,11 @@ export async function cmdCiRiskTier(args: string[]): Promise<number> {
     printDecision(classifyCiRiskTier(list), json);
     return 0;
   } catch (error) {
-    console.error(`ci risk-tier: ${error instanceof Error ? error.message : String(error)}`);
+    reportCliError(
+      `Could not classify the CI risk tier (${cliErrorMessage(error)}). ` +
+      'Pass paths explicitly (`phm ci risk-tier <file>…`), or run it inside a git checkout (`phm --debug ci risk-tier` for a stack trace).',
+      error,
+    );
     return 1;
   }
 }

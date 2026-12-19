@@ -31,6 +31,7 @@ import * as os from 'node:os';
 import * as fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { makeColors, isTty } from './ui.js';
+import { commandFailureMessage, reportCliError } from './errors.js';
 import {
   installLaunchdPlistTransaction,
   removeLaunchdPlistTransaction,
@@ -489,15 +490,8 @@ async function cmdDashboardOpen(
   const col = makeColors(isTty());
   const openBrowserFn = deps._openBrowser ?? openBrowser;
 
-  let json = false;
-  for (const a of args) {
-    if (a === '--json') { json = true; }
-    else if (a === '--help' || a === '-h') { printUsage(); return 0; }
-    else if (a.startsWith('-') && a !== '--stop' && a !== '--status') {
-      console.error(col.red('error: ') + `Unknown flag: ${a}`);
-      return 2;
-    }
-  }
+  // cmdDashboard has already answered --help and refused every flag but --json.
+  const json = args.includes('--json');
 
   if (process.platform !== 'darwin') {
     if (!json) {
@@ -508,7 +502,8 @@ async function cmdDashboardOpen(
       const { cmdServe } = await import('./serve.js') as { cmdServe: (a: string[]) => Promise<number> };
       return cmdServe(['--port', String(SERVE_PORT), '--open']);
     } catch (e) {
-      console.error(col.red('error: ') + String(e));
+      reportCliError(commandFailureMessage('Could not start the dashboard server', e,
+        'Run `phm serve --open` in the foreground to see the server output, then `phm doctor`.', 'dashboard'), e);
       return 1;
     }
   }
@@ -526,10 +521,8 @@ async function cmdDashboardOpen(
       console.log(col.dim('    Survives reboot. Stop with `ashlr dashboard --stop`.'));
     }
   } catch (err) {
-    console.error(
-      col.red('error: ')
-      + `Persistent dashboard unavailable: ${String(err)}. Use \`ashlr serve --open\` in the foreground.`,
-    );
+    reportCliError(commandFailureMessage('Persistent dashboard unavailable', err,
+      'Use `phm serve --open` in the foreground instead (it stops when the terminal closes).', 'dashboard'), err);
     return 1;
   }
   const consoleUrl = `${url.replace(/\/$/, '')}/next/`;
@@ -567,7 +560,8 @@ async function cmdDashboardStop(opts: { _runCmd?: typeof runCmd }): Promise<numb
   try {
     uninstallServeAgent({ _runCmd: opts._runCmd });
   } catch (e) {
-    console.error(col.red('error: ') + String(e));
+    reportCliError(commandFailureMessage('Could not stop the dashboard service', e,
+      'Check the service state with `phm dashboard --status`, then retry; if it keeps failing run `phm doctor`.', 'dashboard --stop'), e);
     return 1;
   }
 
@@ -655,7 +649,7 @@ export async function cmdDashboard(
   for (const a of args) {
     if (a.startsWith('-') && !['--json'].includes(a)) {
       console.error(col.red('error: ') + `Unknown flag: ${a}`);
-      console.error(col.dim('Run `ashlr dashboard --help` for usage.'));
+      console.error(col.dim('Run `phm dashboard --help` for usage.'));
       return 2;
     }
   }

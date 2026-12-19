@@ -14,6 +14,7 @@
 
 import path from 'node:path';
 import { pad, makeColors, isTty, isStderrTty } from './ui.js';
+import { commandFailureMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 import { isEnrolled } from '../core/sandbox/policy.js';
 import { runKnowledgeContextPack } from './knowledge-context-pack.js';
 import { runKnowledgeEditPreflight } from './knowledge-edit-preflight.js';
@@ -252,10 +253,7 @@ async function runBuild(subArgs: string[]): Promise<number> {
 
   const buildKnowledge = await importKnowledgeIndex();
   if (!buildKnowledge) {
-    process.stderr.write(
-      red('error: ') +
-      'knowledge build requires src/core/knowledge/index.ts (M25 module not yet built).\n',
-    );
+    writeCliError(moduleUnavailableMessage('knowledge build', 'its knowledge index module'));
     return 1;
   }
 
@@ -413,10 +411,7 @@ async function runGraph(subArgs: string[]): Promise<number> {
 
   const graphMod = await importGraph();
   if (!graphMod) {
-    process.stderr.write(
-      red('error: ') +
-      'knowledge graph requires src/core/knowledge/graph.ts (M25 module not yet built).\n',
-    );
+    writeCliError(moduleUnavailableMessage('knowledge graph', 'its knowledge graph module'));
     return 1;
   }
 
@@ -507,10 +502,7 @@ async function runImpact(subArgs: string[]): Promise<number> {
 
   const graphMod = await importGraph();
   if (!graphMod) {
-    process.stderr.write(
-      red('error: ') +
-      'impact requires src/core/knowledge/graph.ts (M25 module not yet built).\n',
-    );
+    writeCliError(moduleUnavailableMessage('knowledge impact', 'its knowledge graph module'));
     return 1;
   }
 
@@ -595,7 +587,8 @@ async function runCommand(args: string[], run: () => Promise<number>): Promise<n
     code = await run();
     completed = true;
   } catch (err) {
-    process.stderr.write(`error: ${err instanceof Error ? err.message : String(err)}\n`);
+    writeCliError(commandFailureMessage(`\`phm knowledge ${args[0] ?? ''}\` failed`, err,
+      'Rebuild the index with `phm knowledge build` (one repo: `--repo <path>`), then retry.', `knowledge ${args.join(' ')}`.trim()), err);
     code = 1;
   }
   if (code !== 0 && args.includes('--json') &&

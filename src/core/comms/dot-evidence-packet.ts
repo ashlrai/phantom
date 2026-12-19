@@ -2,7 +2,7 @@
  * claimed, and who owns the Dot bridge". Every source is injected and wrapped:
  * a throwing or degraded source becomes `{ state: 'unavailable' }` plus a fixed
  * reason in `missing`. Thrown messages are never echoed (they can carry paths). */
-import type { RuntimeIdentity } from '../fleet/runtime-identity.js';
+import { STALE_AFTER_SECONDS, type RuntimeIdentity } from '../fleet/runtime-identity.js';
 import type { TailnetPeers } from '../fleet/tailnet-peers.js';
 import type { SlackRequestTraceRead } from '../agents/slack-request-trace.js';
 import type { FleetBoard } from '../fleet/coordination.js';
@@ -79,8 +79,10 @@ export function buildDotEvidencePacket(deps: DotEvidenceDeps): DotEvidencePacket
 
     const asOfMs = parseIsoMs(r.asOf);
     const freshnessQualified = ageSeconds !== 'unknown' && stale === false && Number.isFinite(nowMs) && asOfMs !== null && asOfMs <= nowMs;
+    const effectiveAge = freshnessQualified ? ageSeconds + (nowMs - asOfMs) / 1000 : NaN;
     if (stale === true) pushMissing('fleet-state-stale');
-    else if (!freshnessQualified) pushMissing('runtime-freshness-unqualified');
+    else if (!freshnessQualified || !Number.isFinite(effectiveAge)) pushMissing('runtime-freshness-unqualified');
+    else if (effectiveAge > STALE_AFTER_SECONDS) pushMissing('fleet-state-stale');
     return runtimeEvidence;
   });
   const tailnet = guard('tailnet-unavailable', () => {

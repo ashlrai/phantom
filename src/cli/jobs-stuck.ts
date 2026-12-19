@@ -25,7 +25,7 @@ export async function cmdJobsStuck(args: string[], read: (lane?: string) => Prom
   if (values.lane !== undefined && !/^[A-Za-z0-9._-]{1,80}$/.test(values.lane)) return usageFail();
   const report = await read(values.lane);
   if (values.json) console.log(JSON.stringify(report));
-  else if (!report.known) console.error('Cannot read the run markers (queue/run), so stuck jobs are unknown.');
+  else if (!report.known) console.error('Cannot read the run markers (queue/run), so stuck jobs are unknown. Check the runs dir with `phm doctor`, then retry.');
   else if (report.stuck.length === 0) console.log(`No stuck jobs (${report.running} running).`);
   else for (const s of report.stuck) console.log(stuckLine(s));
   return !report.known || report.stuck.length > 0 ? 1 : 0;

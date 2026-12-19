@@ -12,10 +12,11 @@ describe('fleet pools reader failures', () => {
       const read = vi.fn(async () => { throw rejected; });
       const deps = { read, runsDir: '/fake/runs-directory' };
 
+      const unavailable = 'Pool usage is unavailable — the dispatcher status ledger could not be read. Check the dispatcher with `phm daemon status` and the runs dir with `phm doctor`, then retry.';
       expect(await cmdFleetPools(['--json'], deps)).toBe(1);
       expect(log).toHaveBeenCalledOnce();
       expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
-        schema: POOL_SHARE_SCHEMA, readOnly: true, error: 'Pool usage is unavailable.',
+        schema: POOL_SHARE_SCHEMA, readOnly: true, error: unavailable,
       });
       expect(error).not.toHaveBeenCalled();
       log.mockClear();
@@ -23,7 +24,7 @@ describe('fleet pools reader failures', () => {
       expect(await cmdFleetPools([], deps)).toBe(1);
       expect(log).not.toHaveBeenCalled();
       expect(error).toHaveBeenCalledOnce();
-      expect(error).toHaveBeenCalledWith('Pool usage is unavailable.');
+      expect(error).toHaveBeenCalledWith(unavailable);
       const output = JSON.stringify([...log.mock.calls, ...error.mock.calls]);
       expect(output).not.toContain('fake');
       expect(output).not.toContain('stack');

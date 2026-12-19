@@ -7,6 +7,7 @@ import { readEmptyJobs, type EmptyJobResult } from '../core/fleet/empty-jobs.js'
 import { guardianReceipt, planGuardianEmptyRecovery } from '../core/fleet/guardian-empty-recovery.js';
 import { loadRouteSources } from '../core/routing/decision-candidates.js';
 import { escapeRegExp } from '../core/util/escape-regexp.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const usage = 'Usage: phm jobs retry-empty --dry-run|--apply [--json] [--file <router-queue.md>]';
 const receipt = (id: string): string => createHash('sha256').update(id).digest('hex');
@@ -107,7 +108,11 @@ export async function cmdJobsRetryEmpty(args: string[]): Promise<number> {
     if (!json) for (const row of recovery.escalations) console.log(`${row.job}: retry exhausted at ${row.tier}; inspect ${row.root}'s failure and repair or revert the branch.`);
     return 0;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Retry failed');
+    reportCliError(
+      `Could not retry empty jobs (${cliErrorMessage(error)}). ` +
+      'Check the queue file and the jobs ledger, preview with `phm jobs retry-empty --dry-run`, then retry (`phm --debug jobs retry-empty` for a stack trace).',
+      error,
+    );
     return 1;
   }
 }

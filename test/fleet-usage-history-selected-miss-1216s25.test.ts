@@ -49,7 +49,7 @@ describe('usage-history selected pool evidence', () => {
     expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual(report('degraded'));
     const thrown = vi.fn(async (): Promise<UsageHistoryV1> => { throw new Error('synthetic'); });
     expect(await cmdFleetUsageHistory(['--pool', 'x', '--json'], thrown)).toBe(1);
-    expect(JSON.parse(String(log.mock.calls[1]![0]))).toEqual({ schema: USAGE_HISTORY_SCHEMA, error: 'Unable to read usage history.' });
+    expect(JSON.parse(String(log.mock.calls[1]![0]))).toEqual({ schema: USAGE_HISTORY_SCHEMA, error: 'Unable to read usage history. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.' });
     expect(await cmdFleetUsageHistory(['--pool', '--json'], read)).toBe(2);
     expect(read).toHaveBeenCalledTimes(1);
     expect(thrown).toHaveBeenCalledWith('x', false);

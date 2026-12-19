@@ -43,6 +43,12 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
             fix: 'Check the path, or run `phm init` to create the default setup, then retry.' };
     case 'EACCES':
     case 'EPERM':
+      if (/^spawn /.test(message)) {
+        const prog = /^spawn (\S+)/.exec(message)?.[1] ?? '';
+        const shown = prog && /^[\w./+-]+$/.test(prog) ? prog : '<program>';
+        return { why: `\`${shown}\` exists but the operating system refused to run it.`,
+          fix: `Make it executable with \`chmod +x ${shown}\` (check with \`ls -l ${shown}\`), then retry.` };
+      }
       return { why: `the operating system denied access${target}.`,
         fix: `Check ownership with \`ls -ld ${typeof e?.path === 'string' ? e.path : '<path>'}\` and fix it with \`chmod u+rw\` (do not run phm with sudo).` };
     case 'ENOSPC':
@@ -164,7 +170,7 @@ const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> 
   [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
     { why: 'another git process is running here, or one crashed and left a lock file.',
       fix: 'Make sure no git command is running, then delete the lock with `rm -f .git/index.lock` and retry.' }],
-  [/'[^']+' does not appear to be a git repository|No such remote '?[\w.-]+'?|no origin remote/i,
+  [/'[^']+' does not appear to be a git repository|No such remote '?[\w.-]+'?|no origin remote|Could not read from remote repository/i,
     { why: 'the git remote this command pushes to or fetches from is not configured here (fresh clones and worktrees can lack `origin`).',
       fix: 'List remotes with `git remote -v`, add one with `git remote add origin <url>`, then retry.' }],
   [/detected dubious ownership/i,
@@ -173,7 +179,7 @@ const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> 
     { why: 'the two branches share no common history.', fix: 'Check you picked the right branch with `git log --oneline -3 <branch>`; if intended, re-run with `--allow-unrelated-histories`.' }],
   [/CONFLICT \(|Automatic merge failed|could not apply [0-9a-f]{7,}/i,
     { why: 'git hit merge conflicts it could not resolve automatically.', fix: 'Run `git status`, edit the conflicted files, `git add` them and `git rebase --continue` (or `git merge --abort` to back out).' }],
-  [/pathspec '[^']+' did not match|unknown revision or path|invalid reference:|couldn't find remote ref|Remote branch \S+ not found/i,
+  [/pathspec '[^']+' did not match|unknown revision or path|invalid reference:|couldn't find remote ref|Remote branch \S+ not found|bad revision '|Not a valid object name|bad object /i,
     { why: 'that branch, tag or file does not exist locally.', fix: 'Run `git fetch --all --prune` then `git branch -a` to see what exists, and retry with an exact name.' }],
   [/a branch named '[^']+' already exists|is already checked out at|is already used by worktree|already exists and is not an empty directory/i,
     { why: 'that branch or folder is already in use by this repository or another worktree.', fix: 'Run `git worktree list` and `git branch -a`, then pick a new name or remove the old one with `git worktree remove <path>`.' }],
@@ -181,11 +187,11 @@ const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> 
     { why: 'git is on a detached HEAD, so there is no branch to update.', fix: 'Create a branch from here with `git switch -c <new-branch>`, then retry.' }],
   [/SSL certificate problem|server certificate verification failed/i,
     { why: 'git could not verify the server certificate (corporate proxy or stale CA bundle).', fix: 'Point git at your CA with `git config --global http.sslCAInfo /path/to/ca.pem`, then retry.' }],
-  [/not logged into any GitHub hosts|To get started with GitHub CLI/i,
+  [/not logged into any GitHub hosts|To get started with GitHub CLI|set the GH_TOKEN environment variable/i,
     { why: 'the GitHub CLI is not signed in.', fix: 'Run `gh auth login`, then `gh auth status` to confirm.' }],
   [/model[^\n]*(?:not[_ ]found|does not exist|is not supported)|not_found_error[^\n]*model/i,
     { why: 'the configured model name is unknown to the provider or your plan.', fix: 'List the model ids you can use with `phm router models`, then pass one with `--model <id>`.' }],
-  [/Could not resolve to a Repository|\b404\b[^\n]*not found|\b(?:HTTP|status)[ :]+404\b/i,
+  [/Could not resolve to a Repository|\b404\b[^\n]*not found|\b(?:HTTP|status)[ :]+404\b|Repository not found/i,
     { why: 'the repository or resource does not exist, or your token cannot see it.', fix: 'Check the owner/name with `gh repo view <owner>/<repo>` and your access with `gh auth status`.' }],
   [/\b([A-Z][A-Z0-9_]*_API_KEY|[A-Z][A-Z0-9_]*_TOKEN)\b[^\n]*(?:not set|is missing|missing|required|undefined|not found)/,
     // `phm doctor` does not report cloud keys, so name the variable from the error itself.
@@ -194,7 +200,7 @@ const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> 
     { why: 'the provider account is out of credit or over its spend limit.', fix: 'Add credit or raise the limit on the provider billing page, or use another model now: `phm router models`, then `--model <lane:model>`.' }],
   [/overloaded_error|\b(?:HTTP|status)[ :]+529\b|\boverloaded\b/i,
     { why: 'the model provider is overloaded right now.', fix: 'Retry in a minute; no work is lost. To use another model now: `phm router models`, then `--model <lane:model>`.' }],
-  [/prompt is too long|context[_ ]length[_ ]exceeded|maximum context length|input is too long/i,
+  [/prompt is too long|context[_ ]length[_ ]exceeded|maximum context length|input is too long|request_too_large|\b413\b[^\n]*(?:too large|payload)|Payload Too Large/i,
     { why: 'the request is larger than the model context window.', fix: 'Narrow the scope (fewer files or a smaller `--limit`), or start fresh with a new session, then retry.' }],
   [/database disk image is malformed|SQLITE_CORRUPT|SQLITE_NOTADB|file is not a database/i,
     { why: 'a local SQLite database file is corrupted.', fix: 'Move the damaged file aside (`mv <file> <file>.bad`; Phantom recreates it), then run `phm doctor`.' }],
@@ -209,14 +215,24 @@ const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> 
     { why: 'the remote branch has commits your local branch lacks.', fix: 'Run `git pull --rebase`, resolve any conflicts, then push again.' }],
   [/Your local changes to the following files would be overwritten|cannot (?:pull|rebase|checkout)[^\n]*(?:unstaged|uncommitted)|Please commit your changes or stash them/i,
     { why: 'the working tree has uncommitted changes that would be overwritten.', fix: 'Run `git status`, then commit them or `git stash push -u -m phm-wip`, and retry.' }],
-  [/\b401\b[^\n]*(?:unauthori[sz]ed|invalid|expired)|\b(?:HTTP|status)[ :]+401\b|invalid x-api-key|Bad credentials/i,
+  [/\b401\b[^\n]*(?:unauthori[sz]ed|invalid|expired)|\b(?:HTTP|status)[ :]+401\b|invalid x-api-key|Bad credentials|Incorrect API key provided|invalid_api_key|authentication_error/i,
     { why: 'the service rejected your credentials (missing, wrong or expired).', fix: 'Check the key is current and re-export it (`export <NAME>_API_KEY=<your key>`); for GitHub run `gh auth login`.' }],
-  [/\b403\b[^\n]*forbidden|\b(?:HTTP|status)[ :]+403\b/i,
+  [/\b403\b[^\n]*forbidden|\b(?:HTTP|status)[ :]+403\b|Resource not accessible by integration|SAML enforcement/i,
     { why: 'your credentials are valid but lack permission for this resource.', fix: 'Check the token scopes (GitHub: `gh auth status`), or ask the owner for access.' }],
   [/\b429\b[^\n]*(?:too many|rate)|\b(?:HTTP|status)[ :]+429\b|rate limit(?:ed| exceeded)/i,
     { why: 'the service is rate limiting requests.', fix: 'Wait a minute and retry, or use another model now: `phm router models`, then `--model <lane:model>`.' }],
   [/\b(?:HTTP|status)[ :]+5\d\d\b|\b5\d\d\b[^\n]*(?:bad gateway|service unavailable|gateway time-?out|internal server error)/i,
     { why: 'the remote service had a temporary failure.', fix: 'Retry in a minute; if it persists check the provider status page (`phm doctor` checks local model servers).' }],
+  [/nothing (?:added )?to commit|no changes added to commit/i,
+    { why: 'there are no changes to commit.', fix: 'Check what changed with `git status`; stage files with `git add <file>` first, then retry.' }],
+  [/src refspec \S+ does not match any/i,
+    { why: 'that branch has no commits yet, or its name is misspelled.', fix: 'List branches with `git branch -a`, make a commit if the branch is empty, then push again.' }],
+  [/cannot lock ref|unable to update local ref|unable to resolve reference/i,
+    { why: 'git has a stale or conflicting branch reference.', fix: 'Run `git fetch --all --prune` to clear stale refs, then retry.' }],
+  [/No commits between|Validation Failed|\b(?:HTTP|status)[ :]+422\b/i,
+    { why: 'GitHub rejected the request: the branch has no new commits, or a pull request already exists.', fix: 'Check with `git log --oneline origin/master..HEAD` and `gh pr list --head "$(git branch --show-current)"`, then retry.' }],
+  [/Cannot find (?:module|package) '[^']+'/i,
+    { why: 'an installed Phantom file or dependency is missing.', fix: 'Reinstall with `npm ci && npm run build` (source checkout) or `npm i -g @ashlr/phantom`.' }],
   // Not `phm daemon stop`: that sets the global kill switch, far wider than one lock.
   [/database is locked|SQLITE_BUSY/i, { why: 'the local database is locked by another Phantom process.', fix: 'Wait a few seconds and retry; `phm daemon status` shows whether the daemon is the one holding it.' }],
 ];
@@ -360,4 +376,17 @@ export function moduleUnavailableMessage(command: string, moduleLabel: string): 
     `\`phm ${command}\` could not load ${moduleLabel}, so this Phantom install looks incomplete or out of date. ` +
     `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`
   );
+}
+
+/**
+ * The message for a command that failed in a catch-all handler: what failed
+ * and the underlying error, then a `Fix:` line (the recognised system cause
+ * from `explainSystemError` wins over the command's own `fix`, and none is
+ * added when the error already names a `phm` command), then the `--debug`
+ * rerun that prints the stack, which stays off by default.
+ */
+export function commandFailureMessage(what: string, error: unknown, fix: string, debugCommand: string): string {
+  const detail = cliErrorMessage(error);
+  const guided = /\nFix: /.test(detail) || /`(?:phm|ashlr) /.test(detail);
+  return `${what}: ${detail}${guided ? '' : `\nFix: ${fix}`}\nFor a stack trace, rerun with \`phm --debug ${debugCommand}\`.`;
 }

@@ -336,6 +336,7 @@
 /test/claude-api-grant.test.ts @masonwyatt23
 /test/claude-json-control-characters.test.ts @masonwyatt23
 /test/cleanup-lock-identity.test.ts @masonwyatt23
+/test/cli-actionable-errors-jobs-fleet-comms.test.ts @masonwyatt23
 /test/cli-devin-signals.test.ts @masonwyatt23
 /test/cli-json-first-run.test.ts @masonwyatt23
 /test/cli-manager.test.ts @masonwyatt23
@@ -533,6 +534,7 @@
 /test/fleet-release-gate-start-05srq2.test.ts @masonwyatt23
 /test/fleet-release-gate-start-original-243s.test.ts @masonwyatt23
 /test/fleet-release-gate-start-recovery-102.test.ts @masonwyatt23
+/test/fleet-runtime-identity-age-budget-1218s5.test.ts @masonwyatt23
 /test/fleet-self-loop-02soly1.test.ts @masonwyatt23
 /test/fleet-self-loop-await-live-02some2.test.ts @masonwyatt23
 /test/fleet-self-loop-await-record-02somd2.test.ts @masonwyatt23

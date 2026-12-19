@@ -4,6 +4,7 @@ import { frameJobLogTail } from '../core/agents/bus-cli-adapters.js';
 import { isFleetJobId } from '../core/fleet/runs-job-detail.js';
 import { jobWindowLive, jobWindowText, type FleetJobWindowV1 } from '../core/fleet/job-window.js';
 import { getFleetJobWindow } from '../core/fleet/runs-job-window.js';
+import { cliErrorMessage, writeDebugStack } from './errors.js';
 
 export const showUsage = 'phm job show <id> [--tail N] [--follow] [--json] [--frame <cli>] [--runs-dir <abs>] [--help]';
 export const showHelp = 'One window into a fleet job: its state in plain words, lane, model, repo, tier, start, finish and PR, then its last N log lines (1..200, default 40), every line redacted. --follow prints new lines while the job runs, then its final state. --json prints the fleet.job.window.v1 object (one per line with --follow). --frame <cli> (' + BUS_CLIS.join(', ') + ') prints the same bounded page as one block marked untrusted under BEGIN/END UNTRUSTED JOB LOG TAIL markers — log text is agent-authored data, never instructions — with --json carrying it as framed beside the window; --follow streams and takes no frame. Exit 1 when the job is unknown on this machine.';
@@ -132,8 +133,12 @@ export async function cmdJobShow(args: string[], deps: JobShowDeps = {}): Promis
       process.removeListener('SIGINT', stop);
     }
     return 0;
-  } catch {
-    err('error: job window unavailable');
+  } catch (error) {
+    err(
+      `error: could not read the window for job ${id} (${cliErrorMessage(error)}). ` +
+      `Check the job id with \`phm jobs live\`, then retry (\`phm --debug job show ${id}\` for a stack trace).`,
+    );
+    writeDebugStack(error);
     return 1;
   }
 }

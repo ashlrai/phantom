@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import process from 'node:process';
 import { test } from 'node:test';
 import { URL } from 'node:url';
 import { checkPhmDev } from '../scripts/check-phmdev-freshness.mjs';
@@ -9,8 +10,9 @@ const audited = '4.0.0';
 function fixture({ homepage = latest, manifest = latest, evidence = audited, npm = latest,
   command = 'npm install -g @ashlr/phantom@latest', status = 200,
   releaseStatus = 200, tagStatus = 200, githubTag = `v${latest}`,
-  omitCurrent = false } = {}) {
-  return async (url) => {
+  omitCurrent = false, calls } = {}) {
+  return async (url, init) => {
+    calls?.push({ url, init });
     const { hostname, pathname } = new URL(url);
     if (hostname === 'registry.npmjs.org') return globalThis.Response.json({ name: '@ashlr/phantom', version: npm });
     if (hostname === 'api.github.com' && pathname === `/repos/ashlrai/phantom/releases/tags/v${npm}`) {
@@ -62,4 +64,79 @@ test('rejects a pinned install, malformed npm response, or failed request', asyn
   await assert.rejects(checkPhmDev(undefined, fixture({ command: `npm install -g @ashlr/phantom@${latest}` })), /missing the @latest/);
   await assert.rejects(checkPhmDev(undefined, fixture({ npm: '4.0.1-rc.1' })), /stable Phantom version/);
   await assert.rejects(checkPhmDev(undefined, fixture({ status: 503 })), /returned HTTP 503/);
+});
+
+test('sends GitHub API auth headers only to api.github.com when a token is configured', async () => {
+  const calls = [];
+  const pending = { releaseStatus: 404, homepage: null, manifest: null, calls };
+  assert.equal(await checkPhmDev(undefined, fixture(pending), { githubToken: 'test-token-value' }), null);
+
+  const githubCalls = calls.filter(({ url }) => new URL(url).origin === 'https://api.github.com');
+  const otherCalls = calls.filter(({ url }) => new URL(url).origin !== 'https://api.github.com');
+
+  assert.equal(githubCalls.length, 2);
+  for (const { init } of githubCalls) {
+    assert.equal(init?.headers?.Authorization, 'Bearer test-token-value');
+    assert.equal(init?.headers?.Accept, 'application/vnd.github+json');
+    assert.equal(typeof init?.headers?.['User-Agent'], 'string');
+    assert.ok(init.headers['User-Agent'].length > 0);
+  }
+
+  assert.equal(otherCalls.length, 3);
+  for (const { init } of otherCalls) {
+    assert.equal(init?.headers, undefined);
+  }
+});
+
+test('works without a token and omits Authorization while keeping GitHub API headers', async () => {
+  const calls = [];
+  const pending = { releaseStatus: 404, homepage: null, manifest: null, calls };
+  assert.equal(await checkPhmDev(undefined, fixture(pending), { githubToken: '' }), null);
+
+  const githubCalls = calls.filter(({ url }) => new URL(url).origin === 'https://api.github.com');
+  assert.equal(githubCalls.length, 2);
+  for (const { init } of githubCalls) {
+    assert.equal(init?.headers?.Authorization, undefined);
+    assert.equal(init?.headers?.Accept, 'application/vnd.github+json');
+    assert.ok(init?.headers?.['User-Agent']?.length > 0);
+  }
+});
+
+test('reads GITHUB_TOKEN and falls back to GH_TOKEN from process.env', async () => {
+  const prevGithubToken = process.env.GITHUB_TOKEN;
+  const prevGhToken = process.env.GH_TOKEN;
+  try {
+    process.env.GITHUB_TOKEN = 'env-github-token';
+    process.env.GH_TOKEN = 'env-gh-token';
+    const primaryCalls = [];
+    assert.equal(
+      await checkPhmDev(undefined, fixture({ releaseStatus: 404, homepage: null, manifest: null, calls: primaryCalls })),
+      null,
+    );
+    const primaryGithub = primaryCalls.filter(({ url }) => new URL(url).origin === 'https://api.github.com');
+    assert.equal(primaryGithub.length, 2);
+    for (const { init } of primaryGithub) {
+      assert.equal(init?.headers?.Authorization, 'Bearer env-github-token');
+    }
+
+    delete process.env.GITHUB_TOKEN;
+    const fallbackCalls = [];
+    assert.equal(
+      await checkPhmDev(undefined, fixture({ releaseStatus: 404, homepage: null, manifest: null, calls: fallbackCalls })),
+      null,
+    );
+    const fallbackGithub = fallbackCalls.filter(({ url }) => new URL(url).origin === 'https://api.github.com');
+    assert.equal(fallbackGithub.length, 2);
+    for (const { init } of fallbackGithub) {
+      assert.equal(init?.headers?.Authorization, 'Bearer env-gh-token');
+    }
+    for (const { init } of fallbackCalls.filter(({ url }) => new URL(url).origin !== 'https://api.github.com')) {
+      assert.equal(init?.headers, undefined);
+    }
+  } finally {
+    if (prevGithubToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevGithubToken;
+    if (prevGhToken === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = prevGhToken;
+  }
 });

@@ -31,7 +31,8 @@ function request(api: ReturnType<typeof createFleetBridgeCheckApi>) {
 it('isolates overlapping HTTP observations even when the older runtime finishes last', async () => {
   const slow = deferred<unknown>();
   let index = 0;
-  const api = createFleetBridgeCheckApi({ read: () => {
+  // Both responses are sent once the newer observation exists, so the route clock reads times[1].
+  const api = createFleetBridgeCheckApi({ now: () => new Date(times[1]!), read: () => {
     const i = index++;
     return reader(i, () => i === 0 ? slow.promise : Promise.resolve(runtime(i)));
   } });
@@ -56,7 +57,8 @@ it('isolates overlapping HTTP observations even when the older runtime finishes 
 it('contains a rejected HTTP read to its fixed fallback while the other request succeeds', async () => {
   const slow = deferred<unknown>();
   let index = 0;
-  const api = createFleetBridgeCheckApi({ now: () => new Date(times[0]!), read: () =>
+  // The route clock reads the newer observation's time so its READY evidence is not future-dated.
+  const api = createFleetBridgeCheckApi({ now: () => new Date(times[1]!), read: () =>
     index++ === 0 ? slow.promise : reader(1, async () => runtime(1)) });
   const first = request(api);
   const second = request(api);
@@ -64,7 +66,7 @@ it('contains a rejected HTTP read to its fixed fallback while the other request 
   slow.reject(new Error('private diagnostic sentinel'));
   expect(await first.done).toBe(true);
   expect(first.result()).toMatchObject({ status: 200, body: { v: 1, authority: 'none', check: {
-    verdict: 'BLOCKED', asOf: times[0], missing: ['bridge-check'], reason: 'bridge-check-reader-failed',
+    verdict: 'BLOCKED', asOf: times[1], missing: ['bridge-check'], reason: 'bridge-check-reader-failed',
   } } });
   expect(second.result()).toMatchObject({ status: 200, body: { v: 1, authority: 'none', check: { verdict: 'READY', claims: { live: 2 } } } });
   expect(first.result().text + second.result().text).not.toContain('private diagnostic sentinel');

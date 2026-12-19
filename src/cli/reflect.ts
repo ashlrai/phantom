@@ -30,6 +30,7 @@
 
 import { hostname } from 'node:os';
 import { pad, makeColors, isTty } from './ui.js';
+import { commandFailureMessage, moduleUnavailableMessage, writeCliError } from './errors.js';
 import { recordAgentAction } from '../core/fleet/agent-action-ledger.js';
 import type {
   AshlrConfig,
@@ -367,14 +368,11 @@ export async function cmdReflect(args: string[]): Promise<number> {
   }
 
   const tty = isTty();
-  const { red, yellow, green, cyan, dim, bold, gray } = makeColors(tty);
+  const { yellow, green, cyan, dim, bold, gray } = makeColors(tty);
 
   const core = await importCore();
   if (!core) {
-    process.stderr.write(
-      red('error: ') +
-        'reflect command requires src/core/learn/* (M26 modules not yet built).\n',
-    );
+    writeCliError(moduleUnavailableMessage('reflect', 'its learning modules'));
     return 1;
   }
 
@@ -412,7 +410,7 @@ export async function cmdReflect(args: string[]): Promise<number> {
         });
       }
     } catch (err) {
-      process.stderr.write(red('error: ') + (err instanceof Error ? err.message : String(err)) + '\n');
+      writeCliError(commandFailureMessage('Could not distill playbooks', err, 'Run `phm doctor` to check the run history and genome stores, then retry.', 'reflect playbooks'), err);
       return 1;
     }
 
@@ -457,7 +455,7 @@ export async function cmdReflect(args: string[]): Promise<number> {
     try {
       report = core.buildReflection(cfg, reflectOpts);
     } catch (err) {
-      process.stderr.write(red('error: ') + (err instanceof Error ? err.message : String(err)) + '\n');
+      writeCliError(commandFailureMessage('Could not build the reflection', err, 'Run `phm doctor` to check the run history and genome stores, then retry.', 'reflect propose'), err);
       return 1;
     }
 
@@ -492,7 +490,7 @@ export async function cmdReflect(args: string[]): Promise<number> {
   try {
     report = core.buildReflection(cfg, reflectOpts);
   } catch (err) {
-    process.stderr.write(red('error: ') + (err instanceof Error ? err.message : String(err)) + '\n');
+    writeCliError(commandFailureMessage('Could not build the reflection', err, 'Run `phm doctor` to check the run history and genome stores, then retry.', 'reflect'), err);
     return 1;
   }
 

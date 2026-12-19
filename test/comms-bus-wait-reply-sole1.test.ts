@@ -120,8 +120,12 @@ it('does not persist the matching cursor when output delivery fails', async () =
   expect(appendBusInbox(envelope('fake-reply', 'fake-request'), options).status).toBe('posted');
   const args = untilReply('500', path);
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let stderrText = '';
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { stderrText += String(chunk); return true; });
   expect(await cmdCommsBus(args, options, { emit: () => { throw new Error('fake sink failure'); } })).toBe(1);
-  expect(error).toHaveBeenCalledWith('bus checkpoint: fake sink failure');
+  const errText = error.mock.calls.map(call => call.join(' ')).join('\n') + stderrText;
+  expect(errText).toContain('Could not open or save the bus checkpoint');
+  expect(errText).toContain('fake sink failure');
   expect(existsSync(path)).toBe(false);
   // A healthy sink replays the same page: at-least-once delivery.
   expect(await cmdCommsBus(args, options, { emit: json => { pages.push(JSON.parse(json)); } })).toBe(0);

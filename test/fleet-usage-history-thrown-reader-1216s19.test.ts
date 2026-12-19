@@ -13,7 +13,8 @@ describe('usage-history reader failures', () => {
     expect(await cmdFleetUsageHistory(['--json'], async () => { throw rejection; })).toBe(1);
     expect(stdout).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(stdout.mock.calls[0]![0]))).toEqual({
-      schema: USAGE_HISTORY_SCHEMA, error: 'Unable to read usage history.',
+      schema: USAGE_HISTORY_SCHEMA,
+      error: 'Unable to read usage history. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.',
     });
     expect(JSON.stringify([stdout.mock.calls, stderr.mock.calls])).not.toContain(privateDetail);
     expect(stderr).not.toHaveBeenCalled();
@@ -24,7 +25,7 @@ describe('usage-history reader failures', () => {
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(await cmdFleetUsageHistory([], async () => { throw new Error(privateDetail); })).toBe(1);
     expect(stdout).not.toHaveBeenCalled();
-    expect(stderr).toHaveBeenCalledExactlyOnceWith('Unable to read usage history.');
+    expect(stderr).toHaveBeenCalledExactlyOnceWith('Unable to read usage history. Check the runs dir with `phm doctor`, or drop `--stored-only` to take a fresh reading, then retry.');
     expect(JSON.stringify([stdout.mock.calls, stderr.mock.calls])).not.toContain(privateDetail);
   });
 
