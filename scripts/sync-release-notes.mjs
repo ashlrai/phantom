@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { syncCandidateVersion } from './sync-candidate-version.mjs';
 import { docsSync } from './docs-sync.mjs';
+import { writeSitemap } from './build-site-sitemap.mjs';
 
 export function normalizeReleaseNotes(text, version) {
   assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
@@ -61,6 +62,12 @@ export function syncReleaseNotes(root, version) {
   if (failed.length > 0) {
     throw new Error(`docs-sync release surfaces failed: ${failed.map((surface) => `${surface.id} (${surface.detail})`).join('; ')}`);
   }
+  // site-freshness just rewrote site/index.html's release facts, so the page
+  // is dirty and its sitemap <lastmod> becomes today's date. Regenerate the
+  // sitemap in the same release commit; otherwise every release leaves
+  // site/sitemap.xml stale on master and the full suite's site-seo check red
+  // until someone regenerates it by hand.
+  writeSitemap(root);
   return result;
 }
 
