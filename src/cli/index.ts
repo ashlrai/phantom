@@ -85,7 +85,7 @@ import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocatio
 import { USAGE_PING_SEND_FLAG } from '../core/metrics/usage-ping.js';
 import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
-import { cliErrorMessage, reportCliError, unknownOptionError, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
 import type { AshlrConfig, AshlrIndex, IndexedItem, ToolsRegistry, McpRegistry } from '../core/types.js';
 
@@ -2178,7 +2178,7 @@ async function main(): Promise<void> {
         }
         const result = spawnSync(process.execPath, [script, '--check', ...rest], { stdio: 'inherit' });
         if (result.error) {
-          writeCliError(
+          reportCliError(
             `Could not run the gate script (${cliErrorMessage(result.error)}). ` +
             'Run `node scripts/gate.mjs --check` from the Phantom repository root (`phm --debug check` for a stack trace).',
             result.error,

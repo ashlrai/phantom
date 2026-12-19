@@ -2,7 +2,7 @@ import { jobLogDuration, jobLogSummary, readJobLog, type JobLogFilters, type Job
 import { worklogHours, WORKLOG_DEFAULT_HOURS } from '../core/fleet/worklog.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameJobLog } from '../core/agents/bus-cli-adapters.js';
-import { cliErrorMessage, unknownOptionError, writeCliError } from './errors.js';
+import { cliErrorMessage, unknownOptionError, reportCliError } from './errors.js';
 
 const usage = `Usage: phm log [--since ${WORKLOG_DEFAULT_HOURS}h] [--lane <lane>] [--repo <repo>] [--json] [--frame <cli>]
 What the fleet did, one row per job, newest first: when, lane, model, repo, goal, result and time to merge.
@@ -63,7 +63,7 @@ export async function cmdLog(args: string[], read: (hours: number, filters: JobL
     console.log(json ? JSON.stringify({ ...report, framed }) : framed ?? lines.join('\n'));
     return 0;
   } catch (error) {
-    writeCliError(
+    reportCliError(
       `Could not read the job log (${cliErrorMessage(error)}). ` +
       'Check the fleet ledgers with `phm doctor`, then retry (`phm --debug log` for a stack trace).',
       error,

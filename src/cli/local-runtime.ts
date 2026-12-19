@@ -83,7 +83,7 @@ import type {
   LlamaRuntimeSnapshot,
 } from '../core/local-runtime/llama/index.js';
 import { makeColors, isTty } from './ui.js';
-import { cliErrorMessage, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const USAGE = `usage: ashlr local-runtime <status|start|stop|restart|reshape|install|uninstall|logs|resolve-model|missing-model-guard> [options]
 
@@ -585,7 +585,7 @@ function cmdLogs(flags: ParsedFlags): number {
     console.log(text.slice(Math.max(0, text.length - lines)).join('\n').trimEnd());
     return 0;
   } catch (err: unknown) {
-    writeCliError(
+    reportCliError(
       `Could not read the runtime log at ${stderr} (${cliErrorMessage(err)}). ` +
       'Check the file is readable (`ls -l ' + stderr + '`), then retry (`phm --debug local-runtime logs` for a stack trace).',
       err,
@@ -641,7 +641,7 @@ export async function cmdLocalRuntime(args: string[]): Promise<number> {
   } catch (err: unknown) {
     // A throw here is a bug, not an expected state — report it as one rather
     // than letting a stack trace be the user interface.
-    writeCliError(
+    reportCliError(
       `local-runtime ${subcommand} failed unexpectedly (${cliErrorMessage(err)}). ` +
       `Run \`phm --debug local-runtime ${subcommand}\` for a stack trace, and \`phm doctor\` to check the local model servers.`,
       err,

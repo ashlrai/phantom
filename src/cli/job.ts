@@ -9,7 +9,7 @@ import { isJobControlAction, jobControlText, type JobControlAction } from '../co
 import { JOB_NOTE_MAX, jobNotesLines, jobSayText } from '../core/fleet/job-notes-types.js';
 import { LANE_ID_RE } from '../core/fleet/runs-lane-targets.js';
 import { STRAY_ID_PATTERN } from '../core/fleet/stray-slots.js';
-import { cliErrorMessage, writeCliError, writeDebugStack } from './errors.js';
+import { cliErrorMessage, reportCliError, writeDebugStack } from './errors.js';
 
 const controlTail = 'pause|resume|stop|move <id> [--lane <lane>] [--dry-run] [--json] [--runs-dir <abs>]';
 const controlUsage = `phm job ${controlTail}`;
@@ -62,7 +62,7 @@ export async function cmdJobControl(action: JobControlAction, rest: string[], no
     console.log(flags.has('--json') ? JSON.stringify(receipt) : jobControlText(receipt));
     return receipt.status === 'requested' || receipt.status === 'applied' ? 0 : 1;
   } catch (error) {
-    writeCliError(
+    reportCliError(
       `Could not ${action} job ${job} (${cliErrorMessage(error)}). ` +
       `Check the job id with \`phm jobs live\` and the runs dir with \`phm doctor\`, then retry (\`phm --debug job ${action} ${job}\` for a stack trace).`,
       error,
@@ -120,7 +120,7 @@ export async function cmdJobNote(verb: 'say' | 'notes', rest: string[]): Promise
     return receipt.status === 'sent' ? 0 : 1;
   } catch (error) {
     if (error instanceof TypeError) return invalid(error.message.charAt(0).toUpperCase() + error.message.slice(1) + '.');
-    writeCliError(
+    reportCliError(
       `Could not ${say ? `send the note to` : `list notes for`} job ${job} (${cliErrorMessage(error)}). ` +
       `Check the job id with \`phm jobs live\`, then retry (\`phm --debug job ${verb} ${job}\` for a stack trace).`,
       error,
@@ -212,7 +212,7 @@ export async function cmdJob(args: string[]): Promise<number> {
     console.log(json ? JSON.stringify(job) : formatCost(job));
     return 0;
   } catch (error) {
-    writeCliError(
+    reportCliError(
       `Could not read cost for job ${id} (${cliErrorMessage(error)}). ` +
       `Check the job id with \`phm jobs live\` and the metrics ledgers with \`phm doctor\`, then retry (\`phm --debug job cost ${id}\` for a stack trace).`,
       error,

@@ -7,7 +7,7 @@
  * Target: 7200s (2 hours).
  */
 import { computeDailyTtgS, loadExistingMetrics, mergeCiMetrics, saveMetrics, DAILY_TTG_TARGET_S } from '../core/ci-metrics.js';
-import { cliErrorMessage, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const USAGE = 'usage: phm ci-metrics [--json]';
 
@@ -35,7 +35,7 @@ export async function cmdCiMetrics(args: string[], deps: { gh?: (args: string[])
     }
     return 0;
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not compute CI metrics (${cliErrorMessage(err)}). ` +
       'The read shells out to `gh` — check `gh auth status`, then retry (`phm --debug ci-metrics` for a stack trace).',
       err,

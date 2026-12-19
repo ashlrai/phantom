@@ -18,7 +18,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
@@ -121,7 +121,16 @@ vi.mock('../src/core/knowledge/ask.js', async (importOriginal) => ({
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, spawnSync: (...a: unknown[]) => mocks.spawnSync(...a) };
+  // The fixed macOS host probes (/bin/ls ACL check, vm_stat, sysctl) keep their
+  // real semantics; only the commands under test see the stub (#14361, #14388).
+  const probe = (command: unknown) => typeof command === 'string' &&
+    (command === '/bin/ls' || /(?:^|\/)(?:vm_stat|sysctl)$/.test(command));
+  return {
+    ...actual,
+    spawnSync: (...a: unknown[]) => probe(a[0])
+      ? (actual.spawnSync as (...args: unknown[]) => unknown)(...a)
+      : mocks.spawnSync(...a),
+  };
 });
 
 vi.mock('../src/core/website/host-release.js', async (importOriginal) => ({
@@ -234,7 +243,8 @@ beforeEach(() => {
   process.argv = ['node', 'phm'];
   savedRunsDir = process.env.ASHLR_RUNS_DIR;
   savedWtDir = process.env.ASHLR_WT_DIR;
-  tmp = mkdtempSync(join(tmpdir(), 'errmsg-'));
+  // Rooted under the private HOME: macOS tmpdir() lives outside it (#14355).
+  tmp = mkdtempSync(join(homedir(), 'errmsg-'));
   process.env.ASHLR_RUNS_DIR = tmp;
   process.env.ASHLR_WT_DIR = tmp;
   vi.clearAllMocks();

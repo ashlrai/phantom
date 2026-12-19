@@ -14,7 +14,7 @@ import {
 } from '../core/fleet/approvals.js';
 import { OPERATOR_SENDER_ID } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
-import { cliErrorMessage, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const USAGE = `Usage: phm approvals [--team <id>] [--json]
        phm approvals ask --question <text> --options yes,no [--expires <iso>] [--by <name>] [--json]
@@ -135,7 +135,7 @@ export async function cmdApprovals(argv: string[], deps: ApprovalsCliDeps = {}):
     console.log(json ? JSON.stringify(p, null, 2) : renderApprovals(p));
     return 0;
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not read pending approvals (${cliErrorMessage(err)}). ` +
       'Check the runs dir and ledgers with `phm doctor`, then retry (`phm --debug approvals` for a stack trace).',
       err,

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { cliErrorMessage, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const usage = 'Usage: phm sweep report [--repo <directory>]';
 
@@ -26,7 +26,7 @@ export async function cmdSweep(args: string[]): Promise<number> {
   const script = fileURLToPath(new URL('../../scripts/must-earn-its-place.mjs', import.meta.url));
   const result = spawnSync(process.execPath, [script, ...rest], { stdio: 'inherit' });
   if (result.error) {
-    writeCliError(
+    reportCliError(
       `Could not run the sweep report (${cliErrorMessage(result.error)}). ` +
       'The script ships with a Phantom source checkout — run it directly with `node scripts/must-earn-its-place.mjs` (`phm --debug sweep report` for a stack trace).',
       result.error,

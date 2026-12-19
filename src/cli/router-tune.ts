@@ -13,7 +13,7 @@ import {
 } from '../core/router/controller-quality.js';
 import { tuneRouterWeights, type RouterTuneReport } from '../core/router/tune.js';
 import { communitySeatLines } from './community-seats-render.js';
-import { cliErrorMessage, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 export const ROUTER_TUNE_USAGE =
   'Usage: phm router tune [--root <runs-dir>] [--min-sample <n>] [--max-shift <0<f<=1>] [--apply] [--json]\n' +
@@ -154,7 +154,7 @@ export async function cmdRouterTune(args: string[]): Promise<number> {
     return 0;
   } catch (error) {
     if (error instanceof RangeError) return tuneUsage(args);
-    writeCliError(
+    reportCliError(
       `Could not tune the router (${cliErrorMessage(error)}). ` +
       'Check the routing evidence with `phm router models` and `phm doctor`, then retry (`phm --debug router tune` for a stack trace).',
       error,

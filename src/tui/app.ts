@@ -24,7 +24,7 @@
 import { buildSnapshot } from '../core/dashboard.js';
 import { renderFrame, type RenderState } from './render.js';
 import type { AshlrConfig, DashboardSnapshot, TuiTab } from '../core/types.js';
-import { cliErrorMessage, writeCliError } from '../cli/errors.js';
+import { cliErrorMessage, reportCliError } from '../cli/errors.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -260,7 +260,7 @@ async function runInteractive(cfg: AshlrConfig): Promise<number> {
     }
     // Surface the original error after the terminal is sane — scrubbed,
     // with a hint, and the stack only under `--debug`.
-    writeCliError(
+    reportCliError(
       `The TUI crashed (${cliErrorMessage(err)}). ` +
       'Run `phm --debug tui` to reproduce with a stack trace; if it persists, `phm status` gives the same overview in the terminal.',
       err,

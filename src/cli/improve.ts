@@ -24,7 +24,7 @@ import type { ExperimentObserveReport } from '../core/improve/experiment-observe
 import { formatExperimentArmReview } from '../core/router/experiment-arms.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
-import { cliErrorMessage, writeCliError } from './errors.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
 
 const USAGE = `Usage:
@@ -129,7 +129,7 @@ async function propose(args: string[], val: (n: string) => string | undefined): 
     } catch (err) {
       const error = `${p.id}: ${cliErrorMessage(err)}`;
       if (json) console.log(JSON.stringify({ opened, skipped, error }, null, 2));
-      else writeCliError(
+      else reportCliError(
         `Could not open a PR for proposal ${p.id} (${cliErrorMessage(err)}). ` +
         `Check \`gh auth status\` and that ${repo} is a checkout of the right repository, then retry.`,
         err,
@@ -171,7 +171,7 @@ async function register(file: string | undefined): Promise<number> {
     console.log(`ok registered ${proposalId}`);
     return 0;
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not register the proposal (${cliErrorMessage(err)}). ` +
       `Check ${file} is readable proposal JSON, then retry.`,
       err,
@@ -208,7 +208,7 @@ async function measure(id: string | undefined, repo: string | undefined, repeatA
       }
     }
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not measure proposal ${id} (${cliErrorMessage(err)}). ` +
       `Check \`gh auth status\` and the checkout at ${repo}, then retry.`,
       err,
@@ -236,7 +236,7 @@ async function syncBacklog(): Promise<number> {
     if (obs.appended > 0) console.log(`ok recorded ${obs.appended} post-merge observation(s) (${obs.merged} merged, ${obs.reverted} reverted, ${obs.brokeMaster} broke-master)`);
     return 0;
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not sync the outcomes backlog (${cliErrorMessage(err)}). ` +
       'Check the cloud task store and outcome ledger with `phm doctor`, then retry.',
       err,
@@ -280,7 +280,7 @@ async function observe(repo: string | undefined): Promise<number> {
     console.log(`ok ${cloudReverts} cloud task revert(s) and ${written - cloudReverts} re-land(s) recorded`);
     return 0;
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not observe outcomes in ${repo} (${cliErrorMessage(err)}). ` +
       `Check \`gh auth status\` and that ${repo} is a clean checkout, then retry.`,
       err,
@@ -450,7 +450,7 @@ async function promote(id: string | undefined, repo: string | undefined, dryRun:
     else console.log(['! not promoted:', ...decision.reasons.map((r) => `  - ${r}`)].join('\n'));
     return decision.admit ? 0 : 1;
   } catch (err) {
-    writeCliError(
+    reportCliError(
       `Could not promote proposal ${id} (${cliErrorMessage(err)}). ` +
       `Check \`gh auth status\` and the checkout at ${repo}, then retry.`,
       err,
