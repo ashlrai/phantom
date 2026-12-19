@@ -123,7 +123,10 @@ describe('lane ranking', () => {
     }
     vi.mocked(readPoolBudgets).mockRejectedValue(new Error('private detail'));
     expect(await cmdRouter(['rank', '--tier', 'mid', '--json'])).toBe(1);
-    expect(error.mock.calls.at(-1)).toEqual(['Router rank unavailable.']);
+    const failure = String(error.mock.calls.at(-1)?.[0]);
+    expect(failure).toMatch(/^Router rank unavailable: /);
+    expect(failure).toContain('Fix: pass --routes a JSON object file under 64 KB');
+    expect(failure).not.toContain('private detail');
   });
   it('CLI answers --json usage failures with the typed command envelope', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
