@@ -140,7 +140,7 @@ async function cmdSlackMap(args: string[]): Promise<number> {
   if (snapshotPath !== undefined) {
     const parsed = readSlackAudienceSnapshotFile(snapshotPath);
     if (parsed === null) {
-      const error = { ok: false, error: `snapshot is not readable or not a {conversation, members} JSON object: ${snapshotPath}` };
+      const error = { v: 1, readOnly: true, ok: false, reason: 'snapshot-unavailable-or-invalid', error: `snapshot is not readable or not a {conversation, members} JSON object: ${snapshotPath}` };
       if (json) console.log(JSON.stringify(error, null, 2));
       else console.error(error.error);
       return 1;
