@@ -196,6 +196,17 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(30);
   });
 
+  it('keeps the world reader off the inbox and work-mine verbs that read leader-office assignments', () => {
+    // unified-inbox.ts imports readLeaderOfficePending from leader-office.ts,
+    // which used to import the world reader statically for one async call.
+    const { files } = startupClosure(['src/core/agents/leader-office.ts']);
+    expect(files, 'leader-office.ts loads the world reader again').not.toContain('src/core/world/read.ts');
+    // 310 source modules while the world reader was a static import, 65 after.
+    expect(files.size).toBeLessThan(100);
+    const inbox = startupClosure(['src/cli/comms-inbox.ts']);
+    expect(inbox.files, 'phm comms inbox loads the world reader again').not.toContain('src/core/world/read.ts');
+  });
+
   it('keeps the web API router off every API handler that only writes a response', () => {
     // sendJson, readBody and passesMutationGate live in api-http-helpers.ts.
     // Importing them from web/api.ts pulled the whole router (863 modules)
