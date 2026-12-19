@@ -80,9 +80,16 @@ describe('standalone join work-lane projection', () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
+      // An explicit --caps naming gh pays one gh login check. Pin it through
+      // the probeAuth seam: unstubbed, the join spawns the host's real
+      // `gh auth status`, which validates each account against the GitHub
+      // API — a live network call that timed this case out at 5 s on a
+      // loaded full-suite runner.
+      const probeAuth = vi.fn(() => 'ok' as const);
       const code = await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme', '--caps', 'build,gh', '--json'],
-        { store, phmVersion: () => '9.9.9' });
+        { store, phmVersion: () => '9.9.9', probeAuth });
       expect(code).toBe(0);
+      expect(probeAuth).toHaveBeenCalledTimes(1);
       const out = JSON.parse(lines.at(-1)!);
       expect(out).toMatchObject({ caps: ['build', 'gh', 'phm-9.9.9'], lanes: ['build', 'gh'] });
     } finally { vi.restoreAllMocks(); }

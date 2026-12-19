@@ -18,7 +18,6 @@ import {
   COMMS_TRANSPORTS, decideSend, isCommsTransport, readKillState, readPauseState,
   type CommsTransport, type KillState, type LinkedInMode, type SendAttempt, type StandingApproval,
 } from './policy.js';
-import { routeCommsLane } from './route.js';
 import {
   appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readArchive, readInbox, readOwnerApprovals, readOwnerNotices, readRunHistory, readRunJournal, readSendLog, writeInbox,
   type ApprovalsReason, type CommsDraft, type CommsRunRecord, type OwnerApprovals,
@@ -267,7 +266,9 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
   if ((options.approvalsSource ?? 'owner-file') !== 'injected' && (options.approvals !== undefined || options.owners !== undefined)) {
     throw new Error('Approval overrides are refused.');
   }
-  const lane = options.lane ?? routeCommsLane(options.lanes ?? []);
+  // Loaded on demand: route.ts pulls the whole task router (~370 modules) and
+  // status/inbox readers import this file without ever routing a lane.
+  const lane = options.lane ?? (await import('./route.js')).routeCommsLane(options.lanes ?? []);
   const config = (options.approvalsSource ?? 'owner-file') === 'injected'
     ? { approvals: options.approvals ?? [], owners: [...(options.owners ?? [])], accepted: true, reason: 'ok' as const }
     : await readOwnerApprovals();
