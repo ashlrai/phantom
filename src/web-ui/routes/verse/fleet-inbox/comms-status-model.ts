@@ -1,3 +1,5 @@
+import { isRecord } from '../../../../core/util/is-record.js';
+
 /** The Comms agent's state for the Inbox pane (GET /api/verse/fleet/comms-status). Counts only — no draft text, addresses or paths cross the wire. */
 export const COMMS_STATUS_PATH = '/api/verse/fleet/comms-status';
 
@@ -70,8 +72,6 @@ export interface CommsStatusLines {
   showEmailDropHint: boolean;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 function readDrafts(value: unknown): CommsDraftsStatus | null {

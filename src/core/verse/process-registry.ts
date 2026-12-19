@@ -51,6 +51,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { writePrivateFileAtomically } from './session-store.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Live children owned by this Phantom process, grouped by invocation/session. */
 const sessionChildren = new Map<string, Set<number>>();
@@ -260,10 +261,6 @@ export interface VerseProcessRegistry {
   reapOrphans(): ReapReport;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isPid(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
@@ -274,7 +271,7 @@ export function runningKindOf(entry: Pick<VerseRunningEntry, 'kind'>): VerseRunn
 }
 
 function isEntry(value: unknown): value is VerseRunningEntry {
-  return isObject(value)
+  return isRecord(value)
     && (value['kind'] === undefined || value['kind'] === 'turn' || value['kind'] === 'terminal')
     && typeof value['sessionId'] === 'string'
     && typeof value['turnId'] === 'string'
@@ -367,7 +364,7 @@ export function createProcessRegistry(root: string, opts: ProcessRegistryOptions
     try {
       if (!existsSync(path)) return [];
       const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
-      if (!isObject(parsed) || !Array.isArray(parsed['entries'])) return [];
+      if (!isRecord(parsed) || !Array.isArray(parsed['entries'])) return [];
       return parsed['entries'].filter(isEntry);
     } catch {
       return [];

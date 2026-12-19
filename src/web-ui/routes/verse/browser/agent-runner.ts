@@ -33,6 +33,7 @@ import {
 } from '../../../../core/verse/browser-types.js';
 import type { ApprovedPage, NativeActSpec, NativeQuery } from './native-browser.js';
 import type { BrowserScreenshot } from './send-to-chat.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export interface BrowserExecutorCapabilities {
   screenshot: boolean;
@@ -113,10 +114,6 @@ function fail(id: string, error: string, url?: string | null): VerseBrowserComma
 
 function message(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'The browser could not do that.';
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function int(value: unknown, min: number, max: number): number | null {

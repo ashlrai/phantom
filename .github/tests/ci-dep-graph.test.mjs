@@ -155,6 +155,63 @@ test('update stamps HEAD and rebuilds edges from a graph outside this history', 
   assert.match(legacy, /1 reparsed/);
 });
 
+test('an unscanned node in the same history is reparsed once and stores its scan', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-dep-graph-heal-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'ci@example.invalid');
+  git('config', 'user.name', 'ci');
+  git('config', 'commit.gpgsign', 'false');
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, 'src/a.ts'), "import { b } from './b.js';\n");
+  writeFileSync(join(dir, 'src/b.ts'), 'export const b = 1;\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'seed');
+  const script = join(dirname(fileURLToPath(import.meta.url)), '../scripts/ci-dep-graph.mjs');
+  const out = join(dir, 'dep-graph.json');
+  const run = () => execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: dir, encoding: 'utf8' });
+  run();
+  // A graph published before content scans: pinned to an ancestor of HEAD,
+  // with nodes that carry edges but no scan.
+  const legacy = JSON.parse(readFileSync(out, 'utf8'));
+  for (const node of Object.values(legacy.files)) delete node.scan;
+  writeFileSync(out, JSON.stringify(legacy));
+  writeFileSync(join(dir, 'src/c.ts'), 'export const c = 1;\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'next');
+  assert.match(run(), /3 files, 3 reparsed/);
+  const healed = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(healed.files['src/a.ts'].imports, ['src/b.ts']);
+  for (const node of Object.values(healed.files)) assert.ok(node.scan, 'every node stores its content scan');
+  // The healed graph is reused from outside this history without a reparse,
+  // with the same edges a cold build produces.
+  healed.commit = 'b'.repeat(40);
+  writeFileSync(out, JSON.stringify(healed));
+  assert.match(run(), /3 files, 0 reparsed/);
+  const reused = JSON.parse(readFileSync(out, 'utf8'));
+  rmSync(out);
+  assert.match(run(), /3 files, 3 reparsed/);
+  const cold = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(reused.files, cold.files);
+});
+
+test('updateGraph reparses an unchanged node that has no stored scan', () => {
+  const { graph } = updateGraph(null, [
+    { path: 'src/a.ts', hash: '1', text: "import { b } from './b.js';\n" },
+    { path: 'src/b.ts', hash: '2', text: 'export const b = 1;\n' },
+  ]);
+  delete graph.files['src/a.ts'].scan;
+  assert.throws(() => updateGraph(graph, [{ path: 'src/a.ts', hash: '1' }, { path: 'src/b.ts', hash: '2' }]), /unscanned graph file src\/a\.ts/);
+  const next = updateGraph(graph, [
+    { path: 'src/a.ts', hash: '1', text: "import { b } from './b.js';\n" },
+    { path: 'src/b.ts', hash: '2' },
+  ]);
+  assert.equal(next.reparsed, 1);
+  assert.deepEqual(next.graph.files['src/a.ts'].imports, ['src/b.ts']);
+  assert.ok(next.graph.files['src/a.ts'].scan);
+});
+
 test('lexical scanner ignores comments, strings, regexes, and method names while keeping real imports and package.json', () => {
   const { graph } = updateGraph(null, [
     { path: 'src/target.ts', hash: '1', text: 'export const t = 1;\n' },

@@ -4,6 +4,7 @@ import type { DotEvidencePacket } from './dot-evidence-packet.js';
 
 const MAX_REPLY_CHARS = 1500;
 const MAX_CLAIM_LINES = 5;
+const SUGGESTED_TEST = 'Suggested read-only test (on runtime host): phm fleet bridge-check --json';
 const PROFILES = [
   { asOf: 80, field: 160, owner: 220, transport: 220, claim: [80, 72, 72, 48, 48] },
   { asOf: 64, field: 96, owner: 128, transport: 128, claim: [64, 56, 56, 40, 40] },
@@ -42,6 +43,7 @@ export function formatDotEvidenceReply(packet: DotEvidencePacket): string {
       'state' in packet.claims ? 'Claims: UNAVAILABLE' : `Claims: ${packet.claims.claims.length} live`,
       `Bridge owner: ${clip(clean(packet.bridge.owner) || 'unknown', profile.owner)}`,
       `Transport: ${clip(clean(packet.bridge.transport.phantomToDot), profile.transport)}`,
+      SUGGESTED_TEST,
     ];
     return [...lines, `Missing: ${missingText(packet.missing, Math.max(1, MAX_REPLY_CHARS - join(lines).length - 1 - 'Missing: '.length))}`];
   };
@@ -52,13 +54,13 @@ export function formatDotEvidenceReply(packet: DotEvidencePacket): string {
     const next = render(candidate);
     if (join(next).length <= MAX_REPLY_CHARS) { base = next; profile = candidate; break; }
   }
-  const [head, runtime, claimsLine, ownerLine, transportLine, missingLine] = base;
+  const [head, runtime, claimsLine, ownerLine, transportLine, testLine, missingLine] = base;
   const keptClaims: string[] = [];
   for (const claim of claims) {
     const [id, repo, agent, state, expiresAt] = profile.claim;
     const line = `- ${clip(clean(claim.id), id)} ${clip(clean(claim.repo), repo)} ${clip(clean(claim.agent), agent)} ${clip(clean(claim.state), state)} until ${clip(clean(claim.expiresAt), expiresAt)}`;
-    if (join([head, runtime, claimsLine, ...keptClaims, line, ownerLine, transportLine, missingLine]).length > MAX_REPLY_CHARS) break;
+    if (join([head, runtime, claimsLine, ...keptClaims, line, ownerLine, transportLine, testLine, missingLine]).length > MAX_REPLY_CHARS) break;
     keptClaims.push(line);
   }
-  return join([head, runtime, claimsLine, ...keptClaims, ownerLine, transportLine, missingLine]);
+  return join([head, runtime, claimsLine, ...keptClaims, ownerLine, transportLine, testLine, missingLine]);
 }

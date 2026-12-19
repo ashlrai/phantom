@@ -42,6 +42,7 @@ import type {
   VerseScope,
   VerseScopePatch,
 } from './control-types.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const VERSE_CONTROL_KEY = 'verse-control';
 export const VERSE_CAPS_KEY = 'verse-caps';
@@ -72,10 +73,6 @@ export const verseSafetyQuery: QueryDef<VerseSafetyReport> = {
   key: VERSE_SAFETY_KEY,
   fetch: (signal) => apiGet<VerseSafetyReport>('/api/verse/safety', signal),
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export const verseScopeQuery: QueryDef<VerseScope> = {
   key: VERSE_SCOPE_KEY,

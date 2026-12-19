@@ -159,7 +159,7 @@ describe('M379 private-storage assurance', () => {
       schemaVersion: 1, operation: 'assure-private-path', anchorPath: 'C:\\tmp',
       path, kind: 'file', mode: 'secure-created',
     });
-    expect(calls[0]!.timeoutMs).toBe(5_000);
+    expect(calls[0]!.timeoutMs).toBe(15_000);
     expect(calls[0]!.maxBuffer).toBe(4 * 1024);
   });
 
@@ -362,6 +362,78 @@ describe('M379 private-storage assurance', () => {
       paths: ['C:\\tmp\\one.json', 'C:\\tmp\\two.json'],
     });
     expect(calls[0]!.timeoutMs).toBe(15_000);
+  });
+
+  it('recovers single-path Windows assurance after a transient adapter timeout on attempt 1', () => {
+    const waits: Array<{ delayMs: number; reason: string }> = [];
+    const seenTimeouts: number[] = [];
+    let calls = 0;
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
+      waitForRetry: (delayMs, reason) => waits.push({ delayMs, reason }),
+    });
+    const timeout = Object.assign(new Error('cold powershell startup timeout'), { code: 'ETIMEDOUT' });
+
+    expect(assurePrivateStoragePath(
+      'C:\\tmp\\private',
+      'directory',
+      'secure-created',
+      {
+        platform: 'win32',
+        systemRoot: 'C:\\Windows',
+        anchorPath: 'C:\\tmp',
+        runner: (invocation) => {
+          calls += 1;
+          seenTimeouts.push(invocation.timeoutMs);
+          if (calls === 1) return { status: null, error: timeout };
+          const request = JSON.parse(invocation.input) as { nonce: string; operation: string };
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              nonce: request.nonce,
+              operation: request.operation,
+              ok: true,
+              reason: 'exact-private-dacl',
+            }),
+          };
+        },
+      },
+    )).toEqual({ ok: true, reason: 'exact-private-dacl' });
+    expect(calls).toBe(2);
+    expect(seenTimeouts).toEqual([15_000, 15_000]);
+    expect(waits).toEqual([{ delayMs: 50, reason: 'adapter-timeout' }]);
+  });
+
+  it('retries bounded batch adapter timeouts and fails closed on unclassified errors', () => {
+    const waits: Array<{ delayMs: number; reason: string }> = [];
+    let calls = 0;
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
+      waitForRetry: (delayMs, reason) => waits.push({ delayMs, reason }),
+    });
+    const timeout = Object.assign(new Error('batch adapter timeout'), { code: 'ETIMEDOUT' });
+
+    expect(assurePrivateStoragePaths(['C:\\tmp\\one.json'], {
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+      anchorPath: 'C:\\tmp',
+      runner: () => {
+        calls += 1;
+        return { status: null, error: timeout };
+      },
+    })).toEqual({ ok: false, reason: 'adapter-timeout' });
+    expect(calls).toBe(2);
+    expect(waits).toEqual([{ delayMs: 50, reason: 'adapter-timeout' }]);
+
+    const nonRetryRunner = vi.fn<PrivateStorageRunner>(() => ({
+      status: null,
+      error: Object.assign(new Error('launch failed'), { code: 'ENOENT' }),
+    }));
+    expect(assurePrivateStoragePaths(['C:\\tmp\\one.json'], {
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+      anchorPath: 'C:\\tmp',
+      runner: nonRetryRunner,
+    })).toEqual({ ok: false, reason: 'adapter-failed' });
+    expect(nonRetryRunner).toHaveBeenCalledOnce();
   });
 
   it('rejects invalid paths and bypasses PowerShell on non-Darwin POSIX', () => {

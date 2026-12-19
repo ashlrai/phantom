@@ -26,6 +26,11 @@ afterEach(() => {
 const status = (lanes: unknown, tick: Record<string, unknown> = {}) => writeFileSync(join(queue, 'status.json'), JSON.stringify({
   schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), ...tick, lanes,
 }));
+// slots.json advertising each named lane as a fully-capable work lane, so
+// the market replay measures supply: an unmeasured market is an unknown
+// verdict (exit 2), never a measured 0 or 1 (see fleet-launchable.test.ts).
+const marketSlots = (...lanes: string[]) => writeFileSync(join(queue, 'slots.json'), JSON.stringify(
+  Object.fromEntries(lanes.map(lane => [lane, { tiers: ['fast', 'mid', 'work', 'frontier'], cost_class: 'included' }]))));
 // Dispatcher dialect: job, repo, lane, tier, prompt[, requirements].
 const row = (id: string, lane: string, prompt: string) => [id, 'repo', lane, 'work', prompt].join('\t');
 const report = () => JSON.parse(String(log.mock.calls.at(-1)?.[0]));
@@ -38,6 +43,7 @@ describe('fleet launchable --lane', () => {
     // alpha is supplied (2 free, 2 hinted rows), beta is starved (3 free,
     // 1 hinted row) — the fleet verdict is 1 on beta's account alone.
     status({ alpha: { target: 2, running: 0 }, beta: { target: 3, running: 0 } });
+    marketSlots('alpha', 'beta');
     writeFileSync(join(queue, 'ready.tsv'), [
       row('RQ-A1', 'alpha', prompt), row('RQ-A2', 'alpha', prompt),
       row('RQ-B1', 'beta', prompt), row('RQ-OPEN', '', prompt),
@@ -117,6 +123,7 @@ describe('fleet launchable --lane', () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');
     status({ alpha: { target: 1, running: 0 }, idle: { target: 0, running: 0 } });
+    marketSlots('alpha', 'idle');
     writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'alpha', prompt));
     log.mockClear();
     expect(await cmdFleetLaunchable(['--lane', 'ghost', '--json'])).toBe(2);

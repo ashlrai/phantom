@@ -72,7 +72,7 @@ export function repairTargetIdent(job: string, repo: string): [string, string] |
  * `'` never escaped. Iterating the string yields code points, so a lone
  * surrogate encodes as its own \uXXXX exactly like Python's.
  */
-function dumpsString(value: string): string {
+export function dumpsString(value: string): string {
   let out = '"';
   for (const ch of value) {
     const cp = ch.codePointAt(0)!;
