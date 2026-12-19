@@ -21,7 +21,7 @@ it('says the status is unreadable on a failure with no data', () => {
 });
 
 it('still renders nothing for a 404', () => {
-  set({ status: 'error', error: new ApiError('nope', 404) });
+  set({ status: 'error', error: new ApiError('nope', 404, '/api/fleet/slack-bridge') });
   const { container } = render(<SlackBridgeLine />);
   expect(container).toBeEmptyDOMElement();
 });
