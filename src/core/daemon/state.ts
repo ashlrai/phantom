@@ -37,6 +37,7 @@ import { acquireLocalStoreLock, acquireLocalStoreLockWithOutcome, releaseLocalSt
 import { fsyncDirectory } from '../util/durability.js';
 import { pidProvablyReusedSince } from './pid-reuse-proof.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -237,12 +238,6 @@ export function freshDaemonState(): DaemonState {
     itemsProcessed: 0,
     ticks: [],
   };
-}
-
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function canonicalBudgetDay(value: unknown): value is string {

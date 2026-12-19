@@ -27,9 +27,9 @@
  * work_market.repo_key and `pausedRepoKeys` the pure repo_shares fold both
  * consumers and tests share.
  */
-import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { probeReadText } from './probe-io.js';
 import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a repo-priority pause. */
@@ -86,16 +86,6 @@ export interface ReadyRepoPauseIo {
 
 export interface ReadyRepoPauseReadOptions {
   io?: ReadyRepoPauseIo;
-}
-
-async function probeReadText(path: string, maxBytes: number): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) return null;
-    return await readFile(path, 'utf8');
-  } catch {
-    return null;
-  }
 }
 
 /**

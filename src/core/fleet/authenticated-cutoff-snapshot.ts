@@ -1,7 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { equalDigest } from '../util/equal-digest.js';
 
-const SHA256_RE = /^[a-f0-9]{64}$/;
 const SNAPSHOT_KINDS = new Set<AuthenticatedCutoffSnapshotKind>([
   'enrollment', 'proposals', 'post-merge-observations', 'post-merge-stability',
 ]);
@@ -80,25 +81,12 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(canonicalize(value, new Set<object>()));
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function hmac(key: Buffer, tuple: unknown[]): string {
   return createHmac('sha256', key).update(canonicalJson(tuple), 'utf8').digest('hex');
 }
 
 function existingKey(): Buffer | null {
   try { return loadExistingProvenanceKey(); } catch { return null; }
-}
-
-function equalDigest(left: string, right: string): boolean {
-  if (!SHA256_RE.test(left) || !SHA256_RE.test(right)) return false;
-  const leftBytes = Buffer.from(left, 'hex');
-  const rightBytes = Buffer.from(right, 'hex');
-  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
 export function createAuthenticatedCutoffEnvelopeV2(

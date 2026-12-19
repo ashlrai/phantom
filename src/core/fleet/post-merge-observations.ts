@@ -6,7 +6,7 @@
  * such as prompts, diffs, output, environment, and file contents is discarded.
  */
 
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -28,13 +28,15 @@ import { loadOrCreateKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { equalDigest } from '../util/equal-digest.js';
+import { privateDirectory, sameNode } from '../util/stat-guards.js';
 
 const HARD_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const HARD_MAX_ROWS = 25_000;
 const MAX_ROW_BYTES = 4_096;
 const DEFAULT_MAX_BYTES = HARD_MAX_FILE_BYTES;
 const DEFAULT_MAX_ROWS = HARD_MAX_ROWS;
-const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@/#-]{0,239}$/;
 const COMMAND_KIND_RE = /^[a-z][a-z0-9_.:-]{0,79}$/;
@@ -188,12 +190,6 @@ function optionalId(row: Record<string, unknown>, key: string): string | null | 
   return safeId(row[key]) ? row[key] : null;
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function canonicalCommandKinds(value: unknown): string[] | null | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_COMMAND_KINDS) return null;
@@ -247,13 +243,6 @@ function observationAttestation(observation: Omit<PostMergeObservation, 'attesta
   } catch {
     return null;
   }
-}
-
-function equalDigest(left: string, right: string): boolean {
-  if (!SHA256_RE.test(left) || !SHA256_RE.test(right)) return false;
-  const leftBytes = Buffer.from(left, 'hex');
-  const rightBytes = Buffer.from(right, 'hex');
-  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
 function reconstructObservation(value: unknown, persisted: boolean): PostMergeObservation | null {
@@ -351,15 +340,6 @@ function semanticFingerprint(observation: PostMergeObservation): string {
   return JSON.stringify(semantic);
 }
 
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid)
-    && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
 
 function privateLedger(stat: Stats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && ownedByCurrentUser(stat.uid) && stat.nlink === 1

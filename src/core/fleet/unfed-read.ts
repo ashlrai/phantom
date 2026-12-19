@@ -9,7 +9,7 @@
  * unreadable queue/status.json throws, and the caller decides how to
  * report the failure.
  */
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { desktopUpdateInterlockPresent } from '../desktop/update-interlock.js';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
@@ -18,6 +18,7 @@ import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
 import { LOCAL_LANES, marketHintIsOpen } from './unfed-market.js';
 import { readPromptTexts } from './prompt-texts.js';
+import { readBounded, readOptional } from './probe-io.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readReadyDeadJobs } from './ready-dead.js';
@@ -40,33 +41,12 @@ import {
 const UNFED_DEFAULT_WINDOW_HOURS = 24;
 export const UNFED_MAX_WINDOW_HOURS = 24 * 7;
 
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** router-queue.md is append-mostly Markdown history; give it a wider bound. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 /** The market log is mostly route decisions; the tail bounds the read. */
 const HISTORY_TAIL_BYTES = 32 * 1024 * 1024;
 /** The jobs ledger carries every lifecycle event; claims fold from its tail. */
 const CLAIMS_TAIL_BYTES = 32 * 1024 * 1024;
-
-async function readBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size > maxBytes) throw new Error('unreadable or over read bound');
-    return await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
-/** Optional market inputs: any read failure degrades to "reasons unknown", never to a wrong answer. */
-async function readOptional(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
-  try {
-    return await readBounded(path, maxBytes);
-  } catch {
-    return null;
-  }
-}
 
 /** Optional directory listing: an unlistable dir degrades to null, never to a wrong answer. */
 async function listOptional(dir: string): Promise<string[] | null> {

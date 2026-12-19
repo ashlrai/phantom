@@ -41,6 +41,8 @@ import {
 } from './enrollment-cutoff-snapshot.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { privateDirectory, sameNode } from '../util/stat-guards.js';
 
 const MAX_ROWS = 256;
 const MAX_ROW_BYTES = 8 * 1024 * 1024;
@@ -161,21 +163,6 @@ function pinKey(provider: KeyProvider): KeyProvider | null {
   return () => pinned;
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
-function sameNode(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino;
-}
-
-
-function privateDirectory(stat: Stats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
 
 function privateFile(stat: Stats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && Number(stat.nlink) === 1 && ownedByCurrentUser(stat.uid) &&

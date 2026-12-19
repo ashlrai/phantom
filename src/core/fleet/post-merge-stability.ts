@@ -4,7 +4,7 @@
  * witness rows are never returned as usable evidence.
  */
 
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -26,7 +26,9 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { loadExistingProvenanceKey } from '../foundry/provenance.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
-import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { canonicalTimestamp } from '../util/canonical-timestamp.js';
+import { equalDigest } from '../util/equal-digest.js';
+import { privateDirectory, privateFile } from '../util/stat-guards.js';
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -231,22 +233,9 @@ function safeId(value: unknown): value is string {
   return typeof value === 'string' && ID_RE.test(value);
 }
 
-function canonicalTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
 function validDate(value: unknown): value is string {
   if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
   return canonicalTimestamp(`${value}T00:00:00.000Z`);
-}
-
-function equalDigest(left: string, right: string): boolean {
-  if (!SHA256_RE.test(left) || !SHA256_RE.test(right)) return false;
-  const a = Buffer.from(left, 'hex');
-  const b = Buffer.from(right, 'hex');
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function hmac(key: Buffer, domain: string, tuple: unknown[]): string {
@@ -459,15 +448,6 @@ export function verifyPostMergeStabilityCohortManifest(value: unknown): value is
 
 
 function sameNode(a: Stats, b: Stats): boolean { return a.dev === b.dev && a.ino === b.ino; }
-function privateDirectory(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-function privateFile(stat: Stats): boolean {
-  return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1 && ownedByCurrentUser(stat.uid) &&
-    (process.platform === 'win32' || (stat.mode & 0o077) === 0);
-}
-
 interface DirectoryState { home: Stats; fleet: Stats; stability: Stats }
 
 function makePrivateDirectory(path: string): Stats {
