@@ -58,9 +58,10 @@ The existing [CI workflow](../.github/workflows/ci.yml) has two explicit modes:
   Failed jobs stay red and emit scrubbed `tier=work` repair lines in the
   `phantom-fixup-queue` artifact. Router ingestion is a separate operation.
   Forty minutes before each of those full runs (`37 5,11,17,23 * * *`),
-  [Preflight fixer](../.github/workflows/preflight-fixer.yml) runs the affected
-  tests since the last green full run plus test paths named by open
-  `p0-fix-forward` issues. Auto-tag starts that same workflow with
+  [Preflight fixer](../.github/workflows/preflight-fixer.yml) runs the test
+  files that failed in the latest full run (read from its red jobs' logs),
+  test paths named by open `p0-fix-forward` issues other than its own summary
+  issue, and the affected tests since the last green full run. Auto-tag starts that same workflow with
   `workflow_dispatch` on master. The fixer has no `workflow_run` trigger. A
   dispatch skips unless master still owes a published release, and a second
   dispatch for the same SHA inside six hours does not run the suite again.

@@ -3,28 +3,15 @@ import { jobCurrentBatch, type JobCurrentBatchReport } from '../core/fleet/job-c
 import { JOB_BATCH_MAX } from '../core/fleet/job-history-batch.js';
 import { validJobId } from '../core/fleet/job-path-history.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { JOB_STDIN_MAX_BYTES, readBoundedStdin, type JobIdStdin } from './fleet-job-history-batch.js';
 
 const usage = 'Usage: ashlr fleet job-current-batch RQ-ID... [--json]\n'
   + '       ashlr fleet job-current-batch --stdin [--json]  '
   + `1–${JOB_BATCH_MAX} distinct exact job ids; one pinned origin/master snapshot and one shared bounded log scan `
   + `serve every id (up to ${JOB_CURRENT_PATH_BOUND} compared paths each). Evidence, never a correctness verdict.`;
 
-/** Stdin bytes bound; past this the input is rejected without buffering the rest. */
-export const JOB_STDIN_MAX_BYTES = 64 * 1024;
-export type JobIdStdin = AsyncIterable<Uint8Array | string>;
+export { JOB_STDIN_MAX_BYTES, type JobIdStdin };
 type GitRunner = (args: string[]) => Promise<string>;
-
-async function readBoundedStdin(input: JobIdStdin): Promise<Buffer | 'overflow'> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of input) {
-    const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
-    total += bytes.length;
-    if (total > JOB_STDIN_MAX_BYTES) return 'overflow';
-    chunks.push(bytes);
-  }
-  return Buffer.concat(chunks);
-}
 
 function parseJobIdArray(bytes: Buffer): string[] | null {
   let decoded: string;

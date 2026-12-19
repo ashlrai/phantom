@@ -1,17 +1,24 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
+import { displaySurfaceTarget, evaluateStandingAuthority } from '../authority/effective-config.js';
+import { censusExecutionLeases } from '../sandbox/execution-leases.js';
+import { readHostedReleaseTrainPause } from '../release/train.js';
+import { realHome } from '../real-home.js';
 import { parents } from './consumer-install.js';
+import { readDesktopHostInterlockCensus, type DesktopHostInterlockCensus } from './host-update-interlock.js';
+import { desktopUpdateInterlockPresent } from './update-interlock.js';
 
 const schema = 'desktop.native-update-status.v1';
 const phases = new Set(['uncommissioned', 'disabled', 'checking', 'idle', 'available', 'downloading',
   'staged', 'waiting-for-idle', 'waiting-for-app-quit', 'adoption-held', 'installing', 'installed', 'current', 'failed']);
 const remedies: Readonly<Record<string, string>> = {
   'stop-required': 'Engage Stop with phm authority stop, then let local work drain.',
-  'drain-interlock-unsupported': 'Engage Stop with phm authority stop, then let local work drain.',
+  'drain-interlock-unsupported': 'This host cannot drain unattended. Keep Phantom running while work is active; verify authority status (Stop alone does not clear a grant hold) before coordinating a manual maintenance window.',
   'work-active-or-unknown': 'Wait for local work and execution leases to finish.',
   'authority-reapproval-required': 'Review and approve the changed authority before resuming the fleet.',
-  'grant-unavailable': 'Review the standing grant in Fleet.',
+  'grant-unavailable': 'Review the standing grant in Fleet. Stop alone does not resolve a missing or unverified grant.',
+  'update-grant-unavailable': 'Standing grant is missing, unreadable, or inactive. Review local authority status; Stop alone does not resolve a grant hold.',
   'operator-restart-required': 'Resume the fleet when ready with phm authority resident start.',
   'owned-pause-aborted': 'The update did not switch releases. Stage a fresh update when ready.',
   'owned-pause-cap-expired': 'The pause budget expired before switching. The previous resident was restored.',
@@ -86,4 +93,139 @@ export function readNativeUpdateStatus(home = userInfo().homedir, now = Date.now
   } catch (error) {
     return unavailable((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'native-status-unavailable' : 'native-status-invalid');
   }
+}
+
+export type DesktopUpdateGrantStatusState = 'active' | 'missing' | 'unreadable' | 'expired' | 'paused' | 'revoked' | 'unavailable';
+export interface DesktopUpdateGrantStatus {
+  state: DesktopUpdateGrantStatusState;
+  active: boolean;
+  reason: string;
+}
+
+const candidatePhases = new Set(['available', 'downloading', 'staged', 'waiting-for-idle', 'waiting-for-app-quit', 'adoption-held']);
+
+function readLocalGrantStatus(): DesktopUpdateGrantStatus {
+  try {
+    const evaluated = evaluateStandingAuthority({ mode: 'fresh', surface: displaySurfaceTarget() });
+    if (evaluated.grantState === 'active' && evaluated.ledger.chain === 'ok') {
+      return { state: 'active', active: true, reason: 'An active standing grant is installed on this host.' };
+    }
+    if (evaluated.grantState === 'none') {
+      return { state: 'missing', active: false, reason: 'No standing grant is installed on this host.' };
+    }
+    if (evaluated.grantState === 'invalid') {
+      return { state: 'unreadable', active: false, reason: evaluated.grantReason ?? 'The installed standing grant is unreadable or invalid.' };
+    }
+    if (evaluated.grantState === 'expired') {
+      return { state: 'expired', active: false, reason: evaluated.grantReason ?? 'The installed standing grant has expired.' };
+    }
+    if (evaluated.grantState === 'paused') {
+      return { state: 'paused', active: false, reason: evaluated.grantReason ?? 'The installed standing grant is paused.' };
+    }
+    if (evaluated.grantState === 'revoked') {
+      return { state: 'revoked', active: false, reason: evaluated.grantReason ?? 'The installed standing grant was revoked.' };
+    }
+    return { state: 'unavailable', active: false, reason: evaluated.grantReason ?? 'Standing grant status is unavailable.' };
+  } catch {
+    return { state: 'unreadable', active: false, reason: 'Standing grant status could not be read on this host.' };
+  }
+}
+
+function readLocalLeaseSummary(): { active: number; unknown: number } {
+  try {
+    const leases = censusExecutionLeases();
+    return { active: Math.max(0, leases.leases.length), unknown: Math.max(0, leases.unknown) };
+  } catch {
+    return { active: 0, unknown: 1 };
+  }
+}
+
+export interface DesktopUpdateStatusDeps {
+  home?: string | null;
+  platform?: NodeJS.Platform;
+  readNative?: () => ReturnType<typeof readNativeUpdateStatus>;
+  readGrant?: () => DesktopUpdateGrantStatus;
+  readLeases?: () => { active: number; unknown: number };
+  readInterlock?: (home?: string | null) => boolean;
+  readHostCensus?: (home: string) => DesktopHostInterlockCensus;
+  readHostedPause?: () => ReturnType<typeof readHostedReleaseTrainPause>;
+}
+
+export function buildDesktopUpdateStatus(deps: DesktopUpdateStatusDeps = {}) {
+  const home = deps.home !== undefined ? deps.home : realHome();
+  const platform = deps.platform ?? process.platform;
+  const native = deps.readNative ? deps.readNative() : readNativeUpdateStatus();
+  const grant = deps.readGrant ? deps.readGrant() : readLocalGrantStatus();
+  const leaseCounts = deps.readLeases ? deps.readLeases() : readLocalLeaseSummary();
+  const localInterlock = (deps.readInterlock ? deps.readInterlock(home) : desktopUpdateInterlockPresent())
+    ? 'held-or-unreadable'
+    : 'clear';
+  const hostCensus = platform === 'darwin'
+    ? (home ? (deps.readHostCensus ? deps.readHostCensus(home) : readDesktopHostInterlockCensus(home)) : { state: 'unsupported', activeJobs: 0, unknown: 1 } as const)
+    : undefined;
+  const hostedReleaseTrain = deps.readHostedPause ? deps.readHostedPause() : readHostedReleaseTrainPause();
+
+  const nativeReceiptAvailable = native.source === 'last-native-observation';
+  const candidateAvailable = nativeReceiptAvailable && native.phase !== null && candidatePhases.has(native.phase);
+  const hostUnsupported = hostCensus ? hostCensus.state === 'unsupported' : true;
+  const keepAppRunning = leaseCounts.active > 0 || leaseCounts.unknown > 0 || hostUnsupported ||
+    (hostCensus ? hostCensus.activeJobs > 0 || hostCensus.unknown > 0 : false);
+
+  const missingPreconditions: string[] = ['drain-interlock-unsupported'];
+  if (!nativeReceiptAvailable) missingPreconditions.push('native-receipt-unavailable');
+  if (!grant.active) missingPreconditions.push(`grant-${grant.state}`);
+
+  const steps: string[] = [
+    candidateAvailable
+      ? `Signed desktop update${native.version ? ` ${native.version}` : ''} is reported by the native updater, but cannot drain unattended on this host.`
+      : 'No fresh native updater receipt is available. Inspect the signed candidate with phm desktop install --upgrade --require-app.',
+    'This host cannot use the unattended drain interlock (drain-interlock-unsupported).',
+    grant.active
+      ? 'An active standing grant is installed, so manual maintenance can proceed after work drains and Stop is engaged.'
+      : `${grant.reason} Review local authority status (phm authority status); Stop alone does not resolve a missing, unreadable, or inactive grant.`,
+    keepAppRunning
+      ? 'Keep Phantom running while active or unknown work/leases exist. Do not quit or replace the app until work finishes.'
+      : 'Engage Stop (phm authority stop), quit Phantom normally, and run the manual upgrade when ready.',
+  ];
+  if (!grant.active) {
+    steps.push(
+      grant.state === 'missing'
+        ? 'For a manual one-off upgrade on a grant-less host, wait for work to drain, engage Stop (phm authority stop), quit Phantom, and run phm desktop install --upgrade --require-app --apply --owner-confirm from a terminal on this Mac (Touch ID).'
+        : 'Restore or re-approve local authority (phm authority grant), wait for work to drain, engage Stop (phm authority stop), quit Phantom, and run phm desktop install --upgrade --require-app --apply.',
+    );
+  }
+
+  return {
+    ...native,
+    candidate: {
+      available: candidateAvailable,
+      signed: nativeReceiptAvailable ? candidateAvailable : null,
+      version: candidateAvailable ? native.version : null,
+      source: nativeReceiptAvailable ? 'native-receipt' as const : 'unavailable' as const,
+    },
+    drain: {
+      automaticDrain: false,
+      reason: 'drain-interlock-unsupported' as const,
+      localInterlock,
+      ...(hostCensus !== undefined && { hostCensus }),
+      remedy: grant.active
+        ? 'This host cannot drain unattended. Wait for local work and leases to finish, then engage operator Stop (phm authority stop) before installing manually.'
+        : 'This host cannot drain unattended and has no active standing grant. Keep Phantom running while work is active; Stop alone does not clear a grant hold. Inspect with phm desktop install --upgrade --require-app.',
+    },
+    grant,
+    leases: {
+      active: leaseCounts.active,
+      unknown: leaseCounts.unknown,
+      keepAppRunning,
+    },
+    approvalOffer: {
+      available: false,
+      missingPreconditions,
+    },
+    recovery: {
+      stopClearsGrantHold: false as const,
+      steps,
+    },
+    hostedReleaseTrain,
+  };
 }

@@ -174,6 +174,22 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(5);
   });
 
+  it('keeps the task router off phm select and the comms and bus status readers', () => {
+    // The bandit needs one constant from learned-router.ts, and comms-agent
+    // run.ts routes a lane only when no lane is injected.
+    for (const [root, budget, before] of [
+      ['src/cli/select.ts', 200, 420],
+      ['src/cli/comms-agent.ts', 250, 481],
+      ['src/cli/fleet-bus-status.ts', 400, 604],
+    ] as const) {
+      const { files } = startupClosure([root]);
+      expect(files, `${root} loads src/core/run/router.ts again`).not.toContain('src/core/run/router.ts');
+      expect(files, `${root} loads src/core/run/learned-router.ts again`).not.toContain('src/core/run/learned-router.ts');
+      // `before` source modules while the router graph was static.
+      expect(files.size, `${root} was ${before}`).toBeLessThan(budget);
+    }
+  });
+
   it('keeps the message reader off phm bus post, tail and ack', () => {
     // Agents post and tail on every job. The log needs agent-log.ts and the
     // --since parser, which used to live in the message reader.

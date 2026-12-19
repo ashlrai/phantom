@@ -746,8 +746,12 @@ describe('phm node CLI', () => {
       // installedClis pins the machine probe this test does not exercise —
       // status's installed-clis clause would otherwise widen the rejoin
       // hints asserted below on any host with community CLIs installed.
+      // providerLanes and probeAuth pin the bare join's sign-in lanes the same
+      // way: unstubbed, it runs the host's provider probes and real
+      // `gh auth status`, and a signed-in host would add lanes to `bare.caps`.
       const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE,
-        installedClis: () => [] as string[] });
+        installedClis: () => [] as string[], providerLanes: () => [] as string[],
+        probeAuth: () => 'missing' as const });
       const out = log.mock.calls.map(c => String(c[0])).join('\n');
       log.mockRestore();
       return { code, out };

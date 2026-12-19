@@ -41,6 +41,7 @@ import type {
   WorkItem,
 } from '../types.js';
 import { routeBackend, type RouteDecision } from '../fleet/router.js';
+import { LEARNED_ROUTING_MIN_SAMPLES } from '../routing/arms.js';
 import {
   readDecisions,
   readDecisionsDetailed,
@@ -1053,7 +1054,7 @@ export function recoverWithinBudget(
  * key required before any bias is applied. Below this threshold the score is
  * returned as 0.5 (neutral) so cold-start falls back to static policy unchanged.
  */
-export const LEARNED_ROUTING_MIN_SAMPLES = 5;
+export { LEARNED_ROUTING_MIN_SAMPLES };
 
 /**
  * M240: Recency half-life in milliseconds. Verdicts older than this are
