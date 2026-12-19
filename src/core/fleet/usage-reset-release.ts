@@ -26,7 +26,7 @@
  * Vitest. Every tick's outcome stays in module state; errors are kept, never
  * thrown out of the timer.
  */
-import { constants, type Stats } from 'node:fs';
+import { constants } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +37,7 @@ import type { LaneTargetsV1 } from './runs-lane-targets.js';
 import type { appendBusInbox } from './bus-inbox.js';
 import { postResetReleaseNotice, type ResetReleaseBusPost } from './reset-release-bus-notice.js';
 import { errorMessage } from '../util/errors.js';
+import { appendLine } from './job-stop.js';
 
 export const RESET_RELEASES_FILE = 'queue/reset-releases.jsonl';
 const DISPATCH_EVENTS_FILE = 'dispatch-events.log';
@@ -81,7 +82,6 @@ export interface StartResetReleaseOptions {
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
-const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
 const text = (value: unknown): string | null => typeof value === 'string' ? value : null;
 
 /** The only lanes Phantom may release on its own. A manual hold is never a candidate. */
@@ -94,16 +94,6 @@ function reasonFor(row: UsageResetRow): string {
   if (row.state === 'hold-expired') return `hold expired at ${row.heldUntil ?? 'unknown'}`;
   if (row.state === 'reset-time-passed') return `provider reset passed at ${row.resetAt ?? 'unknown'}`;
   return `window reset: reads ${row.usedPct ?? '?'}% at ${row.readingAsOf ?? 'unknown'}`;
-}
-
-/** Append one audit line the same guarded way lane-target-changes.log is written. */
-async function appendLine(path: string, line: string): Promise<void> {
-  const handle = await open(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || !owned(stat) || stat.nlink !== 1) throw new Error('invalid sink');
-    await handle.writeFile(line);
-  } finally { await handle.close(); }
 }
 
 export async function runResetReleaseOnce(opts: RunResetReleaseOptions = {}): Promise<ResetReleaseResult> {

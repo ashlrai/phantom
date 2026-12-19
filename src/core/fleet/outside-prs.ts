@@ -197,7 +197,8 @@ async function defaultRunningJobs(runsDir: string): Promise<{ jobs: string[]; de
   return { jobs: state.claimed.map((c) => c.job), degraded: state.sources.claimed === 'degraded' };
 }
 
-async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+/** Order-preserving map with at most `limit` calls in flight; shared with outside-pr-outcomes. */
+export async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length) as R[];
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
