@@ -1,8 +1,6 @@
-/** Optional native power DTO. Decode only when the desktop power surface loads. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from '../../../../core/util/is-record.js';
 
+/** Optional native power DTO. Decode only when the desktop power surface loads. */
 export interface PowerState {
   automatic: boolean;
   requested: boolean;
