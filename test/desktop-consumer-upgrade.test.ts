@@ -444,6 +444,7 @@ describe('managed consumer upgrade',()=> {
     const staging=join(f.home,'.ashlr/updates/consumer-staging');
     const destination=join(dirname(f.old),f.manifest.source.revision);
     fs.cpSync(join(staging,fs.readdirSync(staging)[0]!,'package'),destination,{recursive:true});
+    fs.chmodSync(destination,0o700);
     fs.unlinkSync(f.current);fs.symlinkSync(destination,f.current);
     f.owned.hostCensus=()=>({state:'unsupported',activeJobs:0,unknown:1});
     Object.assign(f.admission,{grantState:'invalid',active:false,grantId:null,envelopeDigest:null,surfaceDigest:null,leaseCount:0,unknownLeases:2});
