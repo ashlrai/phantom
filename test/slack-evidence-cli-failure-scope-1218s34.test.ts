@@ -98,13 +98,16 @@ describe('fleet slack-evidence CLI failure scope', () => {
 
   it('rejects invalid selector before any collector call', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const readBundle = vi.fn(() => healthy);
 
     expect(await cmdFleetSlackEvidence(['--thread', thread, '--message', messageTs, '--json'], { now, readBundle })).toBe(2);
 
     expect(readBundle).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledOnce();
-    expect(String(log.mock.calls[0]?.[0])).toContain('Usage: phm fleet slack-evidence');
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({ v: 1, readOnly: true, error: 'Invalid slack-evidence arguments' });
+    expect(error).toHaveBeenCalledOnce();
+    expect(String(error.mock.calls[0]?.[0])).toContain('Usage: phm fleet slack-evidence');
   });
 
   it('keeps successful collector output free of failureReason', async () => {
