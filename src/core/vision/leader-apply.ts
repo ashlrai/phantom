@@ -99,6 +99,7 @@ import {
 } from './leader-types.js';
 import { leaderRoot, parseActionParams, readLeaderMemo, type AnyLeaderActionDraft } from './leader-memo.js';
 import { isOpenGoal } from '../goals/open-goals.js';
+import { sha256Hex as sha256 } from '../util/sha256.js';
 import {
   POWER_LOWERING_ONLY_OPS,
   classifyPowerAction,
@@ -129,10 +130,6 @@ export function leaderDirectivesPath(): string {
 
 export function leaderStandardsPath(): string {
   return join(leaderRoot(), 'standards.json');
-}
-
-function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
 // ---------------------------------------------------------------------------
