@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { collectSnapshot } from '../src/core/autofix/collect.js';
-import { sha256Hex } from '../src/core/autofix/fixers.js';
+import { sha256Hex } from '../src/core/util/sha256.js';
 import { isForbiddenExecArgv } from '../src/core/autofix/guard.js';
 import { createMemoryHost } from '../src/core/autofix/host.js';
 import { incidentDir } from '../src/core/autofix/incidents.js';

@@ -7,10 +7,11 @@ import {
   type ImmutablePrivateRecordCodec,
 } from '../../util/immutable-private-record-store.js';
 import { scrubSecrets } from '../../util/scrub.js';
+import { sha256Hex } from '../../util/sha256.js';
 import { checkedCitation } from './citations.js';
 import { isWikiReadable } from './scan.js';
 import { wikiIgnorePaths } from './steering.js';
-import { sha256Hex, wikiKey, wikiRoot } from './store.js';
+import { wikiKey, wikiRoot } from './store.js';
 import { extractMapFacts, isMapSourcePath, mapMarks, WIKI_STEERING_PATH } from './system-map-facts.js';
 import { mapBlobs, mapDiff, mapGit, mapTree, objectId, resolveMapCommit } from './system-map-git.js';
 

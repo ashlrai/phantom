@@ -31,6 +31,7 @@ import { defaultGitRunner } from '../core/verse/git-ops.js';
 import type { CloudGh } from '../core/cloud/pr-actions.js';
 import { COMPANION_PROBE_REPOS } from '../core/fleet/planner-real-supply.js';
 import { makeColors, isTty } from './ui.js';
+import { ghApiJson } from './fleet-ci-triggers.js';
 
 const { bold, dim, red, yellow } = makeColors(isTty());
 
@@ -90,22 +91,6 @@ const defaultGh: CloudGh = async (args) => {
   });
   return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
 };
-
-type GhJson = { ok: true; value: unknown } | { ok: false; reason: string };
-
-/** One read-only `gh api <endpoint>` GET returning parsed JSON. */
-async function ghApiJson(gh: CloudGh, endpoint: string): Promise<GhJson> {
-  const result = await gh(['api', endpoint]);
-  if (!result.ok) {
-    const detail = result.stderr.split('\n').map((line) => line.trim()).find(Boolean);
-    return { ok: false, reason: `gh api ${endpoint} failed${detail ? ` (${detail.slice(0, 200)})` : ''}` };
-  }
-  try {
-    return { ok: true, value: JSON.parse(result.stdout) };
-  } catch {
-    return { ok: false, reason: `gh api ${endpoint} did not return JSON` };
-  }
-}
 
 /** v?MAJOR.MINOR.PATCH with an optional semver suffix. */
 const VERSION_TAG_RE = /^v?(\d+)\.(\d+)\.(\d+)((?:[-+][0-9A-Za-z.-]+)?)$/;

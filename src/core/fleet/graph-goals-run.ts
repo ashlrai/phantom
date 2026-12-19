@@ -1,9 +1,8 @@
-import { closeSync, constants, fstatSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
-import { graphArgvRun } from './graph-argv-run.js';
+import { graphArgvRun, readGraphManifest as read } from './graph-argv-run.js';
 
 type Row = { id: string; status: string; exitCode: number | null };
 type Task = { id: string; dependsOn?: string[]; argv: string[]; cwd?: string };
@@ -15,30 +14,9 @@ export interface GraphGoalsResult {
   skipped: string[];
   nodes: Row[];
 }
-const limit = 262144;
 const result = (status: string, targets: string[], selected: string[] = [], skipped: string[] = [], nodes: Row[] = []): GraphGoalsResult =>
   ({ status, targets, selected, skipped, nodes });
 
-/** Two bounded stable reads plus a raw byte check: a mutating manifest throws. */
-function read(file: string): string {
-  const value = readStableRegularFile(file, { anchorPath: dirname(file), maxFileBytes: limit, remainingBytes: limit });
-  if (!value.ok) throw Error('unsafe file');
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > limit) throw Error('unsafe file');
-    const bytes = Buffer.alloc(limit + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const count = readSync(fd, bytes, length, bytes.length - length, length);
-      if (!count) break;
-      length += count;
-    }
-    const again = readStableRegularFile(file, { anchorPath: dirname(file), maxFileBytes: limit, remainingBytes: limit });
-    if (!again.ok || again.text !== value.text || !bytes.subarray(0, length).equals(Buffer.from(value.text, 'utf8'))) throw Error('changed file');
-    return value.text;
-  } finally { closeSync(fd); }
-}
 
 /**
  * Runs selected manifest nodes plus their union of transitive dependsOn prerequisites.
