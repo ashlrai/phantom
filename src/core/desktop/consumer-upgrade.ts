@@ -18,7 +18,8 @@ import {ConsumerInstallHeld, checkConsumerQuiescence, quiescenceHold, createCons
   type ConsumerInstallDependencies, type ConsumerInstallIo, type ConsumerTransaction} from './consumer-install.js';
 import {applyConsumerOwnedUpdate, createDesktopUpdateDependencies, extractSignedAppArchive, keepReleaseRecord, planConsumerOwnedUpdate,
   planApprovedConsumerUpdate, verifyConsumerApprovalStage,
-  type ConsumerOwnedUpdatePlan, type DesktopUpdateDependencies} from './qualified-update.js';
+  type ConsumerOwnedUpdatePlan, type DesktopUpdateDependencies, type UpdateAdmission} from './qualified-update.js';
+import type {DesktopHostInterlockCensus} from './host-update-interlock.js';
 import {confirmOwnerUpgrade, consumerApprovalAuthority, ownerUpgradeConfirmation,
   type ConsumerApprovalAuthority, type ConsumerApprovalRequest, type OwnerUpgradeConfirmation} from './consumer-approval.js';
 import {verifyCompatibleUpdateManifest, verifyMinisign, verifyUpdateBundleRecord, type CompatibleUpdateManifest, type UpdateEnvelope} from './update-manifest.js';
@@ -41,6 +42,40 @@ export interface ConsumerUpgradeDependencies extends ConsumerInstallDependencies
 /** ownerConfirm: `--owner-confirm`, a Touch ID approval for one manual upgrade on a grant-less or worker host. */
 export interface ConsumerUpgradeOptions {mode:'upgrade'|'rollback'; apply:boolean; requireApp:boolean; to?:string; ownerConfirm?:boolean}
 type Release = {version:string; release:string};
+export type ConsumerUpgradeGrantState = 'missing' | 'unreadable' | 'expired' | 'paused' | 'revoked' | 'inactive' | 'active';
+export interface ConsumerUpgradeHold {
+  candidate: {
+    signed: boolean;
+    available: boolean;
+    appOnly: boolean;
+    version: string | null;
+  };
+  drainInterlock: {
+    state: 'supported' | 'absent' | 'unsupported' | 'unknown';
+    unattended: boolean;
+    reason: 'drain-interlock-unsupported' | null;
+  };
+  grant: {
+    state: ConsumerUpgradeGrantState;
+    rawState: string | null;
+    reason: string;
+  };
+  leases: {
+    active: number;
+    unknown: number;
+    keepAppRunning: boolean;
+  };
+  approvalOffer: {
+    available: boolean;
+    missingPreconditions: string[];
+  };
+  manualMaintenance: {
+    supported: boolean;
+    stopClearsGrantHold: false;
+    command: string | null;
+    steps: string[];
+  };
+}
 export interface ConsumerUpgradeResult {
   schema:'desktop-upgrade.v1'; mode:'upgrade'|'rollback';
   state:'ready'|'current'|'upgraded'|'reverted'|'rolled-back'|'held'; reason:string|null;
@@ -51,6 +86,7 @@ export interface ConsumerUpgradeResult {
   ownerConfirmed?: {keyId:string; transaction:string; expiresAtMs:number};
   scheduleHint?: 'next-low-activity-window';
   path?: string; remedyCommand?: string; tightenedPaths?: readonly string[];
+  hold?: ConsumerUpgradeHold;
   app:{state:'current'|'update-available'|'needs-owner'|'absent'|'unknown'; reason:string|null};
   stop:{engaged:boolean|null; drained:boolean|null; reason:string|null; command:'phm authority stop'};
   daemon:{stop:{command:'phm authority resident stop'; performed:boolean; confirmation:'none'};
@@ -125,8 +161,148 @@ type Journal={schema:'desktop-upgrade-journal.v1'; previous:Release; current:Rel
 const admissions=new WeakMap<ConsumerUpgradeResult,Admission>();
 function freeze(r:ConsumerUpgradeResult):ConsumerUpgradeResult {
   for(const value of Object.values(r))if(value && typeof value==='object')Object.freeze(value);
+  if(r.hold) {
+    Object.freeze(r.hold.candidate);
+    Object.freeze(r.hold.drainInterlock);
+    Object.freeze(r.hold.grant);
+    Object.freeze(r.hold.leases);
+    Object.freeze(r.hold.approvalOffer.missingPreconditions);
+    Object.freeze(r.hold.approvalOffer);
+    Object.freeze(r.hold.manualMaintenance.steps);
+    Object.freeze(r.hold.manualMaintenance);
+  }
   if(r.daemon.restart.coveredBy)Object.freeze(r.daemon.restart.coveredBy);
   Object.freeze(r.daemon.stop);Object.freeze(r.daemon.restart);return Object.freeze(r);
+}
+function describeAdmissionGrant(admission: UpdateAdmission): {state: ConsumerUpgradeGrantState; rawState: string | null; reason: string; step: string} {
+  const rawState = admission.grantState ?? null;
+  if (rawState === 'none') {
+    return {
+      state: 'missing', rawState,
+      reason: 'No standing grant is installed on this host.',
+      step: 'Standing grant is missing on this host.',
+    };
+  }
+  if (rawState === 'invalid') {
+    return {
+      state: 'unreadable', rawState,
+      reason: 'The installed standing grant is unreadable or invalid.',
+      step: 'Standing grant is unreadable or invalid on this host.',
+    };
+  }
+  if (rawState === 'expired') {
+    return {
+      state: 'expired', rawState,
+      reason: 'The installed standing grant has expired.',
+      step: 'Standing grant has expired on this host.',
+    };
+  }
+  if (rawState === 'paused') {
+    return {
+      state: 'paused', rawState,
+      reason: 'The installed standing grant is paused.',
+      step: 'Standing grant is paused on this host.',
+    };
+  }
+  if (rawState === 'revoked') {
+    return {
+      state: 'revoked', rawState,
+      reason: 'The installed standing grant was revoked.',
+      step: 'Standing grant was revoked on this host.',
+    };
+  }
+  if (!admission.grantId || !admission.envelopeDigest || !admission.surfaceDigest) {
+    return {
+      state: 'unreadable', rawState,
+      reason: 'Standing grant metadata is missing or unreadable on this host.',
+      step: 'Standing grant metadata is missing or unreadable on this host.',
+    };
+  }
+  if (!admission.active) {
+    return {
+      state: 'inactive', rawState,
+      reason: 'The installed standing grant is not active.',
+      step: 'Standing grant is not active on this host.',
+    };
+  }
+  return {
+    state: 'active', rawState,
+    reason: 'An active standing grant is installed, but release-specific approval is unavailable.',
+    step: 'Release-specific update approval is unavailable on this host.',
+  };
+}
+function applyGrantHold(params: {
+  r: ConsumerUpgradeResult;
+  a: Admission;
+  m: CompatibleUpdateManifest;
+  order: number;
+  admission: UpdateAdmission;
+  host: DesktopHostInterlockCensus | undefined;
+  ownedDeps: DesktopUpdateDependencies | undefined;
+  authorityAvailable: boolean;
+  confirmable: boolean;
+}): ConsumerUpgradeResult {
+  const { r, a, m, order, admission, host, ownedDeps, authorityAvailable, confirmable } = params;
+  r.state = 'held';
+  r.reason = 'update-grant-unavailable';
+  if (confirmable) r.remedyCommand = `${a.retryCommand} --owner-confirm`;
+  const appOnly = order === 0 && r.app.state === 'update-available';
+  const grant = describeAdmissionGrant(admission);
+  const drainState = host?.state ?? 'unknown';
+  const unattendedDrain = drainState === 'supported' || drainState === 'absent';
+  const activeLeases = Math.max(0, admission.leaseCount);
+  const unknownLeases = Math.max(0, admission.unknownLeases);
+  const hostActiveOrUnknown = drainState === 'unsupported' || (host?.activeJobs ?? 0) > 0 || (host?.unknown ?? 0) > 0;
+  const keepAppRunning = activeLeases > 0 || unknownLeases > 0 || hostActiveOrUnknown || r.app.state === 'update-available';
+
+  const missingPreconditions: string[] = [];
+  if (drainState === 'unsupported') missingPreconditions.push('drain-interlock-unsupported');
+  else if (drainState === 'unknown') missingPreconditions.push('host-interlock-unknown');
+  if (!admission.surfaceDigest) missingPreconditions.push('authority-surface-unverified');
+  if (!ownedDeps?.ownedResident) missingPreconditions.push('managed-resident-unavailable');
+  if (ownedDeps?.operatorStop?.() !== 'inactive') missingPreconditions.push('operator-stop-active-or-unknown');
+  if (!authorityAvailable) missingPreconditions.push('approval-authority-unavailable');
+  if (grant.state !== 'active') missingPreconditions.push(`grant-${grant.state}`);
+
+  const steps: string[] = [
+    appOnly
+      ? `Signed desktop app update ${m.version} is available (CLI ${r.installed?.version ?? m.version} is already current), but was not applied.`
+      : r.app.state === 'update-available'
+        ? `A signed desktop update (${m.version}) is available but was not applied.`
+        : `A signed CLI update (${m.version}) is available but was not applied.`,
+    drainState === 'unsupported'
+      ? 'This host cannot drain unattended (drain-interlock-unsupported). Keep Phantom running until an owner can coordinate a manual maintenance window.'
+      : 'Keep Phantom running until an owner verifies update authorization.',
+    `${grant.step} Review local authority status (phm authority status) before retrying. Stop alone does not resolve a missing, unreadable, or inactive grant.`,
+    activeLeases > 0 || unknownLeases > 0
+      ? 'Active or unknown execution leases were detected. Keep Phantom running and do not quit or replace the app until work finishes.'
+      : 'Do not quit Phantom or replace the app while work is active or cannot be verified.',
+  ];
+  if (confirmable && r.remedyCommand) {
+    steps.push(`To upgrade this host without a standing grant, wait for work to drain, engage Stop (phm authority stop), quit Phantom, then run ${r.remedyCommand} from a terminal on this Mac (Touch ID).`);
+  } else {
+    steps.push('To apply this update manually, restore or re-approve local authority (phm authority grant), wait for work to drain, engage Stop (phm authority stop), quit Phantom, then retry with --apply.');
+  }
+
+  r.steps = steps;
+  r.hold = {
+    candidate: { signed: true, available: true, appOnly, version: m.version },
+    drainInterlock: {
+      state: drainState,
+      unattended: unattendedDrain,
+      reason: drainState === 'unsupported' ? 'drain-interlock-unsupported' : null,
+    },
+    grant: { state: grant.state, rawState: grant.rawState, reason: grant.reason },
+    leases: { active: activeLeases, unknown: unknownLeases, keepAppRunning },
+    approvalOffer: { available: false, missingPreconditions },
+    manualMaintenance: {
+      supported: true,
+      stopClearsGrantHold: false,
+      command: r.remedyCommand ?? null,
+      steps: [...steps],
+    },
+  };
+  return freeze(r);
 }
 function initial(mode:ConsumerUpgradeOptions['mode']):ConsumerUpgradeResult {
   return {schema:'desktop-upgrade.v1',mode,state:'held',reason:null,applied:false,authorityResumed:false,installed:null,candidate:null,previous:null,
@@ -717,7 +893,12 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
       if (ownedDeps && a.selected && r.app.state === 'update-available') {
         if (host?.state === 'unsupported') r.daemon.restart.reason='drain-interlock-unsupported';
         if (auto) {
-          if (askReason) need(authority && authoritySnapshot!==undefined,'update-grant-unavailable');
+          if (askReason && (!authority || authoritySnapshot === undefined)) {
+            let worker = false;
+            try { worker = deps.ownerConfirm?.worker() === true; } catch { worker = false; }
+            const confirmable = admission!.grantState === 'none' || worker;
+            return applyGrantHold({r, a, m, order, admission: admission!, host, ownedDeps, authorityAvailable: false, confirmable});
+          }
           a.stageMaterializer({envelope: a.envelope, includeAppTree: false, includePackageTree: order > 0});
           if (askReason) {
             const grant = await authority!.draft(m.authoritySurfaceDigest,now);
@@ -754,20 +935,11 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
             now:()=>ownedDeps?.now() ?? Date.now()});
           return await manualPlan(a, r, options);
         }
-        r.state = 'held'; r.reason = 'update-grant-unavailable';
-        if (confirmable) r.remedyCommand = `${a.retryCommand} --owner-confirm`;
-        if (r.app.state === 'update-available') {
-          r.steps = [
-            'A signed desktop update is available but was not applied.',
-            host?.state === 'unsupported'
-              ? 'This host cannot drain unattended. Keep Phantom running until an owner can coordinate a manual maintenance window.'
-              : 'Keep Phantom running until an owner verifies update authorization.',
-            'Review local authority status before retrying. Stop alone does not resolve a missing or unverified grant.',
-            'Do not quit Phantom or replace the app while work is active or cannot be verified.',
-          ];
-        }
-        if (confirmable) r.steps.push(`To upgrade this host without a standing grant, engage Stop, quit Phantom, then run ${r.remedyCommand} from a terminal on this Mac (Touch ID).`);
-        return freeze(r);
+        return applyGrantHold({
+          r, a, m, order, admission, host, ownedDeps,
+          authorityAvailable: Boolean(ownedUpdate?.authority && authoritySnapshot !== undefined),
+          confirmable,
+        });
       }
     }
     return await manualPlan(a,r,options);

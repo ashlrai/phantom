@@ -12,3 +12,10 @@ import { createHash } from 'node:crypto';
 export function sha256Hex(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex');
 }
+
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+
+/** True for a lowercase 64-char hex string — the shape {@link sha256Hex} returns. */
+export function isSha256Hex(value: unknown): value is string {
+  return typeof value === 'string' && SHA256_HEX_RE.test(value);
+}

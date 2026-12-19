@@ -1,3 +1,5 @@
+import { isRecord } from '../../../../core/util/is-record.js';
+
 /** Chief-of-staff reply drafts waiting for Mason's approval (GET/POST /api/verse/cos/drafts). */
 export const COS_DRAFTS_PATH = '/api/verse/cos/drafts';
 export const COS_APPROVE_PATH = '/api/verse/cos/drafts/approve';
@@ -18,9 +20,6 @@ export interface CosDraft {
 export const COS_ID_RE = /^cos-[a-f0-9]{32}$/;
 export const COS_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
 const DELIVERIES: readonly string[] = ['pending', 'sending', 'sent', 'uncertain'];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function readDraft(row: unknown): CosDraft | null {
   if (!isRecord(row)) return null;

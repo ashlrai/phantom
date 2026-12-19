@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { sha256Hex } from '../src/core/util/sha256.js';
+import { isSha256Hex, sha256Hex } from '../src/core/util/sha256.js';
 import { shellJoin, shellQuote, shellWord } from '../src/core/util/shell-quote.js';
 
 describe('sha256Hex', () => {
@@ -10,6 +10,17 @@ describe('sha256Hex', () => {
     expect(sha256Hex('héllo ✓')).toBe(sha256Hex(new TextEncoder().encode('héllo ✓')));
     expect(sha256Hex(Buffer.from('phantom'))).toBe(sha256Hex('phantom'));
     expect(sha256Hex('phantom')).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe('isSha256Hex', () => {
+  it('accepts only a lowercase 64-char hex string', () => {
+    expect(isSha256Hex('a'.repeat(64))).toBe(true);
+    expect(isSha256Hex('A'.repeat(64))).toBe(false);
+    expect(isSha256Hex('a'.repeat(63))).toBe(false);
+    expect(isSha256Hex('z'.repeat(64))).toBe(false);
+    expect(isSha256Hex(123)).toBe(false);
+    expect(isSha256Hex(null)).toBe(false);
   });
 });
 

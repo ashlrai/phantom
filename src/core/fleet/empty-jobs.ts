@@ -1,9 +1,9 @@
-import { open, readFile } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ledgerFinishes, type EmptiesFinish } from './empties.js';
 import { jobFamily } from './slot-yield.js';
+import { tail } from './empty-families.js';
 import { summarizeEmptyDigest, type EmptyDigest, type EmptyDigestInput } from './empty-digest.js';
 import { tagEmpty, summarizeEmptyTags, type EmptyTagsReport, type TaggedEmptyJob } from './empty-tags.js';
 import { classifyFinalEmpty, summarizeFinalEmpty, type FinalEmptyJob, type FinalEmptyReport } from './empty-final-reason.js';
@@ -109,19 +109,6 @@ async function decideUnmatched(jobs: EmptyJobResult[], evidence: ReadonlyMap<str
     const kind = decided.get(job.id);
     if (kind) Object.assign(job, { class: kind, reason: rules.find(rule => rule[0] === kind)![1], source: 'decide' });
   }
-}
-
-async function tail(path: string, size: number): Promise<string | null> {
-  let file;
-  try {
-    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const stat = await file.stat();
-    if (!stat.isFile()) return null;
-    const length = Math.min(stat.size, size);
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await file.read(buffer, 0, length, Math.max(0, stat.size - length));
-    return buffer.subarray(0, bytesRead).toString('utf8');
-  } catch { return null; } finally { await file?.close(); }
 }
 
 export async function readEmptyJobs(hours = 24, root = process.env.ASHLR_RUNS_DIR?.trim() || join(homedir(), '.ashlr-runs'), worktrees = process.env.ASHLR_WT_DIR?.trim() || join(homedir(), 'Projects/ashlrai/wt'), now = Date.now(), options: { read?: EmptyJobsReader; family?: string; lane?: string; /** Include the matched sentence in `final` examples. Off by default: logs can hold private text; only the CLI asks. */ quote?: boolean; decide?: boolean; decider?: EmptyDecider } = {}): Promise<EmptyJobsReport | null> {

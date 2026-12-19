@@ -15,6 +15,8 @@
  * anything).
  */
 
+import { isRecord } from '../../../core/util/is-record.js';
+
 export const QUEUE_STATS_SCHEMA = 'queue.stats.v1' as const;
 
 /** The 11 stations in flow order (controller-design.md line 5); fix_main is the side station. */
@@ -91,10 +93,6 @@ export const LITTLE_DRIFT_PCT = 20;
 /** Pool ids are short slugs; anything else (tokens, URLs, paths) is rejected. */
 const POOL_ID = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 const SECRET_LIKE = /(sk-|ghp_|gho_|ghs_|github_pat_|xox[abp]-|phc_|bearer|token|secret|password|apikey|api_key)/i;
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
 
 export function isSafePoolId(id: string): boolean {
   return POOL_ID.test(id) && !SECRET_LIKE.test(id);

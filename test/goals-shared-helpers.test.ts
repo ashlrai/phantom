@@ -9,7 +9,6 @@ import {
   goalIdIdentity,
   goalIdsMatch,
   isGoalRecordObject,
-  isSha256Hex,
   isValidGoalId,
   isValidIsoTimestamp,
   parseIsoTimeMs,
@@ -46,10 +45,6 @@ describe('goals shared pure helpers', () => {
     expect(isValidGoalId('../escape')).toBe(false);
     expect(isValidGoalId('')).toBe(false);
     expect(isValidGoalId(123)).toBe(false);
-
-    expect(isSha256Hex('a'.repeat(64))).toBe(true);
-    expect(isSha256Hex('A'.repeat(64))).toBe(false);
-    expect(isSha256Hex('a'.repeat(63))).toBe(false);
 
     expect(parseIsoTimeMs('2026-01-02T03:04:05.000Z')).toBe(Date.parse('2026-01-02T03:04:05.000Z'));
     expect(parseIsoTimeMs('not-a-timestamp')).toBeNull();

@@ -50,6 +50,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { parseReadyMarketRows, readyEnvelopeSpec } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
+import { dumpsString } from './duplicate-request.js';
 
 /** The market reason code the replay records for a live precheck park. */
 export const PRECHECK_PARKED = 'precheck_parked';
@@ -67,37 +68,6 @@ const PARK_LANES = ['codex-personal', 'claude', 'devin', 'claude-api', 'codex-lo
 
 /** work_market.NAME — the repo column's bare-name shape. */
 const SPEC_REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-
-/**
- * json.dumps(ensure_ascii=True) string encoding: `"` and `\` escaped, the
- * \b \t \n \f \r short escapes, every other code point below 0x20 or at
- * 0x7f as \u00xx, ASCII printable verbatim, BMP non-ASCII as \uXXXX and
- * astral characters as UTF-16 surrogate pairs — all lowercase hex, '/' and
- * `'` never escaped. Iterating the string yields code points, so a lone
- * surrogate encodes as its own \uXXXX exactly like Python's. Same port
- * duplicate-request.ts carries for request_hash.
- */
-function dumpsString(value: string): string {
-  let out = '"';
-  for (const ch of value) {
-    const cp = ch.codePointAt(0)!;
-    if (ch === '"') out += '\\"';
-    else if (ch === '\\') out += '\\\\';
-    else if (ch === '\b') out += '\\b';
-    else if (ch === '\f') out += '\\f';
-    else if (ch === '\n') out += '\\n';
-    else if (ch === '\r') out += '\\r';
-    else if (ch === '\t') out += '\\t';
-    else if (cp < 0x20 || cp === 0x7f) out += `\\u${cp.toString(16).padStart(4, '0')}`;
-    else if (cp < 0x80) out += ch;
-    else if (cp <= 0xffff) out += `\\u${cp.toString(16).padStart(4, '0')}`;
-    else {
-      const v = cp - 0x10000;
-      out += `\\u${(0xd800 + (v >> 10)).toString(16)}\\u${(0xdc00 + (v & 0x3ff)).toString(16)}`;
-    }
-  }
-  return `${out}"`;
-}
 
 /**
  * Python's json.dumps float rendering (repr shortest round-trip): fixed

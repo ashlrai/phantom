@@ -23,7 +23,6 @@ export interface LeaderboardEntry {
   passRate: number;
 }
 export interface OutputReport { version: 1; entries: LeaderboardEntry[] }
-export interface Regression { lane: string; model: string; taskId: string; dimension: 'tests' | 'diffQuality' | 'instructions' }
 
 /** The task fields golden-output scoring reads (satisfied by GoldenTask and
  * the pass^k suite's PassKTask). */
@@ -70,21 +69,4 @@ export async function evaluateOutputs(tasks: GoldenTask[], lanes: EvalLane[]): P
   }
   entries.sort((a, b) => b.passRate - a.passRate || a.lane.localeCompare(b.lane) || a.model.localeCompare(b.model));
   return { version: 1, entries };
-}
-
-/** Compare only matching lane/model/task observations; missing observations are not failures. */
-export function outputRegressions(previous: OutputReport, current: OutputReport): Regression[] {
-  const alerts: Regression[] = [];
-  for (const entry of current.entries) {
-    const old = previous.entries.find(e => e.lane === entry.lane && e.model === entry.model);
-    if (!old) continue;
-    for (const score of entry.scores) {
-      const before = old.scores.find(s => s.taskId === score.taskId);
-      if (!before) continue;
-      for (const dimension of ['tests', 'diffQuality', 'instructions'] as const) {
-        if (before[dimension] && !score[dimension]) alerts.push({ lane: entry.lane, model: entry.model, taskId: score.taskId, dimension });
-      }
-    }
-  }
-  return alerts;
 }

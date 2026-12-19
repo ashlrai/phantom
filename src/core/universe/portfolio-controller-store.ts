@@ -3,9 +3,10 @@ import { join, resolve } from 'node:path';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { readImmutablePrivateRecords, writeImmutablePrivateRecord,
   type ImmutablePrivateRecordCodec, type ImmutablePrivateRecordStoreConfig } from '../util/immutable-private-record-store.js';
+import { isSha256Hex as hash } from '../util/sha256.js';
 import {
   canonical, defaultUniverseRoot, digest, hasExactDataKeys as exact, inspectPrivateDirectory,
-  isPlainObject as object, isSafeIntegerInRange, isSha256Hex as hash, isStrictIsoTimestamp as iso,
+  isPlainObject as object, isSafeIntegerInRange, isStrictIsoTimestamp as iso,
   isUniverseId as id, UNIVERSE_UUID_V4_RE as DISPATCH_ID,
 } from './artifacts.js';
 import { validateUniverseCampaignDeliveryPlan } from './campaign-delivery.js';

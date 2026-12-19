@@ -18,11 +18,12 @@
  */
 import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import {
   parseReadyMarketRows, readyAdmissionKey,
   type ReadyAdmission, type ReadyAdmissionReason,
 } from './unfed-market.js';
+import { realpathNonStrict } from './prompt-texts.js';
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
 export interface ReadyAdmissionIo {
@@ -53,35 +54,6 @@ async function probeIsFile(path: string): Promise<boolean> {
     return (await stat(path)).isFile();
   } catch {
     return false;
-  }
-}
-
-/**
- * os.path.realpath is non-strict: a missing tail resolves through its deepest
- * existing ancestor. Node's realpath rejects nonexistent paths outright, so
- * the dispatchd prompts-prefix check needs the walk for prompt cells naming
- * files not yet written — otherwise a missing custom prompt would compare
- * literal and wrongly keep the row's own path.
- */
-async function realpathNonStrict(
-  path: string,
-  resolveReal: (p: string) => Promise<string>,
-): Promise<string> {
-  try {
-    return await resolveReal(path);
-  } catch {
-    let dir = dirname(path);
-    let tail = basename(path);
-    for (;;) {
-      try {
-        return join(await resolveReal(dir), tail);
-      } catch {
-        const parent = dirname(dir);
-        if (parent === dir) return path;
-        tail = join(basename(dir), tail);
-        dir = parent;
-      }
-    }
   }
 }
 

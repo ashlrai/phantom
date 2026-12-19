@@ -3,7 +3,8 @@
  * This module performs no capture operations or filesystem reads. */
 import { posix } from 'node:path';
 import { types } from 'node:util';
-import { canonical, digest, isSha256Hex, MAX_ARTIFACT_BYTES, MAX_ARTIFACT_ENTRIES } from './artifacts.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonical, digest, MAX_ARTIFACT_BYTES, MAX_ARTIFACT_ENTRIES } from './artifacts.js';
 import { containsControlChars } from './input-guards.js';
 import { ownCaptureData } from './preparation-measurement-capture-store.js';
 import { parsePreparationMeasurementCalibration, type PreparationMeasurementCalibration } from './preparation-measurement-calibration.js';

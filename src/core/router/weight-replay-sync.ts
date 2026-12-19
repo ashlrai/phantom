@@ -48,8 +48,8 @@
  */
 import { join } from 'node:path';
 
-import { sha256Hex } from '../eval/dataset-jsonl.js';
 import { foldRouterEvalDataset } from '../eval/router-dataset.js';
+import { sha256Hex } from '../util/sha256.js';
 import {
   builtinRouterPolicy,
   evaluateRouterPolicy,

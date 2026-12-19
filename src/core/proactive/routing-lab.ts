@@ -13,7 +13,8 @@ import {
 import type { ProactiveResourceEvidenceResponse, ProactiveResourceEvidenceRow } from './resource-evidence-types.js';
 import type { OfflineChoiceAdapter, OfflineChoicePayload, RoutingLab, RoutingLabCandidate, RoutingLabCaseReceipt,
   RoutingLabCommand, RoutingLabEvaluation, RoutingLabOptions, RoutingLabTask } from './routing-lab-types.js';
-import { compareLex, hasPlainDataKeys, isCanonicalIsoTimestamp, isNonNegativeDecimal, isPlainDataObject, isSha256Hex, isUniqueStringList } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { compareLex, hasPlainDataKeys, isCanonicalIsoTimestamp, isNonNegativeDecimal, isPlainDataObject, isUniqueStringList } from './validation.js';
 
 const THRESHOLD = 0.8;
 const MAX_AGE_MS = 5 * 60_000;
