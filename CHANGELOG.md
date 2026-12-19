@@ -16,6 +16,13 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.20](https://github.com/ashlrai/phantom/compare/v4.0.19...v4.0.20) (2026-12-19)
+
+
+### Changes
+
+* **RQ-LF-TESTGAP-PHANTOM-121818186:** RQ-LF-TESTGAP-PHANTOM-121818186: testgap ([#14640](https://github.com/ashlrai/phantom/issues/14640)) ([c951278](https://github.com/ashlrai/phantom/commit/c9512789c77e0a5d813d3231dabc727e61765ab6))
+
 ## [Unreleased]
 
 ### Documentation
