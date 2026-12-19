@@ -30,7 +30,7 @@ describe('claims observation freshness', () => {
         reason: 'claims-observation-unreadable-or-stale' } });
   });
 
-  it.each([[[], 0], [[row], 1]] as const)('accepts fresh projections', async (claims, live) => {
+  it.each([[[], 0], [[row], 1]] as const)('accepts fresh projections, case %#', async (claims, live) => {
     const result = await check(stamp(now - PROCESS_SNAPSHOT_MAX_AGE_MS), [...claims]);
     expect(result).toMatchObject({ verdict: 'READY', missing: [], claims: { status: 'ok', live } });
   });
