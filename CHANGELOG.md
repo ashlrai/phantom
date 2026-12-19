@@ -16,6 +16,13 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.26](https://github.com/ashlrai/phantom/compare/v4.0.25...v4.0.26) (2026-12-19)
+
+
+### Fixes
+
+* **release:** verify tag-ref attestation when the tag is master HEAD ([#14720](https://github.com/ashlrai/phantom/issues/14720)) ([222e1a3](https://github.com/ashlrai/phantom/commit/222e1a3481f838810d79b8aa82ab9990f40a8a02))
+
 ## [Unreleased]
 
 ### Documentation
