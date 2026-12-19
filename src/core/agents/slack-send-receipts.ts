@@ -3,6 +3,7 @@
  * (`<stateRoot>/messages.json`) into evidence rows for `bindSlackReplies`.
  * Never throws, never writes, and never copies the digest or clientId.
  */
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
@@ -32,11 +33,22 @@ export interface SlackSendReceiptRead {
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+function storeAbsent(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+  }
+}
+
 export function readSlackSendReceipts(options: { stateRoot?: string } = {}): SlackSendReceiptRead {
   try {
     const path = join(options.stateRoot ?? join(ashlrHome(), 'fleet', 'slack-transport'), 'messages.json');
     const read = readPrivateFileCapped(path, MAX_STORE_BYTES);
-    if (read === null) return { state: 'missing', receipts: [] };
+    // Only an absent store is missing; one that exists but cannot be read as a
+    // private regular file (a directory, a symlink, an unreadable entry) is damaged evidence.
+    if (read === null) return { state: storeAbsent(path) ? 'missing' : 'degraded', receipts: [] };
     if (read.truncated) return { state: 'degraded', receipts: [] };
     const data: unknown = JSON.parse(read.text);
     if (!record(data) || data.version !== 1 || !record(data.messages)) return { state: 'degraded', receipts: [] };
