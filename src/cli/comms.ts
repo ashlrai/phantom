@@ -37,7 +37,6 @@ import { ashlrHome } from '../core/cloud/store.js';
 import { normalizeEmailDropAddress, readEmailDropConfig, writeEmailDropConfig } from '../core/comms/email-drop-config.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
 import { setTimeout as delay } from 'node:timers/promises';
-import { failureMessage } from './errors.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -300,7 +299,7 @@ async function cmdSendTest(): Promise<number> {
     console.log(`Test message sent via ${channel}.`);
     return 0;
   } else {
-    console.error(`error: the test message was not sent over ${channel}.\nWhy: the channel is enabled but could not deliver (bad token, chat id or handle).\nFix: run \`phm comms diagnose\` to see which setting is wrong, then \`phm comms send-test\` again.`);
+    console.error(`Send failed — check channel configuration (${channel}).`);
     return 1;
   }
 }
@@ -477,7 +476,7 @@ async function cmdDigest(force: boolean): Promise<number> {
     console.error('Digest queued but not sent yet — check the channel configuration (it retries on the next cycle).');
     return 1;
   } catch (err) {
-    console.error(failureMessage('digest', err, 'run `phm comms diagnose`, then retry `phm comms digest`.'));
+    console.error('digest failed:', err instanceof Error ? err.message : String(err));
     return 1;
   }
 }
@@ -535,7 +534,7 @@ async function cmdAskVision(): Promise<number> {
     console.error(`Leader memo ${memoId} is queued but was not delivered — check the Telegram configuration (it retries on the next cycle).`);
     return 1;
   } catch (err) {
-    console.error(failureMessage('ask-vision', err, 'run `phm comms diagnose`, then retry.'));
+    console.error('ask-vision failed:', err instanceof Error ? err.message : String(err));
     return 1;
   }
 }
@@ -546,7 +545,7 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
     return 2;
   }
   if (options.length === 0) {
-    console.error('error: `phm comms ask` needs at least one answer option.\nFix: add `-o` once per choice, e.g. `phm comms ask "Ship it?" -o yes -o no`.');
+    console.error('ask requires at least one -o option');
     return 2;
   }
 
@@ -577,7 +576,7 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
     console.log(`Question sent to ${dest}. Reply with a number (or tap a button) to answer.`);
     return 0;
   } else {
-    console.error('error: the question was not sent.\nWhy: the channel could not deliver, or an earlier question is still waiting for an answer.\nFix: run `phm comms status` to see what is outstanding, and `phm comms diagnose` to check the channel, then retry.');
+    console.error('Send failed — check channel config or an existing outstanding question may be blocking.');
     return 1;
   }
 }
@@ -971,7 +970,8 @@ async function cmdSetupTelegram(): Promise<number> {
       // Scrub token from any error message
       const errDesc = String((data as Record<string, unknown>)?.['description'] ?? 'unknown error')
         .split(token).join('[REDACTED]');
-      console.error(`error: Telegram refused the request (${errDesc}).\nWhy: the bot token is wrong, revoked, or the bot has a webhook set.\nFix: copy a fresh token from @BotFather, run \`phm comms setup-telegram\` again, then retry.`);
+      console.error(`getUpdates failed: ${errDesc}`);
+      console.error('Check that your bot token is correct.');
       return 1;
     }
 
@@ -1003,7 +1003,7 @@ async function cmdSetupTelegram(): Promise<number> {
     console.log('Paste the correct chat id into cfg.comms.telegram.chatId in ~/.ashlr/config.json.');
     return 0;
   } catch {
-    console.error('error: could not reach Telegram.\nWhy: the network is offline, blocked by a VPN or proxy, or api.telegram.org is down.\nFix: check with `curl -sI https://api.telegram.org`, then run `phm comms setup-telegram` again.');
+    console.error('Failed to call getUpdates — check your network connection.');
     return 1;
   }
 }
@@ -1032,7 +1032,7 @@ async function cmdAskMerges(): Promise<number> {
 
     return 0;
   } catch (err) {
-    console.error(failureMessage('ask-merges', err, 'run `phm comms diagnose`, then retry.'));
+    console.error('ask-merges failed:', err instanceof Error ? err.message : String(err));
     return 1;
   }
 }
