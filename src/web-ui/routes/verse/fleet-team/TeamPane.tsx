@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
 import type { PaneProps } from '../panes/pane-registry.js';
+import { teamPaneReadState } from './team-pane-read.js';
 import styles from './team.module.css';
 
 const PATH = '/api/verse/team/people';
@@ -41,11 +42,13 @@ export function TeamPane({ visible }: Pick<PaneProps, 'visible'>) {
     } catch { setMessage('Could not add this teammate. Check the details and try again.'); }
     finally { setSaving(false); }
   }
-  const directory = read.status === 'error' ? undefined : read.data;
+  const directory = read.data;
+  const readState = teamPaneReadState({ status: read.status, hasData: directory !== undefined, error: read.error, updatedAt: read.updatedAt, nowMs: Date.now() });
   return <section className={styles.root} aria-label="Team">
     <header className={styles.header}><h2>Team</h2>{!adding && <button onClick={() => { setAdding(true); setMessage(''); }}>Add teammate</button>}</header>
     <p>People, their agents, and their share of the pool. Only an owner can add a teammate. Nothing is ever sent for you.</p>
-    {!directory ? <p role="status">{read.status === 'error' ? 'Team is unavailable. Try again later.' : 'Reading team…'}</p> : <>
+    {!directory ? <p role="status">{readState.show === 'error-only' ? 'Team is unavailable. Try again later.' : 'Reading team…'}</p> : <>
+      {readState.failureNote && <p role="status">{readState.failureNote}</p>}
       {directory.orgState !== 'available' && <p>Pool contributions: {directory.orgState === 'unknown' ? 'unknown' : 'not configured'}.</p>}
       {directory.people.length > 0 && <p>Pool shares given out: {shareTotal(directory.people)}% of 100.</p>}
       {directory.people.length === 0 ? <p>No teammates yet. Add someone to get started.</p> : <ul className={styles.people}>{directory.people.map(person => <li className={styles.person} key={person.id}>

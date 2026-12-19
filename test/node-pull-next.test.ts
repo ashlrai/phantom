@@ -144,7 +144,9 @@ describe('phm node pull --json next', () => {
     try {
       const store = new MemoryStore();
       let now = 1_000_000;
-      const deps = { store, now: () => now, phmVersion: version, cliBinaryDeps: none };
+      // probeAuth pins the join's gh login check (an explicit --caps naming
+      // gh pays one); unstubbed it spawns the host's real `gh auth status`.
+      const deps = { store, now: () => now, phmVersion: version, cliBinaryDeps: none, probeAuth: () => 'ok' as const };
       lines.length = 0;
       expect(await cmdNodeFleet('join', ['--node', 'ghbox', '--owner', 'acme', '--caps', 'build,gh', '--json'], deps)).toBe(0);
       const session = lastJson(lines).session as number;

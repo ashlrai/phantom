@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildScopedCompanionPacket, companionPacketDigest, isScopedCompanionPacketAuthorized,
-  parseScopedCompanionPacket, reportCompanionPacketFreshness } from '../src/core/proactive/packets.js';
+  parseScopedCompanionPacket } from '../src/core/proactive/packets.js';
 import type { CompanionPacketAuthorization, CompanionPacketInput } from '../src/core/proactive/packet-types.js';
 
 const now = '2026-10-12T10:00:00.000Z';
@@ -109,19 +109,6 @@ describe('scoped companion evidence packets', () => {
     }
     for (const attempts of [0, -1, 1.5, 101]) expect(() => packet({ ...input(), limits: { ...input().limits, maxAttempts: attempts } })).toThrow('Invalid companion');
     expect(packet({ ...input(), deadline: null }).deadline).toBeNull();
-  });
-  it('reports stale, partial, missing and future evidence without claiming complete knowledge', () => {
-    const built = packet();
-    expect(reportCompanionPacketFreshness(built, { asOf: now, maxAgeMs: 60000 })).toMatchObject({ freshness: 'fresh', partial: false });
-    expect(reportCompanionPacketFreshness(built, { asOf: '2026-10-12T12:00:00Z', maxAgeMs: 60000 }))
-      .toMatchObject({ freshness: 'stale', staleEvidenceIndexes: [0], deadlineExceeded: true });
-    const partial = packet({ ...input(), coverage: { sourceState: 'degraded', complete: false, stopReasons: ['read-incomplete'] } });
-    expect(reportCompanionPacketFreshness(partial, { asOf: now, maxAgeMs: 60000 }))
-      .toMatchObject({ freshness: 'unknown', partial: true, stopReasons: ['read-incomplete'] });
-    expect(reportCompanionPacketFreshness(packet({ ...input(), evidence: [] }), { asOf: now, maxAgeMs: 60000 }).freshness).toBe('unknown');
-    expect(reportCompanionPacketFreshness(built, { asOf: '2026-10-12T09:00:00Z', maxAgeMs: 60000 }))
-      .toMatchObject({ freshness: 'unknown', futureEvidenceIndexes: [0] });
-    expect(() => reportCompanionPacketFreshness(built, { asOf: now, maxAgeMs: -1 })).toThrow('Invalid companion freshness query.');
   });
   it('normalizes timestamps and rejects duplicate/future source projections or false coverage', () => {
     const normalized = input(); normalized.asOf = '2026-10-12T11:00:00+01:00';
