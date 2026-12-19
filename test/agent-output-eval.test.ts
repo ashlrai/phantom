@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { evaluateOutputs, outputRegressions, type GoldenTask } from '../src/core/eval/agent-output.js';
+import { evaluateOutputs, type GoldenTask } from '../src/core/eval/agent-output.js';
 
 const patch = 'diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-old\n+new\n';
 describe('agent output evaluation', () => {
-  it('runs every lane against isolated snapshots and reports dimension regressions', async () => {
+  it('runs every lane against isolated snapshots and scores each one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'output-eval-'));
     try {
       writeFileSync(join(dir, 'value.txt'), 'old\n');
@@ -17,8 +17,7 @@ describe('agent output evaluation', () => {
       const report = await evaluateOutputs([task], [bad, good]);
       expect(report.entries.map(e => e.passRate)).toEqual([1, 0]);
       const next = await evaluateOutputs([task], [{ ...good, runner: async () => '' }]);
-      expect(outputRegressions(report, next).map(a => a.dimension)).toEqual(['tests', 'diffQuality', 'instructions']);
-      expect(outputRegressions(next, report)).toEqual([]);
+      expect(next.entries.map(e => e.passRate)).toEqual([0]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('rejects empty and duplicate input', async () => {

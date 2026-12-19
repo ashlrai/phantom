@@ -24,6 +24,7 @@ import { touchMutationHold } from '../../../data/auth-store.js';
 import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { isRemoteMobileMode } from '../../../data/remote-mode.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const FLEET_RUNS_PATH = '/api/verse/fleet/runs';
 export const FLEET_RUNS_INBOX_PATH = '/api/verse/fleet/runs/inbox';
@@ -76,7 +77,6 @@ export interface FleetRunsLite {
   inbox: FleetRunsInboxEntry[];
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === 'string';
 const strOrNull = (v: unknown): v is string | null => v === null || str(v);
 const numOrNull = (v: unknown): v is number | null => v === null || (typeof v === 'number' && Number.isFinite(v));

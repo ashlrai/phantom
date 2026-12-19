@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { FULL_CRON } from '../scripts/ci-master-full.mjs';
 import {
   CLOUD_CAP, SUMMARY_TITLE, affectedFromPaths, buildPreflightReport, chooseRunList,
-  coveredByExistingRun, fixupLine, interpretRun, isRunnableTest, loadHistory, mergeRuns, planSummary,
-  planTestIssues, preflightLineId, redsFromVitestReport, releaseOwed, repoTestPath, testPathsInText,
+  coveredByExistingRun, fixupLine, interpretRun, isRunnableTest, knownFromRun, knownRedsFromIssues, loadHistory,
+  mergeRuns, planSummary, planTestIssues, preflightLineId, redsFromJobLog, redsFromVitestReport, releaseOwed,
+  repoTestPath, stripRunnerTimestamps, testPathsInText,
 } from '../scripts/preflight-fixer.mjs';
 
 const sha = 'a'.repeat(40);
@@ -181,4 +182,83 @@ test('preflight writes issues and labels only', () => {
 test('plan degrades to fallback selection when CI history is unavailable', async () => {
   const failing = async () => { throw new Error('CI metadata unavailable; refusing unverified full evidence'); };
   assert.deepEqual(await loadHistory('ashlrai/phantom', failing), { latest: null, green: null, evidence: [], capped: true });
+});
+
+// Shapes copied from a hosted master full-suite job log: a runner timestamp,
+// ANSI colour codes, the vitest project tag, then the failing test file.
+const ESC = '\u001b';
+const stamp = '2026-12-18T22:09:11.4821936Z ';
+function vitestFail(project, file, name) {
+  return `${stamp}${ESC}[41m${ESC}[1m FAIL ${ESC}[22m${ESC}[49m ${ESC}[30m${ESC}[42m ${project} ${ESC}[49m${ESC}[39m ${file}${ESC}[2m > ${ESC}[22m${name}`;
+}
+const fullSuiteLog = [
+  `${stamp}${ESC}[22m${ESC}[39mFAIL binary asset check: locked.png: unreadable: EACCES: permission denied`,
+  `${stamp}${ESC}[90mstdout${ESC}[2m | test/verify-changed-shell-check.test.ts${ESC}[2m > ${ESC}[22mrunShellSyntaxCheck > returns false and reports FAIL on a non-zero interpreter result`,
+  vitestFail('real-io', 'test/site-seo.test.ts', 'static site SEO contract > the sitemap builder check agrees with the committed sitemap'),
+  vitestFail('unit', 'test/fleet-verb-catalog-effect.test.ts', 'fleet verb catalog effect inference > marks reads as read'),
+  `${stamp} Test Files  2 failed | 565 passed (566)`,
+].join('\n');
+
+test('job log reds survive the runner timestamp prefix', () => {
+  assert.equal(stripRunnerTimestamps(`${stamp}hello\n${stamp}world`), 'hello\nworld');
+  assert.equal(stripRunnerTimestamps('\uFEFF2026-12-18T22:09:11Z FAIL x'), 'FAIL x');
+  assert.equal(stripRunnerTimestamps(null), '');
+  assert.deepEqual(redsFromJobLog(fullSuiteLog), ['test/fleet-verb-catalog-effect.test.ts', 'test/site-seo.test.ts']);
+  assert.deepEqual(redsFromJobLog(`${stamp}all green`), []);
+});
+
+test('the summary issue is not a source of known reds', () => {
+  const summaryBody = `Preflight on master f6416ef selected 120 tests, ran 40, red 0.\n\n\`\`\`json\n${JSON.stringify({
+    predicted: { affected: ['test/stale-prediction.test.ts', 'test/another-stale.test.ts'] },
+  })}\n\`\`\``;
+  const issues = [
+    { number: 6404, title: SUMMARY_TITLE, body: summaryBody },
+    { number: 3, title: '[P0 fix-forward] RQ-PREFLIGHT-test-old.test.ts', body: 'Test file: test/old.test.ts' },
+    { number: 14497, title: '[P0 fix-forward] full suite red on 9d7f2eb', body: 'failing: test/m30.ci.test.ts' },
+  ];
+  assert.deepEqual(knownRedsFromIssues(issues), ['test/old.test.ts', 'test/m30.ci.test.ts']);
+  assert.deepEqual(knownRedsFromIssues([]), []);
+  assert.deepEqual(knownRedsFromIssues(undefined), []);
+});
+
+test('latest full run reds come from red job logs before annotations', () => {
+  const jobs = [
+    { id: 11, name: 'Linux exhaustive (2/12)', conclusion: 'failure' },
+    { id: 12, name: 'CI (Node 22, ubuntu, authority 3/3)', conclusion: 'failure' },
+    { id: 13, name: 'Linux exhaustive (1/12)', conclusion: 'success' },
+    { id: 14, name: 'Mac exhaustive (1/4)', conclusion: 'cancelled' },
+  ];
+  const logsRead = [];
+  const readLog = (id) => {
+    logsRead.push(id);
+    if (id === 11) return fullSuiteLog;
+    if (id === 14) throw new Error('log expired');
+    return `${stamp}lint only`;
+  };
+  const readAnnotations = (id) => (id === '12'
+    ? [{ path: 'test/surface-owner-exact-reference-1218s16.test.ts', message: 'Unexpected newline' }]
+    : [{ path: '.github', message: 'Process completed with exit code 1.' }]);
+  const run = { status: 'completed', qualified: false };
+  const known = knownFromRun(run, jobs, { readLog, readAnnotations });
+  assert.deepEqual(logsRead, [11, 12, 14]);
+  assert.deepEqual(known.paths, [
+    'test/fleet-verb-catalog-effect.test.ts', 'test/site-seo.test.ts', 'test/surface-owner-exact-reference-1218s16.test.ts',
+  ]);
+  assert.deepEqual(known.jobs.map((job) => job.name), [
+    'Linux exhaustive (2/12)', 'CI (Node 22, ubuntu, authority 3/3)', 'Mac exhaustive (1/4)',
+  ]);
+  assert.deepEqual(knownFromRun(null, [], { readLog, readAnnotations }), { paths: [], jobs: [] });
+});
+
+test('real full-suite reds run even when an old summary lists more stale paths than the cap', () => {
+  const stale = Array.from({ length: CLOUD_CAP + 80 }, (_, i) => `test/stale-${i}.test.ts`);
+  const issues = [{ number: 6404, title: SUMMARY_TITLE, body: stale.join('\n') }];
+  const fromRun = knownFromRun({ status: 'completed', qualified: false }, [{ id: 11, name: 'Linux exhaustive (2/12)', conclusion: 'failure' }], {
+    readLog: () => fullSuiteLog, readAnnotations: () => [],
+  });
+  const choice = chooseRunList({ knownReds: [...fromRun.paths, ...knownRedsFromIssues(issues)], candidates: stale });
+  assert.ok(choice.ran.includes('test/site-seo.test.ts'));
+  assert.ok(choice.ran.includes('test/fleet-verb-catalog-effect.test.ts'));
+  assert.deepEqual(choice.ran.slice(0, 2), ['test/fleet-verb-catalog-effect.test.ts', 'test/site-seo.test.ts']);
+  assert.equal(choice.ran.length, CLOUD_CAP);
 });

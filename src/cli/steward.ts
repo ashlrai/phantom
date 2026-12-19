@@ -1,29 +1,15 @@
 /** `phm steward` — disk/log guardrails for agent CLIs (dry run by default). */
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { closeSync, existsSync, lstatSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { stewardSchedule, type ScheduleUnit } from '../core/steward/schedule.js';
+import { scheduleDirectory } from './fleet-self-tick-schedule.js';
 
 const USAGE = 'Usage: phm steward disk [--apply] [--json] | phm steward schedule [--install] [--apply] [--hour 0-23]';
 const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
-
-/** Create only real directories below HOME; never follow a linked config root. */
-function scheduleDirectory(path: string, home: string): void {
-  const root = lstatSync(home);
-  if (!root.isDirectory() || root.isSymbolicLink()) throw new Error('Refusing linked HOME.');
-  let current = home;
-  for (const part of relative(home, path).split('/')) {
-    if (part === '..') throw new Error('Schedule directory must be inside HOME.');
-    current = join(current, part);
-    try { mkdirSync(current, { mode: 0o700 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    const stat = lstatSync(current);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`Refusing linked schedule directory: ${current}`);
-  }
-}
 
 /** POSIX single-quote a word so a printed fix command pastes safely into a shell. */
 function shellWord(word: string): string {

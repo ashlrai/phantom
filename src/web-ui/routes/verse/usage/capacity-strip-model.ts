@@ -36,6 +36,7 @@ import { seatReopensAt, seatSubscription, type SeatCapacityClass, type SeatWindo
 import { visibleWindows, windowNote } from './provider-windows.js';
 import type { WindowPeriod } from './window-period.js';
 import { SEAT_CAPACITY_WORD } from '../verse-model.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export type { SeatCapacityClass };
 
@@ -347,10 +348,6 @@ function collapsedLocal(seats: readonly VerseSeat[], health: ReadonlyMap<string,
 // view shares, and the rule is the module's own: a source that cannot be
 // read makes the row say LESS, never crash and never invent. A bad entry is
 // dropped on its own; the rest of the source still speaks.
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const nullablePercent = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 

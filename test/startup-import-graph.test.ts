@@ -174,6 +174,22 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(5);
   });
 
+  it('keeps the task router off phm select and the comms and bus status readers', () => {
+    // The bandit needs one constant from learned-router.ts, and comms-agent
+    // run.ts routes a lane only when no lane is injected.
+    for (const [root, budget, before] of [
+      ['src/cli/select.ts', 200, 420],
+      ['src/cli/comms-agent.ts', 250, 481],
+      ['src/cli/fleet-bus-status.ts', 400, 604],
+    ] as const) {
+      const { files } = startupClosure([root]);
+      expect(files, `${root} loads src/core/run/router.ts again`).not.toContain('src/core/run/router.ts');
+      expect(files, `${root} loads src/core/run/learned-router.ts again`).not.toContain('src/core/run/learned-router.ts');
+      // `before` source modules while the router graph was static.
+      expect(files.size, `${root} was ${before}`).toBeLessThan(budget);
+    }
+  });
+
   it('keeps the message reader off phm bus post, tail and ack', () => {
     // Agents post and tail on every job. The log needs agent-log.ts and the
     // --since parser, which used to live in the message reader.
@@ -194,6 +210,17 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect([...packages]).not.toContain('tar');
     // 303 source modules while the world reader was a static import, 18 after.
     expect(files.size).toBeLessThan(30);
+  });
+
+  it('keeps the world reader off the inbox and work-mine verbs that read leader-office assignments', () => {
+    // unified-inbox.ts imports readLeaderOfficePending from leader-office.ts,
+    // which used to import the world reader statically for one async call.
+    const { files } = startupClosure(['src/core/agents/leader-office.ts']);
+    expect(files, 'leader-office.ts loads the world reader again').not.toContain('src/core/world/read.ts');
+    // 310 source modules while the world reader was a static import, 65 after.
+    expect(files.size).toBeLessThan(100);
+    const inbox = startupClosure(['src/cli/comms-inbox.ts']);
+    expect(inbox.files, 'phm comms inbox loads the world reader again').not.toContain('src/core/world/read.ts');
   });
 
   it('keeps the web API router off every API handler that only writes a response', () => {

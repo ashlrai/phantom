@@ -14,6 +14,7 @@
 import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { FLEET_RUNS_INBOX_PATH } from './runs-queries.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 /** The read route's own cap — a larger limit is clamped, never an error. */
 export const INBOX_READ_LIMIT_MAX = 200;
@@ -40,7 +41,6 @@ export interface FleetInboxReadLite {
   entries: FleetInboxReadEntry[];
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const strOrNull = (v: unknown): v is string | null => v === null || str(v);

@@ -30,6 +30,7 @@ import { getFleetJobChanges, type FleetJobChangesV1 } from './runs-job-changes.j
 import { readFleetRunsDirState } from './runs-dir-state.js';
 import { isFleetJobId } from './runs-job-detail.js';
 import { repoIdentityOfPath } from './repo-identity.js';
+import { isRecord } from '../util/is-record.js';
 
 const GH_BIN = 'gh';
 const GH_TIMEOUT_MS = 15_000;
@@ -91,8 +92,6 @@ const realGh: OutsidePrsGhRunner = (cwd, args) =>
       resolveOut(null);
     }
   });
-
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function safeJson(raw: string | null): unknown {
   if (!raw || raw.length > MAX_JSON_CHARS) return null;
@@ -198,7 +197,8 @@ async function defaultRunningJobs(runsDir: string): Promise<{ jobs: string[]; de
   return { jobs: state.claimed.map((c) => c.job), degraded: state.sources.claimed === 'degraded' };
 }
 
-async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+/** Order-preserving map with at most `limit` calls in flight; shared with outside-pr-outcomes. */
+export async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length) as R[];
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
