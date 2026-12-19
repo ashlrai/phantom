@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.25 |
-| Latest dated changelog release (2026-12-19) | 4.0.25 |
+| Source package | 4.0.26 |
+| Latest dated changelog release (2026-12-19) | 4.0.26 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -229,6 +229,13 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.26] - 2026-12-19
+
+
+### Fixes
+
+* **release:** verify tag-ref attestation when the tag is master HEAD ([#14720](https://github.com/ashlrai/phantom/issues/14720)) ([222e1a3](https://github.com/ashlrai/phantom/commit/222e1a3481f838810d79b8aa82ab9990f40a8a02))
 
 ## [4.0.25] - 2026-12-19
 
