@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.24 |
-| Latest dated changelog release (2026-12-19) | 4.0.24 |
+| Source package | 4.0.25 |
+| Latest dated changelog release (2026-12-19) | 4.0.25 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,47 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.25](https://github.com/ashlrai/phantom/compare/v4.0.24...v4.0.25) (2026-12-19)
-
-
-### Fixes
-
-* **ci:** send scoped GitHub API auth headers in phm.dev freshness check ([#14623](https://github.com/ashlrai/phantom/issues/14623)) ([74ddcb3](https://github.com/ashlrai/phantom/commit/74ddcb395e8924c640c2aeadf67827cdab80cc40))
-* **site:** regenerate the sitemap in the release sync ([#6404](https://github.com/ashlrai/phantom/issues/6404)) ([#14666](https://github.com/ashlrai/phantom/issues/14666)) ([0047c88](https://github.com/ashlrai/phantom/commit/0047c88a02cefe44f7b5399d33acad436f96a64c))
-
-
-### Changes
-
-* **RQ-LF-CONSOLIDATE-PHANTOM-1218182420:** RQ-LF-CONSOLIDATE-PHANTOM-1218182420 ([#14710](https://github.com/ashlrai/phantom/issues/14710)) ([fd2aa85](https://github.com/ashlrai/phantom/commit/fd2aa855480ab47ba071a52f072a87d039588563))
-* RQ-LF-ERRMSG-PHANTOM-1218014315 (replaces [#14583](https://github.com/ashlrai/phantom/issues/14583)) ([#14703](https://github.com/ashlrai/phantom/issues/14703)) ([2e00c64](https://github.com/ashlrai/phantom/commit/2e00c64a00c24a7f9badee772ca4bf61886ad63c))
-* **RQ-LF-ERRMSG-PHANTOM-1219055149:** RQ-LF-ERRMSG-PHANTOM-1219055149 ([#14715](https://github.com/ashlrai/phantom/issues/14715)) ([f9e2f82](https://github.com/ashlrai/phantom/commit/f9e2f82254b471b7ebfa28a6e77be2e4de4a481f))
-* RQ-LF-ERRMSG-PHANTOM-1219055763 (replaces [#14691](https://github.com/ashlrai/phantom/issues/14691)) ([#14716](https://github.com/ashlrai/phantom/issues/14716)) ([ef94ebb](https://github.com/ashlrai/phantom/commit/ef94ebb9cfa937d016c709f985a23beaac1f7244))
-* RQ-LF-TESTGAP-PHANTOM-1218033036 (replaces [#14593](https://github.com/ashlrai/phantom/issues/14593)) ([#14705](https://github.com/ashlrai/phantom/issues/14705)) ([50cebde](https://github.com/ashlrai/phantom/commit/50cebde78b7025d7fe8e0956dae7e43a2407ffb0))
-* RQ-PHX-APIPOOLSSNAPSHOT1216S56 (replaces [#14658](https://github.com/ashlrai/phantom/issues/14658)) ([#14713](https://github.com/ashlrai/phantom/issues/14713)) ([7c76fe4](https://github.com/ashlrai/phantom/commit/7c76fe4f506c2e98809ff5d9aa252f4dafe6d654))
-* RQ-PHX-BRIDGEHTTPFRESH1218S4 (replaces [#14577](https://github.com/ashlrai/phantom/issues/14577)) ([#14701](https://github.com/ashlrai/phantom/issues/14701)) ([6c76327](https://github.com/ashlrai/phantom/commit/6c763273d24f0e3135ae1be3c6fb399fac3d110c))
-* RQ-PHX-BRIDGEREPLYREASON1218S9 (replaces [#14587](https://github.com/ashlrai/phantom/issues/14587)) ([#14704](https://github.com/ashlrai/phantom/issues/14704)) ([b70a80f](https://github.com/ashlrai/phantom/commit/b70a80f24f4524b87174431012877a83450f4abf))
-* RQ-PHX-DOTPACKETELAPSED1218S19 (replaces [#14601](https://github.com/ashlrai/phantom/issues/14601)) ([#14706](https://github.com/ashlrai/phantom/issues/14706)) ([07fa5f0](https://github.com/ashlrai/phantom/commit/07fa5f0aabbe106ba767114135dafc2ce316d1c5))
-* RQ-PHX-IDENTITYAGEBOUND1218S5 (replaces [#14579](https://github.com/ashlrai/phantom/issues/14579)) ([#14702](https://github.com/ashlrai/phantom/issues/14702)) ([12d362d](https://github.com/ashlrai/phantom/commit/12d362d986d5124f57d3174bfffd64f3bb315252))
-* RQ-PHX-LAUNCHREPEATTELLC1520 (replaces [#14653](https://github.com/ashlrai/phantom/issues/14653)) ([#14712](https://github.com/ashlrai/phantom/issues/14712)) ([b449321](https://github.com/ashlrai/phantom/commit/b449321d064249270c745240ea9b429add81ce8e))
-* **RQ-PHX-SLACKARGVQUAL1218S36:** Qualification receipt — RQ-PHX-SLACKARGVQUAL1218S36 ([#14718](https://github.com/ashlrai/phantom/issues/14718)) ([8b0657a](https://github.com/ashlrai/phantom/commit/8b0657a8e0638a18f011c30e3132a305cd4b3303))
-* RQ-PHX-SLACKEVIDENCEARGV1218S35 (replaces [#14620](https://github.com/ashlrai/phantom/issues/14620)) ([#14707](https://github.com/ashlrai/phantom/issues/14707)) ([7c58c36](https://github.com/ashlrai/phantom/commit/7c58c36e887cf2ab799946639dd13f5cee431960))
-* **RQ-PHX-SLACKLADDERTELLC1512:** RQ-PHX-SLACKLADDERTELLC1512 ([#14709](https://github.com/ashlrai/phantom/issues/14709)) ([c2a46aa](https://github.com/ashlrai/phantom/commit/c2a46aa55915797434ba0d1bd6af16f7b0af6e12))
-* RQ-PHX-SLACKLINEREADC1513 (replaces [#14649](https://github.com/ashlrai/phantom/issues/14649)) ([#14711](https://github.com/ashlrai/phantom/issues/14711)) ([d2ff360](https://github.com/ashlrai/phantom/commit/d2ff36055cb325e9e5c78d4ed4d9e300a4e7b70f))
-* RQ-PHX-SLACKNONFILE1219S4 (replaces [#14672](https://github.com/ashlrai/phantom/issues/14672)) ([#14714](https://github.com/ashlrai/phantom/issues/14714)) ([43704e1](https://github.com/ashlrai/phantom/commit/43704e12f97e28657067780962b18e4d79bd9195))
-* **RQ-PHX-SLACKSNAPSHOTREFUSAL1218S41:** Slack snapshot refusal handoff ([#14708](https://github.com/ashlrai/phantom/issues/14708)) ([38f24f3](https://github.com/ashlrai/phantom/commit/38f24f391c188076243576636d1afd19152a66de))
-* **RQ-PHX-SLACKSTATUSCAUSE1218S28:** BRIDGE_NOTES ([#14611](https://github.com/ashlrai/phantom/issues/14611)) ([ca11ddc](https://github.com/ashlrai/phantom/commit/ca11ddcfd3f9670f76aad1a7ddf6990f35c8134e))
-* RQ-PHX-TEAMROWKEEPC1544 (replaces [#14694](https://github.com/ashlrai/phantom/issues/14694)) ([#14717](https://github.com/ashlrai/phantom/issues/14717)) ([3f04aa3](https://github.com/ashlrai/phantom/commit/3f04aa366e25de7334d362026fddf8fb643b3d6c))
-
-
-### Maintenance
-
-* **deps:** remediate remaining universe-site Dependabot alerts ([#14632](https://github.com/ashlrai/phantom/issues/14632)) ([449f19d](https://github.com/ashlrai/phantom/commit/449f19df469213ed4804b78fc49201940e112a7d))
-
-
-### CI
-
-* **fast-gate:** prefetch the head's blobs in one packed download ([#14636](https://github.com/ashlrai/phantom/issues/14636)) ([1bba042](https://github.com/ashlrai/phantom/commit/1bba04267a818e368603b2d5a4b002e0fc91d5c8))
 
 ## [Unreleased]
 
@@ -270,6 +229,47 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.25] - 2026-12-19
+
+
+### Fixes
+
+* **ci:** send scoped GitHub API auth headers in phm.dev freshness check ([#14623](https://github.com/ashlrai/phantom/issues/14623)) ([74ddcb3](https://github.com/ashlrai/phantom/commit/74ddcb395e8924c640c2aeadf67827cdab80cc40))
+* **site:** regenerate the sitemap in the release sync ([#6404](https://github.com/ashlrai/phantom/issues/6404)) ([#14666](https://github.com/ashlrai/phantom/issues/14666)) ([0047c88](https://github.com/ashlrai/phantom/commit/0047c88a02cefe44f7b5399d33acad436f96a64c))
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1218182420:** RQ-LF-CONSOLIDATE-PHANTOM-1218182420 ([#14710](https://github.com/ashlrai/phantom/issues/14710)) ([fd2aa85](https://github.com/ashlrai/phantom/commit/fd2aa855480ab47ba071a52f072a87d039588563))
+* RQ-LF-ERRMSG-PHANTOM-1218014315 (replaces [#14583](https://github.com/ashlrai/phantom/issues/14583)) ([#14703](https://github.com/ashlrai/phantom/issues/14703)) ([2e00c64](https://github.com/ashlrai/phantom/commit/2e00c64a00c24a7f9badee772ca4bf61886ad63c))
+* **RQ-LF-ERRMSG-PHANTOM-1219055149:** RQ-LF-ERRMSG-PHANTOM-1219055149 ([#14715](https://github.com/ashlrai/phantom/issues/14715)) ([f9e2f82](https://github.com/ashlrai/phantom/commit/f9e2f82254b471b7ebfa28a6e77be2e4de4a481f))
+* RQ-LF-ERRMSG-PHANTOM-1219055763 (replaces [#14691](https://github.com/ashlrai/phantom/issues/14691)) ([#14716](https://github.com/ashlrai/phantom/issues/14716)) ([ef94ebb](https://github.com/ashlrai/phantom/commit/ef94ebb9cfa937d016c709f985a23beaac1f7244))
+* RQ-LF-TESTGAP-PHANTOM-1218033036 (replaces [#14593](https://github.com/ashlrai/phantom/issues/14593)) ([#14705](https://github.com/ashlrai/phantom/issues/14705)) ([50cebde](https://github.com/ashlrai/phantom/commit/50cebde78b7025d7fe8e0956dae7e43a2407ffb0))
+* RQ-PHX-APIPOOLSSNAPSHOT1216S56 (replaces [#14658](https://github.com/ashlrai/phantom/issues/14658)) ([#14713](https://github.com/ashlrai/phantom/issues/14713)) ([7c76fe4](https://github.com/ashlrai/phantom/commit/7c76fe4f506c2e98809ff5d9aa252f4dafe6d654))
+* RQ-PHX-BRIDGEHTTPFRESH1218S4 (replaces [#14577](https://github.com/ashlrai/phantom/issues/14577)) ([#14701](https://github.com/ashlrai/phantom/issues/14701)) ([6c76327](https://github.com/ashlrai/phantom/commit/6c763273d24f0e3135ae1be3c6fb399fac3d110c))
+* RQ-PHX-BRIDGEREPLYREASON1218S9 (replaces [#14587](https://github.com/ashlrai/phantom/issues/14587)) ([#14704](https://github.com/ashlrai/phantom/issues/14704)) ([b70a80f](https://github.com/ashlrai/phantom/commit/b70a80f24f4524b87174431012877a83450f4abf))
+* RQ-PHX-DOTPACKETELAPSED1218S19 (replaces [#14601](https://github.com/ashlrai/phantom/issues/14601)) ([#14706](https://github.com/ashlrai/phantom/issues/14706)) ([07fa5f0](https://github.com/ashlrai/phantom/commit/07fa5f0aabbe106ba767114135dafc2ce316d1c5))
+* RQ-PHX-IDENTITYAGEBOUND1218S5 (replaces [#14579](https://github.com/ashlrai/phantom/issues/14579)) ([#14702](https://github.com/ashlrai/phantom/issues/14702)) ([12d362d](https://github.com/ashlrai/phantom/commit/12d362d986d5124f57d3174bfffd64f3bb315252))
+* RQ-PHX-LAUNCHREPEATTELLC1520 (replaces [#14653](https://github.com/ashlrai/phantom/issues/14653)) ([#14712](https://github.com/ashlrai/phantom/issues/14712)) ([b449321](https://github.com/ashlrai/phantom/commit/b449321d064249270c745240ea9b429add81ce8e))
+* **RQ-PHX-SLACKARGVQUAL1218S36:** Qualification receipt — RQ-PHX-SLACKARGVQUAL1218S36 ([#14718](https://github.com/ashlrai/phantom/issues/14718)) ([8b0657a](https://github.com/ashlrai/phantom/commit/8b0657a8e0638a18f011c30e3132a305cd4b3303))
+* RQ-PHX-SLACKEVIDENCEARGV1218S35 (replaces [#14620](https://github.com/ashlrai/phantom/issues/14620)) ([#14707](https://github.com/ashlrai/phantom/issues/14707)) ([7c58c36](https://github.com/ashlrai/phantom/commit/7c58c36e887cf2ab799946639dd13f5cee431960))
+* **RQ-PHX-SLACKLADDERTELLC1512:** RQ-PHX-SLACKLADDERTELLC1512 ([#14709](https://github.com/ashlrai/phantom/issues/14709)) ([c2a46aa](https://github.com/ashlrai/phantom/commit/c2a46aa55915797434ba0d1bd6af16f7b0af6e12))
+* RQ-PHX-SLACKLINEREADC1513 (replaces [#14649](https://github.com/ashlrai/phantom/issues/14649)) ([#14711](https://github.com/ashlrai/phantom/issues/14711)) ([d2ff360](https://github.com/ashlrai/phantom/commit/d2ff36055cb325e9e5c78d4ed4d9e300a4e7b70f))
+* RQ-PHX-SLACKNONFILE1219S4 (replaces [#14672](https://github.com/ashlrai/phantom/issues/14672)) ([#14714](https://github.com/ashlrai/phantom/issues/14714)) ([43704e1](https://github.com/ashlrai/phantom/commit/43704e12f97e28657067780962b18e4d79bd9195))
+* **RQ-PHX-SLACKSNAPSHOTREFUSAL1218S41:** Slack snapshot refusal handoff ([#14708](https://github.com/ashlrai/phantom/issues/14708)) ([38f24f3](https://github.com/ashlrai/phantom/commit/38f24f391c188076243576636d1afd19152a66de))
+* **RQ-PHX-SLACKSTATUSCAUSE1218S28:** BRIDGE_NOTES ([#14611](https://github.com/ashlrai/phantom/issues/14611)) ([ca11ddc](https://github.com/ashlrai/phantom/commit/ca11ddcfd3f9670f76aad1a7ddf6990f35c8134e))
+* RQ-PHX-TEAMROWKEEPC1544 (replaces [#14694](https://github.com/ashlrai/phantom/issues/14694)) ([#14717](https://github.com/ashlrai/phantom/issues/14717)) ([3f04aa3](https://github.com/ashlrai/phantom/commit/3f04aa366e25de7334d362026fddf8fb643b3d6c))
+
+
+### Maintenance
+
+* **deps:** remediate remaining universe-site Dependabot alerts ([#14632](https://github.com/ashlrai/phantom/issues/14632)) ([449f19d](https://github.com/ashlrai/phantom/commit/449f19df469213ed4804b78fc49201940e112a7d))
+
+
+### CI
+
+* **fast-gate:** prefetch the head's blobs in one packed download ([#14636](https://github.com/ashlrai/phantom/issues/14636)) ([1bba042](https://github.com/ashlrai/phantom/commit/1bba04267a818e368603b2d5a4b002e0fc91d5c8))
 
 ## [4.0.24] - 2026-12-19
 
