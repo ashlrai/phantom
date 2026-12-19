@@ -21,7 +21,8 @@ export interface FleetBridgeCheckApiDeps {
 
 export function createFleetBridgeCheckApi(deps: FleetBridgeCheckApiDeps = {}): ApiModule {
   const read = deps.read ?? (() => readFleetBridgeCheck());
-  const now = deps.now ?? (() => new Date());
+  // Date.now() keeps the response clock on the same seam as the readers' clocks.
+  const now = deps.now ?? (() => new Date(Date.now()));
   return async (_ctx, _req, res, path, method) => {
     if (path !== VERSE_FLEET_BRIDGE_CHECK_PATH) return false;
     if (method !== 'GET') {
