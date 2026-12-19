@@ -12,6 +12,7 @@
  */
 
 import { loadConfig } from '../core/config.js';
+import { failureMessage } from './errors.js';
 
 /** Printed (to stderr, so the snapshot on stdout stays script-clean) on every run. */
 export const DIRECTOR_RETIRED_NOTICE =
@@ -40,8 +41,8 @@ strategic brain. Read its memo with \`ashlr leader show\`; talk to it with
   let cfg;
   try {
     cfg = loadConfig();
-  } catch {
-    console.error('director: failed to load config');
+  } catch (error) {
+    console.error(failureMessage('director: loading config', error, 'run `phm config list` to see the problem, or move ~/.ashlr/config.json aside and run `phm doctor`.'));
     return 1;
   }
 
@@ -50,8 +51,7 @@ strategic brain. Read its memo with \`ashlr leader show\`; talk to it with
     console.log(await runDirectorDryRun(cfg));
     return 0;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`director failed: ${msg}`);
+    console.error(failureMessage('director', err, 'run `phm doctor`, then retry.'));
     return 1;
   }
 }

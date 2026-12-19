@@ -322,6 +322,16 @@ export function cliErrorMessage(error: unknown): string {
   return scrubSecrets(hint ? `${base}\nWhy: ${hint.why}\nFix: ${hint.fix}` : base);
 }
 
+/**
+ * "<what> failed" line for a caught error: the scrubbed cause (with Why/Fix
+ * when the failure is recognised) and, when it is not, the caller's own fix so
+ * the line never ends without a next step. Stack frames stay under `--debug`.
+ */
+export function failureMessage(what: string, error: unknown, fix: string): string {
+  const cause = cliErrorMessage(error);
+  return `${what} failed: ${cause}${/\nFix: /.test(cause) ? '' : `\nFix: ${fix}`}`;
+}
+
 export function isCliDebug(): boolean {
   return process.argv[2] === '--debug';
 }
