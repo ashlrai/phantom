@@ -43,7 +43,7 @@ export async function calibrationInventory(root, specs) {
     assert.equal(realpathSync(path), path, 'noncanonical collected test');
     assert.ok(lstatSync(path).isFile(), 'nonregular collected test');
     const project = spec.project.name;
-    assert.equal(project, realIO.has(file) ? 'real-io' : 'unit', 'collected project differs');
+    assert.equal(project === 'unit-shared' ? 'unit' : project, realIO.has(file) ? 'real-io' : 'unit', 'collected project differs');
     return { file, project, sha256: digest(readFileSync(path)) };
   });
   assert.deepEqual([...seen].sort(), expected.map(({ path }) => path).sort(), 'incomplete collected inventory');

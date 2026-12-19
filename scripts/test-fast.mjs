@@ -16,7 +16,7 @@ try {
   rmSync(output, { force: true });
   const result = spawnSync(process.execPath, [
     fileURLToPath(new URL('./test-ci.mjs', import.meta.url)),
-    '--project=unit', '--reporter=default', '--reporter=json',
+    '--project=unit', '--project=unit-shared', '--reporter=default', '--reporter=json',
     `--outputFile.json=${rawReport}`, ...process.argv.slice(2),
   ], { stdio: 'inherit', cwd: root });
   if (result.error) throw result.error;

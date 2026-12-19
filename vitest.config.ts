@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config';
 // tooling), and this list's own comments name several such test files.
 import { REAL_IO_LANE_TIMEOUT_MS, REAL_IO_TEST_FILES } from './test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from './test/config/serial-cpu-lane-membership.mjs';
+import { SHARED_MODULE_TEST_FILES } from './test/config/shared-module-lane-membership.mjs';
 import { WeightedCalibrationSequencer } from './test/config/weighted-sequencer.mjs';
 
 const configuredTestTimeoutMs = Number(process.env['ASHLR_VITEST_TEST_TIMEOUT_MS']);
@@ -85,7 +86,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['test/**/*.test.ts'],
-          exclude: [...BASE_EXCLUDE, ...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_FILES],
+          exclude: [...BASE_EXCLUDE, ...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_FILES, ...SHARED_MODULE_TEST_FILES],
           // Cap worker forks. Many tests spawn real git/child processes, so at
           // the default (~one fork per core) the machine oversubscribes and
           // heavy git-bound tests flake with timeouts — non-deterministically,
@@ -100,6 +101,24 @@ export default defineConfig({
           hookTimeout: testTimeoutMs,
           // Runs first: the fast lane should give feedback before the
           // serialized real-io lane even starts.
+          sequence: { groupOrder: 1 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Same lane as 'unit' (caps, timeouts, group) for files that leave no
+          // module, env, global or timer state behind, so each worker keeps
+          // its module cache across files (isolate: false) instead of
+          // re-evaluating the src graph per file. Membership and its leak rule:
+          // test/config/shared-module-lane-membership.mjs.
+          name: 'unit-shared',
+          include: [...SHARED_MODULE_TEST_FILES],
+          exclude: BASE_EXCLUDE,
+          isolate: false,
+          maxWorkers: unitMaxWorkers,
+          testTimeout: testTimeoutMs,
+          hookTimeout: testTimeoutMs,
           sequence: { groupOrder: 1 },
         },
       },
