@@ -44,7 +44,7 @@ export async function cmdFriction(args: string[]): Promise<number> {
       await appendFrictionLedger(dir, [row]);
       if (json) emit({ ok: true, appended: JSON.parse(row) }); else console.log(`noted ${id}`);
       return 0;
-    } catch { console.error('error: could not append to the friction ledger'); return 1; }
+    } catch { console.error('error: could not append to the friction ledger\nFix: check the folder is writable (`ls -ld ~/.ashlr`) and the disk has space (`df -h`), then run `phm doctor`.'); return 1; }
   }
   if (rest.some(a => a !== '--no-record')) { console.error(USAGE); return 2; }
   const input = await readFrictionInput(dir);

@@ -317,7 +317,7 @@ export async function cmdSweBench(
   let tasks: BenchTask[];
   if (parsed.datasetPath) {
     if (!fs.existsSync(parsed.datasetPath)) {
-      process.stderr.write(red('error: ') + `dataset not found: ${parsed.datasetPath}\n`);
+      process.stderr.write(red('error: ') + `dataset not found: ${parsed.datasetPath}\nFix: pass an existing SWE-bench JSONL file with \`--dataset <path>\`, or omit it to use the built-in fixtures.\n`);
       return 1;
     }
     tasks = loadSweBenchDataset(parsed.datasetPath);
@@ -335,7 +335,7 @@ export async function cmdSweBench(
   let prior = loadLastReport();
   if (parsed.baselinePath) {
     if (!fs.existsSync(parsed.baselinePath)) {
-      process.stderr.write(red('error: ') + `baseline not found: ${parsed.baselinePath}\n`);
+      process.stderr.write(red('error: ') + `baseline not found: ${parsed.baselinePath}\nFix: pass a report JSON from an earlier run with \`--baseline <path>\`, or omit it to compare with the last saved report.\n`);
       return 1;
     }
     try {

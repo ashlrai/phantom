@@ -164,7 +164,7 @@ async function cmdPluginsInfo(name: string | undefined, jsonMode: boolean): Prom
   }
   const found = discoverPlugins().find((p) => p.manifest?.name === name || basename(p.dir) === name);
   if (!found) {
-    process.stderr.write(`error: plugin not found under ~/.ashlr/plugins/: ${name}\n`);
+    process.stderr.write(`error: plugin not found under ~/.ashlr/plugins/: ${name}\nFix: list installed plugins with \`phm plugins list --all\`, or create one with \`phm plugins init ${name}\`.\n`);
     return 1;
   }
   if (jsonMode) {
