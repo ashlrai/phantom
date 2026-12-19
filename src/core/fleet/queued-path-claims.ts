@@ -1,8 +1,9 @@
 /** Read-only: paths claimed by job prompts still waiting in the fleet queue. No process spawn lives here. */
 import { constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { safeStat } from './drop-job-fate.js';
 import { extractJobPaths } from './job-precheck.js';
 import { isEnoent } from '../util/errors.js';
 
@@ -31,19 +32,6 @@ export interface ReadQueuedPathClaimsDeps {
   runsRoot?: string;
   readDir?: (dir: string) => Promise<string[]>;
   readFile?: (path: string) => Promise<string>;
-}
-
-/** Refuse symlink components: no source, including queue evidence, may escape the root. */
-async function safeStat(root: string, path: string) {
-  let cursor = root;
-  let result = await lstat(root);
-  if (result.isSymbolicLink()) throw new Error('symlink root');
-  for (const part of relative(root, path).split(sep).filter(Boolean)) {
-    cursor = join(cursor, part);
-    result = await lstat(cursor);
-    if (result.isSymbolicLink()) throw new Error('symlink source');
-  }
-  return result;
 }
 
 /** O_NOFOLLOW: even a symlink swapped in after safeStat is never followed. */
