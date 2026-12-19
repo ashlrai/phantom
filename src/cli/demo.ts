@@ -40,7 +40,6 @@ import { rejectUnknownOptions } from './args.js';
 import type { AshlrConfig } from '../core/types.js';
 import { enroll, listEnrolled } from '../core/sandbox/policy.js';
 import { buildBacklog } from '../core/portfolio/backlog.js';
-import { tick } from '../core/daemon/loop.js';
 import { probeEndpoint } from '../core/providers.js';
 import { listProposals, createProposal } from '../core/inbox/store.js';
 import { cmdInbox } from './inbox.js';
@@ -285,6 +284,7 @@ export async function cmdDemo(
       // Real sandboxed PROPOSAL-ONLY swarm — tick imports no apply/push/PR/deploy
       // primitive (H1/H4 grep-guarded); the most it can do is emit a PENDING
       // proposal. NEVER applies.
+      const { tick } = await import('../core/daemon/loop.js');
       const tickResult = await tick(cfg, { dryRun: false });
       if (tickResult.reason === 'activation-refused') {
         step(
@@ -305,6 +305,7 @@ export async function cmdDemo(
       // Deterministic no-model path: dry-run tick (no proposal or outward
       // action) + a stub PENDING proposal so the human still sees the inbox
       // half of the chain. The daemon may still record simulation metadata.
+      const { tick } = await import('../core/daemon/loop.js');
       await tick(cfg, { dryRun: true });
       const seedTitle = titles[0] ?? 'demo: address the seeded TODO';
       createProposal({

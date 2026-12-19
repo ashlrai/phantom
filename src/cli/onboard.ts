@@ -33,7 +33,6 @@ import {
   setKill,
   listEnrolled,
 } from '../core/sandbox/policy.js';
-import { tick } from '../core/daemon/loop.js';
 import { loadBacklog, buildBacklog } from '../core/portfolio/backlog.js';
 import { sweepRepoSandboxesDetailed } from '../core/sandbox/worktree.js';
 import { makeColors, isTty } from './ui.js';
@@ -121,6 +120,7 @@ export async function renderDryRunPlan(cfg: AshlrConfig): Promise<string> {
   // reason:'dry-run' — it creates NO proposal and spends nothing.
   let itemsConsidered = 0;
   try {
+    const { tick } = await import('../core/daemon/loop.js');
     const t = await tick(cfg, { dryRun: true });
     itemsConsidered = t.itemsConsidered;
   } catch {

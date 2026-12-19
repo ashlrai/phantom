@@ -7,7 +7,7 @@ import {
   type FleetBoard, type FleetClaim,
 } from './coordination.js';
 import {
-  readReviewPick, parseReviewPickPrs, REVIEW_PICK_GH_FIELDS,
+  boundedRead, readReviewPick, parseReviewPickPrs, REVIEW_PICK_GH_FIELDS,
   type ReviewPickPicked, type ReviewPickReadOptions,
 } from './review-pick.js';
 
@@ -56,34 +56,6 @@ type PickedHeadRecheck =
   | { kind: 'same' }
   | { kind: 'unreadable' }
   | { kind: 'stale'; reason: string };
-
-/**
- * Await `read` under a deadline, mirroring review-pick's boundedRead: a throw
- * or timeout resolves `fallback` and a late settlement is dropped, so it can
- * never change the returned value or leak a timer.
- */
-function boundedRead<T>(read: () => T | Promise<T>, fallback: () => T, timeoutMs: number): Promise<T> {
-  return new Promise<T>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve(fallback());
-    }, timeoutMs);
-    timer.unref?.();
-    const finish = (value: T): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    };
-    try {
-      Promise.resolve(read()).then(finish, () => finish(fallback()));
-    } catch {
-      finish(fallback());
-    }
-  });
-}
 
 /**
  * Re-read the picked PR on the same open-PR list read the pick used, after

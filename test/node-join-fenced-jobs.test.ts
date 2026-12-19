@@ -87,13 +87,17 @@ describe('standalone join fenced', () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
-      // j1 needs 'deploy'; j2 needs 'gh' — an advertised cap but auth is not
-      // ok on a fresh join, so it fences on auth alone; j3 needs 'deploy' and
-      // 'release' — capsNeeded unions to deploy+release across the fenced set.
+      // j1 needs 'deploy'; j2 needs 'gh' — an advertised cap but the join's
+      // gh login check reports 'missing', so it fences on auth alone; j3
+      // needs 'deploy' and 'release' — capsNeeded unions to deploy+release
+      // across the fenced set.
       seed(store, [['j1', 'acme', 'deploy'], ['j2', 'acme', 'gh'], ['j3', 'acme', 'deploy,release']]);
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,gh', '--json'],
-        { store, phmVersion: () => '9.9.9' });
+        // Pin the gh login verdict: without the seam the join spawns the real
+        // `gh auth status`, a live API check whose verdict (and latency)
+        // depends on the host's own gh login, not on this fixture.
+        { store, phmVersion: () => '9.9.9', probeAuth: () => 'missing' });
       expect(code).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
       expect(out.fenced.jobs).toBe(3);

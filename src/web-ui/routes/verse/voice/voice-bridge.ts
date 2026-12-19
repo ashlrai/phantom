@@ -13,6 +13,7 @@
  */
 
 import { isFiniteNumber } from '../../../../core/util/is-finite-number.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 export const NATIVE_VOICE_EVENT = 'ashlr:voice';
 
@@ -101,9 +102,6 @@ const TEXT_MAX = 64 * 1024;
 const MESSAGE_MAX = 400;
 const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 function isString(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max;
 }

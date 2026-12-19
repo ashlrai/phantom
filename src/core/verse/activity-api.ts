@@ -63,6 +63,7 @@ import {
   type VerseActivityTerminal,
   type VerseAutonomyBadge,
 } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 const BODY_MAX_BYTES = 4 * 1024;
 const SESSION_ID_RE = /^[\w.-]{1,200}$/;
@@ -306,10 +307,6 @@ function engineUnavailable(res: ServerResponse): true {
   return true;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 async function readJson(req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
   let text: string;
   try {
@@ -325,7 +322,7 @@ async function readJson(req: IncomingMessage, res: ServerResponse): Promise<Reco
     bad(res, 'body must be JSON');
     return null;
   }
-  if (!isObject(parsed)) {
+  if (!isRecord(parsed)) {
     bad(res, 'body must be a JSON object');
     return null;
   }

@@ -5,8 +5,11 @@
 // Prediction:
 //   - tests selected from paths changed since the last green full run
 //     (ci-fast-select: changed tests, name matches, direct importers, Tier-1)
+//   - test files that failed in the latest full run, read from its red jobs'
+//     logs (vitest and node:test failures never reach check annotations)
 //   - test paths named in the latest full run's annotations
-//   - test paths named in open p0-fix-forward issues
+//   - test paths named in open p0-fix-forward issues, except this workflow's
+//     own summary issue, whose body is an old report of predictions, not reds
 // The cloud run is capped. Red jobs from the latest full run are reported;
 // a whole matrix shard is not re-executed here.
 import { execFileSync, spawn } from 'node:child_process';
@@ -124,6 +127,32 @@ export function repoTestPath(name) {
     if (isRunnableTest(rel)) return rel;
   }
   return null;
+}
+
+// GitHub prefixes every job log line with an ISO timestamp. Strip it so the
+// line-anchored failure grammar in ci-fast-run.mjs sees the reporter's text.
+export function stripRunnerTimestamps(log) {
+  if (typeof log !== 'string') return '';
+  return log.replace(/^\uFEFF?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/gm, '');
+}
+
+export function redsFromJobLog(log) {
+  return failedTestFiles(stripRunnerTimestamps(log)).filter(isRunnableTest);
+}
+
+// Known reds named by open p0-fix-forward issues. The summary issue is this
+// workflow's own output: its body is the first report it ever posted, and its
+// predicted "affected" list is not a list of reds. Reading it back pinned the
+// same stale paths at the head of every run and pushed real reds past the cap.
+export function knownRedsFromIssues(issues) {
+  const found = [];
+  for (const issue of issues ?? []) {
+    if (issue?.title === SUMMARY_TITLE) continue;
+    for (const path of testPathsInText(`${issue?.title ?? ''}\n${issue?.body ?? ''}`)) {
+      if (!found.includes(path)) found.push(path);
+    }
+  }
+  return found;
 }
 
 export function redsFromVitestReport(report) {
@@ -256,6 +285,22 @@ function apiGet(path) {
   return JSON.parse(gh(['api', '--hostname', 'github.com', path]));
 }
 
+function checkRunAnnotations(id) {
+  assert.match(String(id), /^[1-9][0-9]*$/);
+  return apiGet(`repos/${REPO}/check-runs/${id}/annotations`);
+}
+
+const JOB_LOG_MAX_BYTES = 32 * 1024 * 1024;
+
+function jobLog(jobId) {
+  assert.match(String(jobId), /^[1-9][0-9]*$/);
+  const path = `repos/${REPO}/actions/jobs/${jobId}/logs`;
+  assertRepoPath(path);
+  return execFileSync('gh', ['api', '--hostname', 'github.com', path], {
+    encoding: 'utf8', timeout: 60_000, maxBuffer: JOB_LOG_MAX_BYTES, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
 function scrub(text) {
   return execFileSync('perl', ['.github/tests/secret-shape/scrub.pl'], { encoding: 'utf8', input: text });
 }
@@ -286,16 +331,25 @@ function checkRunId(job) {
   return /^[1-9][0-9]*$/.test(String(job.id ?? '')) ? String(job.id) : null;
 }
 
-function knownFromRun(run, jobs) {
+export function knownFromRun(run, jobs, { readLog = jobLog, readAnnotations = checkRunAnnotations } = {}) {
   const paths = [];
-  const add = (text) => { for (const path of testPathsInText(text)) if (!paths.includes(path)) paths.push(path); };
-  for (const job of jobs) {
-    if (!['failure', 'cancelled', 'timed_out'].includes(job.conclusion)) continue;
+  const push = (list) => { for (const path of list) if (!paths.includes(path)) paths.push(path); };
+  const add = (text) => push(testPathsInText(text));
+  const red = (jobs ?? []).filter((job) => ['failure', 'cancelled', 'timed_out'].includes(job.conclusion));
+  // Failed test files from the logs come first: they are the reds the next
+  // full suite will repeat, so they must sit inside the cloud cap.
+  for (const job of red) {
+    if (!/^[1-9][0-9]*$/.test(String(job.id ?? ''))) continue;
+    let log = '';
+    try { log = readLog(job.id); } catch { log = ''; }
+    push(redsFromJobLog(log));
+  }
+  for (const job of red) {
     add(job.name);
     const id = checkRunId(job);
     if (!id) continue;
     let notes = [];
-    try { notes = apiGet(`repos/${REPO}/check-runs/${id}/annotations`); } catch { notes = []; }
+    try { notes = readAnnotations(id); } catch { notes = []; }
     if (!Array.isArray(notes)) continue;
     for (const note of notes) add(`${note.path ?? ''}\n${note.message ?? ''}`);
   }
@@ -377,12 +431,7 @@ async function planMain(cwd) {
   }
   const fromRun = knownFromRun(latest, latestJobs);
   const issues = safeOpenIssues();
-  const fromIssues = [];
-  for (const issue of issues) {
-    for (const path of testPathsInText(`${issue.title ?? ''}\n${issue.body ?? ''}`)) {
-      if (!fromIssues.includes(path)) fromIssues.push(path);
-    }
-  }
+  const fromIssues = knownRedsFromIssues(issues);
   const tracked = trackedTests(cwd);
   const knownReds = [...fromRun.paths, ...fromIssues].filter((file) => tracked.has(file));
   const candidates = [...selection.tests, ...selection.node, ...selection.deferred].filter((file) => tracked.has(file));
