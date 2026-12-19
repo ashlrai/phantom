@@ -417,16 +417,83 @@ describe('managed consumer upgrade',()=> {
     fs.cpSync(join(staging,fs.readdirSync(staging)[0]!,'package'),destination,{recursive:true});
     fs.unlinkSync(f.current);fs.symlinkSync(destination,f.current);
     f.owned.hostCensus=()=>({state:'unsupported',activeJobs:0,unknown:1});
-    Object.assign(f.admission,{grantState:'none',active:false,grantId:'',envelopeDigest:'',surfaceDigest:''});
+    Object.assign(f.admission,{grantState:'none',active:false,grantId:'',envelopeDigest:'',surfaceDigest:'',leaseCount:1,unknownLeases:0});
     const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true,apply:true});
     expect(held).toMatchObject({state:'held',reason:'update-grant-unavailable',applied:false,authorityResumed:false,
       installed:{version:'3.30.76'},candidate:{version:'3.30.76'},app:{state:'update-available'},
-      daemon:{restart:{reason:'drain-interlock-unsupported'}}});
+      daemon:{restart:{reason:'drain-interlock-unsupported'}},
+      hold:{
+        candidate:{signed:true,available:true,appOnly:true,version:'3.30.76'},
+        drainInterlock:{state:'unsupported',unattended:false,reason:'drain-interlock-unsupported'},
+        grant:{state:'missing',rawState:'none'},
+        leases:{active:1,unknown:0,keepAppRunning:true},
+        approvalOffer:{available:false,missingPreconditions:expect.arrayContaining(['drain-interlock-unsupported','grant-missing'])},
+        manualMaintenance:{supported:true,stopClearsGrantHold:false,command:expect.stringMatching(/ --apply --owner-confirm$/)},
+      }});
     expect(held).not.toHaveProperty('ownerAction');
     expect(held.steps.join(' ')).toMatch(/cannot drain unattended.*Stop alone does not resolve/);
+    expect(held.steps.join(' ')).toMatch(/Active or unknown execution leases/);
     await expect(applyConsumerDesktopUpgrade(held)).resolves.toMatchObject({state:'held',applied:false});
     expect(f.quit).not.toHaveBeenCalled();expect(f.deps.residentStop).not.toHaveBeenCalled();
     expect(fs.realpathSync(f.current)).toBe(destination);
+  });
+
+  it('distinguishes unreadable grant, unsupported drain interlock, and unknown leases for same-version CLI / older app (issue #13924)', async()=>{
+    const f=coveredFixture();
+    await expect(inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true})).resolves.toMatchObject({state:'ready'});
+    const staging=join(f.home,'.ashlr/updates/consumer-staging');
+    const destination=join(dirname(f.old),f.manifest.source.revision);
+    fs.cpSync(join(staging,fs.readdirSync(staging)[0]!,'package'),destination,{recursive:true});
+    fs.unlinkSync(f.current);fs.symlinkSync(destination,f.current);
+    f.owned.hostCensus=()=>({state:'unsupported',activeJobs:0,unknown:1});
+    Object.assign(f.admission,{grantState:'invalid',active:false,grantId:null,envelopeDigest:null,surfaceDigest:null,leaseCount:0,unknownLeases:2});
+    const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true,to:'3.30.76'});
+    expect(held).toMatchObject({
+      state:'held',
+      reason:'update-grant-unavailable',
+      applied:false,
+      authorityResumed:false,
+      installed:{version:'3.30.76'},
+      candidate:{version:'3.30.76'},
+      app:{state:'update-available',reason:'native-signed-update'},
+      daemon:{restart:{reason:'drain-interlock-unsupported'}},
+      hold:{
+        candidate:{signed:true,available:true,appOnly:true,version:'3.30.76'},
+        drainInterlock:{state:'unsupported',unattended:false,reason:'drain-interlock-unsupported'},
+        grant:{state:'unreadable',rawState:'invalid'},
+        leases:{active:0,unknown:2,keepAppRunning:true},
+        approvalOffer:{available:false,missingPreconditions:expect.arrayContaining(['drain-interlock-unsupported','grant-unreadable'])},
+        manualMaintenance:{supported:true,stopClearsGrantHold:false,command:null},
+      },
+    });
+    expect(held).not.toHaveProperty('ownerAction');
+    expect(held).not.toHaveProperty('remedyCommand');
+    expect(held.steps.join(' ')).toMatch(/already current.*drain-interlock-unsupported.*unreadable or invalid.*Stop alone does not resolve.*phm authority grant/);
+    await expect(applyConsumerDesktopUpgrade(held)).resolves.toMatchObject({state:'held',applied:false});
+    expect(f.quit).not.toHaveBeenCalled();expect(f.deps.residentStop).not.toHaveBeenCalled();
+    expect(fs.realpathSync(f.current)).toBe(destination);
+  });
+
+  it('holds fail-closed with hold diagnostics when approval authority is unavailable on a supported host', async()=>{
+    const f=coveredFixture();
+    f.admission.grantState='expired';
+    f.admission.active=false;
+    delete f.deps.ownedUpdate!.authority;
+    const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true});
+    expect(held).toMatchObject({
+      state:'held',
+      reason:'update-grant-unavailable',
+      applied:false,
+      hold:{
+        candidate:{signed:true,available:true,appOnly:false,version:'3.30.76'},
+        drainInterlock:{state:'supported',unattended:true,reason:null},
+        grant:{state:'expired',rawState:'expired'},
+        approvalOffer:{available:false,missingPreconditions:expect.arrayContaining(['approval-authority-unavailable','grant-expired'])},
+        manualMaintenance:{supported:true,stopClearsGrantHold:false,command:null},
+      },
+    });
+    expect(held).not.toHaveProperty('ownerAction');
+    expect(held.steps.join(' ')).toMatch(/expired.*Stop alone does not resolve/);
   });
 
   it('plans and applies the Pro paired upgrade without native handoff or owner confirmation', async()=>{
