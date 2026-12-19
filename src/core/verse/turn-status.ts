@@ -1,7 +1,10 @@
+import { stripVTControlCharacters } from 'node:util';
+
 /** Deterministic assistant copy; these lines never invoke a model or grant tools. */
 export function statusLine(text: string, limit: number): string {
-  const line = text.replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim();
-  return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
+  const line = stripVTControlCharacters(text).replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const cut = line.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return line.length > limit ? `${cut}…` : line;
 }
 
 export function turnAcknowledgement(task: string): string {
