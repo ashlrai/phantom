@@ -50,6 +50,7 @@ import {
 } from '../fleet/local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { tryEnsureDir } from '../util/ensure-dir.js';
+import { isSha256Hex } from '../util/sha256.js';
 import {
   GOAL_LOCK_WAIT_MS,
   GOAL_MAX_DIRECTORY_ENTRIES,
@@ -58,7 +59,6 @@ import {
   goalIdIdentity,
   goalIdsMatch,
   isGoalRecordObject,
-  isSha256Hex,
   isValidGoalId,
   isValidIsoTimestamp,
   parseIsoTimeMs,

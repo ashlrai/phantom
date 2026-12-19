@@ -23,7 +23,6 @@ import {
   parseDevinBalance,
   parseOpenAiCosts,
   parseOpenAiSpendLimit,
-  parseSubscriptionPercent,
   parseUltraReading,
   parseZaiResources,
   poolsBalanceDocument,
@@ -67,7 +66,7 @@ const costs = {
 
 function claudeEvent(capturedAt = '2026-12-07T05:29:00.000Z') {
   return {
-    type: 'rate_limit_event', status: 'allowed', rateLimitType: 'seven_day',
+    type: 'rate_limit_event' as const, status: 'allowed', rateLimitType: 'seven_day',
     utilization: 0.25, resetsAt: RESET, capturedAt,
   };
 }
@@ -126,7 +125,7 @@ describe('pools-balance.v1 parsers', () => {
     expect(row.reason).toContain('https://console.anthropic.com/settings/billing');
   });
 
-  it('parses Claude, Codex, Devin, subscription percent, z.ai and Grok fixtures', () => {
+  it('parses Claude, Codex, Devin, z.ai and Grok fixtures', () => {
     const claude = parseClaudeBalance(claudeEvent(), NOW);
     expect(claude).toMatchObject({
       pool: 'claude', remaining: 75, unit: 'percent_of_weekly_window', hard_limit_confirmed: false, confidence: 'verified',
@@ -148,10 +147,6 @@ describe('pools-balance.v1 parsers', () => {
     expect(parseDevinBalance({ status: 'unknown', reason: 'missing-key' }, NOW).reason).toBe('credential DEVIN_API_KEY not configured');
     expect(parseDevinBalance({ status: 'unknown', reason: 'missing-organization' }, NOW).reason).toBe('credential DEVIN_ORG_ID not configured');
     expect(parseDevinBalance({ status: 'unknown', reason: SECRET }, NOW).reason).not.toContain(SECRET);
-
-    const gemini = parseSubscriptionPercent('gemini', { usedPercent: 10, resetAt: new Date(RESET * 1000).toISOString() }, NOW, 'gemini-cli');
-    expect(gemini).toMatchObject({ pool: 'gemini', remaining: 90, hard_limit_confirmed: false });
-    expect(parseSubscriptionPercent('cursor', { usedPercent: 101, resetAt: new Date(RESET * 1000).toISOString() }, NOW, 'cursor')).toBeNull();
 
     const zai = parseZaiResources({ lanes: { zai: { used_frac: 0.4, reset_at: RESET } } }, NOW - 1000, NOW);
     expect(zai).toMatchObject({ pool: 'zai', remaining: 60, unit: 'percent', hard_limit_confirmed: false, confidence: 'not_measurable' });

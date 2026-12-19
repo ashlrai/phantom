@@ -18,7 +18,6 @@ import {
   readBoundedResponse,
   readPrivateJsonObject,
   readRemoteGatewayConfig,
-  sha256Hex,
   withExclusivePrivateLock,
 } from '../src/core/web/remote-access.js';
 
@@ -56,9 +55,6 @@ describe('remote shared guards, validators, and digest helpers', () => {
     expect(isBase64UrlOfByteLength(key32, 65)).toBe(false);
     expect(isBase64UrlOfByteLength(`${key32}=`, 32)).toBe(false);
     expect(isBase64UrlOfByteLength(null, 32)).toBe(false);
-
-    expect(sha256Hex('phantom')).toBe(sha256Hex(new TextEncoder().encode('phantom')));
-    expect(sha256Hex('phantom')).toHaveLength(64);
   });
 
   it('accepts only public HTTPS origins and rejects localhost, IP literals, and paths', () => {

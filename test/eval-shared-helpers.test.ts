@@ -18,7 +18,6 @@ import {
   loadEvalJsonReports,
   parseV1DatasetLines,
   resolveEvalRoot,
-  sha256Hex,
 } from '../src/core/eval/dataset-jsonl.js';
 import {
   formatEvalMetric,
@@ -98,7 +97,7 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
     expect(isPathWithinDir(path.join(base, '..', 'escape.ts'), base, true)).toBe(false);
   });
 
-  it('parses v1 JSONL dataset lines with line numbers and computes sha256Hex', () => {
+  it('parses v1 JSONL dataset lines with line numbers', () => {
     const raw = [
       '# comment',
       '',
@@ -110,7 +109,6 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
       { line: 4, rec: { v: 1, id: 'j1' } },
     ]);
     expect(() => parseV1DatasetLines(JSON.stringify({ v: 2, id: 'j1' }), 'bad.jsonl')).toThrow(/bad\.jsonl:1: unsupported v 2/);
-    expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 
   it('strips outcome fields in policyJobView, formats eval metrics, and validates lanes', () => {

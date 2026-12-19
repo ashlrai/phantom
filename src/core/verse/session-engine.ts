@@ -180,6 +180,7 @@ import {
   type VerseTurnEnd,
   type VerseTurnOutcome,
 } from './workbench-types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -224,7 +225,7 @@ export class VerseError extends Error {
  * from another module instance still maps.
  */
 export function seatNotReadyResponse(err: unknown): { status: 409; body: { error: string; code: 'seat-not-ready'; readiness: SeatReadiness } } | null {
-  if (!isObject(err) && !(err instanceof Error)) return null;
+  if (!isRecord(err) && !(err instanceof Error)) return null;
   const e = err as { code?: unknown; message?: unknown; readiness?: unknown };
   if (e.code !== 'VERSE_SEAT_NOT_READY' || !isReadiness(e.readiness)) return null;
   return {
@@ -238,7 +239,7 @@ export function seatNotReadyResponse(err: unknown): { status: 409; body: { error
 }
 
 function isReadiness(value: unknown): value is SeatReadiness {
-  return isObject(value)
+  return isRecord(value)
     && typeof value['seatId'] === 'string'
     && typeof value['ready'] === 'boolean'
     && (value['reason'] === null || typeof value['reason'] === 'string')
@@ -789,10 +790,6 @@ interface RunningTurn {
 }
 
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
@@ -807,7 +804,7 @@ const MEMORY_BLOCK_MAX_BYTES = 16 * 1024;
 type SessionMemory = NonNullable<VerseSeatLaunch['memory']>;
 
 function isSessionMemory(value: unknown): value is SessionMemory {
-  return isObject(value)
+  return isRecord(value)
     && typeof value['dir'] === 'string' && value['dir'].length > 0 && isAbsolute(value['dir'])
     && typeof value['block'] === 'string'
     && Buffer.byteLength(value['block'], 'utf8') <= MEMORY_BLOCK_MAX_BYTES
@@ -815,9 +812,9 @@ function isSessionMemory(value: unknown): value is SessionMemory {
 }
 
 function isSeatLaunch(value: unknown): value is VerseSeatLaunch {
-  if (!isObject(value)) return false;
+  if (!isRecord(value)) return false;
   const seat = value['seat'];
-  return isObject(seat)
+  return isRecord(seat)
     && typeof seat['id'] === 'string'
     && typeof seat['engine'] === 'string'
     && Array.isArray(seat['models'])
@@ -833,7 +830,7 @@ function isSeatLaunch(value: unknown): value is VerseSeatLaunch {
 }
 
 function isDevinLaunch(value: unknown): boolean {
-  return isObject(value)
+  return isRecord(value)
     && (value['lane'] === 'cloud' || value['lane'] === 'cli')
     && (value['cliPath'] === undefined || (typeof value['cliPath'] === 'string' && isAbsolute(value['cliPath'])));
 }
@@ -1226,9 +1223,9 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
     // the desktop app silently ran with no reasoning tap. Still lazy and still caught.
     void (import('../reasoning/ingest-verse.js') as Promise<unknown>)
       .then((mod) => {
-        const fn = isObject(mod) ? mod['recordVerseReasoning'] : undefined;
+        const fn = isRecord(mod) ? mod['recordVerseReasoning'] : undefined;
         if (typeof fn === 'function' && reasoningTap === null) reasoningTap = fn as (event: VerseEvent, session: VerseSession) => void;
-        const flush = isObject(mod) ? mod['flushVerseReasoning'] : undefined;
+        const flush = isRecord(mod) ? mod['flushVerseReasoning'] : undefined;
         if (opts.reasoningFlush === undefined && typeof flush === 'function' && reasoningFlush === null) {
           reasoningFlush = flush as () => void;
         }
@@ -1284,7 +1281,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
    */
   function materializeLegacyMode(session: VerseSession): void {
     if (session.engine !== 'claude' || session.contextMode !== undefined) return;
-    if (!isObject(session.usage) || session.usage.contextWindowSource !== undefined) return;
+    if (!isRecord(session.usage) || session.usage.contextWindowSource !== undefined) return;
     const launch = store.loadLaunch(session.id);
     if (!isSeatLaunch(launch)) return;
     const option = effectiveModelOption(launch.seat, session.model, session.engine);
@@ -1309,7 +1306,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
   ): { sessionId: string; title: string } | null {
     const fromOpts = opts.handoffFrom;
     if (fromOpts !== undefined && fromOpts !== null
-      && !(isObject(fromOpts) && typeof fromOpts.sessionId === 'string' && typeof fromOpts.title === 'string')) {
+      && !(isRecord(fromOpts) && typeof fromOpts.sessionId === 'string' && typeof fromOpts.title === 'string')) {
       throw new VerseError('VERSE_INVALID', 'handoff source is malformed');
     }
     const fromReq = req.handoffFromSessionId;
@@ -1870,7 +1867,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
   ): VerseParsedEvent | null {
     switch (event.type) {
       case 'usage': {
-        const reported = isObject(event.usage) ? event.usage : ({} as Partial<VerseUsage>);
+        const reported = isRecord(event.usage) ? event.usage : ({} as Partial<VerseUsage>);
         applyRuntimeWindow(session, option, reported.contextWindow);
         const evidence = reportedTokenFields(event, reported);
         const previous = session.usage;
@@ -2062,7 +2059,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
       try { produced = fn.call(turn.adapter, ctx); } catch { return; }
       if (!Array.isArray(produced)) return;
       const events = produced.filter((event): event is VerseParsedEvent =>
-        isObject(event) && typeof event['type'] === 'string' && TELEMETRY_EVENTS.has(event['type'] as VerseEvent['type']));
+        isRecord(event) && typeof event['type'] === 'string' && TELEMETRY_EVENTS.has(event['type'] as VerseEvent['type']));
       if (events.length > 0) applyEvents(id, turn, events, hook === 'pollTelemetry');
     } catch {
       // Best effort by design; the turn's own outcome is decided elsewhere.
@@ -2725,7 +2722,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
       return;
     }
     // An async answer cannot become this request's 409; unknown → admit.
-    if (isObject(verdict) && typeof verdict['then'] === 'function') return;
+    if (isRecord(verdict) && typeof verdict['then'] === 'function') return;
     if (!isReadiness(verdict) || verdict.ready) return;
     const reason = verdict.reason?.trim() || `seat ${seatId} is not ready`;
     throw new VerseError('VERSE_SEAT_NOT_READY', scrubSecrets(reason), {
@@ -2898,9 +2895,9 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
 
     createSession(req: VerseCreateSessionRequest, launch: VerseSeatLaunch, opts: VerseCreateOptions = {}): VerseSession {
       if (closed) throw new VerseError('VERSE_INVALID', 'verse engine is closed');
-      if (!isObject(req)) throw new VerseError('VERSE_INVALID', 'request body must be an object');
+      if (!isRecord(req)) throw new VerseError('VERSE_INVALID', 'request body must be an object');
       if (!isSeatLaunch(launch)) throw new VerseError('VERSE_INVALID', 'seat launch is malformed');
-      if (!isObject(opts)) throw new VerseError('VERSE_INVALID', 'create options must be an object');
+      if (!isRecord(opts)) throw new VerseError('VERSE_INVALID', 'create options must be an object');
       const projectPath = resolveProjectDir(req.projectPath);
       const extraRoots = resolveExtraRoots(req.extraRoots, projectPath);
       if (req.workspaceId !== undefined && typeof req.workspaceId !== 'string') {
@@ -3103,7 +3100,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
       if (isBusy(id)) {
         throw new VerseError('VERSE_SESSION_BUSY', 'the window can change between turns; wait for this turn to finish or stop it');
       }
-      if (!isObject(option) || typeof option.id !== 'string' || canonicalModelId(option.id) !== canonicalModelId(session.model)) {
+      if (!isRecord(option) || typeof option.id !== 'string' || canonicalModelId(option.id) !== canonicalModelId(session.model)) {
         throw new VerseError('VERSE_INVALID', `live option does not describe model ${session.model}`);
       }
       // A live option with no usable window is "no reading" — keep the stored
@@ -3152,7 +3149,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
     async recordManagerMessage(id, input): Promise<VerseManagerMessageReference> {
       if (closed) throw new VerseError('VERSE_INVALID', 'verse engine is closed');
       require(id);
-      if (!isObject(input) || Object.keys(input).length !== 3 ||
+      if (!isRecord(input) || Object.keys(input).length !== 3 ||
           !isPersistedManagerEvent({ ...input, seq: 1, at: nowIso(), type: 'manager-message', turnId: null })) {
         throw new VerseError('VERSE_INVALID', 'manager message is malformed');
       }
@@ -3182,7 +3179,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
     async recordManagerResult(id, input): Promise<VerseManagerResultIdentity | null> {
       if (closed) throw new VerseError('VERSE_INVALID', 'verse engine is closed');
       require(id);
-      if (!isObject(input) || Object.keys(input).length !== 2 ||
+      if (!isRecord(input) || Object.keys(input).length !== 2 ||
           typeof input.outcomeId !== 'string' || !/^[a-z0-9](?:[a-z0-9._-]{0,78}[a-z0-9])?$/.test(input.outcomeId) ||
           typeof input.stageId !== 'string' || !/^[a-f0-9]{64}$/.test(input.stageId)) {
         throw new VerseError('VERSE_INVALID', 'manager result identity is malformed');
@@ -3381,7 +3378,7 @@ export function createVerseEngine(opts: VerseEngineOptions = {}): VerseEngineHan
 
     setControlDefaults(update: VerseSessionControlDefaultsUpdate): VerseSessionControlDefaultsResult {
       if (closed) throw new VerseError('VERSE_INVALID', 'verse engine is closed');
-      if (!isObject(update)) throw new VerseError('VERSE_INVALID', 'update must be an object');
+      if (!isRecord(update)) throw new VerseError('VERSE_INVALID', 'update must be an object');
       const parsed = parseDefaultsUpdate(update as Record<string, unknown>);
       if (!parsed.ok) throw new VerseError('VERSE_INVALID', parsed.error);
       const defaults = writeControlDefaults(root, parsed.update);

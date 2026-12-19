@@ -47,7 +47,7 @@ export interface PromptTextIo {
  * files not yet written — otherwise a missing custom prompt would compare
  * literal and wrongly keep the row's own path.
  */
-async function realpathNonStrict(
+export async function realpathNonStrict(
   path: string,
   resolveReal: (p: string) => Promise<string>,
 ): Promise<string> {

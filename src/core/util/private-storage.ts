@@ -7,6 +7,7 @@ import { isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:pat
 const OPERATION = 'assure-private-path';
 const MAX_OUTPUT_BYTES = 4 * 1024;
 const DEFAULT_TIMEOUT_MS = 5_000;
+const DEFAULT_WINDOWS_TIMEOUT_MS = 15_000;
 const DEFAULT_BATCH_TIMEOUT_MS = 15_000;
 const MAX_WINDOWS_SINGLE_PATH_TIMEOUT_MS = 30_000;
 const MAX_SINGLE_PATH_ADAPTER_ATTEMPTS = 2;
@@ -698,7 +699,7 @@ export function assurePrivateStoragePath(
   if (!executable) return { ok: false, reason: 'powershell-unavailable' };
   const timeoutMs = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
     ? Math.max(100, Math.min(MAX_WINDOWS_SINGLE_PATH_TIMEOUT_MS, Math.floor(options.timeoutMs)))
-    : DEFAULT_TIMEOUT_MS;
+    : DEFAULT_WINDOWS_TIMEOUT_MS;
   const nonce = randomBytes(16).toString('hex');
   const input = JSON.stringify({
     schemaVersion: 1,
@@ -842,28 +843,45 @@ export function assurePrivateStoragePaths(
   };
   const testControl = activePrivateStorageTestControl();
   try {
-    testControl?.observeInvocation?.({
-      ...invocation,
-      args: [...invocation.args],
-    });
-    const result = (options.runner ?? testControl?.runner ?? defaultRunner)(invocation);
-    if (result.error) return { ok: false, reason: 'adapter-failed' };
-    const stdout = Buffer.isBuffer(result.stdout) ? result.stdout.toString('utf8') : result.stdout ?? '';
-    if (!stdout || Buffer.byteLength(stdout, 'utf8') > MAX_OUTPUT_BYTES) {
-      return { ok: false, reason: 'invalid-output' };
+    const runner = options.runner ?? testControl?.runner ?? defaultRunner;
+    for (let attempt = 0; attempt < MAX_SINGLE_PATH_ADAPTER_ATTEMPTS; attempt += 1) {
+      testControl?.observeInvocation?.({
+        ...invocation,
+        args: [...invocation.args],
+      });
+      const result = runner(invocation);
+      if (result.error) {
+        const reason = processFailureReason(result.error);
+        if (reason === 'adapter-timeout' && attempt + 1 < MAX_SINGLE_PATH_ADAPTER_ATTEMPTS) {
+          waitForTransientAclRetry(attempt, reason, testControl);
+          continue;
+        }
+        return { ok: false, reason };
+      }
+      const stdout = Buffer.isBuffer(result.stdout) ? result.stdout.toString('utf8') : result.stdout ?? '';
+      if (!stdout || Buffer.byteLength(stdout, 'utf8') > MAX_OUTPUT_BYTES) {
+        return { ok: false, reason: 'invalid-output' };
+      }
+      const parsed = JSON.parse(stdout) as Record<string, unknown>;
+      if (Object.keys(parsed).sort().join(',') !== 'nonce,ok,operation,reason' ||
+        parsed['nonce'] !== nonce || parsed['operation'] !== operation ||
+        typeof parsed['reason'] !== 'string') return { ok: false, reason: 'invalid-output' };
+      if (result.status !== 0) {
+        if (parsed['ok'] !== false || !FAILURE_REASONS.has(parsed['reason'])) {
+          return { ok: false, reason: 'adapter-failed' };
+        }
+        if (parsed['reason'].startsWith('adapter-error-') &&
+          attempt + 1 < MAX_SINGLE_PATH_ADAPTER_ATTEMPTS) {
+          waitForTransientAclRetry(attempt, parsed['reason'], testControl);
+          continue;
+        }
+        return { ok: false, reason: parsed['reason'] };
+      }
+      return parsed['ok'] === true && parsed['reason'] === 'owned-safe-paths'
+        ? { ok: true, reason: 'owned-safe-paths' }
+        : { ok: false, reason: 'invalid-output' };
     }
-    const parsed = JSON.parse(stdout) as Record<string, unknown>;
-    if (Object.keys(parsed).sort().join(',') !== 'nonce,ok,operation,reason' ||
-      parsed['nonce'] !== nonce || parsed['operation'] !== operation ||
-      typeof parsed['reason'] !== 'string') return { ok: false, reason: 'invalid-output' };
-    if (result.status !== 0) {
-      return parsed['ok'] === false && FAILURE_REASONS.has(parsed['reason'])
-        ? { ok: false, reason: parsed['reason'] }
-        : { ok: false, reason: 'adapter-failed' };
-    }
-    return parsed['ok'] === true && parsed['reason'] === 'owned-safe-paths'
-      ? { ok: true, reason: 'owned-safe-paths' }
-      : { ok: false, reason: 'invalid-output' };
+    return { ok: false, reason: 'adapter-failed' };
   } catch {
     return { ok: false, reason: 'adapter-failed' };
   }

@@ -1,4 +1,5 @@
 import { formatRelative } from '../autonomy/format.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 // View of `channelHealth` on GET /api/verse/fleet/comms-status. Declared here on
 // purpose: the web bundle never imports server code, and every field is narrowed
@@ -32,7 +33,6 @@ export type ChannelHealthView =
 
 const STATES: readonly ChannelHealthState[] = ['LIVE', 'DEGRADED', 'BLOCKED', 'UNKNOWN'];
 const LABELS: Record<ChannelHealthChannelKey, string> = { slack: 'Slack', imessage: 'iMessage' };
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 const count0 = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);

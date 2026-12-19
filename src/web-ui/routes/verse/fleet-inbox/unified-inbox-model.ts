@@ -1,5 +1,6 @@
 /** The unified comms inbox for the Inbox pane (GET /api/verse/comms/inbox). Read only; narrowing is defensive, never repairing. */
 import { relativeTime } from '../../../lib/relative-time.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 export const UNIFIED_INBOX_PATH = '/api/verse/comms/inbox?limit=20';
 /** Every pending item, for the expanded Waiting list. */
 export const UNIFIED_INBOX_ALL_PATH = '/api/verse/comms/inbox?limit=200';
@@ -42,7 +43,6 @@ export type UnifiedInboxView =
   | { unavailable: true }
   | { unavailable?: false; total: number; omitted: number; sources: UnifiedInboxSources; items: UnifiedInboxEntry[] };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v);
 const isoOrNull = (v: unknown): string | null => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);

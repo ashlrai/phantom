@@ -4,7 +4,6 @@
  * or the other pinned names. A hand edit of an installed pinned file is
  * reported for Security and left in place.
  */
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 import { ledgerLine, planOrSkip, safeReportToken, scrubText, securityReportsDir, skipIfRecorded } from './guard.js';
@@ -36,10 +35,6 @@ export function isSandboxProfileName(name: string): boolean {
 
 function isPinnedName(name: string): boolean {
   return (PINNED_NAMES as readonly string[]).includes(name) || isSandboxProfileName(name);
-}
-
-export function sha256Hex(bytes: string): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 /** The autorun log names this tag sha on the audit-absent line or the few lines above it. */

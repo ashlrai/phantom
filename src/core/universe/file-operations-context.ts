@@ -1,8 +1,9 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isSha256Hex as hash } from '../util/sha256.js';
 import {
   canonical, digest, inspectPrivateDirectory, isPlainObject as object, isSafeIntegerInRange,
-  isSha256Hex as hash, readArtifactSnapshot,
+  readArtifactSnapshot,
 } from './artifacts.js';
 import { fileOperationsPathKey, validateGenerationConfig, validFileOperationsPath, validGenerationReceipt } from './generation.js';
 import type { UniverseArtifact, UniverseGenerationConfig, UniverseGenerationReceipt, UniverseSummary, UniverseVariant } from './types.js';

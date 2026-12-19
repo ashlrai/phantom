@@ -46,7 +46,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { readSource, type Source } from './runs-parked-queue.js';
-import { parseAuditLedger, type WtJobLedger } from './wt-audit.js';
+import { formatGb, parseAuditLedger, type WtJobLedger } from './wt-audit.js';
 
 export const SESSION_AUDIT_SCHEMA = 'fleet.session-audit.v1' as const;
 export const SESSION_AUDIT_MAX_JOBS_BYTES = 8 * 1024 * 1024;
@@ -834,12 +834,6 @@ export async function readSessionAudit(deps: SessionAuditDeps = {}): Promise<Ses
 // ---------------------------------------------------------------------------
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
-
-export function formatGb(bytes: number | null): string {
-  if (bytes === null) return 'unknown';
-  const gb = round1(bytes / 1e9);
-  return `${gb === 0 && bytes > 0 ? '<0.1' : gb} GB`;
-}
 
 export function formatSessionAudit(report: SessionAuditReport): string[] {
   const lines = ['session audit — reads only, deletes nothing'];

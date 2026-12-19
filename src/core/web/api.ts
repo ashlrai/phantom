@@ -3021,7 +3021,7 @@ export async function handleApi(
       let routingSection: { recent: unknown[]; modelSplit: Record<string, number> } = { recent: [], modelSplit: {} };
       try {
         const { deriveRoutingData } = await import('../mcp-native.js');
-        routingSection = deriveRoutingData(50);
+        routingSection = await deriveRoutingData(50);
       } catch { /* degrade gracefully */ }
 
       let workspaceSection: unknown = null;
