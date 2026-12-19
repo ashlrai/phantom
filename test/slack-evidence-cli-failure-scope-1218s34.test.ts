@@ -104,7 +104,6 @@ describe('fleet slack-evidence CLI failure scope', () => {
     expect(await cmdFleetSlackEvidence(['--thread', thread, '--message', messageTs, '--json'], { now, readBundle })).toBe(2);
 
     expect(readBundle).not.toHaveBeenCalled();
-    // A --json refusal keeps stdout machine-readable and names the usage on stderr.
     expect(log).toHaveBeenCalledOnce();
     expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({ v: 1, readOnly: true, error: 'Invalid slack-evidence arguments' });
     expect(error).toHaveBeenCalledOnce();
