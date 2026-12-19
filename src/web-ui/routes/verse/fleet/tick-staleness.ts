@@ -15,57 +15,26 @@ export type TickStaleness = {
   text: string;
 };
 
+const LATE_SECONDS = 5 * 60;
+const STALE_SECONDS = 20 * 60;
+/** A tick this far ahead of the clock is skew, not news: it counts as age 0. */
+const SKEW_MS = 60_000;
+
 /**
- * Classify how long ago `lastTick` occurred relative to `nowMs`.
+ * Classify how long ago `lastTick` occurred relative to `nowMs`: fresh under
+ * 5 minutes, late up to 20, stale from there. A missing or unreadable tick, a
+ * tick more than a minute in the future and an unreadable clock are all
+ * `unknown`, never a guessed age.
  *
  * @param lastTick — ISO-8601 instant from the orchestrator, or null.
  * @param nowMs    — arbitrary reference timestamp (Date.now() when
  *                   consumed; a fixed ms value when tested).
  */
-export function tickStaleness(
-  lastTick: string | null,
-  nowMs: number,
-): TickStaleness {
-  /* ---------- unknown path ---------- */
-  if (!lastTick) {
-    return { level: 'unknown', ageSeconds: null, text: 'tick unknown' };
-  }
-
-  const tickMs = Date.parse(lastTick);
-  if (!Number.isFinite(tickMs)) {
-    return { level: 'unknown', ageSeconds: null, text: 'tick unknown' };
-  }
-
-  const diffMs = nowMs - tickMs;
-
-  /* Future tick — small skew (≤ 60 s) is treated as 0 age. */
-  if (diffMs < -60_000) {
-    return { level: 'unknown', ageSeconds: null, text: 'tick unknown' };
-  }
-
-  /* ---------- age in seconds (integer, ≥ 0) ---------- */
+export function tickStaleness(lastTick: string | null, nowMs: number): TickStaleness {
+  const diffMs = lastTick ? nowMs - Date.parse(lastTick) : NaN;
+  // Number.isFinite also rejects a NaN clock, which used to read as `stale` with a NaN age.
+  if (!Number.isFinite(diffMs) || diffMs < -SKEW_MS) return { level: 'unknown', ageSeconds: null, text: 'tick unknown' };
   const ageSeconds = Math.max(0, Math.round(diffMs / 1000));
-
-  /* ---------- staleness level ---------- */
-  let level: TickStaleness['level'];
-  if (ageSeconds < 5 * 60) {
-    /* under 5 minutes */
-    level = 'fresh';
-  } else if (ageSeconds < 20 * 60) {
-    /* 5 minutes up to 20 minutes */
-    level = 'late';
-  } else {
-    /* 20 minutes or more */
-    level = 'stale';
-  }
-
-  /* ---------- text ---------- */
-  const text = formatStalenessText(ageSeconds);
-
-  return { level, ageSeconds, text };
-}
-
-/** Format age-seconds into the user-facing "tick … ago" text. */
-function formatStalenessText(ageSeconds: number): string {
-  return `tick ${ageInSeconds(ageSeconds, 'spaced')}`;
+  const level = ageSeconds < LATE_SECONDS ? 'fresh' : ageSeconds < STALE_SECONDS ? 'late' : 'stale';
+  return { level, ageSeconds, text: `tick ${ageInSeconds(ageSeconds, 'spaced')}` };
 }
