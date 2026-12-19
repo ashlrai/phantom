@@ -193,7 +193,12 @@ async function cmdStackMutate(action: 'add' | 'apply', positional: string[], yes
     console.log('');
     return 0;
   } else {
-    process.stderr.write(red('error: ') + `stack ${action} exited ${result.code ?? 'error'}\n`);
+    // code null: the process could not start or hit the 10-minute interactive timeout.
+    const why = result.code === null
+      ? `stack ${action} did not finish (it could not start, or ran past the 10-minute limit).`
+      : `stack ${action} exited ${result.code}; its own output above says why.`;
+    process.stderr.write(red('error: ') + why + '\n'
+      + `Fix: run \`phm stack doctor\` to check the stack configuration, then retry \`phm stack ${action}${target ? ' ' + target : ''}\`.\n`);
     return result.code ?? 1;
   }
 }

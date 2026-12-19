@@ -361,3 +361,16 @@ export function moduleUnavailableMessage(command: string, moduleLabel: string): 
     `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`
   );
 }
+
+/**
+ * The message for a command that failed in a catch-all handler: what failed
+ * and the underlying error, then a `Fix:` line (the recognised system cause
+ * from `explainSystemError` wins over the command's own `fix`, and none is
+ * added when the error already names a `phm` command), then the `--debug`
+ * rerun that prints the stack, which stays off by default.
+ */
+export function commandFailureMessage(what: string, error: unknown, fix: string, debugCommand: string): string {
+  const detail = cliErrorMessage(error);
+  const guided = /\nFix: /.test(detail) || /`(?:phm|ashlr) /.test(detail);
+  return `${what}: ${detail}${guided ? '' : `\nFix: ${fix}`}\nFor a stack trace, rerun with \`phm --debug ${debugCommand}\`.`;
+}

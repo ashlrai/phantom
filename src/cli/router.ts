@@ -10,6 +10,7 @@ import type { EngineTier } from '../core/types.js';
 import { cmdRouterGateway, ROUTER_GATEWAY_USAGE, ROUTER_GATEWAY_VERBS } from './router-gateway.js';
 import { cmdRouterOutcomes, ROUTER_OUTCOMES_USAGE } from './router-outcomes.js';
 import { cmdRouterTune, ROUTER_TUNE_USAGE } from './router-tune.js';
+import { writeDebugStack } from './errors.js';
 
 export const ROUTER_RANK_USAGE = 'Usage: ashlr router rank --tier local|mid|frontier [--routes FILE] [--slots pool=count ...] [--json]\n' +
   'Slots are currently free slots supplied by the dispatcher; omitted pools are unknown.\n' +
@@ -102,5 +103,11 @@ export async function cmdRouter(args: string[]): Promise<number> {
     console.log(json ? JSON.stringify({ schema: 'fleet.lane-rank.v1', tier, lanes, skipped }) :
       [...skipped.map(s => `skipped ${s.pool}: ${s.reason}`), ...lanes.map(l => `${l.pool}\t${l.availableSlots}\t${l.resetAt ?? 'unknown reset'}${l.evalScore ? `\tpass^k ${l.evalScore.passPowK === null ? 'n/a' : l.evalScore.passPowK.toFixed(3)} (${l.evalScore.trials} trials)` : ''}`)].join('\n') || 'No eligible lanes.');
     return 0;
-  } catch { console.error('Router rank unavailable.'); return 1; }
+  } catch (error) {
+    // The raw error stays private (it can name local paths); `--debug` adds the stack frames.
+    console.error('Router rank unavailable: the --routes file or the fleet budget state could not be read.\n'
+      + 'Fix: pass --routes a JSON object file under 64 KB (or drop --routes), then retry; `phm --debug router rank --tier <tier>` adds a stack trace.');
+    writeDebugStack(error);
+    return 1;
+  }
 }

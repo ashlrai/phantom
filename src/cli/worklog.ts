@@ -2,6 +2,7 @@ import { worklogPrs, worklogPrsText } from '../core/fleet/worklog-prs.js';
 import { filterWorklog, readWorklog, worklogHours, WORKLOG_DEFAULT_HOURS, WORKLOG_KINDS, type WorklogKind, type WorklogReport } from '../core/fleet/worklog.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameWorklog } from '../core/agents/bus-cli-adapters.js';
+import { writeDebugStack } from './errors.js';
 
 const usage = `Usage: phm worklog [--hours ${WORKLOG_DEFAULT_HOURS}] [--kind ${WORKLOG_KINDS.join('|')}] [--repo <repo>] [--lane <lane>] [--prs] [--json] [--frame <cli>]
 One feed of what the fleet did, newest first: merges, launches, finishes, jobs that ended with no change,
@@ -73,5 +74,11 @@ export async function cmdWorklog(args: string[], read: (hours: number) => Promis
     const framed = frame === undefined ? undefined : frameWorklog(frame, lines);
     console.log(json ? JSON.stringify({ ...report, framed }) : framed ?? lines.join('\n'));
     return 0;
-  } catch { console.error('Unable to read the work log.'); return 1; }
+  } catch (error) {
+    // The raw error stays private (it can name local paths); `--debug` adds the stack frames.
+    console.error('Unable to read the work log: the fleet ledger or event log under ~/.ashlr-runs (or $ASHLR_RUNS_DIR) could not be read.\n'
+      + 'Fix: check the folder with `ls -la ~/.ashlr-runs`, then retry; `phm --debug worklog` adds a stack trace.');
+    writeDebugStack(error);
+    return 1;
+  }
 }
