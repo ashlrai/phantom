@@ -26,7 +26,6 @@ import { currentStandingPolicy } from '../authority/effective-config.js';
 import { appendBusInbox } from '../fleet/bus-inbox.js';
 import { killSwitchOn } from '../sandbox/policy.js';
 import { scrubSecrets } from '../util/scrub-secrets.js';
-import { readWorldModel } from '../world/read.js';
 import type { WorldModel } from '../world/types.js';
 import { listCoordination } from './claim-store.js';
 import {
@@ -397,7 +396,9 @@ function grantOf(deps: LeaderOfficeDeps): { mode: 'apply' | 'propose'; reason: s
 
 async function look(deps: LeaderOfficeDeps, now: number): Promise<{ world: LeaderWorldView; context: LeaderContextView | null; model: WorldModel | null }> {
   try {
-    const model = await (deps.readWorld ?? readWorldModel)();
+    // Lazy: world/read pulls ~300 modules, and every inbox/work-mine verb
+    // imports this file statically for readLeaderOfficePending only.
+    const model = await (deps.readWorld ?? (await import('../world/read.js')).readWorldModel)();
     const claims = listCoordination(deps.claimRoot, now);
     const brief = buildContextBrief({
       nowMs: Number.isFinite(Date.parse(model.generatedAt)) ? Date.parse(model.generatedAt) : now,

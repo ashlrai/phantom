@@ -1,4 +1,5 @@
 import { useQuery, useRefetch } from '../../../data/hooks.js';
+import { teamPaneReadState } from '../fleet-team/team-pane-read.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { poolReachSummary, MAX_REASONS, type PoolReachHost, type PoolReachView } from './pool-reach-model.js';
 import { poolReachQuery } from './pool-reach-query.js';
@@ -37,11 +38,15 @@ export function PoolReachCard({ visible }: { visible: boolean }) {
   const read = useQuery(poolReachQuery, { enabled: visible && sectionVisible && documentVisible, freshMs: 30_000 });
   const refetch = useRefetch(poolReachQuery);
   usePollWhileVisible(refetch, 30_000, { enabled: visible, refreshOnShow: false });
-  const view = read.status === 'error' ? undefined : read.data;
+  const view = read.data;
+  const readState = teamPaneReadState({ status: read.status, hasData: view !== undefined && view !== null, error: read.error, updatedAt: read.updatedAt, nowMs: Date.now() });
   return <section className={styles.section} aria-label="Pool reach">
-    {read.status === 'error' ? <p className={styles.muted}>Pool reach unavailable</p>
+    {view ? <>
+      {readState.failureNote ? <p className={styles.muted} role="status">{readState.failureNote}</p> : null}
+      <PoolReachBody view={view} />
+    </>
+      : read.status === 'error' ? <p className={styles.muted}>Pool reach unavailable</p>
       : view === null ? <p className={styles.muted}>The pool reach API has not landed in this build yet.</p>
-      : !view ? <p className={styles.muted} role="status">Reading pool reach…</p>
-      : <PoolReachBody view={view} />}
+      : <p className={styles.muted} role="status">Reading pool reach…</p>}
   </section>;
 }

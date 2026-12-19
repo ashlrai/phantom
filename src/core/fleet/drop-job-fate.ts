@@ -26,7 +26,7 @@ export function parseDoneName(fileName: string): { id: string; reason: string } 
 }
 
 /** Refuse symlink components: no source, including queue evidence, may escape the root. */
-async function safeStat(root: string, path: string) {
+export async function safeStat(root: string, path: string) {
   let cursor = root;
   let result = await lstat(root);
   if (result.isSymbolicLink()) throw new Error('symlink root');
