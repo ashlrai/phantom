@@ -2177,7 +2177,13 @@ async function main(): Promise<void> {
           break;
         }
         const result = spawnSync(process.execPath, [script, '--check', ...rest], { stdio: 'inherit' });
-        if (result.error) console.error(`phm check: ${result.error.message}`);
+        if (result.error) {
+          reportCliError(
+            `Could not run the gate script (${cliErrorMessage(result.error)}). ` +
+            'Run `node scripts/gate.mjs --check` from the Phantom repository root (`phm --debug check` for a stack trace).',
+            result.error,
+          );
+        }
         process.exitCode = result.status ?? 1;
         break;
       }

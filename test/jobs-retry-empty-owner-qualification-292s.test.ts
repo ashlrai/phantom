@@ -40,7 +40,9 @@ function capture(): { out: string[]; err: string[]; restore: () => void } {
   const err: string[] = [];
   const logSpy = vi.spyOn(console, 'log').mockImplementation((...parts: unknown[]) => { out.push(parts.map(String).join(' ')); });
   const errSpy = vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => { err.push(parts.map(String).join(' ')); });
-  return { out, err, restore: () => { logSpy.mockRestore(); errSpy.mockRestore(); } };
+  // writeCliError reports through stderr.write, not console.error.
+  const writeSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { err.push(String(chunk)); return true; });
+  return { out, err, restore: () => { logSpy.mockRestore(); errSpy.mockRestore(); writeSpy.mockRestore(); } };
 }
 
 describe('retry empty jobs: owner qualification negatives (RQ-PHX-EMPTYRETRYOWNERQUALIFY292S)', () => {

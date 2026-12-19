@@ -71,6 +71,8 @@ describe('phm log', () => {
   it('serves JSON, passes --since, --lane and --repo to the reader and rejects bad usage', async () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let stderrText = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { stderrText += String(chunk); return true; });
     const read = vi.fn(async (_hours: number, filters: object) => jobLog(await source(), filters));
     expect(await cmdLog(['--json', '--since', '2h', '--lane', 'work', '--repo', 'phantom'], read)).toBe(0);
     expect(read).toHaveBeenCalledWith(2, { lane: 'work', repo: 'phantom' });
@@ -82,7 +84,9 @@ describe('phm log', () => {
     expect(await cmdLog(['--help'], read)).toBe(0);
     expect(read).toHaveBeenCalledTimes(2);
     expect(await cmdLog([], async () => { throw new Error('private path'); })).toBe(1);
-    expect(error).toHaveBeenLastCalledWith('Unable to read the job log.');
+    const errText = error.mock.calls.map(call => call.join(' ')).join('\n') + stderrText;
+    expect(errText).toContain('Could not read the job log (private path)');
+    expect(errText).toContain('phm doctor');
   });
   it('prints the log as one bounded block under the JOB LOG markers with --frame', async () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});

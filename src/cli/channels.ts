@@ -38,6 +38,7 @@ import {
 import { channelsOverviewLines, readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 
 const USAGE = `usage: phm channels [--json]
        phm channels status [--json]
@@ -131,7 +132,11 @@ async function cmdAdd(args: string[]): Promise<number> {
   try {
     result = await addChannel(kind as InboundChannel, input);
   } catch (error) {
-    console.error(`channels add ${kind} failed: ${error instanceof Error ? error.message : String(error)}`);
+    reportCliError(
+      `Could not add the ${kind} channel (${cliErrorMessage(error)}). ` +
+      'Check ~/.ashlr/config.json is writable and the channel inputs with `phm comms diagnose`, then retry (`phm --debug channels add` for a stack trace).',
+      error,
+    );
     return 1;
   }
 
