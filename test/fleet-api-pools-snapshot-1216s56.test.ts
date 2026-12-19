@@ -2,10 +2,15 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { apiPools, cmdFleetApiPools } from '../src/cli/fleet-api-pools.js';
+import { cmdFleetApiPools } from '../src/cli/fleet-api-pools.js';
 
 const dirs: string[] = [];
-afterEach(async () => { vi.restoreAllMocks(); await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
+
+async function tempDir() {
+  const dir = await mkdtemp(join(tmpdir(), 'api-pools-snapshot-')); dirs.push(dir);
+  return dir;
+}
 
 async function fixture(value: unknown, path?: string) {
   const dir = await mkdtemp(join(tmpdir(), 'api-pools-snapshot-')); dirs.push(dir);
@@ -29,7 +34,7 @@ const status = {
 };
 
 it('handles exact absolute path selection for snapshots', async () => {
-  const testPath = join(tmpdir(), 'test-snapshot.json');
+  const testPath = join(await tempDir(), 'test-snapshot.json');
   const testStatus = { budget: { 'claude-api': { estimated_cost_per_job: 1, ceiling: 4, pools: [ { open: true, remaining: 50, need_usd_per_hour: 20, hours_left: 2, projected_end_pct: 5 } ] } } };
   await writeFile(testPath, JSON.stringify(testStatus));
   
@@ -42,14 +47,15 @@ it('handles exact absolute path selection for snapshots', async () => {
   
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   
-  expect(await cmdFleetApiPools(['--snapshot', testPath], reader)).toBe(0);
+  expect(await cmdFleetApiPools(['--snapshot', testPath, '--json'], reader)).toBe(0);
   expect(reader.mock.calls[0]![0]).toBe(testPath);
   const report = JSON.parse(output.mock.calls[0]![0]);
   expect(report).toMatchObject({ 
     readOnly: true, 
     need_usd_per_hour: 20, 
-    jobs_per_slot_hour: 4, 
-    slot_target: 5,
+    jobs_per_slot_hour: 4,
+    // $20/h at $1 x 4 jobs per slot-hour needs 5 slots, capped by the snapshot's ceiling of 4.
+    slot_target: 4,
     source: 'snapshot'
   });
   expect(report.pools).toHaveLength(1);
@@ -59,7 +65,8 @@ it('preserves default path behavior when no snapshot option is provided', async 
   const reader = await fixture(status);
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   
-  expect(await cmdFleetApiPools([], reader)).toBe(0);
+  vi.stubEnv('ASHLR_RUNS_DIR', undefined);
+  expect(await cmdFleetApiPools(['--json'], reader)).toBe(0);
   expect(reader.mock.calls[0]![0]).toMatch(/\.ashlr-runs\/queue\/status\.json$/);
   const report = JSON.parse(output.mock.calls[0]![0]);
   expect(report).toMatchObject({ readOnly: true, need_usd_per_hour: 25, jobs_per_slot_hour: 4, slot_target: 4 });
@@ -83,12 +90,12 @@ it('validates snapshot path is provided and throws appropriate error for missing
 });
 
 it('fails with zero reads when snapshot path is invalid', async () => {
-  const reader = vi.fn(async (path: string) => {
+  const reader = vi.fn(async (_path: string): Promise<string> => {
     throw new Error('File not found');
   });
-  
-  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
   
   expect(await cmdFleetApiPools(['--snapshot', '/nonexistent.json'], reader)).toBe(1);
   expect(reader.mock.calls.length).toBe(1);
@@ -96,7 +103,7 @@ it('fails with zero reads when snapshot path is invalid', async () => {
 });
 
 it('handles invalid JSON in snapshot file properly', async () => {
-  const testPath = join(tmpdir(), 'invalid.json');
+  const testPath = join(await tempDir(), 'invalid.json');
   await writeFile(testPath, '{ invalid json }');
   
   const reader = vi.fn(async (path: string) => {
@@ -105,9 +112,9 @@ it('handles invalid JSON in snapshot file properly', async () => {
     }
     throw new Error('Should not read other paths');
   });
-  
-  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
   
   expect(await cmdFleetApiPools(['--snapshot', testPath], reader)).toBe(1);
   expect(reader.mock.calls.length).toBe(1);
@@ -115,7 +122,7 @@ it('handles invalid JSON in snapshot file properly', async () => {
 });
 
 it('preserves existing functionality with options and snapshot', async () => {
-  const testPath = join(tmpdir(), 'test-snapshot.json');
+  const testPath = join(await tempDir(), 'test-snapshot.json');
   const testStatus = { budget: { 'claude-api': { estimated_cost_per_job: 5, ceiling: 6, pools: [ { open: true, remaining: 50, need_usd_per_hour: 20, hours_left: 2, projected_end_pct: 5 } ] } } };
   await writeFile(testPath, JSON.stringify(testStatus));
   
@@ -128,7 +135,7 @@ it('preserves existing functionality with options and snapshot', async () => {
   
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   
-  expect(await cmdFleetApiPools(['--snapshot', testPath, '--cost-per-job', '1', '--ceiling', '3'], reader)).toBe(0);
+  expect(await cmdFleetApiPools(['--snapshot', testPath, '--cost-per-job', '1', '--ceiling', '3', '--json'], reader)).toBe(0);
   expect(reader.mock.calls[0]![0]).toBe(testPath);
   
   // The command should still process the cost-per-job option

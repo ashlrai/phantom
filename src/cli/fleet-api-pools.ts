@@ -94,11 +94,10 @@ function poolLine(pool: ApiPool, index: number): string {
 export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = path => readFile(path, 'utf8')): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   const options: ApiPoolOptions = {};
-  const flags = new Map<string, keyof ApiPoolOptions>([
-    ['--cost-per-job', 'costPerJob'], 
-    ['--jobs-per-slot-hour', 'jobsPerSlotHour'], 
+  const flags = new Map<string, 'costPerJob' | 'jobsPerSlotHour' | 'ceiling'>([
+    ['--cost-per-job', 'costPerJob'],
+    ['--jobs-per-slot-hour', 'jobsPerSlotHour'],
     ['--ceiling', 'ceiling'],
-    ['--snapshot', 'snapshotPath']
   ]);
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -115,7 +114,7 @@ export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = p
       try {
         options.snapshotPath = validateSnapshotPath(value);
       } catch (e) {
-        console.error(`error: ${e.message}`);
+        console.error(`error: ${e instanceof Error ? e.message : 'invalid snapshot path'}`);
         return 2;
       }
       continue;
@@ -136,8 +135,8 @@ export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = p
     }
     const rawJson = await reader(path);
     const report = apiPools(JSON.parse(rawJson), options);
-    
-    // Add special handling for snapshot origin in output  
+
+    // A snapshot read names its origin in the report.
     if (options.snapshotPath) {
       // For snapshots, we should sanitize to remove any private path info but keep the report
       const reportWithSource = { ...report, source: 'snapshot' };
@@ -158,10 +157,8 @@ export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = p
     // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
     // uses, so a script never parses prose on stderr for the failure verdict.
     if (args.includes('--json')) {
-      const errorReport = { schema: 'fleet.api-pools.v1', readOnly: true, error: 'unable to read API pool observations' };
-      if (options.snapshotPath) {
-        errorReport.source = 'snapshot';
-      }
+      const errorReport = { schema: 'fleet.api-pools.v1', readOnly: true, error: 'unable to read API pool observations',
+        ...(options.snapshotPath ? { source: 'snapshot' } : {}) };
       console.log(JSON.stringify(errorReport));
     }
     console.error('error: unable to read API pool observations');
