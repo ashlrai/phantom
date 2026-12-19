@@ -36,7 +36,9 @@
  * Deliberately out of scope: CHANGELOG.md release sections come from
  * release-please and the snapshot-scoped scripts/changelog-sync.mjs, and
  * site/sitemap.xml <lastmod> follows git commit dates (build-site-sitemap.mjs),
- * so neither is a deterministic source-of-truth surface.
+ * so neither is a deterministic source-of-truth surface. The release sync
+ * (sync-release-notes.mjs) regenerates the sitemap itself, right after it
+ * rewrites the site/*.html release facts.
  *
  * The module API reports a per-surface ledger; test/docs-sync.test.ts holds the
  * committed tree to `--check` for the local surfaces. No network, credentials
