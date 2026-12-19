@@ -18,6 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the deployed site against npm latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
