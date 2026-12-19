@@ -39,7 +39,6 @@ Merged after v4.0.7 and the 4.0.8 task-id one-liners below, written here in plai
 
 **Desktop**
 
-- Keep an unsent session guidance message when you leave the fleet view or reload. The draft is saved per job in session storage, shows "Draft restored" when it comes back, is cleared once the message is queued, and is wiped when controls lock or you sign out ([#14643](https://github.com/ashlrai/phantom/pull/14643)).
 - Show repeated launches of the same job in the Launches card ([#14424](https://github.com/ashlrai/phantom/pull/14424)).
 - Show the Slack bridge journal in the fleet view: how many messages were taken in and how many ignored, with a warning when every message was ignored ([#14422](https://github.com/ashlrai/phantom/pull/14422)).
 
