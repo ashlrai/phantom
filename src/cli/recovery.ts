@@ -116,13 +116,13 @@ export async function cmdRecovery(args: string[]): Promise<number> {
   }
 
   if (sub !== 'inspect' && sub !== 'attest' && sub !== 'abandon') {
-    process.stderr.write(`error: unknown recovery subcommand: ${sub}\n`);
+    process.stderr.write(`error: unknown recovery subcommand: ${sub}\nFix: use one of list, inspect, attest or abandon (\`phm recovery list\` shows what needs attention).\n`);
     return 2;
   }
 
   const effectId = args[1];
   if (!effectId || !SHA256_RE.test(effectId)) {
-    process.stderr.write(`error: ${sub} requires an exact 64-character effect id\n`);
+    process.stderr.write(`error: ${sub} requires an exact 64-character effect id\nFix: copy the id from \`phm recovery list\`.\n`);
     return 2;
   }
 
@@ -133,11 +133,11 @@ export async function cmdRecovery(args: string[]): Promise<number> {
     }
     const inspected = exactRecord(effectId);
     if (inspected.degraded) {
-      process.stderr.write('error: effect journal is degraded; inspection is not authoritative\n');
+      process.stderr.write('error: effect journal is degraded; inspection is not authoritative\nFix: run `phm doctor`, then retry; do not attest or abandon effects until the journal reads cleanly.\n');
       return 1;
     }
     if (!inspected.record) {
-      process.stderr.write(`error: effect ${effectId} not found\n`);
+      process.stderr.write(`error: effect ${effectId} not found\nFix: run \`phm recovery list\` to see unresolved effects, and check the id was copied in full.\n`);
       return 1;
     }
     if (args.includes('--json')) process.stdout.write(`${JSON.stringify(inspected.record)}\n`);

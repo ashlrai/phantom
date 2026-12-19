@@ -239,7 +239,7 @@ export async function cmdBacklog(args: string[]): Promise<number> {
     } else if (a === '--repo') {
       filterRepo = args[++i];
       if (!filterRepo || filterRepo.startsWith('-')) {
-        console.error(col.red('error: ') + '--repo requires a path argument');
+        console.error(col.red('error: ') + '--repo requires a path argument. Fix: e.g. `phm backlog --repo ~/code/my-repo`.');
         return 2;
       }
     } else if (a === '--source') {

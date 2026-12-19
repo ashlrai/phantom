@@ -93,7 +93,7 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
     return 0;
   }
   if (invalidNOverride) {
-    console.error(_red('Error: -n/--n requires a positive integer.'));
+    console.error(_red('Error: -n/--n requires a positive integer. Fix: pass a whole number above zero, e.g. `phm best-of-n -n 3 <work-item-id>`.'));
     printUsage();
     return 2;
   }
@@ -108,7 +108,7 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
     const { loadConfig } = await import('../core/config.js');
     cfg = loadConfig();
   } catch (err) {
-    console.error(_red('Error: could not load ashlr config: ' + String(err)));
+    console.error(_red('Error: could not load Phantom config: ' + String(err) + '\nFix: repair or move aside ~/.ashlr/config.json, then run `phm doctor`.'));
     return 2;
   }
 
@@ -122,7 +122,7 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
       const found = items.find((w) => w.id === workItemId);
       if (!found) {
         console.error(_red(`Error: work item '${workItemId}' not found in backlog.`));
-        console.error(_dim('Tip: use --repo + --title to construct a synthetic item.'));
+        console.error(_dim('Fix: list real ids with `phm backlog`, or use --repo <path> --title "<task>" to build a one-off item.'));
         return 2;
       }
       item = found;
