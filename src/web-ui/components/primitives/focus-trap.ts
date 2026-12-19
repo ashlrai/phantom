@@ -63,10 +63,16 @@ export function useFocusTrap({ open, containerRef, onClose, initialFocusRef }: F
       if (focusable.length === 0) return;
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
-      if (e.shiftKey && document.activeElement === first) {
+      // Focus on the container itself (the default on open) or outside the
+      // overlay is not in the list: the browser's own Tab would leave the
+      // modal (Shift+Tab from the container lands on the page behind it), so
+      // wrap into the overlay instead.
+      const active = document.activeElement as HTMLElement | null;
+      const inList = active !== null && focusable.includes(active);
+      if (e.shiftKey && (!inList || active === first)) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && (!inList || active === last)) {
         e.preventDefault();
         first.focus();
       }
