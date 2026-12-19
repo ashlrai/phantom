@@ -41,8 +41,9 @@ it('shows the repeat jobs and opens the clicked job in the worker log', () => {
   const list = screen.getByRole('list', { name: heading });
   const items = within(list).getAllByRole('listitem');
   expect(items.map(item => item.textContent?.trim())).toEqual([
-    'RQ-PHX-FAKEJOB1: 4 starts on zai, 98 min, no PR came out',
-    'RQ-PHX-FAKEJOB2: 4 starts on zai, 98 min, 2 PRs came out, none merged',
+    // Each row also offers Tell the leaders (LaunchesCard.tell.test.tsx covers it).
+    'RQ-PHX-FAKEJOB1: 4 starts on zai, 98 min, no PR came out Tell the leaders',
+    'RQ-PHX-FAKEJOB2: 4 starts on zai, 98 min, 2 PRs came out, none merged Tell the leaders',
   ]);
   expect(items[0]).toHaveAttribute('title', 'Inspect prior attempts.');
   fireEvent.click(within(list).getByRole('button', { name: 'RQ-PHX-FAKEJOB1' }));
@@ -59,7 +60,7 @@ it('shows three jobs and the number of remaining jobs', () => {
   show([job(1), job(2), job(3), job(4), job(5)]);
   const list = screen.getByRole('list', { name: heading });
   expect(within(list).getAllByRole('button').map(button => button.textContent)).toEqual([
-    'RQ-PHX-FAKEJOB1', 'RQ-PHX-FAKEJOB2', 'RQ-PHX-FAKEJOB3',
+    'RQ-PHX-FAKEJOB1', 'Tell the leaders', 'RQ-PHX-FAKEJOB2', 'Tell the leaders', 'RQ-PHX-FAKEJOB3', 'Tell the leaders',
   ]);
   expect(screen.getByText(/^and 2 more/)).toHaveTextContent('and 2 more (phm fleet relaunches --json lists all)');
 });
