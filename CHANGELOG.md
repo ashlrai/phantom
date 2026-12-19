@@ -16,6 +16,19 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.23](https://github.com/ashlrai/phantom/compare/v4.0.22...v4.0.23) (2026-12-19)
+
+
+### Changes
+
+* **RQ-LF-ERRMSG-PHANTOM-1219040923:** RQ-LF-ERRMSG-PHANTOM-1219040923 ([#14680](https://github.com/ashlrai/phantom/issues/14680)) ([9611015](https://github.com/ashlrai/phantom/commit/96110153faf277f84bac250aa720d7a0012ccd89))
+* **RQ-LF-TESTGAP-PHANTOM-1219023288:** RQ-LF-TESTGAP-PHANTOM-1219023288 ([#14677](https://github.com/ashlrai/phantom/issues/14677)) ([d7aa84f](https://github.com/ashlrai/phantom/commit/d7aa84fde678b2fe6270ad3a85b980f346b79bda))
+* **RQ-LF-TESTGAP-PHANTOM-1219053614:** RQ-LF-TESTGAP-PHANTOM-1219053614 ([#14685](https://github.com/ashlrai/phantom/issues/14685)) ([0802ca6](https://github.com/ashlrai/phantom/commit/0802ca6c977b5d6f4d6b95dd7023af20190fd18a))
+* **RQ-PHX-JOURNALKEEPC1534:** RQ-PHX-JOURNALKEEPC1534 — Leader journal keeps its last read ([#14679](https://github.com/ashlrai/phantom/issues/14679)) ([3ba8f2f](https://github.com/ashlrai/phantom/commit/3ba8f2f303bbb3c0b7a49197eb768b611638df78))
+* **RQ-PHX-MACHINESKEEPC1538:** RQ-PHX-MACHINESKEEPC1538 ([#14682](https://github.com/ashlrai/phantom/issues/14682)) ([8ed6ba0](https://github.com/ashlrai/phantom/commit/8ed6ba083538f3811e10dcb0cc797edb458b378b))
+* **RQ-PHX-RELEASEKEEPC1541:** RQ-PHX-RELEASEKEEPC1541 ([#14684](https://github.com/ashlrai/phantom/issues/14684)) ([e156fd5](https://github.com/ashlrai/phantom/commit/e156fd5faf232920d7246f8114575ea47f907e64))
+* **RQ-PHX-TEAMPANEKEEPC1542:** RQ-PHX-TEAMPANEKEEPC1542 ([#14687](https://github.com/ashlrai/phantom/issues/14687)) ([0e24d37](https://github.com/ashlrai/phantom/commit/0e24d37f9858488cecc4bc844ce3fa9a91417435))
+
 ## [Unreleased]
 
 ### Documentation
