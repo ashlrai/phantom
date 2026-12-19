@@ -401,59 +401,6 @@ export function readCodexRolloutFrom(
   }
 }
 
-/** What one read of a rollout says, in the shape the spec names. */
-export interface CodexRolloutSummary {
-  /** The LAST `token_count` in the window: occupancy and the window codex measured it against. */
-  lastTokenCount: {
-    /** `last_token_usage.total_tokens` — live occupancy (see file header). */
-    lastTotalTokens: number;
-    /** `last_token_usage.input_tokens` — that call's prompt alone. */
-    lastInputTokens: number;
-    modelContextWindow: number | null;
-    /** Cumulative `total_token_usage` at that point. */
-    total: CodexTokenTotals;
-  } | null;
-  /** `model_context_window` of the last `task_started` in the window. */
-  taskStartedWindow: number | null;
-  /** `compacted` records at or after `afterOffset`. */
-  compactions: number;
-  size: number;
-  end: number;
-}
-
-/**
- * One-shot extraction from a rollout's tail (or from `afterOffset`, when
- * given). Missing or pruned file → null; never throws.
- */
-export function summarizeCodexRollout(
-  file: string,
-  opts: { afterOffset?: number; maxBytes?: number } = {},
-): CodexRolloutSummary | null {
-  const read = opts.afterOffset !== undefined
-    ? readCodexRolloutFrom(file, opts.afterOffset, opts.maxBytes ?? CODEX_ROLLOUT_MAX_SCAN_BYTES)
-    : readCodexRolloutTail(file, opts.maxBytes ?? CODEX_ROLLOUT_TAIL_BYTES);
-  if (!read) return null;
-  let lastTokenCount: CodexRolloutSummary['lastTokenCount'] = null;
-  let taskStartedWindow: number | null = null;
-  let compactions = 0;
-  const after = opts.afterOffset ?? 0;
-  for (const record of read.records) {
-    if (record.kind === 'token-count') {
-      lastTokenCount = {
-        lastTotalTokens: codexOccupancy(record.last),
-        lastInputTokens: record.last.inputTokens,
-        modelContextWindow: record.modelContextWindow,
-        total: record.total,
-      };
-    } else if (record.kind === 'task-started') {
-      taskStartedWindow = record.modelContextWindow ?? taskStartedWindow;
-    } else if (record.kind === 'compacted' && record.offset >= after) {
-      compactions += 1;
-    }
-  }
-  return { lastTokenCount, taskStartedWindow, compactions, size: read.size, end: read.end };
-}
-
 // ---------------------------------------------------------------------------
 // Locating a seat's rollouts
 // ---------------------------------------------------------------------------
