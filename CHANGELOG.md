@@ -16,6 +16,17 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.24](https://github.com/ashlrai/phantom/compare/v4.0.23...v4.0.24) (2026-12-19)
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1219061298:** RQ-LF-CONSOLIDATE-PHANTOM-1219061298 ([#14696](https://github.com/ashlrai/phantom/issues/14696)) ([c33bdba](https://github.com/ashlrai/phantom/commit/c33bdba84fbfc0baaa59f57670fb4667af8d1e9b))
+* **RQ-LF-DEADCODE-PHANTOM-1219063726:** BRIDGE_NOTES — RQ-LF-DEADCODE-PHANTOM-1219063726 ([#14699](https://github.com/ashlrai/phantom/issues/14699)) ([b6b9239](https://github.com/ashlrai/phantom/commit/b6b9239ccdb3a68ca0a18b0bc9f399bbdb0e1b2b))
+* **RQ-LF-ERRMSG-PHANTOM-1219062819:** RQ-LF-ERRMSG-PHANTOM-1219062819 ([#14695](https://github.com/ashlrai/phantom/issues/14695)) ([d2a9d22](https://github.com/ashlrai/phantom/commit/d2a9d223dedeb6cfed36fa5fe675b950359d6a21))
+* **RQ-LF-PERF-PHANTOM-1219060991:** RQ-LF-PERF-PHANTOM-1219060991: phantom perf ([#14693](https://github.com/ashlrai/phantom/issues/14693)) ([79a70ad](https://github.com/ashlrai/phantom/commit/79a70ad54bb962a258c91409d51cf4f5e1679619))
+* **RQ-PHX-POOLREACHKEEPC1545:** RQ-PHX-POOLREACHKEEPC1545 ([#14698](https://github.com/ashlrai/phantom/issues/14698)) ([a94459f](https://github.com/ashlrai/phantom/commit/a94459f57001bc860cf96384ed4afa64b721c1e7))
+
 ## [Unreleased]
 
 ### Documentation
