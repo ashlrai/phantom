@@ -5,9 +5,11 @@ import { URL, pathToFileURL } from 'node:url';
 
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const NPM_LATEST = 'https://registry.npmjs.org/@ashlr%2Fphantom/latest';
-const GITHUB_REPO = 'https://api.github.com/repos/ashlrai/phantom';
+const GITHUB_ORIGIN = 'https://api.github.com';
+const GITHUB_REPO = `${GITHUB_ORIGIN}/repos/ashlrai/phantom`;
+const GITHUB_USER_AGENT = 'ashlrai-phantom-phmdev-freshness';
 
-export async function checkPhmDev(site = 'https://phm.dev', request = globalThis.fetch) {
+export async function checkPhmDev(site = 'https://phm.dev', request = globalThis.fetch, options = {}) {
   const origin = new URL(site);
   assert(
     origin.origin === 'https://phm.dev' ||
@@ -15,7 +17,25 @@ export async function checkPhmDev(site = 'https://phm.dev', request = globalThis
     'Expected phm.dev or a loopback production build',
   );
 
-  const fetchResponse = (url) => request(url, { signal: globalThis.AbortSignal.timeout(10_000) });
+  const rawToken = 'githubToken' in options
+    ? options.githubToken
+    : (process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim());
+  const githubToken = typeof rawToken === 'string' && rawToken.trim().length > 0
+    ? rawToken.trim()
+    : undefined;
+
+  const fetchResponse = (url) => {
+    const init = { signal: globalThis.AbortSignal.timeout(10_000) };
+    if (new URL(url).origin === GITHUB_ORIGIN) {
+      const headers = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': GITHUB_USER_AGENT,
+      };
+      if (githubToken) headers.Authorization = `Bearer ${githubToken}`;
+      init.headers = headers;
+    }
+    return request(url, init);
+  };
   const fetchOk = async (url) => {
     const response = await fetchResponse(url);
     assert(response.ok, `${new URL(url).origin} returned HTTP ${response.status}`);
