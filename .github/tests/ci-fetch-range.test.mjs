@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
-import { ensureRange, mergeBase, resolveScanBase, shallowInRange, usableSha } from '../scripts/ci-fetch-range.mjs';
+import { deepenWants, ensureRange, gitEnv, hasCommit, mergeBase, resolveScanBase, shallowInRange, usableSha } from '../scripts/ci-fetch-range.mjs';
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
@@ -170,4 +170,95 @@ test('range CLI reports warm parent work separately from explicit fetch, without
   assert.equal(scanBase.status, 0);
   assert.equal(scanBase.stdout.trim(), base);
   assert.equal(scanBase.stderr, '');
+});
+
+test('local probes never lazily fetch from the promisor remote, explicit fetches keep the default', () => {
+  const env = { PATH: '/bin', KEEP: '1' };
+  assert.equal(gitEnv(['fetch', '--deepen=20', 'origin'], env), env);
+  for (const args of [['merge-base', 'a', 'b'], ['rev-parse', '--verify', 'a^'], ['rev-list', 'a'], ['cat-file', '-e', 'a']]) {
+    const probe = gitEnv(args, env);
+    assert.equal(probe.GIT_NO_LAZY_FETCH, '1');
+    assert.equal(probe.KEEP, '1');
+  }
+  assert.equal(env.GIT_NO_LAZY_FETCH, undefined);
+});
+
+test('a deepen names the head, and the base only once it is local', () => {
+  const head = 'c'.repeat(40);
+  const base = 'b'.repeat(40);
+  assert.deepEqual(deepenWants(head, base, true), [head, base]);
+  assert.deepEqual(deepenWants(head, base, false), [head]);
+  assert.deepEqual(deepenWants(head, '', true), [head]);
+  assert.deepEqual(deepenWants(head, head, true), [head]);
+  assert.deepEqual(deepenWants(head, '0'.repeat(40), true), [head]);
+});
+
+test('a deepen is targeted, fetches a missing base by depth, and falls back to the untargeted deepen', () => {
+  const head = 'c'.repeat(40);
+  const base = 'b'.repeat(40);
+  const run = ({ baseLocal, refuse }) => {
+    const calls = [];
+    let connected = false;
+    let local = baseLocal;
+    const git = (cwd, args) => {
+      const call = args.join(' ');
+      calls.push(call);
+      if (args[0] === 'merge-base') {
+        if (!connected) throw new Error('not yet');
+        return 'a'.repeat(40);
+      }
+      if (args[0] === 'cat-file') {
+        if (!local) throw new Error('missing');
+        return '';
+      }
+      if (args[0] === 'fetch' && refuse && call.includes(head)) throw new Error('not our ref');
+      if (args[0] === 'fetch' && args.includes(`--depth=20`) && call.endsWith(base)) { local = true; return ''; }
+      if (args[0] === 'fetch' && args.includes('--deepen=20')) { connected = true; return ''; }
+      if (args[0] === 'rev-parse' && args.includes('--git-path')) return '/nonexistent/shallow';
+      if (args[0] === 'rev-list') return '';
+      throw new Error(`unexpected ${call}`);
+    };
+    const settled = ensureRange({ cwd: '/tmp/unused', base, head, baseRef: 'master', git });
+    assert.equal(settled.deepened, 20);
+    return calls.filter((call) => call.startsWith('fetch'));
+  };
+  const fetch = '--no-tags --filter=blob:none';
+  assert.deepEqual(run({ baseLocal: true }), [`fetch ${fetch} --deepen=20 origin ${head} ${base}`]);
+  assert.deepEqual(run({ baseLocal: false }), [
+    `fetch ${fetch} --deepen=20 origin ${head}`,
+    `fetch ${fetch} --depth=20 origin ${base}`,
+  ]);
+  assert.deepEqual(run({ baseLocal: true, refuse: true }), [
+    `fetch ${fetch} --deepen=20 origin ${head} ${base}`,
+    `fetch ${fetch} --deepen=20 origin`,
+  ]);
+});
+
+test('a range fetch leaves unrelated remote branches alone', (t) => {
+  const origin = mkdtempSync(join(tmpdir(), 'ci-target-origin-'));
+  const clone = mkdtempSync(join(tmpdir(), 'ci-target-clone-'));
+  t.after(() => { rmSync(origin, { recursive: true, force: true }); rmSync(clone, { recursive: true, force: true }); });
+  sh(origin, 'init', '-q', '-b', 'master');
+  sh(origin, 'config', 'user.email', 'ci@example.invalid');
+  sh(origin, 'config', 'user.name', 'ci');
+  sh(origin, 'config', 'commit.gpgsign', 'false');
+  sh(origin, 'config', 'uploadpack.allowFilter', 'true');
+  sh(origin, 'commit', '-q', '--allow-empty', '-m', 'root');
+  sh(origin, 'checkout', '-q', '-b', 'unrelated');
+  for (const message of ['side 1', 'side 2', 'side 3']) sh(origin, 'commit', '-q', '--allow-empty', '-m', message);
+  const side = sh(origin, 'rev-parse', 'HEAD~1');
+  sh(origin, 'checkout', '-q', 'master');
+  sh(origin, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const base = sh(origin, 'rev-parse', 'HEAD');
+  for (const message of ['next', 'head']) sh(origin, 'commit', '-q', '--allow-empty', '-m', message);
+  const head = sh(origin, 'rev-parse', 'HEAD');
+  sh(clone, 'init', '-q');
+  sh(clone, 'remote', 'add', 'origin', `file://${origin}`);
+  sh(clone, 'fetch', '-q', '--no-tags', '--depth=1', 'origin', `+${head}:refs/remotes/origin/master`);
+  assert.equal(hasCommit(clone, base), false);
+  const result = ensureRange({ cwd: clone, base, head, baseRef: 'master' });
+  assert.equal(mergeBase(clone, base, head), base);
+  assert.equal(result.unshallowed, false);
+  assert.equal(hasCommit(clone, side), false);
+  assert.equal(hasCommit(clone, 'z'), false);
 });
