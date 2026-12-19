@@ -9,6 +9,7 @@ import { readBusRequestStdin } from '../core/fleet/bus-request-stdin.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { redactFields } from './fleet-bus-follow.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
 const usage = `ashlr fleet bus-request --file <absolute-path|-> --timeout-ms <ms> [--interval-ms <ms>] [--root <absolute-path>] [--frame <cli>]
@@ -18,13 +19,6 @@ Use --file - to read one UTF-8 JSON envelope from stdin (maximum ${MAX_BUS_ENVEL
 
 interface Dependencies extends RequestDependencies { output?: (text: string) => void; input?: Readable }
 
-function redactFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactFields);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
-    /(?:api[_-]?key|token|secret|password|passwd|pwd|credentials?|private[_-]?key|access[_-]?key|auth(?:orization)?|connection[_-]?string)$/i.test(key)
-      ? '[REDACTED]' : redactFields(item)]));
-}
 
 /** Convention-resolved CLI entry. Requests emit one scrubbed JSON receipt. */
 export async function cmdFleetBusRequest(args: string[], options: BusInboxOptions = {}, deps: Dependencies = {}): Promise<number> {
