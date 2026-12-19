@@ -256,8 +256,11 @@ export async function readFleetBridgeCheck(deps: FleetBridgeCheckDeps = {}): Pro
       asOf: typeof projection['asOf'] === 'string' ? projection['asOf'] : 'unknown',
     };
     const observedMs = typeof projection['asOf'] === 'string' ? Date.parse(projection['asOf']) : Number.NaN;
-    const observationFresh = Number.isFinite(observedMs) && observedMs <= doneMs
-      && doneMs - observedMs <= PROCESS_SNAPSHOT_MAX_AGE_MS;
+    // Judge the observation against the later of entry and completion, so a
+    // clock that steps backward during the wait never makes it look future-dated.
+    const observedAtMs = Math.max(doneMs, entryMs);
+    const observationFresh = Number.isFinite(observedMs) && observedMs <= observedAtMs
+      && observedAtMs - observedMs <= PROCESS_SNAPSHOT_MAX_AGE_MS;
     if (state === 'known' && !observationFresh) {
       claimsSection = { ...base, status: 'unavailable', state: 'unknown', live: null, newestAgeSec: null,
         reason: 'claims-observation-unreadable-or-stale' };
