@@ -18,14 +18,11 @@
  */
 import { formatDuration, UNKNOWN } from './format.js';
 import type { OvernightDiscard, OvernightGate, OvernightMerge, OvernightRun, OvernightStatus, OvernightStopRule } from './overnight-contract.js';
+import { isRecord } from '../../../../core/util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Narrowing
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function str(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null;
