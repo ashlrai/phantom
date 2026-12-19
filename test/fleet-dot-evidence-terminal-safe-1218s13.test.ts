@@ -30,6 +30,7 @@ it('renders untrusted labels safely in text while preserving JSON values', async
   expect(await cmdFleetDotEvidence([], deps)).toBe(0);
   const text = String(log.mock.calls[0][0]);
   expect(text.split('\n').map(line => line.split(':', 1)[0])).toEqual(['runtime', 'tailnet', 'claims', 'slack', 'bridge', 'missing']);
+  // eslint-disable-next-line no-control-regex -- asserting control characters are gone.
   expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/);
   expect(text).toContain('ordinary-host');
   expect(text).toContain('ordinary task');
