@@ -8,6 +8,14 @@ import { ledgerWindowPlan } from './reset-window-plan.js';
 import { readResourceLedger, type ResourceLedgerV1 } from './runs-resource-ledger.js';
 import { durationText, readThroughput, type ThroughputReport } from './throughput.js';
 import { readWorklog, type WorklogKind, type WorklogReport } from './worklog.js';
+import {
+  buildHomeFleetHealthReport,
+  queueAgeText,
+  guardianFreshnessText,
+  diskTrendText,
+  readHomeFleetHealthSources,
+  type HomeFleetHealthReport,
+} from './home-health.js';
 
 export type HomeField<T> = { state: 'ok'; value: T } | { state: 'unknown'; reason: string };
 export interface HomeSummary {
@@ -26,16 +34,18 @@ export interface HomeSummary {
   unreadLeaderReplies: HomeField<number>;
   /** What only Mason can do, oldest first (`phm asks`). Each takes one word from `answers`; an empty list means nothing is waiting. */
   needsYou: HomeField<{ id: string; shortId: string; kind: AskKind | 'signin'; request: string; ageSeconds: number | null; answers: readonly AskAnswer[] }[]>;
+  /** Fleet health details in plain words: queue age, guardian freshness, disk trend, and whether delivery is stalled. */
+  fleetHealth?: HomeFleetHealthReport;
 }
 /** Each report as its own reader returned it; null when that reader failed. */
-export interface HomeSources { throughput: ThroughputReport | null; main: FleetMainHealthV1 | null; ledger: ResourceLedgerV1 | null; worklog: WorklogReport | null; asks: AsksList | null }
+export interface HomeSources { throughput: ThroughputReport | null; main: FleetMainHealthV1 | null; ledger: ResourceLedgerV1 | null; worklog: WorklogReport | null; asks: AsksList | null; fleetHealth: HomeFleetHealthReport | null }
 const HOME_HOURS = 24;
 const ok = <T>(value: T): HomeField<T> => ({ state: 'ok', value });
 const unknown = (reason: string): { state: 'unknown'; reason: string } => ({ state: 'unknown', reason });
 
 /** Pure: the summary for these reports at `now`. `leaderSeenMs` is when the reader last read the Leader thread. */
 export function buildHome(sources: HomeSources, now: number, leaderSeenMs?: number | null): HomeSummary {
-  const { throughput, main: mains, ledger, worklog, asks } = sources;
+  const { throughput, main: mains, ledger, worklog, asks, fleetHealth } = sources;
   const metrics = throughput?.metrics === 'ok' ? throughput : null;
   const merged = (value: number | null | undefined): HomeField<number> => metrics && typeof value === 'number' ? ok(value)
     : unknown(throughput ? 'The job metrics file could not be read.' : 'The throughput report could not be read.');
@@ -63,25 +73,38 @@ export function buildHome(sources: HomeSources, now: number, leaderSeenMs?: numb
     : ok(rows.filter(row => row.kind === 'leader' && Date.parse(row.at) > leaderSeenMs).length);
   const needsYou: HomeSummary['needsYou'] = !asks || asks.ledger === 'unavailable' ? unknown('The needs-you ledger could not be read.')
     : ok(asks.asks.map(({ id, shortId, kind, request, ageSeconds }) => ({ id, shortId, kind, request, ageSeconds, answers: ASK_ANSWERS })));
+  const healthReport = fleetHealth ?? buildHomeFleetHealthReport({
+    mergedLastHour: mergedLastHour.state === 'ok' ? mergedLastHour.value : null,
+    mergedReason: mergedLastHour.state === 'unknown' ? mergedLastHour.reason : null,
+    sources: { queue: null, guardian: null, diskSamples: null },
+    now,
+  });
   const named = (state: string) => main.state === 'ok' ? main.value.filter(repo => repo.state === state).map(repo => repo.repo) : [];
   const red = named('red'), dim = named('unknown');
   const unsure = [...[mergedLastHour, main].flatMap(field => field.state === 'unknown' ? [field.reason] : []), ...(dim.length ? [`Main is not known for ${dim.join(', ')}.`] : [])];
   const health: HomeSummary['health'] = red.length ? 'red' : mergedLastHour.state === 'ok' && mergedLastHour.value === 0 ? 'stalled' : unsure.length ? 'unknown' : 'healthy';
   const headline = health === 'red' ? `Main is red on ${red.join(', ')}.` : health === 'stalled' ? 'Stalled: no PR merged in the last 60 minutes.'
     : health === 'unknown' ? `Unknown: ${unsure[0]}` : `Healthy: ${hour} PR${hour === 1 ? '' : 's'} merged in the last hour and main is green.`;
-  return { schema: 'home.v1', asOf: new Date(now).toISOString(), health, headline, mergedLastHour, merged24h, medianMergeSeconds, main, running, atRisk, worklog: items, unreadLeaderReplies, needsYou };
+  return { schema: 'home.v1', asOf: new Date(now).toISOString(), health, headline, mergedLastHour, merged24h, medianMergeSeconds, main, running, atRisk, worklog: items, unreadLeaderReplies, needsYou, fleetHealth: healthReport };
 }
 /** Read the five reports once each. Read-only; a reader that fails leaves its fields unknown. */
 export async function readHomeSources(runsDir: string, now: number): Promise<HomeSources> {
   const quiet = <T>(read: Promise<T>): Promise<T | null> => read.catch(() => null);
-  const [throughput, main, ledger, worklog, asks] = await Promise.all([
+  const [throughput, main, ledger, worklog, asks, fleetHealthSources] = await Promise.all([
     quiet(readThroughput({ runsDir, now, hours: HOME_HOURS, by: 'lane', metricsPath: join(runsDir, 'metrics', 'jobs.jsonl') })),
     quiet(readFleetMainHealth({ runsDir, now: () => now })),
     quiet(readResourceLedger({ runsDir, now: () => now })),
     quiet(readWorklog(HOME_HOURS, { now, runsDir })),
     quiet(Promise.resolve().then(() => listAsks({ runsDir, now: () => now }))),
+    quiet(readHomeFleetHealthSources(runsDir, now)),
   ]);
-  return { throughput, main, ledger, worklog, asks };
+  const fleetHealth = buildHomeFleetHealthReport({
+    mergedLastHour: throughput?.metrics === 'ok' && typeof throughput.buckets.at(-1)?.merged === 'number' ? throughput.buckets.at(-1)!.merged : null,
+    mergedReason: throughput ? throughput.metrics === 'ok' ? null : 'The job metrics file could not be read.' : 'The throughput report could not be read.',
+    sources: fleetHealthSources ?? { queue: null, guardian: null, diskSamples: null },
+    now,
+  });
+  return { throughput, main, ledger, worklog, asks, fleetHealth };
 }
 /** The summary now. `read` is the one place data comes from; tests pass fixtures through it. */
 export async function readHome(opts: { runsDir?: string; now?: number; leaderSeenMs?: number | null; read?: typeof readHomeSources } = {}): Promise<HomeSummary> {
@@ -90,6 +113,7 @@ export async function readHome(opts: { runsDir?: string; now?: number; leaderSee
 }
 /** Plain lines for a terminal: the headline, then one line per field. */
 export function homeText(home: HomeSummary): string[] {
+  const fleetHealth = home.fleetHealth;
   const show = <T>(field: HomeField<T>, text: (value: T) => string): string => field.state === 'ok' ? text(field.value) : `unknown (${field.reason})`;
   return [
     home.headline,
@@ -99,6 +123,10 @@ export function homeText(home: HomeSummary): string[] {
     `Main: ${show(home.main, repos => repos.map(repo => `${repo.repo} ${repo.state}`).join(', '))}`,
     `Running jobs: ${show(home.running, lanes => lanes.map(lane => `${lane.lane} ${lane.running}${lane.target === null ? '' : ` of ${lane.target}`}`).join(', '))}`,
     `Most at risk of going unused: ${show(home.atRisk, risk => risk ? `${risk.resource}. ${risk.reason}` : 'nothing')}`,
+    `Queue age: ${fleetHealth ? queueAgeText(fleetHealth.queueAge) : 'unknown (Fleet health details were not reported.)'}`,
+    `Guardian freshness: ${fleetHealth ? guardianFreshnessText(fleetHealth.guardianFreshness) : 'unknown (Fleet health details were not reported.)'}`,
+    `Disk trend: ${fleetHealth ? diskTrendText(fleetHealth.diskTrend) : 'unknown (Fleet health details were not reported.)'}`,
+    `Delivery: ${(fleetHealth?.delivery.summary ?? 'unknown (Fleet health details were not reported.)')}`,
     `Unread Leader replies: ${show(home.unreadLeaderReplies, String)}`,
     `Needs you: ${show(home.needsYou, asks => asks.length ? asks.map(ask => `${ask.request} (${ask.answers.join(', ')} ${ask.shortId})`).join('; ') : 'nothing')}`,
     `Work log: ${show(home.worklog, rows => rows.length ? '' : 'nothing in the last 24 hours')}`.trimEnd(),

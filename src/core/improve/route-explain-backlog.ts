@@ -78,7 +78,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import {
@@ -104,8 +104,6 @@ export const TYPED_ROUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_TITLE_CHARS = 200;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds apply. */
 const TYPED_ROUTE_FUTURE_SKEW_MS = 60_000;
-/** The fleet's own repository label: dispatcher evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog area naming the machinery the evidence describes. */
 const AREA = 'typed-routing';
 
@@ -138,11 +136,6 @@ export interface RouteExplainItemsOptions {
   limit?: number;
   /** Clock anchoring the evidence window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the fleet was simply saturated or held (a deliberate lane hold, an admission-gate trip, exhausted quota), model routing was deliberately disabled, or the cause is owner-only — report no-change and name the evidence.';

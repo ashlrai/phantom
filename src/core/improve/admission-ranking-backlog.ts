@@ -87,12 +87,10 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
 
-/** The fleet's own repository label: dispatcher evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * Freshness bound on `at`. dispatchd's candidate pass runs every
  * healthy tick — far more often than the sibling snapshot feed's
@@ -218,11 +216,6 @@ export function parseRankingDocument(text: string): RankingSnapshot | null {
   }
   if (rawDecisions.length > RANKING_MAX_DECISIONS) malformed += rawDecisions.length - RANKING_MAX_DECISIONS;
   return { atMs: at * 1000, decisions, malformed };
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();

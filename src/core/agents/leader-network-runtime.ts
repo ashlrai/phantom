@@ -10,7 +10,7 @@ import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readInboxEntries } from '../fleet/mason-inbox.js';
 import { readOutboxEntries } from '../fleet/mason-outbox.js';
 import { readLeaderJournal } from '../fleet/leader-journal.js';
-import { readStableRegularFile } from '../util/stable-file-read.js';
+import { readStableRegularTextOrEmpty } from '../util/stable-file-read.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { realHome } from '../real-home.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -49,11 +49,10 @@ function ownerConfigDir(override?: string): string {
 /** Missing, unsafe and malformed configuration all fail closed. No auto-seeding. */
 export function readLeaderNetworkConfig(options: LeaderRuntimeOptions = {}): { configSource: string; commsSource: string } {
   const directory = ownerConfigDir(options.configDir);
-  const read = (name: string): string => {
-    const result = readStableRegularFile(join(directory, name), { anchorPath: directory, maxFileBytes: 64 * 1024, remainingBytes: 64 * 1024 });
-    return result.ok ? result.text : '';
+  return {
+    configSource: readStableRegularTextOrEmpty(directory, 'agent-network.toml', 64 * 1024),
+    commsSource: readStableRegularTextOrEmpty(directory, 'comms.toml', 64 * 1024),
   };
-  return { configSource: read('agent-network.toml'), commsSource: read('comms.toml') };
 }
 
 /** Capture startup input plus a trusted fresh reader for later async recovery. */

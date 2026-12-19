@@ -5,12 +5,16 @@
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { BUS_PRIORITIES } from '../fleet/bus-envelope.js';
+// PROVIDERS and BUS_READ_CONTAINS_MAX are pure literals in bus-constants.ts so
+// tool input schemas can name them without loading this zod graph; re-exported
+// to keep the established import surface.
+export { BUS_READ_CONTAINS_MAX, PROVIDERS } from './bus-constants.js';
+import { BUS_READ_CONTAINS_MAX, PROVIDERS } from './bus-constants.js';
 
 export const AGENT_BUS_V2_VERSION = 'agent-bus.v2';
 export const CLAIM_MIN_LEASE_MS = 1;
 export const CLAIM_MAX_LEASE_MS = 3_600_000;
 export const BUS_V2_TEXT_MAX = 16_384;
-export const BUS_READ_CONTAINS_MAX = 512;
 
 function foldBusReadText(value: string): string {
   return value.toLowerCase().replace(/\s+/g, ' ');
@@ -28,10 +32,6 @@ export function busReadTextMatch(value: string, needle: string): boolean {
   return foldBusReadText(value).includes(needle);
 }
 
-export const PROVIDERS = [
-  'grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin',
-  'cursor-cloud', 'claude', 'glm', 'stacksync', 'local',
-] as const;
 export const WAKE_KINDS = ['poll', 'webhook', 'email'] as const;
 export const PARTICIPANT_STATUSES = ['active', 'idle', 'offline', 'disabled'] as const;
 export const WORK_STATUSES = [

@@ -113,7 +113,7 @@ describe('test-ci watchdog', () => {
       if (child.execArgv.some((arg) => arg.includes('2048'))) process.exit(9);
       if (!/(^|\\s)--max-old-space-size=1024(\\s|$)/.test(child.nodeOptions) || child.nodeOptions.includes('2048')) process.exit(10);
       console.log('worker-heap-ok'); process.exit(7);
-    `);
+    `, { idleMs: 4_000, hardMs: 4_500 });
     expect(result.status).toBe(7);
     expect(result.stdout).toContain('worker-heap-ok');
   });
@@ -192,7 +192,7 @@ describe('test-ci watchdog', () => {
       now = 120_000; reporter.onTestCaseResult(completed('unknown'));
       reporter.onTestModuleEnd(module);
       now = 150_000; reporter.onTestCaseResult(completed('passed'));
-    `);
+    `, { idleMs: 4_000, hardMs: 4_500 });
 
     expect(result.status).toBe(0);
     expect(result.error).toBeUndefined();

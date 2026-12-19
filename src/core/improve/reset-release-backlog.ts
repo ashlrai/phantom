@@ -93,7 +93,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { RESET_DETECT_USED_PCT_MAX } from '../fleet/usage-reset-detect.js';
 import { USAGE_RUNWAY_STALE_MS } from '../fleet/usage-history.js';
@@ -128,13 +128,8 @@ const MAX_TITLE_CHARS = 200;
 const RESET_RELEASE_JOURNAL_RELATIVE = join('queue', 'reset-releases.jsonl');
 /** The only releaser identity the writer records. */
 const RELEASED_BY = 'reset-detect';
-/** The fleet's own repository label: reset evidence is this install's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the detector writes (dispatchd lane names). */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 const STATES = new Set(['reset-detected', 'reset-time-passed', 'hold-expired'] as const);
 type ReleaseState = 'reset-detected' | 'reset-time-passed' | 'hold-expired';

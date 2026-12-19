@@ -87,7 +87,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -116,8 +116,6 @@ type FleetActVerb = (typeof FLEET_ACT_VERBS)[number];
 const FLEET_ACT_VERB_SET: ReadonlySet<string> = new Set(FLEET_ACT_VERBS);
 /** randomUUID() shape — the only id recordFleetAction emits. */
 const FLEET_ACT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Normalized target labels quoted inside one prompt before the rest is summarized. */
@@ -142,11 +140,6 @@ export interface ActionIntentsItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */

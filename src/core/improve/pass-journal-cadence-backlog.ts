@@ -97,7 +97,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { loadConfigReadOnly } from '../config.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -135,8 +135,6 @@ const DAEMON_STATE_MAX_BYTES = 4 * 1024 * 1024;
 const DAEMON_STATE_RELATIVE = 'daemon.json';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: pass-journal evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 /**
  * The off-tick self-improvement pass journals this feed watches, as
@@ -234,11 +232,6 @@ export interface PassJournalCadenceItemsOptions {
   held?: () => boolean | Promise<boolean>;
   /** Daemon-liveness gate for the all-dark case (default: daemon.json ticks[] shows a live, pass-due daemon). */
   daemonAlive?: () => boolean | Promise<boolean>;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

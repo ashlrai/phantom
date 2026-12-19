@@ -89,7 +89,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -117,8 +117,6 @@ const FIELD_MAX = 200;
 const KEY_MAX = 300;
 /** Recorded refusal/error details quoted inside one prompt before the remainder is summarized. */
 const PROMPT_DETAILS_MAX = 3;
-/** The fleet's own repository label: lane-error evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** The ledger's path under the Ashlr home — the writer's own stateDir resolution (homedir()/.ashlr/fleet). */
 const INCIDENT_GATE_LEDGER_RELATIVE = join('.ashlr', 'fleet', 'incident-gates.jsonl');
 const LEDGER_SCHEMA = 1;
@@ -162,11 +160,6 @@ interface GateRow {
   result: GateResult;
   /** Scrubbed refusal/error detail the writer recorded, or null. */
   detail: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded-shaped; flatten, scrub and cap before use. */

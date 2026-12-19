@@ -67,7 +67,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 
@@ -85,8 +85,6 @@ export const BRIDGE_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const BRIDGE_HEAL_TAIL_BYTES = 256 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the bridge heals this repo's worktree source checkout. */
-const FLEET_REPO_NAME = 'phantom';
 /** Journal file name, relative to the resolved source checkout. */
 const BRIDGE_HEAL_JOURNAL = 'bridge-source-repair.jsonl';
 /** Event kinds that carry backlog signal, worst first. */
@@ -111,11 +109,6 @@ export interface BridgeHealItemsOptions {
 interface HealRow {
   atMs: number;
   event: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** One journal row, validated: a known event, a parseable timestamp, bounded reason text. */

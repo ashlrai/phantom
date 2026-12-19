@@ -24,8 +24,10 @@ const isolatedOnly = args.length === 1 && args[0] === '--isolated-only';
 // MAC-ISO-SPLIT: --isolated-shard=N/2 runs one balanced half of the isolated
 // cases (complete Mac set split across two macOS runners). Report names keep
 // the full-set index, so the two shards together write isolated-01..14 once.
-const isolatedShardSelector = args.length === 1 ? /^--isolated-shard=([12])\/2$/.exec(args[0]) : null;
-const isolatedShard = isolatedShardSelector ? Number(isolatedShardSelector[1]) : null;
+// --isolated-shard=3/3 runs the POSIX isolated cases (no macOS dependency) on a
+// hosted Linux runner beside the two macOS halves.
+const isolatedShardSelector = args.length === 1 ? /^--isolated-shard=(?:([12])\/2|(3)\/3)$/.exec(args[0]) : null;
+const isolatedShard = isolatedShardSelector ? Number(isolatedShardSelector[1] ?? isolatedShardSelector[2]) : null;
 const workersSelector = args.length === 1 ? /^--workers=([1-8])$/.exec(args[0]) : null;
 // Hosted qualification: --linux-shard=N/12 runs one duration-balanced twelfth of
 // the complete general inventory on Linux; --darwin-shard=N/4 runs one balanced
@@ -35,7 +37,7 @@ const darwinShardSelector = args.length === 1 ? /^--darwin-shard=([1-4])\/4$/.ex
 const hostedPlan = linuxShardSelector ? { kind: 'linux', shard: Number(linuxShardSelector[1]), count: 12 }
   : darwinShardSelector ? { kind: 'darwin', shard: Number(darwinShardSelector[1]), count: 4 } : null;
 if (args.length > 0 && !generalSelector && !isolatedOnly && !isolatedShardSelector && !workersSelector && !hostedPlan) {
-  console.error('Usage: test-ci-sharded.mjs [--general-shard=N/4 | --linux-shard=N/12 | --darwin-shard=N/4 | --isolated-only | --isolated-shard=N/2 | --workers=W] (N=1..4, W=1..8)');
+  console.error('Usage: test-ci-sharded.mjs [--general-shard=N/4 | --linux-shard=N/12 | --darwin-shard=N/4 | --isolated-only | --isolated-shard=N/2 | --isolated-shard=3/3 | --workers=W] (N=1..4, W=1..8)');
   process.exit(2);
 }
 const selectedShard = generalSelector ? Number(generalSelector[1]) : hostedPlan ? hostedPlan.shard : null;
@@ -135,26 +137,28 @@ const isolatedCases = [
 //   campaign false 145, m342 ledger 130, supervisor 123, console 114,
 //   campaign true 83, handoff recovery 82, supervision 80, campaign integration 79,
 //   m446 69, m395 34 (total 2020 s).
-// Longest-first greedy: shard 1 = 1023 s, shard 2 = 997 s.
+// ISO-LINUX (Dec 16 2026): m342, m446 and m395 have no macOS dependency and run
+// as shard 3 on hosted Linux. The eleven macOS cases split exactly by the means
+// above: shard 1 = 514+186+114+79 = 893 s, shard 2 = 211+170+145+123+83+82+80 = 894 s.
 const isolatedShardOf = {
   'test/resource-engineering-setup-acceptance.test.ts': 1,
-  'campaign false': 1,
-  'test/m342.dispatch-production-ledger.test.ts': 1,
-  'campaign true': 1,
-  'test/universe-engineering-handoff-recovery.test.ts': 1,
-  'test/m446.external-skill-git-capture.test.ts': 1,
+  'test/universe-firm-engineering-control.test.ts': 1,
+  'test/resource-console-engineering-acceptance.test.ts': 1,
+  'test/universe-campaign-integration.test.ts': 1,
   'test/resource-engineering-successor-acceptance.test.ts': 2,
-  'test/universe-firm-engineering-control.test.ts': 2,
   'test/resource-engineering-supervisor-admission-acceptance.test.ts': 2,
+  'campaign false': 2,
   'test/resource-engineering-supervisor-acceptance.test.ts': 2,
-  'test/resource-console-engineering-acceptance.test.ts': 2,
+  'campaign true': 2,
+  'test/universe-engineering-handoff-recovery.test.ts': 2,
   'test/universe-supervision-integration.test.ts': 2,
-  'test/universe-campaign-integration.test.ts': 2,
-  'test/m395.effect-terminal-retention.test.ts': 2,
+  'test/m342.dispatch-production-ledger.test.ts': 3,
+  'test/m446.external-skill-git-capture.test.ts': 3,
+  'test/m395.effect-terminal-retention.test.ts': 3,
 };
 function isolatedShardMembers(shard) {
   const members = new Set();
-  const load = { 1: 0, 2: 0 };
+  const load = { 1: 0, 2: 0, 3: 0 };
   isolatedCases.forEach(({ label }, index) => {
     let target = isolatedShardOf[label];
     if (target === undefined) target = load[1] <= load[2] ? 1 : 2;

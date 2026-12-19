@@ -38,6 +38,8 @@ import { commandChord } from '../shell/command-keys.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { homeRunsQuery } from '../mobile/home-runs-query.js';
 import { dispatchdLine, dispatchdWorking } from './dispatchd-headline.js';
+import { dispatchdStall, dispatchdStallLine, dispatchdStallPrefill } from './dispatchd-stall.js';
+import { openInterjectDialog } from './interject-dialog-store.js';
 import { darkSinceLabel } from './dark-since.js';
 import { fleetControlQuery, postFleetControl, refreshFleetControlReads } from './fleet-control-queries.js';
 import { nativeFleetAvailable, runNativeFleetOp, type NativeFleetEvent, type NativeFleetOp } from './native-fleet.js';
@@ -250,6 +252,7 @@ export function FleetControl({ actions, grantFlow, darkSince = null, setupShownB
   const now = Date.now();
   const dispatchWorking = dispatchdWorking(runs, now);
   const dispatchLine = dispatchdLine(runs, now);
+  const stall = runsRead.error === undefined ? dispatchdStall(runsRead.data ?? null, now) : null;
   const blocker = state.blocker;
   const nativeCapable = nativeFleetAvailable();
   const g = state.grant;
@@ -293,6 +296,11 @@ export function FleetControl({ actions, grantFlow, darkSince = null, setupShownB
       </div>
 
       {dispatchLine ? <p className={styles.muted}>{dispatchLine}</p> : null}
+      {stall && !lastKnown ? (
+        <p className={styles.muted} role="status" data-testid="dispatchd-stall">
+          {dispatchdStallLine(stall)}{!actions.readOnly ? <> <button type="button" className={styles.link} aria-label="Tell the leaders that nothing is running" onClick={() => openInterjectDialog({ prefill: dispatchdStallPrefill(stall) })}>Tell the leaders</button></> : null}
+        </p>
+      ) : null}
 
       {lastKnown ? (
         <p className={styles.muted} role="status">

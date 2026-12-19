@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildResourceView, paceResourceSlots, projectMachineResource, projectPoolResource, RESOURCE_MAX_AGE_MS } from '../src/core/fabric/resource-view.js';
+import { buildResourceView, projectMachineResource, projectPoolResource, RESOURCE_MAX_AGE_MS } from '../src/core/fabric/resource-view.js';
 
 const NOW = Date.parse('2026-10-26T16:00:00.000Z');
 const iso = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
@@ -101,32 +101,5 @@ describe('Performance telemetry and inventory', () => {
   it('distinguishes missing inventory from a verified empty inventory', () => {
     expect(buildResourceView({}, NOW).localModels.count).toBeNull();
     expect(buildResourceView({ resources: { models: { schemaVersion: 1, measuredAt: iso(0), models: [] } } }, NOW).localModels.count).toBe(0);
-  });
-});
-
-describe('per-pool pacing consumes upstream plans and admitted ceilings', () => {
-  const plans = { 'codex-personal': { allowance: 0.5, periods: [{ startMs: NOW, endMs: NOW + 3_600_000 }] },
-    'claude-max': { allowance: 0.5, periods: [{ startMs: NOW, endMs: NOW + 3_600_000 }] } };
-  const snapshot = () => buildResourceView({ readings: { 'codex-personal': reading(),
-    'claude-max': reading({ pool: 'claude-max', source: 'claude-max-reader', resetAt: iso(1) }) }, resources: { machine: machine() } }, NOW);
-  it('throttles a pool exhausting before its reset while opening another under its own pace', () => {
-    expect(paceResourceSlots(snapshot(), { 'codex-personal': 6, 'claude-max': 6 }, plans, NOW).slice(1, 3)).toEqual([
-      { pool: 'codex-personal', action: 'throttle', slots: 4 },
-      { pool: 'claude-max', action: 'open', slots: 6 },
-    ]);
-  });
-  it('holds at the pacer allowance and cannot exceed admitted slots', () => {
-    const result = paceResourceSlots(snapshot(), { 'codex-personal': 6 }, { 'codex-personal': { ...plans['codex-personal'], allowance: 0 } }, NOW);
-    expect(result[1]).toEqual({ pool: 'codex-personal', action: 'hold', slots: 0 });
-  });
-  it('withholds decisions when the pacer or signal-slots is missing', () => {
-    expect(paceResourceSlots(snapshot(), { 'codex-personal': 6 }, {}, NOW)[1]?.action).toBe('unknown');
-    expect(paceResourceSlots(snapshot(), {}, plans, NOW)[1]?.slots).toBeNull();
-  });
-  it('rechecks exhaustion and machine freshness at consumption time', () => {
-    const view = snapshot();
-    view.pools[1]!.projectedExhaustionAt = new Date(NOW + 1000).toISOString();
-    expect(paceResourceSlots(view, { 'codex-personal': 6 }, plans, NOW + 2000)[1]?.action).toBe('hold');
-    expect(paceResourceSlots(snapshot(), { 'codex-personal': 6 }, plans, NOW + 60_000)[1]?.action).toBe('unknown');
   });
 });

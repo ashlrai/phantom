@@ -66,7 +66,15 @@ describe('CLI honors NO_COLOR', () => {
       expect(plain.stderr).toContain('error: unknown flag: --bogus');
       expect(plain.stderr).not.toContain('\x1b[');
       const colored = runCli([cmd, '--bogus'], {});
-      expect(colored.stderr).toContain(`${C.red}error:${C.reset}`);
+      if (cmd === 'pulse') {
+        // pulse still prints its usage error from the raw palette, so color shows without NO_COLOR.
+        expect(colored.stderr).toContain(`${C.red}error:${C.reset}`);
+      } else {
+        // models routes usage errors through writeCliError, which colors only on a TTY (#14289);
+        // spawnSync pipes stderr, so the line stays plain.
+        expect(colored.stderr).toContain('error: unknown flag: --bogus');
+        expect(colored.stderr).not.toContain('\x1b[');
+      }
     }
   }, 60_000);
 

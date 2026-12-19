@@ -43,13 +43,6 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
-
-/** True when `value` is a lowercase 64-character hex SHA-256 digest string. */
-export function isSha256Hex(value: unknown): value is string {
-  return typeof value === 'string' && SHA256_HEX_RE.test(value);
-}
-
 /** Normalize Windows backslashes to POSIX forward slashes for path matching. */
 export function normalizePathSeparators(filePath: string): string {
   return filePath.replace(/\\/g, '/');

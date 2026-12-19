@@ -80,6 +80,7 @@ import type {
   VerseAppRow,
   VerseAppsResponse,
 } from './workbench-types.js';
+import { shellJoin, shellQuote } from '../util/shell-quote.js';
 
 // ===========================================================================
 // Constants
@@ -271,16 +272,6 @@ export function lastLocalThroughput(
   return reading ? { model: session.model, tokPerSec: reading.tokPerSec, at: reading.at } : null;
 }
 
-/** POSIX single-quoting for a script line; nothing is ever interpolated unquoted. */
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-/** An argv as the operator would type it (bare words stay bare). */
-export function commandText(argv: readonly string[]): string {
-  return argv.map((arg) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) ? arg : shellQuote(arg))).join(' ');
-}
-
 /** A folder name is operator data: no escape sequence may reach their terminal through the banner. */
 function stripControl(text: string): string {
   let out = '';
@@ -308,7 +299,7 @@ export function buildTerminalScript(input: {
     '#!/bin/sh',
     'rm -f -- "$0"',
     `printf '%s\\n' ${shellQuote(`Phantom: ${stripControl(input.banner).slice(0, 120)}`)}`,
-    `printf '%s\\n\\n' ${shellQuote(`$ ${commandText(input.display)}`)}`,
+    `printf '%s\\n\\n' ${shellQuote(`$ ${shellJoin(input.display)}`)}`,
     `export PATH=${shellQuote(input.path)}`,
   ];
   if (input.cwd !== null) lines.push(`cd -- ${shellQuote(input.cwd)} || exit 1`);
@@ -463,7 +454,7 @@ function agentRow(snapshot: AppsSnapshot, entry: AppCatalogEntry): VerseAppRow {
     health: installed ? health('ok', 'installed') : health('off', 'not installed'),
     installed,
     version,
-    copy: launch === null ? null : { label: commandText(launch), text: commandText(launch) },
+    copy: launch === null ? null : { label: shellJoin(launch), text: shellJoin(launch) },
     ollamaLaunch,
     toggle: null,
     actions: launch === null
@@ -471,7 +462,7 @@ function agentRow(snapshot: AppsSnapshot, entry: AppCatalogEntry): VerseAppRow {
       : [action('launch', 'Launch', launch, installed
         ? null
         : ollamaLaunch !== null
-          ? `Not installed. Running ${commandText(ollamaLaunch)} yourself can install it.`
+          ? `Not installed. Running ${shellJoin(ollamaLaunch)} yourself can install it.`
           : 'Not installed.')],
     seatId: null,
     // 3.15: the seat itself reports the login (a stat of the CLI's credentials file).

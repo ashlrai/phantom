@@ -1,6 +1,7 @@
 /** Desktop preferences and shared UI opt-ins; native state stays optional. */
 import { useSyncExternalStore } from 'react';
 import { getFeatureFlag, subscribeFeatureFlags, type FeatureFlag } from '../data/feature-flags.js';
+import { isRecord } from '../../core/util/is-record.js';
 
 // UI opt-ins also work in a browser; they do not cross the native preference bridge.
 export { getFeatureFlag, setFeatureFlag } from '../data/feature-flags.js';
@@ -58,10 +59,6 @@ export interface DesktopState {
 }
 
 const DESKTOP_STATE_EVENT = 'ashlr:desktop-state';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Boundary check: the value crossed from another runtime. */
 export function isDesktopState(value: unknown): value is DesktopState {

@@ -1,20 +1,17 @@
 /** Compatibility alias for `phm fleet imessage-tasks`, including its safe receipts and cancellation. */
 import { cmdFleetImessageTasks, type FleetImessageTasksDeps } from './fleet-imessage-tasks.js';
-import { loadConfigReadOnlyStrict } from '../core/config.js';
-import { enqueueTeammateTask, listTeammateTasks, runTeammateTasks, teammateTaskPeers } from '../core/comms/imessage-teammate-tasks.js';
 
-export interface FleetTeammateTasksDeps extends FleetImessageTasksDeps {
-  enqueue?: typeof enqueueTeammateTask;
-  list?: typeof listTeammateTasks;
-  dispatch?: typeof runTeammateTasks;
-  peers?: typeof teammateTaskPeers;
-  config?: typeof loadConfigReadOnlyStrict;
-  output?: (text: string) => void;
-}
+export type FleetTeammateTasksDeps = FleetImessageTasksDeps;
 
-const usage = 'Usage: phm fleet teammate-tasks <subcommand> (alias of phm fleet imessage-tasks)';
+// The fleet verb catalog (and so docs/CLI-REFERENCE.md) reads the first line of
+// this constant as the registered usage, so it stays a plain command line.
+const usage = `Usage: phm fleet teammate-tasks <enqueue|cancel|dispatch|list|peers> [flags]
+Alias of phm fleet imessage-tasks; its usage follows.`;
 
 export async function cmdFleetTeammateTasks(args: string[], deps: FleetTeammateTasksDeps = {}): Promise<number> {
-  if (args[0] === '--help' || args[0] === '-h') (deps.output ?? console.log)(usage);
+  // Text help names the alias once, then the delegate prints the one full usage.
+  // JSON help stays a single parseable document from the delegate.
+  const help = args.includes('--help') || args.includes('-h');
+  if (help && !args.includes('--json')) (deps.output ?? console.log)(usage);
   return cmdFleetImessageTasks(args, deps);
 }

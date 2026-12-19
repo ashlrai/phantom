@@ -76,7 +76,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -94,8 +94,6 @@ export const GATE_LATENCY_GROWTH_RATIO = 1.5;
 export const GATE_LATENCY_MIN_DELTA_S = 20;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: gate evidence carries no repo and the gate is this repo's machinery. */
-const FLEET_REPO_NAME = 'phantom';
 /** Ledger path named inside item prompts, relative to the runs dir — same tail the evidence reader retains. */
 const GATE_LATENCY_LEDGER_RELATIVE = join('metrics', 'local-gate.jsonl');
 const GATE_LATENCY_TAIL_BYTES = 256 * 1024;
@@ -126,11 +124,6 @@ export interface GateLatencyItemsOptions {
 
 interface GateLatencyStep { name: string; seconds: number }
 interface GateLatencyReport { seconds: number; steps: GateLatencyStep[] }
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
 
 function finiteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;

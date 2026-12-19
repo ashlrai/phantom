@@ -98,7 +98,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { jobTimelines, parseLedgerTs, type JobTimeline } from '../metrics/loop.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
@@ -129,8 +129,6 @@ const ANOMALY_FUTURE_SKEW_MS = 60_000;
 export const ANOMALY_TAIL_BYTES = 512 * 1024;
 /** Ledger file name under <runsDir>/metrics/, the writer's own constant value. */
 const ANOMALY_JOURNAL_RELATIVE = join('metrics', 'anomalies.jsonl');
-/** The repository name the writer's host install serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
 /** The writer's own job-id shape (dispatchd_guard JID); quoted ids must match it. */
 const ANOMALY_JOB_PATTERN = /^[A-Za-z0-9._-]{1,120}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -228,11 +226,6 @@ export interface AnomalyKindCell {
   lastSeen: string | null;
   /** True when the source ledger's bounded tail cut older rows: counts are a lower bound. */
   lowerBound: boolean;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded; scrub secrets, flatten to one line and cap. */

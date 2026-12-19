@@ -50,6 +50,7 @@ import {
 } from '../fleet/local-store-lock.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { tryEnsureDir } from '../util/ensure-dir.js';
+import { isSha256Hex } from '../util/sha256.js';
 import {
   GOAL_LOCK_WAIT_MS,
   GOAL_MAX_DIRECTORY_ENTRIES,
@@ -58,7 +59,6 @@ import {
   goalIdIdentity,
   goalIdsMatch,
   isGoalRecordObject,
-  isSha256Hex,
   isValidGoalId,
   isValidIsoTimestamp,
   parseIsoTimeMs,
@@ -187,11 +187,6 @@ function staleMilestoneAgeMs(nowMs: number, goal: Goal, milestone: Milestone): n
 function goalPath(dir: string, id: string): string {
   if (!isValidGoalId(id)) throw new Error(`Invalid goal id: ${id}`);
   return join(dir, `${id}.json`);
-}
-
-/** Ensure the goals directory exists, silently creating it if needed. */
-function ensureDir(dir: string): void {
-  tryEnsureDir(dir);
 }
 
 // ---------------------------------------------------------------------------
@@ -462,7 +457,7 @@ function installGoalIfAbsent(goal: Goal, stillAuthorized: () => boolean = () => 
       return { status: 'failed', goal };
     }
     const dir = goalsDir();
-    ensureDir(dir);
+    tryEnsureDir(dir);
     lock = acquireLocalStoreLock(goalLockPath(goal.id), GOAL_LOCK_WAIT_MS);
     if (!lock) return { status: 'failed', goal };
     const target = goalPath(dir, goal.id);
@@ -703,7 +698,7 @@ function saveGoalUnlocked(
 ): boolean {
   try {
     const dir = goalsDir();
-    ensureDir(dir);
+    tryEnsureDir(dir);
     const target = goalPath(dir, goal.id);
     const existing = loadGoal(goal.id);
     // Update-mode writes must never recreate an object that disappeared after
@@ -746,7 +741,7 @@ function saveGoalWithMode(
   allowCreate = false,
 ): boolean {
   try {
-    ensureDir(goalsDir());
+    tryEnsureDir(goalsDir());
     const lock = acquireLocalStoreLock(goalLockPath(goal.id), GOAL_LOCK_WAIT_MS);
     if (!lock) return false;
     let saved = false;
@@ -782,7 +777,7 @@ export function claimGoalMilestoneIfCurrent(input: {
   stillAuthorized?: () => boolean;
 }): ClaimGoalMilestoneResult {
   try {
-    ensureDir(goalsDir());
+    tryEnsureDir(goalsDir());
     const lock = acquireLocalStoreLock(goalLockPath(input.goalId), GOAL_LOCK_WAIT_MS);
     if (!lock) return { claimed: false, reason: 'goal-lock-unavailable' };
     let result: ClaimGoalMilestoneResult = { claimed: false, reason: 'goal-claim-failed' };

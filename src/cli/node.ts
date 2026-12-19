@@ -46,6 +46,7 @@ phm node light run (fixed recipe runner stdin protocol)
 phm node rpc --json (SSH stdin endpoint)
 phm node lanes [--init] [--json] (local oMLX lane plan: model pick, caps, backoff; --init writes the starter local-lanes.json)
 phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json] (measured agents runnable now per harness)
+phm node readiness [--json] [--write] (versioned readiness snapshot: grants, pool CLI versions, capacity, blockers; --write saves ~/.ashlr/node/readiness.json)
 phm node measure [--json] (print the measured --capacity sample for phm node beat)
 phm node task-digest --task-part <text> [--task-part <text>...] | --task-file <path>|- [--json] (print the --task-sha256 digest for embedded task text)
 phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json] (node, provider, model scoring; --outcomes-ledger derives lane merge tallies from metrics/jobs.jsonl)
@@ -96,6 +97,8 @@ async function scopedNodeHelp(
     case 'capacity':
     case 'route':
       return `${(await import('./node-capacity.js')).NODE_CAPACITY_USAGE}${pointer}`;
+    case 'readiness':
+      return `${(await import('./node-readiness.js')).NODE_READINESS_USAGE}\nRead-only by default; --write saves the snapshot atomically to ~/.ashlr/node/readiness.json. Advisory only: never changes admission, leases or authority.${pointer}`;
     case 'measure':
       return `${(await import('./node-measure.js')).NODE_MEASURE_USAGE}${pointer}`;
     case 'task-digest':
@@ -147,6 +150,9 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   if ((args[0] === 'capacity' || args[0] === 'route') && !args.includes('--help') && !args.includes('-h')) {
     const m = await import('./node-capacity.js');
     return args[0] === 'capacity' ? m.cmdNodeCapacity(args.slice(1)) : m.cmdNodeRoute(args.slice(1));
+  }
+  if (args[0] === 'readiness' && !args.includes('--help') && !args.includes('-h')) {
+    return (await import('./node-readiness.js')).cmdNodeReadiness(args.slice(1));
   }
   if (args[0] === 'measure' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-measure.js')).cmdNodeMeasure(args.slice(1));

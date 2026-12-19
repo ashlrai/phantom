@@ -14,14 +14,14 @@ vi.mock('../src/core/fleet/dirty-landed-inspect.js', async importOriginal => {
   return {
     ...real,
     withScratchRepo: async <T>(fn: (dir: string) => Promise<T>) => fn('/unused'),
-    inspectDirtyLanded: async (_dir: string, row: DirtyRow) => {
+    inspectDirtyLandedBatch: async (_dir: string, rows: DirtyRow[]) => rows.map(row => {
       const landed = row.number === 11;
       return {
         number: row.number, title: row.title, head: row.headSha, base: 'master',
         class: landed ? 'landed' : 'needs-recut', changedPaths: ['a.txt'],
         landedPaths: landed ? ['a.txt'] : [], remainingPaths: landed ? [] : ['a.txt'],
       };
-    },
+    }),
   };
 });
 

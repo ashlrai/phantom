@@ -16,7 +16,6 @@ import { planRestock } from '../src/core/portfolio/restock-plan.js';
 import * as rqBacklog from '../src/core/portfolio/rq-backlog.js';
 import {
   isPlainRecord,
-  isSha256Hex,
   isWorkSource,
   normalizePathSeparators,
   WORK_SOURCES,
@@ -50,13 +49,6 @@ describe('portfolio shared vocabulary, guards, snapshot-read, and CLI helpers', 
     expect(isPlainRecord(null)).toBe(false);
     expect(isPlainRecord(['a'])).toBe(false);
     expect(isPlainRecord('str')).toBe(false);
-
-    const validHash = rqBacklog.rqDigest('portfolio');
-    expect(isSha256Hex(validHash)).toBe(true);
-    expect(isSha256Hex(validHash.toUpperCase())).toBe(false);
-    expect(isSha256Hex(validHash.slice(0, 63))).toBe(false);
-    expect(isSha256Hex('z'.repeat(64))).toBe(false);
-    expect(isSha256Hex(123)).toBe(false);
 
     expect(normalizePathSeparators('C:\\repo\\src\\index.ts')).toBe('C:/repo/src/index.ts');
     expect(normalizePathSeparators('src/core/portfolio/scoring.ts')).toBe('src/core/portfolio/scoring.ts');
@@ -107,7 +99,7 @@ describe('portfolio shared vocabulary, guards, snapshot-read, and CLI helpers', 
 
     const batchLines = Array.from({ length: 6 }, (_, i) =>
       `- READY RQ-PHANTOM-${i} (repo=${FLEET_REPOS[0]}, pool=devin, tier=work): Touch src/core/a${i}.ts; run npm test.`);
-    const plan = await planRestock(batchLines.join('\n'), async () => ({ code: 0, reason: 'ready' }), { isDir: () => true });
+    const plan = await planRestock(batchLines.join('\n'), async (item) => ({ code: 0, output: `GO ${item.jobId}\n` }), { isDir: () => true });
     expect(plan.jobs).toHaveLength(1);
     const expectedPrefix = rqBacklog.rqDigest(JSON.stringify(batchLines)).slice(0, 12).toUpperCase();
     expect(plan.jobs[0]!.jobId).toBe(`RQ-RESTOCK-PHANTOM-${expectedPrefix}`);

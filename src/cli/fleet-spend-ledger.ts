@@ -24,7 +24,8 @@ Shows verification, CI, merge, quota and cost as recorded; a null quota or cost 
 Cost is in the pool's own unit: it is not converted to dollars and no remaining percentage is inferred.
 Account identifiers and malformed lines are never printed; invalid lines are only counted.
 Ceilings: reads the first ${SPEND_LEDGER_MAX_BYTES} bytes and lists the first ${SPEND_LEDGER_MAX_ROWS} valid rows; truncation is reported.
-Exit 1 when the selected pool has no listed observation; 2 on bad usage or when the file is missing or unreadable (unavailable).
+Exit 0 for complete evidence (including an empty file), 1 for degraded evidence or when the selected pool has no listed observation,
+2 on bad usage or when the file is missing or unreadable (unavailable).
 An empty readable file is valid: status "empty".`;
 
 const sum = (values: Array<number | null>): { known: number; unknown: number; total: number | null } => {
@@ -99,7 +100,7 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
     return 2;
   }
   const report = buildSpendLedgerReport(file, read, pool);
-  const exitCode = pool !== undefined && report.rows.length === 0 ? 1 : 0;
+  const exitCode = report.evidence === 'degraded' || (pool !== undefined && report.rows.length === 0) ? 1 : 0;
   if (json) { console.log(JSON.stringify(sanitizePublicJson(report))); return exitCode; }
   const show = (n: number | null) => (n === null ? 'unknown' : String(n));
   console.log(`Spend ledger ${oneLine(file)} (as of ${report.source.asOf}): ${report.status}`);

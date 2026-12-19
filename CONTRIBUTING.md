@@ -191,7 +191,7 @@ install, a build and a smoke test of the compiled CLI.
 npm run setup
 ```
 
-If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+If you already ran `npm ci` (or are on Windows PowerShell, where `npm run setup` does not invoke bash), run `npm run build`, then smoke-test the compiled
 CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
@@ -398,7 +398,7 @@ pressure stay separate; diagnostic values never change admission or worker count
 
 Hosted CI includes exhaustive Ubuntu shards, named Windows portability contracts,
 four exhaustive Mac partitions, a separate Mac lane for all isolated suites
-(split across two duration-balanced shards combined into `mac-isolated`, running
+(split across two duration-balanced macOS shards plus a Linux POSIX shard, combined into `mac-isolated`, running
 two at a time, each in its own home with one worker; locally they stay serial
 unless `ASHLR_TEST_CI_ISOLATED_CONCURRENCY=2`), macOS queue coverage, native
 broker checks and the Windows service authority lane. None of these lanes runs

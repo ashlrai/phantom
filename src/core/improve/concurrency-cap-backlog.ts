@@ -71,10 +71,11 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerAtMs, ledgerEventName } from '../fleet/empty-cause.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are bounded by danger-zone signature diversity. */
 export const CAP_BACKOFF_MAX_ITEMS = 10;
@@ -89,8 +90,6 @@ export const CAP_BACKOFF_WINDOW_HOURS = 168;
 export const CAP_BACKOFF_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: cap evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Reason strings the producer writes verbatim. */
 const REASON_BOUNDS = 'bounds';
 const REASON_RAISE = 'raise headroom';
@@ -140,11 +139,6 @@ export interface CapBackoffCell {
   lastSeen: string | null;
 }
 
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
-
 function dayOf(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
@@ -155,10 +149,6 @@ interface CapRow {
   danger: string[];
   from: number;
   to: number;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -180,7 +170,7 @@ function parseCapRow(row: Record<string, unknown>): CapRow | null {
   const reason = row['reason'];
   if (typeof reason !== 'string') return null;
   const zonesRaw = row['zones'];
-  if (!isPlainObject(zonesRaw)) return null;
+  if (!isRecord(zonesRaw)) return null;
   const zones = new Map<string, string>();
   for (const [name, zone] of Object.entries(zonesRaw)) {
     if (!SIGNAL_NAMES.has(name) || typeof zone !== 'string' || !ZONE_VALUES.has(zone)) return null;

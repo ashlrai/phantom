@@ -5,8 +5,7 @@
  * An agent addresses a role; the router picks a live transport for that role
  * by health and route priority, records a delivery receipt, retries with
  * exponential backoff and dead-letters after N attempts. The local file bus
- * (bus-transport-file.ts) and the external agent adapter shape
- * (bus-transport-external.ts) both implement {@link BusTransport}.
+ * (bus-transport-file.ts) implements {@link BusTransport}.
  *
  * Egress is off by default: a transport whose boundary is `external` (a human
  * or an outside service) is never selected unless the host passes the explicit
@@ -19,6 +18,7 @@ import {
   type BusEnvelope, type BusJsonValue, type BusPriority, type BusProtocolKind,
 } from './bus-envelope.js';
 import { localWriteGate } from '../agents/send-gate.js';
+import { abortableSleep } from '../util/await-support.js';
 
 /** Transport-level envelope. `kind` is a bus protocol v1 kind. */
 export interface TransportEnvelope {
@@ -263,7 +263,7 @@ export function createBusRouter(options: BusRouterOptions): BusRouter {
   // Strict identity check: a truthy look-alike is not owner approval.
   const egressApproved = options.egress?.ownerApproved === true;
   const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? abortableSleep;
 
   const matching = (role: string) => routes.filter(route => route.roles.some(pattern => roleMatches(pattern, role)));
 

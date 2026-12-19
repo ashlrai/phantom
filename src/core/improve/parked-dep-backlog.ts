@@ -95,7 +95,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerEventName, ledgerJobId, ledgerPhase } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerOutcomeState } from '../fleet/jobs-ledger-dialect.js';
@@ -141,10 +141,6 @@ const MAX_CYCLE_DEPS = 16;
 export const PARKED_DEP_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The ledger tail bound — the shared router-outcome ledger limit. */
 export const PARKED_DEP_LEDGER_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-const FLEET_REPO_NAME = 'phantom';
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 /** The writer's job-id shape (restock.py's parked-row fullmatch, first-char tightened). */
 const JOB_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;

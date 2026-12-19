@@ -83,7 +83,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { isRecord } from '../util/is-record.js';
@@ -118,11 +118,6 @@ const MAX_TITLE_CHARS = 200;
 const PROMPT_IDS_MAX = 4;
 /** The journal's path inside the fleet runs dir. */
 const RECUT_SWEEP_LEDGER_RELATIVE = join('queue', 'recut-sweep.jsonl');
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name the gate matches: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 // ---------------------------------------------------------------------------
 // Parse — one contract-valid row per line, or a counted rejection

@@ -70,7 +70,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   BACKTRACK_TURN_MIN,
@@ -93,8 +93,6 @@ export const REASONING_INSIGHT_MIN_COUNT = 3;
 export const REASONING_INSIGHT_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: insight evidence is this install's agent behavior, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Insight kinds that become work. 'verification-gap' already becomes fleet tasks; 'win' is not a problem. */
 const EMITTED_KINDS: ReadonlySet<ReasoningInsightKind> = new Set(['struggle', 'loop', 'uncertainty', 'backtrack']);
 
@@ -184,11 +182,6 @@ interface InsightDays {
   turns: Set<string>;
   /** The cluster's sub-kind (failure/error/gave-up/loop/…) — fixed per insight id. */
   variant: string;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Journal-derived text is unbounded; scrub secrets, flatten to one line and cap. */

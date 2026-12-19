@@ -26,7 +26,6 @@
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import {
@@ -40,7 +39,7 @@ import {
 import { isEnrolled, isEnrolledAsync, readEnrollmentRegistry } from '../sandbox/policy.js';
 import { mapLimited, withFolderIo } from './folder-io.js';
 import { checkWorkspaceRootPath, checkWorkspaceRootPathAsync, isDirectoryPath, isDirectoryPathAsync } from './path-guard.js';
-import { writePrivateFileAtomic } from './preferences.js';
+import { defaultVerseRoot, writePrivateFileAtomic } from './preferences.js';
 import {
   VERSE_DEFAULT_ROOT_PRIORITY,
   VERSE_MAX_WORKSPACE_ROOTS,
@@ -54,6 +53,7 @@ import {
   type VerseWorkspace,
   type VerseWorkspaceRoot,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 const WORKSPACES_FILE = 'workspaces.json';
 const MAX_WORKSPACES = 64;
@@ -86,16 +86,12 @@ function emptyRegistry(): WorkspaceRegistry {
   return { version: 1, workspaces: [], priorities: {}, focusSectionId: null };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isPriority(value: unknown): value is VerseRootPriority {
   return typeof value === 'string' && (VERSE_ROOT_PRIORITIES as readonly string[]).includes(value);
 }
 
 function parseRoot(value: unknown): VerseWorkspaceRoot | null {
-  if (!isObject(value)) return null;
+  if (!isRecord(value)) return null;
   const path = value['path'];
   if (typeof path !== 'string' || path.length === 0) return null;
   const name = typeof value['name'] === 'string' && value['name'].length > 0
@@ -111,7 +107,7 @@ function parseRoot(value: unknown): VerseWorkspaceRoot | null {
  * with no cwd cannot start a session and silently vanishing is worse.
  */
 function parseWorkspace(value: unknown): VerseWorkspace | null {
-  if (!isObject(value)) return null;
+  if (!isRecord(value)) return null;
   const id = value['id'];
   const name = value['name'];
   if (typeof id !== 'string' || !WORKSPACE_ID_RE.test(id)) return null;
@@ -142,7 +138,7 @@ function parseWorkspace(value: unknown): VerseWorkspace | null {
 }
 
 function parseRegistry(raw: unknown): WorkspaceRegistry {
-  if (!isObject(raw)) return emptyRegistry();
+  if (!isRecord(raw)) return emptyRegistry();
   const workspaces: VerseWorkspace[] = [];
   const rawWorkspaces = Array.isArray(raw['workspaces']) ? raw['workspaces'] : [];
   for (const entry of rawWorkspaces) {
@@ -151,7 +147,7 @@ function parseRegistry(raw: unknown): WorkspaceRegistry {
     if (workspaces.length >= MAX_WORKSPACES) break;
   }
   const priorities: Record<string, VerseRootPriority> = {};
-  if (isObject(raw['priorities'])) {
+  if (isRecord(raw['priorities'])) {
     for (const [path, priority] of Object.entries(raw['priorities'])) {
       if (typeof path === 'string' && path.length > 0 && isPriority(priority)) {
         priorities[path] = priority;
@@ -455,7 +451,7 @@ export interface VerseWorkspaceStoreOptions {
 }
 
 export function createVerseWorkspaceStore(opts: VerseWorkspaceStoreOptions = {}): VerseWorkspaceStore {
-  const root = opts.root ?? join(homedir(), '.ashlr', 'verse');
+  const root = opts.root ?? defaultVerseRoot();
   const now = opts.now ?? (() => new Date());
   const file = join(root, WORKSPACES_FILE);
   const rootOpts = opts.artifactsRoot === undefined ? {} : { artifactsRoot: opts.artifactsRoot };

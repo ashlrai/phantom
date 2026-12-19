@@ -89,6 +89,10 @@ function resolveAshlrBin(): string {
 // Default target config paths for `ashlr mcp install`
 // ---------------------------------------------------------------------------
 
+/** Shown when `mcp install` has no valid target. */
+const MCP_INSTALL_USAGE = '`phm mcp install` needs a target: `claude` (Claude Code) or `ashlrcode`. '
+  + 'Run `phm mcp install claude`, or add `--config <path>` to write a different file.';
+
 const DEFAULT_TARGETS: Record<string, string> = {
   claude:     join(homedir(), '.claude.json'),
   ashlrcode:  join(homedir(), '.ashlrcode', 'settings.json'),
@@ -100,7 +104,7 @@ function fleetEngineMcpIsolationEnabled(): boolean {
   return process.env['ASHLR_MCP_HOST'] === FLEET_ENGINE_MCP_HOST;
 }
 
-function discoverRegistryForMcpHost(discoverMcpServers: () => McpRegistry): McpRegistry {
+async function discoverRegistryForMcpHost(discoverMcpServers: () => Promise<McpRegistry>): Promise<McpRegistry> {
   // The sandboxed fleet's strict Claude MCP config launches only `ashlr mcp`.
   // That nested gateway must not re-scan the user's global/home MCP configs.
   if (fleetEngineMcpIsolationEnabled()) return { servers: [] };
@@ -112,12 +116,18 @@ function discoverRegistryForMcpHost(discoverMcpServers: () => McpRegistry): McpR
 // ---------------------------------------------------------------------------
 
 async function cmdMcpRun(lazy = false): Promise<number> {
-  await registerFleetTools();
-  // Pure stdio — log only to stderr, never stdout
+  // Pure stdio — log only to stderr, never stdout.
+  // Overlap the three independent inputs — fleet-native tool registration
+  // (the mcp-native import graph), the MCP SDK gateway module, and config
+  // discovery — instead of paying each import graph serially before the
+  // gateway can answer its first request.
+  const registryP = (async () => {
+    const { discoverMcpServersAsync } = await importRegistry();
+    return discoverRegistryForMcpHost(discoverMcpServersAsync);
+  })();
+  const gatewayP = importGateway();
   try {
-    const { discoverMcpServers } = await importRegistry();
-    const { startGateway } = await importGateway();
-    const registry = discoverRegistryForMcpHost(discoverMcpServers);
+    const [registry, { startGateway }] = await Promise.all([registryP, gatewayP, registerFleetTools()]);
     process.stderr.write(`[ashlr mcp] starting gateway with ${registry.servers.length} discovered server(s)\n`);
     await startGateway(registry, undefined, { lazy });
     // The CLI dispatcher only sets exitCode; unrelated handles may still exist.
@@ -135,14 +145,25 @@ async function cmdMcpRun(lazy = false): Promise<number> {
 // ---------------------------------------------------------------------------
 
 async function cmdMcpList(args: string[]): Promise<number> {
-  await registerFleetTools();
   const jsonMode = args.includes('--json');
 
-  const { discoverMcpServers } = await importRegistry();
-  const { getToolsRegistry } = await importToolsRegistry();
-
-  const registry = discoverRegistryForMcpHost(discoverMcpServers);
-  const toolsReg = getToolsRegistry();
+  // Overlap the three independent inputs: fleet-tool registration (imports the
+  // native registry), config discovery (reads the known MCP config paths —
+  // ~/.claude.json alone is routinely several MB), and the ecosystem tool
+  // probes. The probes go through the parallel, in-process-PATH variant —
+  // serially spawning `which` + `--version` per binary was the slowest part of
+  // this command.
+  const [registry, toolsReg] = await Promise.all([
+    (async () => {
+      const { discoverMcpServersAsync } = await importRegistry();
+      return discoverRegistryForMcpHost(discoverMcpServersAsync);
+    })(),
+    (async () => {
+      const { getToolsRegistry } = await importToolsRegistry();
+      return getToolsRegistry({ parallel: true, nativePath: true });
+    })(),
+    registerFleetTools(),
+  ]);
 
   // M31: native ashlr tools served by the gateway itself (no probe needed).
   const { nativeToolDefs } = await import('../core/mcp-native.js');
@@ -256,14 +277,14 @@ async function cmdMcpDoctor(args: string[]): Promise<number> {
   const jsonMode  = args.includes('--json');
   const timeoutMs = 8000;
 
-  const { discoverMcpServers } = await importRegistry();
+  const { discoverMcpServersAsync } = await importRegistry();
   const {
     diagnoseMcpServers,
     hasRequiredMcpServerDown,
     REQUIRED_MCP_DOCTOR_SERVERS,
   } = await import('../core/mcp-doctor.js');
 
-  const registry = discoverRegistryForMcpHost(discoverMcpServers);
+  const registry = await discoverRegistryForMcpHost(discoverMcpServersAsync);
 
   if (!jsonMode) {
     console.log('');
@@ -397,7 +418,7 @@ async function cmdMcpInstall(args: string[]): Promise<number> {
   const target = positional[0];
 
   if (!target || (target !== 'claude' && target !== 'ashlrcode')) {
-    console.error(red('error: ') + 'Usage: ashlr mcp install <claude|ashlrcode> [--config <path>]');
+    console.error(red('error: ') + MCP_INSTALL_USAGE);
     return 2;
   }
 
@@ -426,8 +447,9 @@ async function cmdMcpInstall(args: string[]): Promise<number> {
     if (err instanceof ConfigParseError) {
       console.error(
         red('error: ') +
-        `refusing to write: ${err.path} is not valid JSON; ` +
-        `restore it or pass a clean --config <path>.`,
+        `refusing to write: ${err.path} is not valid JSON, so nothing was changed. ` +
+        `Fix the JSON (or restore its .bak copy if one exists), or write to another file with ` +
+        `\`phm mcp install ${target} --config <path>\`.`,
       );
       return 1;
     }
@@ -653,7 +675,10 @@ function settingsObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-const SETTINGS_REFUSAL = 'Cannot read existing MCP settings safely; repair the file before registration. No settings were changed.';
+const SETTINGS_REFUSAL = 'Cannot read existing MCP settings in ~/.ashlr/settings.json safely: the file must be a JSON object whose mcpServers entries are objects. '
+  + 'No settings were changed. Fix the file, or move it aside with '
+  + '`mv ~/.ashlr/settings.json ~/.ashlr/settings.json.bad`, then re-run `phm mcp ecosystem`.';
+
 
 /** Missing settings permit first setup; unreadable or malformed existing bytes never do. */
 function loadAshlrSettings(settingsPath?: string): AshlrSettingsShape {
@@ -1118,6 +1143,6 @@ export async function cmdMcp(args: string[]): Promise<number> {
 
   // Unknown subcommand
   console.error(red('error: ') + `unknown subcommand: ${bold(sub)}`);
-  console.error(dim('Run `ashlr mcp help` for usage.'));
+  console.error(dim('Run `phm mcp help` to list the subcommands.'));
   return 2;
 }

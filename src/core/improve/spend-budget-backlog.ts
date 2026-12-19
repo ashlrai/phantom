@@ -57,10 +57,11 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 import { spendBudgetAuditPath } from '../spend/budget-store.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the (provider, period) cell space is small but unbounded in practice. */
 export const SPEND_BUDGET_MAX_ITEMS = 8;
@@ -113,10 +114,6 @@ interface AuditCell {
   lastAtMs: number;
   latestFromUsd: number;
   latestToUsd: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function usd(value: unknown): value is number {
@@ -246,7 +243,7 @@ function spendBudgetItem(cell: AuditCell, repo: string, read: LedgerTailRead): C
 export async function spendBudgetBacklogItems(opts: SpendBudgetItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || (repo.split('/').pop() ?? repo).trim().toLowerCase() !== 'phantom') return [];
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
     const nowMs = (opts.now ?? Date.now)();
     const windowMs = opts.windowMs ?? SPEND_BUDGET_WINDOW_MS;
     let read: LedgerTailRead;

@@ -206,7 +206,7 @@ test('legacy exhaustive qualification still requires all fifteen source-owned ga
   const { jobs: workflowJobs } = parse(fs.readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8'));
   const names = Object.values(workflowJobs).flatMap((job) => {
     const matrix = job.strategy?.matrix;
-    if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label));
+    if (matrix?.include) return matrix.include.map((row) => job.name.replace('${{ matrix.label }}', row.label).replace('${{ matrix.name }}', row.name));
     if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
     return [job.name];
   });
@@ -218,10 +218,10 @@ test('legacy exhaustive qualification still requires all fifteen source-owned ga
   const laneNames = ['Secret-shape scan', 'Secret scan (diff)', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)', 'Fast gate (typecheck + affected tests)', 'Classify PR site lane', 'Site PR (ecosystem)', 'Docs PR (docs-only)', 'Merge Gate', 'Daily fixup queue', 'Desktop release smoke', 'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Master full qualification',
     // Native fast-gate, install-smoke and merge-queue gate legs, the aggregate Security Gate and the auto-revert jobs.
     'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)', 'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)', 'Security Gate', 'Auto-revert red master', 'Auto-revert selftest',
-    // The complete Mac isolated set runs as two shards; the isolated lane job combines them.
-    'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)'];
-  assert.equal(names.length, 58);
-  assert.equal(new Set(names).size, 58);
+    // The complete isolated set runs as two Mac shards plus the POSIX Linux shard; the isolated lane job combines them.
+    'Mac exhaustive (isolated shard 1/2)', 'Mac exhaustive (isolated shard 2/2)', 'Linux exhaustive (isolated POSIX)'];
+  assert.equal(names.length, 59);
+  assert.equal(new Set(names).size, 59);
   assert.deepEqual([...required.map((job) => job.name), ...laneNames].sort(), names.sort());
   const f = official();
   const completed = required.map((job, index) => ({ ...f.job, id: index + 10, name: job.name, labels: job.labels,

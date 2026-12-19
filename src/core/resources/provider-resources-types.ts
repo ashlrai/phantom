@@ -67,6 +67,35 @@ export interface ProviderResourceRow {
    * invented number. Absent on rows without a budget and from older servers.
    */
   budget?: { weeklyUsd: number; spentUsd: number | null; resetsAt: string | null } | null;
+  /**
+   * The measured burn of this row's window, in percent of the limit per hour,
+   * from the resource-live history (at least fifteen minutes of contiguous
+   * readings in the same reset window). Present only when that history's
+   * window is this row's window; the client turns it into a pace against its
+   * own clock and drops it after `staleAfter`. Absent = pace unknown.
+   */
+  pace?: ResourcePace | null;
+  /**
+   * A short rolling cap inside the weekly allowance (Claude Duet's 24-hour
+   * cap). Absent when the source reports none.
+   */
+  cap?: ResourceCap | null;
+}
+
+export interface ResourcePace {
+  pctPerHour: number;
+  /** First and last readings the measured rate spans. */
+  measuredFrom: string;
+  measuredTo: string;
+  /** After this the rate describes another moment and the pace is unknown. */
+  staleAfter: string;
+}
+
+export interface ResourceCap {
+  label: string;
+  usedUsd: number;
+  limitUsd: number;
+  resetsAt: string | null;
 }
 
 export interface ProviderResourceGroup {
@@ -121,6 +150,15 @@ function isRow(value: unknown): value is ProviderResourceRow {
   const budget = row['budget'] as Record<string, unknown> | null | undefined;
   if (budget !== undefined && budget !== null && (typeof budget !== 'object' || typeof budget['weeklyUsd'] !== 'number'
     || !Number.isFinite(budget['weeklyUsd']) || !finiteOrNull(budget['spentUsd']) || !isoOrNull(budget['resetsAt']))) return false;
+  const pace = row['pace'] as Record<string, unknown> | null | undefined;
+  if (pace !== undefined && pace !== null && (typeof pace !== 'object' || typeof pace['pctPerHour'] !== 'number'
+    || !Number.isFinite(pace['pctPerHour']) || pace['pctPerHour'] < 0
+    || !['measuredFrom', 'measuredTo', 'staleAfter'].every(key => typeof pace[key] === 'string' && isoOrNull(pace[key])))) return false;
+  const cap = row['cap'] as Record<string, unknown> | null | undefined;
+  if (cap !== undefined && cap !== null && (typeof cap !== 'object' || typeof cap['label'] !== 'string'
+    || typeof cap['usedUsd'] !== 'number' || !Number.isFinite(cap['usedUsd']) || cap['usedUsd'] < 0
+    || typeof cap['limitUsd'] !== 'number' || !Number.isFinite(cap['limitUsd']) || cap['limitUsd'] <= 0
+    || !isoOrNull(cap['resetsAt']))) return false;
   return true;
 }
 

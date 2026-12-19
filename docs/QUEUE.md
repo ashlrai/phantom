@@ -1302,8 +1302,12 @@ no queue-demand evidence — `queued_jobs` stays unknown rather than trusting
 dispatcher counts that can include parked work — and the Leader leaves the
 ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
-and ready-file locks; it leaves held, parked, retired, exclusive and legacy
-rows without an explicit requirements cell alone. A re-hinted row cannot
+and ready-file locks. Eligible rows may move off a lane with exhausted
+credits, automatic provider backoff or a quota-pacing block even when that
+lane has an earlier deadline. Operator-held lanes, parked, retired,
+exclusive and legacy rows without an explicit requirements cell stay put.
+Active attempts observed in the jobs ledger are excluded, and each READY
+job is considered once. A re-hinted row cannot
 fall back to metered execution. Dispatch still decides whether and where to
 launch. During the locked read, rerouting caps the planned lane target by
 both the dispatcher tick's launch target and the configured target in
@@ -1638,6 +1642,11 @@ path to restart eligible entries. `repos[].recovered` records successful
 re-enrollment requests, not completed merges. Recovery shares enqueue retry
 budgets; a failed re-enrollment is retried on a later cycle. New heads, failed
 reads and backward clocks reset the observation window. Dry runs only report.
+A stalled conflicting entry is released only after its head and eligibility
+are rechecked. Once GitHub confirms release, the normal conflict repair path
+runs and the repaired head can rejoin the queue when its checks pass.
+`repos[].conflictRetryExhausted` lists conflicts that have used their resolve
+budget for the current 24-hour window.
 The typed `MergeQueueOptions.stalledMs` controls the timeout; required checks
 and reviews remain enforced by GitHub. Dequeueing loses the entry's position
 and restarts its merge-group checks, so the timeout is deliberately long.
@@ -1812,7 +1821,19 @@ phm fleet lane-starve
 phm fleet lane-starve --json
 phm fleet launchable
 phm fleet launchable --json
+phm fleet launchable --failover --json
 ```
+
+Use `phm fleet launchable --failover` to see jobs blocked on their preferred
+lane, the reasons, and eligible alternatives with free slots. The diagnostic
+keeps each job's tier, capability, repo, data clearance, local execution and
+cost requirements, and requires explicit metered opt-in for a metered alternative.
+Each alternative is an independent estimate of current capacity. JSON adds a
+`failover` array of `{job, lane, tier, reasons, alternatives: [{lane, free}]}`
+rows. An empty array means no blocked preferred lanes, an empty `alternatives`
+array means no eligible capacity, and `null` means the live verdict is unknown.
+Exit 1 means blocked jobs, 0 means none, and 2 means unknown or unreadable inputs.
+The command reads the queue and status files and makes no changes.
 
 `lane-starve` lists lanes below their launch target with queued work. Its
 `ready` count splits into `filler` and `real` rows. It counts bare job rows
@@ -2382,9 +2403,13 @@ exclude items for this plan. Re-run planning after restoring the precheck.
 
 The typed `fleet.restock-plan.v1` response contains `readOnly: true`,
 `jobs` (stable job ids, repository, original items and combined prompt),
-`excluded` (id, precheck code and reason), `held` (ids waiting for enough
-items), and `invalid` (admission lint drops). Groups smaller than six wait
-for more work. No candidate task text is executed by the planner. The
+`excluded` (id plus structured precheck context: code, reason,
+classification, action, retryable flag, and a small context object naming
+which target failed without copying raw precheck output), `held` (ids waiting
+for enough items), and `invalid` (admission lint drops). This lets tests and
+operators distinguish invalid targets, duplicate work, transient failures, and
+unproven completion evidence without logging secrets. Groups smaller than six
+wait for more work. No candidate task text is executed by the planner. The
 planner does not install or change host scripts. A missing or unreadable
 `router-queue.md` answers the same schema with `readOnly` and an `error`
 message naming the probed path — under `--json` on stdout, otherwise on

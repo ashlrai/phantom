@@ -1,8 +1,9 @@
 import { normalizeNumericLoopbackOllamaBaseUrl } from '../run/ollama-identity.js';
 import { resourceUsageScopeForProvider } from '../resources/performance.js';
+import { isSha256Hex as hash } from '../util/sha256.js';
 import {
   hasOnlyAllowedKeys as exact, isDataObject as dataObject, isPlainObject as object,
-  isSha256Hex as hash, isUniverseId as resourceId,
+  isUniverseId as resourceId,
 } from './artifacts.js';
 import { validSeedContextReceipt } from './seed-context.js';
 import type { UniverseGenerationConfig, UniverseGenerationReceipt, UniverseGenerationUsage, UniverseResourceGenerationEvidence,

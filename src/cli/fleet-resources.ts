@@ -15,6 +15,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { plainQueueText as plain } from '../core/fleet/queue-status-read.js';
 import { GLOBAL_SLOT_KEYS } from '../core/fleet/runs-lane-targets.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { rejectUnknownOptions } from './args.js';
@@ -63,14 +64,6 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 const nonNegativeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
-
-/** Drop control characters so a file-held string stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
 
 /** Lane-keyed rows of a queue file: unwrap `lanes`, drop global keys and non-rows. */
 function laneRows(raw: unknown): Record<string, Record<string, unknown>> | null {

@@ -2475,7 +2475,7 @@ export async function handleApi(
         return true;
       }
       const { persistOnboardLocalModels, persistOnboardPlanTier } = await import('../onboard.js');
-      const result = path === '/api/onboard/local-models' ? persistOnboardLocalModels(body) : persistOnboardPlanTier(body);
+      const result = path === '/api/onboard/local-models' ? persistOnboardLocalModels(body) : persistOnboardPlanTier(body, cfg);
       if (!result.ok) {
         sendJson(res, 400, { error: result.error });
         return true;
@@ -3021,7 +3021,7 @@ export async function handleApi(
       let routingSection: { recent: unknown[]; modelSplit: Record<string, number> } = { recent: [], modelSplit: {} };
       try {
         const { deriveRoutingData } = await import('../mcp-native.js');
-        routingSection = deriveRoutingData(50);
+        routingSection = await deriveRoutingData(50);
       } catch { /* degrade gracefully */ }
 
       let workspaceSection: unknown = null;

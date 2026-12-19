@@ -33,13 +33,13 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
-  DOT_LIVE_WINDOW_MS, EMPTY_PROVIDER_READINGS, readProviderReadingsShared,
+  BURN_FRESH_MS, DOT_LIVE_WINDOW_MS, EMPTY_PROVIDER_READINGS, readProviderReadingsShared,
   type ProviderReadings, type WindowReading,
 } from './provider-readings.js';
 import {
   PROVIDER_RESOURCES_SCHEMA,
   type ProviderGroupId, type ProviderResourceGroup, type ProviderResourceRow, type ProviderResourcesSource,
-  type ProviderResourcesView, type ResourceFreshness, type ResourceMeter, type ResourceStatus,
+  type ProviderResourcesView, type ResourceFreshness, type ResourceMeter, type ResourcePace, type ResourceStatus,
 } from './provider-resources-types.js';
 
 const MAX_BYTES = 1024 * 1024;
@@ -439,6 +439,11 @@ function duetRow(duet: PoolReading, ctx: Ctx): ProviderResourceRow {
     status: null, resetsAt,
     observedAt: duet.observedAt, staleAfter, freshness: freshnessAt(spent !== null, staleAfter, ctx.now), source: duet.source,
     budget: { weeklyUsd: limit, spentUsd: spent, resetsAt },
+    // The 24-hour cap only means something beside a current spend reading.
+    cap: spent !== null && duet.dailyLimitUsd !== null && duet.dailyLimitUsd > 0 && duet.dailyUsedUsd !== null && duet.dailyUsedUsd >= 0
+      ? { label: '24-hour cap', usedUsd: duet.dailyUsedUsd, limitUsd: duet.dailyLimitUsd,
+        resetsAt: duet.dailyResetAt && Date.parse(duet.dailyResetAt) > ctx.now ? duet.dailyResetAt : null }
+      : null,
     note: spent === null
       ? 'No Duet usage reading yet. Duet has its own weekly credit; it only falls back to Claude Max when that credit or its 24-hour cap is used up.'
       : ('Duet spends its own weekly credit first and falls back to Claude Max only when the credit or the 24-hour cap is used up. ' + daily).trim(),
@@ -478,6 +483,39 @@ function agentRows(ctx: Ctx): ProviderResourceRow[] {
     note: 'Liveness from its launchd job; message data is never read.',
     source: instinct.source,
   }, RESOURCE_POOL_CADENCE_S, ctx.now, seen)];
+}
+
+/**
+ * Which resource-live allowance's measured burn paces a provider row. The
+ * burn only attaches when its reset window is the row's own (same reset, or
+ * same expiry for a credit grant, within a few minutes of jitter), so a burn
+ * measured on another account or an earlier window never paces this one.
+ */
+const PACE_ALLOWANCE: Readonly<Record<string, string>> = {
+  'openai:codex-cli': 'codex-personal',
+  'anthropic:claude-max': 'claude-weekly',
+  'cognition:devin': 'devin',
+  'zai:glm-coding-lite': 'glm-lite',
+  'xai:grok': 'grok-bot',
+  'openai:org-credits': 'openai-api',
+};
+/** Providers restate a reset to the second, minute or hour; a burn within this of the row's reset is the same window. */
+const PACE_WINDOW_SLACK_MS = 5 * 60_000;
+
+export function paceFor(row: ProviderResourceRow, burn: ProviderReadings['burn'], nowMs: number): ResourcePace | null {
+  const allowance = PACE_ALLOWANCE[row.id];
+  const reading = allowance ? burn?.[allowance] : undefined;
+  if (!reading || row.kind !== 'meter' || !row.meter) return null;
+  const deadline = row.resetsAt ?? row.expiresAt;
+  const window = reading.resetsAt === null ? NaN : Date.parse(reading.resetsAt);
+  if (!deadline || !Number.isFinite(window) || Math.abs(Date.parse(deadline) - window) > PACE_WINDOW_SLACK_MS) return null;
+  const to = Date.parse(reading.to);
+  if (!Number.isFinite(to) || to > nowMs + 60_000 || nowMs - to > BURN_FRESH_MS || !Number.isFinite(reading.pctPerHour) || reading.pctPerHour < 0) return null;
+  return {
+    pctPerHour: Math.round(reading.pctPerHour * 1000) / 1000,
+    measuredFrom: reading.from, measuredTo: reading.to,
+    staleAfter: new Date(to + BURN_FRESH_MS).toISOString(),
+  };
 }
 
 /** Pure: parsed documents → the provider view (exported for tests). */
@@ -527,7 +565,10 @@ export function buildProviderResources(inputs: ProviderResourceInputs, nowMs: nu
       resourcePool: docSource(resourcePool, RESOURCE_POOL_CADENCE_S),
     },
     providers: groups.filter(([, , , rows]) => rows.length > 0)
-      .map(([id, label, brand, rows]): ProviderResourceGroup => ({ id, label, brand, rows })),
+      .map(([id, label, brand, rows]): ProviderResourceGroup => ({ id, label, brand, rows: rows.map(row => {
+        const pace = paceFor(row, ctx.readings.burn, nowMs);
+        return pace ? { ...row, pace } : row;
+      }) })),
   };
 }
 

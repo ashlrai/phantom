@@ -54,6 +54,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { ledgerEventName } from './empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
 import { isFleetJobId } from './runs-job-detail.js';
+import { isRecord } from '../util/is-record.js';
 
 export const CI_BOUNDARY_SYNC_SCHEMA = 'fleet.ci-boundary-sync.v1';
 /** `<runs>/metrics/jobs.jsonl` — the ledger the boundary rows join. */
@@ -104,9 +105,6 @@ const realGh: CiBoundaryGhRunner = (args) =>
       resolveOut(null);
     }
   });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function safeJson(raw: string | null): unknown {
   if (raw === null || raw.length > GH_MAX_CHARS) return null;

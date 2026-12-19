@@ -18,7 +18,7 @@ import { requireBeforeRuntimeReleaseObservationDeadline, type RuntimeReleaseObse
 import { extractPinnedRuntimeArchive, readCompatiblePinnedRuntimeArchive } from './archive.js';
 import { desktopUpdateProfileForPackage, type DesktopUpdateProfile } from '../desktop/update-manifest.js';
 import type { InstallLocalRuntimeOptions, LocalRuntimeInstallation, LocalRuntimeStatus } from './types.js';
-import { isEnoent } from '../util/errors.js';
+import { pathExistsStrict as exists } from '../util/fs-probes.js';
 export type { InstallLocalRuntimeOptions, LocalRuntimeInstallation, LocalRuntimeResolution, LocalRuntimeStatus } from './types.js';
 
 const SHA = /^[a-f0-9]{64}$/;
@@ -57,9 +57,6 @@ function check(deadline: RuntimeReleaseObservationDeadline): void {
 function storePath(value: string): string {
   if (!boundedText(value, 4096) || !isAbsolute(value) || resolve(value) === parse(value).root) fail('store must be an explicit absolute non-root path');
   return resolve(value);
-}
-function exists(path: string): boolean {
-  try { lstatSync(path); return true; } catch (error) { if (isEnoent(error)) return false; throw error; }
 }
 function safeFile(stat: BigIntStats): boolean {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n &&

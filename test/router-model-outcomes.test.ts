@@ -185,7 +185,7 @@ describe('router outcomes models block', () => {
     // Model, lane, tier, wall-time, cost and token-mix lines precede the per-job outcome rows (header, ledger, models, lanes, tiers, merge_signals, wall_times, costs, token_mix, outcomes — no arms here).
     expect(lines[2]).toBe(modelLines[0]);
     expect(lines[3]).toBe(modelLines[1]);
-    expect(lines[9]).toContain('merged=');
+    expect(lines[10]).toContain('merged=');
     // Model summary lines are the only 'lane=' lines carrying a model token
     // (outcome rows lead with the job id and print lane= mid-line).
     expect(lines.filter((l) => l.startsWith('lane=') && l.includes(' model='))).toHaveLength(2);

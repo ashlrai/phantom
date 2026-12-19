@@ -42,7 +42,7 @@ export interface RetryOptions { attempts?: number; backoffMs?: readonly number[]
 export function retryReads(gh: Gh, opts: RetryOptions = {}): Gh {
   const attempts = Math.max(1, Math.min(opts.attempts ?? FETCH_ATTEMPTS, 5));
   const backoff = opts.backoffMs ?? FETCH_BACKOFF_MS;
-  const sleep = opts.sleep ?? ((ms: number) => abortableSleep(ms));
+  const sleep = opts.sleep ?? abortableSleep;
   return async (args) => {
     if (!isRead(args)) return gh(args);
     let last = '';

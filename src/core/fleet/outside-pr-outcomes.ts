@@ -124,10 +124,12 @@ import {
   discoverFleetRepos,
   FLEET_BOT_LOGINS,
   FLEET_BRANCH_PREFIX,
+  mapConcurrent,
   repoLabel,
   type FleetRepoDiscoveryOptions,
   type OutsidePrsGhRunner,
 } from './outside-prs.js';
+import { isRecord } from '../util/is-record.js';
 
 const GH_BIN = 'gh';
 const GH_TIMEOUT_MS = 15_000;
@@ -707,8 +709,6 @@ const realGh: OutsidePrsGhRunner = (cwd, args) =>
     }
   });
 
-const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
-
 function safeJson(raw: string | null): unknown {
   if (!raw || raw.length > MAX_JSON_CHARS) return null;
   try { return JSON.parse(raw) as unknown; } catch { return null; }
@@ -860,18 +860,6 @@ function parseMergedList(parsed: unknown): RawMergedPr[] {
       createdAt: isoTime(raw['createdAt']), reviews: parseReviewEvidence(raw), diff: parseDiffEvidence(raw),
     });
   }
-  return out;
-}
-
-async function mapConcurrent<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length) as R[];
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]!);
-    }
-  }));
   return out;
 }
 

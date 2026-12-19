@@ -15,7 +15,14 @@
  *     GHSA-xjj6-f33q-929c, GHSA-4w7w-5xrc-9h26, GHSA-2m5v-pch6-74hx,
  *     GHSA-qrxm-fqhp-jwvm, GHSA-9fm3-97px-rjf6, GHSA-55wc-3pg8-jfw6 —
  *     all range <7.30.1)
- *   vite >= 8.2.4                 (Dependabot alert 72, high; range <8.2.4)
+ *   vite >= 8.2.6                 (Dependabot alert 72, high; range <8.2.4;
+ *     GHSA-p4f5-76q4-ffq7 / CVE-2026-140097 critical, range >=8.2.0 <8.2.5;
+ *     8.2.5 is not published on npm, 8.2.6 is the first installable 8.2.x fix)
+ *   react-server-dom-webpack >= 19.2.9
+ *     (Dependabot alert 117, critical; GHSA-xqc2-xf4c-x3h3, range 19.2.0 - 19.2.8)
+ *   cross-spawn >= 7.1.1          (Dependabot alerts 138 critical, 205 high,
+ *     206 high; GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f,
+ *     range 7.0.0 - 7.1.0)
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -26,9 +33,11 @@ const LOCKFILE = resolve(__dirname, '../examples/universe-site/package-lock.json
 const FLOORS: ReadonlyArray<readonly [string, string]> = [
   ['@modelcontextprotocol/sdk', '1.32.0'],
   ['body-parser', '2.4.0'],
+  ['cross-spawn', '7.1.1'],
+  ['react-server-dom-webpack', '19.2.9'],
   ['systeminformation', '5.33.16'],
   ['undici', '7.30.1'],
-  ['vite', '8.2.4'],
+  ['vite', '8.2.6'],
 ];
 
 function versionParts(version: string): number[] {

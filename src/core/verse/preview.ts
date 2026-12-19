@@ -50,6 +50,8 @@ import {
   type VersePreviewArtifactKind,
   type VersePreviewDevServer,
 } from './workbench-types.js';
+import { shellJoin, shellWord } from '../util/shell-quote.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Roots
@@ -89,16 +91,6 @@ export interface ListenerRow {
   cwd: string | null;
 }
 
-/** POSIX single-quoting, only when needed (so `npm run dev` stays readable). */
-export function shellQuote(arg: string): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg)) return arg;
-  return `'${arg.replace(/'/g, `'\\''`)}'`;
-}
-
-export function shellJoin(argv: readonly string[]): string {
-  return argv.map(shellQuote).join(' ');
-}
-
 function isPort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 65536;
 }
@@ -117,17 +109,13 @@ function readJsonFile(path: string, maxBytes = 256 * 1024): unknown {
   }
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** `.claude/launch.json` → dev servers (unreadable or odd entries are skipped, never fatal). */
 export function readLaunchJson(root: string): DevServerRecord[] {
   const parsed = readJsonFile(join(root, '.claude', 'launch.json'));
-  if (!isObject(parsed) || !Array.isArray(parsed['configurations'])) return [];
+  if (!isRecord(parsed) || !Array.isArray(parsed['configurations'])) return [];
   const out: DevServerRecord[] = [];
   for (const cfg of parsed['configurations'].slice(0, 20)) {
-    if (!isObject(cfg)) continue;
+    if (!isRecord(cfg)) continue;
     const name = typeof cfg['name'] === 'string' ? cfg['name'].trim().slice(0, 80) : '';
     const exe = typeof cfg['runtimeExecutable'] === 'string' ? cfg['runtimeExecutable'] : '';
     const args = Array.isArray(cfg['runtimeArgs']) ? cfg['runtimeArgs'].filter((a): a is string => typeof a === 'string') : [];
@@ -172,7 +160,7 @@ export function packageManagerFor(root: string): PackageManager {
 }
 
 export function runScriptCommand(pm: PackageManager, script: string): string {
-  const name = shellQuote(script);
+  const name = shellWord(script);
   return pm === 'yarn' ? `yarn ${name}` : `${pm} run ${name}`;
 }
 
@@ -269,7 +257,7 @@ const SERVER_SCRIPT_ORDER = ['dev', 'start', 'serve', 'preview', 'storybook'];
 /** `package.json` scripts → dev servers (at most 8 per root). */
 export function readPackageScripts(root: string): DevServerRecord[] {
   const parsed = readJsonFile(join(root, 'package.json'), 512 * 1024);
-  if (!isObject(parsed) || !isObject(parsed['scripts'])) return [];
+  if (!isRecord(parsed) || !isRecord(parsed['scripts'])) return [];
   const pm = packageManagerFor(root);
   const rows: Array<DevServerRecord & { rank: number }> = [];
   for (const [name, value] of Object.entries(parsed['scripts'])) {
@@ -598,11 +586,11 @@ export function collectWrittenPaths(events: readonly VerseEvent[]): string[] {
   for (const event of events) {
     if (event.type !== 'tool-use') continue;
     const input = event.input;
-    if (!isObject(input)) continue;
+    if (!isRecord(input)) continue;
     if (event.name === 'file_change' && Array.isArray(input['changes'])) {
       // Codex: { changes: [{ path, kind }] }; a deletion is not an artifact.
       for (const change of input['changes']) {
-        if (isObject(change) && change['kind'] !== 'delete') note(change['path']);
+        if (isRecord(change) && change['kind'] !== 'delete') note(change['path']);
       }
       continue;
     }

@@ -14,7 +14,8 @@ import {
   classifyProductionAttemptForLearningWithLabel,
   emptyProductionAttemptShape,
 } from '../learning/attempt-shape.js';
-import { asRecord, sha256Hex } from './dataset-jsonl.js';
+import { sha256Hex } from '../util/sha256.js';
+import { asRecord } from './dataset-jsonl.js';
 
 export type AttentionEvalWindow = '1d' | '7d' | '30d';
 

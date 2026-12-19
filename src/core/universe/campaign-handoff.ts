@@ -1,6 +1,7 @@
 /** Read-only exact campaign delivery proof for successor enrollment. */
 import { canonicalEvidencePackJsonV3 } from '../foundry/provenance.js';
-import { canonical, digest, inspectPrivateDirectory, isSha256Hex, isUniverseId } from './artifacts.js';
+import { isSha256Hex } from '../util/sha256.js';
+import { canonical, digest, inspectPrivateDirectory, isUniverseId } from './artifacts.js';
 import { isCanonicalAbsolutePath } from './input-guards.js';
 import { readUniverseCampaign } from './campaign-store.js';
 import { validateUniverseCampaignDeliveryPlan } from './campaign-delivery.js';

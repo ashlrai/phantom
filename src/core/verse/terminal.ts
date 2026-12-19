@@ -43,12 +43,12 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { killSwitchPath } from '../sandbox/policy.js';
 import { DESKTOP_UPDATE_INTERLOCK } from '../desktop/update-interlock.js';
 import { childProcessEnv, pickLoginShell } from './login-path.js';
+import { defaultVerseRoot } from './preferences.js';
 import { createProcessRegistry, type VerseProcessRegistry } from './process-registry.js';
 import {
   defaultShellIntegrationDir,
@@ -624,7 +624,7 @@ export function createTerminalManager(opts: TerminalManagerOptions = {}): Termin
   let registry: VerseProcessRegistry | null | undefined = opts.registry;
   const registryOf = (): VerseProcessRegistry | null => {
     // Resolved at first use so a relocated HOME (tests, a moved home) is honoured.
-    if (registry === undefined) registry = createProcessRegistry(join(homedir(), '.ashlr', 'verse'), { log: (_l, m) => log(m) });
+    if (registry === undefined) registry = createProcessRegistry(defaultVerseRoot(), { log: (_l, m) => log(m) });
     return registry;
   };
 

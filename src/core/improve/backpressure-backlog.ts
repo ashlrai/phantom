@@ -98,11 +98,12 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { backpressureStatePath } from '../fleet/backpressure.js';
 import { routeKey } from '../fleet/route-demotion.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is live demotions plus bounded mark cells plus one unreadable cell. */
 export const BACKPRESSURE_BACKLOG_MAX_ITEMS = 8;
@@ -132,8 +133,6 @@ export const BACKPRESSURE_FUTURE_SKEW_MS = 60_000;
 const MAX_TITLE_CHARS = 200;
 /** Recorded reason strings quoted inside prompts, after a defensive re-scrub. */
 const MAX_REASON_CHARS = 400;
-/** The fleet's own repository label: backpressure state is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 // Writer bounds mirrored from backpressure.ts so the fold parses exactly
 // the document the sanctioned reader would accept.
 const MAX_DEMOTIONS = 500;
@@ -186,10 +185,6 @@ function isIso(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * Parse one BackpressureStateV1 document the way loadBackpressureState
  * accepts it — object with v === 1 — while counting the damage the
@@ -205,7 +200,7 @@ export function parseBackpressureState(text: string): BackpressureStateDoc | nul
   } catch {
     return null;
   }
-  if (!isPlainObject(raw) || raw['v'] !== 1) return null;
+  if (!isRecord(raw) || raw['v'] !== 1) return null;
 
   let malformed = 0;
   let capped = 0;
@@ -221,7 +216,7 @@ export function parseBackpressureState(text: string): BackpressureStateDoc | nul
     // the slice are invisible to it — count them as capped, not parsed.
     if (rawDemotions.length > MAX_DEMOTIONS) capped += rawDemotions.length - MAX_DEMOTIONS;
     for (const d of rawDemotions.slice(0, MAX_DEMOTIONS)) {
-      if (!isPlainObject(d)) {
+      if (!isRecord(d)) {
         malformed += 1;
         continue;
       }
@@ -249,7 +244,7 @@ export function parseBackpressureState(text: string): BackpressureStateDoc | nul
 
   const watermarks = (value: unknown): { map: Record<string, string>; bad: number; over: number } => {
     if (value === undefined || value === null) return { map: {}, bad: 0, over: 0 };
-    if (!isPlainObject(value)) return { map: {}, bad: 1, over: 0 };
+    if (!isRecord(value)) return { map: {}, bad: 1, over: 0 };
     const map: Record<string, string> = {};
     let bad = 0;
     let over = 0;
@@ -481,11 +476,6 @@ function demotionMarkPrompt(cell: Extract<BackpressureCell, { kind: 'demotion-ma
     '',
     `Check whether the route re-tripped the brake after this mark — a newer live demotion or watermark would supersede this item's evidence — or whether it recovered: \`phm fleet router-weights --json\` folds metrics/jobs.jsonl outcomes per (work_class, lane), \`phm router outcomes --json\` prints the per-job verdicts, and the jobs ledger's finish rows carry the failure classifications. If the route's recent record still shows the same failure class concentrating, fix what lives in this repository — a routing hint, a prompt-template flag, a lane assignment, or a weight-proposal brief; if it recovered, the mark ages out of the window on its own — ` + NO_CHANGE,
   ].join('\n');
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);

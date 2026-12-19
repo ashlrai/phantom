@@ -60,11 +60,6 @@ export function reportsDir(): string {
   return join(qualityDir(), 'reports');
 }
 
-/** Ensure a directory exists, silently creating it if needed. */
-function ensureDir(dir: string): void {
-  tryEnsureDir(dir);
-}
-
 /** Derive a filename-safe, chronologically-sortable stem from an ISO ts. */
 function reportStem(generatedAt: string): string {
   // Epoch-ms keeps lexicographic order == chronological order. Fall back to a
@@ -124,7 +119,7 @@ function isValidReport(parsed: unknown): parsed is HealthReport {
 export function saveReport(report: HealthReport): string | null {
   try {
     const dir = reportsDir();
-    ensureDir(dir);
+    tryEnsureDir(dir);
     // Collision-resistant: a second run in the SAME millisecond (identical
     // epoch-ms stem) gets a `-N` suffix instead of overwriting the first snapshot.
     const dest = uniqueDest(dir, reportStem(report.generatedAt));

@@ -85,6 +85,7 @@ import {
   type LedgerReadOptions,
   type LedgerReadResult,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Paths and limits
@@ -409,10 +410,6 @@ function indexEntry(index: MutableIndex, entry: LedgerEntry): void {
 // Entry codec
 // ---------------------------------------------------------------------------
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const actual = Object.keys(value);
   return actual.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
@@ -462,7 +459,21 @@ function checkLine(
     return { reason: 'entry is not canonical JSON' };
   }
   if (canonical !== line) return { reason: 'entry is not in canonical form' };
-  if (ledgerEntryHash(parsed as unknown as LedgerEntry) !== parsed['hash']) return { reason: 'hash mismatch' };
+  // The hash commits to canonical(entry without `hash`). Since canonical ===
+  // line and `hash` always sorts between `grantId` and `kind` (both always
+  // present), canonical(rest) is exactly this line with the `,"hash":"<sha>"`
+  // member spliced out — one serialization per entry instead of two. The
+  // member must occur exactly once: a `data` field could in principle carry
+  // the same literal (it cannot in practice — the hash commits to data — but
+  // ambiguity falls back to serializing `rest` directly, byte-identical).
+  const member = `,"hash":${JSON.stringify(parsed['hash'])}`;
+  const memberAt = line.indexOf(member);
+  const canonicalSansHash =
+    memberAt !== -1 && line.indexOf(member, memberAt + 1) === -1
+      ? line.slice(0, memberAt) + line.slice(memberAt + member.length)
+      : canonicalJson({ ...parsed, hash: undefined });
+  const hash = createHash('sha256').update(LEDGER_HASH_DOMAIN + canonicalSansHash, 'utf8').digest('hex');
+  if (hash !== parsed['hash']) return { reason: 'hash mismatch' };
   return { entry: parsed as unknown as LedgerEntry };
 }
 

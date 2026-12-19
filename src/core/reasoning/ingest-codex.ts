@@ -43,7 +43,7 @@ import {
   writeCursorMap,
 } from './store.js';
 import { REASONING_TEXT_RETENTION_DAYS, type ReasoningOutcome, type ReasoningStepKind, type ReasoningStepV1 } from './types.js';
-import { defaultVerseRoot } from './ingest-verse.js';
+import { defaultVerseRoot } from '../verse/preferences.js';
 
 const CURSOR_NAME = 'codex-cursor';
 const ROLLOUT_RE = /^rollout-.*\.jsonl$/;

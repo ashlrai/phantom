@@ -75,7 +75,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { RECHECK_RECORD_SCHEMA } from '../fleet/recheck-record.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -107,8 +107,6 @@ const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded text is bounded but still untrusted-shaped; flatten, scrub and cap before use. */
 const MAX_REASON_CHARS = 160;
 const MAX_REASON_KEY_CHARS = 200;
-/** The fleet's own repository label: recheck evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Verdict vocabulary the writer projects from FleetRecheckState; anything else is not a verdict row. */
 const VERDICT_STATES: ReadonlySet<string> = new Set(['VERIFIED', 'UNKNOWN', 'BLOCKED']);
 const NON_CLEAN_STATES: ReadonlySet<string> = new Set(['UNKNOWN', 'BLOCKED']);
@@ -132,11 +130,6 @@ export interface RecheckItemsOptions {
    * log is missing — withheld evidence, never zero-filled tallies.
    */
   logText?: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded text is unbounded-shaped; flatten, scrub and cap before use. */

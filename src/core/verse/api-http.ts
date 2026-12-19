@@ -12,11 +12,23 @@ export interface ReadMutationBodyOptions {
   maxBytes?: number;
   /** Reject any query parameters before reading the body. */
   rejectQuery?: boolean;
+  /** Reject a body carrying a key outside this list (400 unknown key). */
+  allowedKeys?: readonly string[];
 }
 
 /** Write a 400 VERSE_INVALID JSON response. */
 export function sendInvalid(res: ServerResponse, message: string): void {
   sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
+}
+
+/** Write a 404 `not found: <what>` JSON response. */
+export function sendNotFound(res: ServerResponse, what: string): void {
+  sendJson(res, 404, { error: `not found: ${what}` });
+}
+
+/** Write a 409 VERSE_REFUSED JSON response. */
+export function sendRefused(res: ServerResponse, reason: string): void {
+  sendJson(res, 409, { code: 'VERSE_REFUSED', error: reason });
 }
 
 /** Parse query parameters and refuse any parameter outside `allowed`. */
@@ -28,6 +40,23 @@ export function readQuery(req: IncomingMessage, res: ServerResponse, allowed: re
     if (!allowed.includes(key)) { sendInvalid(res, `unknown query parameter: ${key}`); return null; }
   }
   return params;
+}
+
+/** Single-valued query parameters as a map; a malformed URL or a repeated key
+ * is ambiguous and answers null so the route can refuse it. */
+export function queryOf(req: IncomingMessage): Map<string, string> | null {
+  let url: URL;
+  try {
+    url = new URL(req.url ?? '/', 'http://localhost');
+  } catch {
+    return null;
+  }
+  const out = new Map<string, string>();
+  for (const [key, value] of url.searchParams.entries()) {
+    if (out.has(key)) return null;
+    out.set(key, value);
+  }
+  return out;
 }
 
 /** Refuse any query parameter on routes that accept none. */
@@ -58,6 +87,15 @@ export async function readMutationBody(
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     sendInvalid(res, 'body must be a JSON object');
     return null;
+  }
+  const allowedKeys = opts.allowedKeys;
+  if (allowedKeys) {
+    for (const key of Object.keys(parsed)) {
+      if (!allowedKeys.includes(key)) {
+        sendInvalid(res, `unknown key: ${key.slice(0, 64)}`);
+        return null;
+      }
+    }
   }
   return parsed as Record<string, unknown>;
 }

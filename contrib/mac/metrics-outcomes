@@ -11,6 +11,7 @@ import sys
 from datetime import datetime, timezone
 
 PR_URL = re.compile(r'https://github\.com/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*/?\Z')
+RECOVERY_PR_URL = re.compile(r'https://github\.com/ashlrai/phantom/pull/([1-9][0-9]*)\Z')
 
 
 def records(text):
@@ -39,10 +40,13 @@ def state(row):
     return row.get('outcome', row.get('status'))
 
 
-def github_pr(url):
+def github_pr(url, recovery=False):
     # Explicit base-repository URL works for fork heads and all merge methods.
+    fields = 'state,mergedAt,closedAt'
+    if recovery:
+        fields += ',headRefOid,mergeable,mergeStateStatus'
     completed = subprocess.run(
-        ['gh', 'pr', 'view', url, '--json', 'state,mergedAt,closedAt'],
+        ['gh', 'pr', 'view', url, '--json', fields],
         capture_output=True, text=True, timeout=60, check=False)
     if completed.returncode:
         # Do not echo gh output: credential helpers may emit sensitive details.
@@ -68,7 +72,39 @@ def terminal(pr):
     return value, timestamp
 
 
-def reconcile(path, lookup=github_pr):
+def conflict_head(url, pr):
+    """Only Phantom's recovery planner accepts scoped recut requests today."""
+    match = RECOVERY_PR_URL.fullmatch(url)
+    if not match or pr.get('state') != 'OPEN':
+        return None
+    if pr.get('mergeable') != 'CONFLICTING' and pr.get('mergeStateStatus') != 'DIRTY':
+        return None
+    head = pr.get('headRefOid')
+    if not isinstance(head, str) or not re.fullmatch(r'[a-f0-9]{40}', head):
+        raise ValueError('conflict requires a pinned head SHA')
+    return f'{match[1]}:{head}'
+
+
+def recover_conflicts(heads, apply):
+    """Use the existing recut identity, current-base inspection and merge guards."""
+    if not heads:
+        return {'candidates': 0, 'rows': [], 'ok': True}
+    argv = ['phm', 'fleet', 'merge-recover', '--json']
+    if apply:
+        argv.append('--apply')
+    for head in sorted(heads):
+        argv.extend(['--only-pr', head])
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=600, check=False)
+    # Report only the planner's structured result. Never echo provider stderr.
+    report = json.loads(result.stdout)
+    if (not isinstance(report, dict) or report.get('schema') != 'fleet.merge-recover.v1'
+            or report.get('dryRun') is not (not apply) or not isinstance(report.get('rows'), list)):
+        raise ValueError('invalid recovery report')
+    return {'candidates': len(heads), 'rows': report['rows'],
+            'ok': result.returncode == 0 and report.get('ok') is True}
+
+
+def reconcile(path, lookup=github_pr, conflicts=None):
     """Append one terminal outcome per job and PR; never infer merges from git."""
     path = Path(path)
     appended = 0
@@ -91,7 +127,13 @@ def reconcile(path, lookup=github_pr):
                 continue
             try:
                 if key[1] not in cache:
-                    cache[key[1]] = terminal(lookup(key[1]))
+                    pr = lookup(key[1])
+                    resolved = terminal(pr)
+                    if conflicts is not None:
+                        candidate = conflict_head(key[1], pr)
+                        if candidate:
+                            conflicts.add(candidate)
+                    cache[key[1]] = resolved
                 resolved = cache[key[1]]
                 if resolved is None:
                     continue
@@ -119,13 +161,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['reconcile'])
     parser.add_argument('--jobs', required=True, type=Path, help='existing jobs.jsonl ledger')
+    parser.add_argument('--recover-conflicts', action='store_true', help='preview recovery of conflicting published Phantom PRs')
+    parser.add_argument('--apply', action='store_true', help='queue the recuts and request normal auto-merge for published replacements')
     args = parser.parse_args()
+    if args.apply and not args.recover_conflicts:
+        parser.error('--apply requires --recover-conflicts')
     try:
-        appended, errors = reconcile(args.jobs)
+        conflicts = set() if args.recover_conflicts else None
+        appended, errors = reconcile(args.jobs, lambda url: github_pr(url, args.recover_conflicts), conflicts)
     except (OSError, ValueError):
         print('Cannot reconcile: ledger unavailable or malformed', file=sys.stderr)
         return 1
-    print(json.dumps({'appended': appended, 'errors': errors}))
+    summary = {'appended': appended, 'errors': errors}
+    if conflicts is not None:
+        try:
+            summary['recovery'] = recover_conflicts(conflicts, args.apply)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            summary['recovery'] = {'candidates': len(conflicts), 'ok': False, 'error': 'recovery unavailable; retry reconciliation'}
+        if not summary['recovery']['ok']:
+            print(json.dumps(summary))
+            return 1
+    print(json.dumps(summary))
     return 1 if errors else 0
 
 

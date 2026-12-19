@@ -151,7 +151,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readRouterOutcomes, type RouterOutcome, type RouterOutcomeEvidenceRow } from '../router/outcomes.js';
 import {
@@ -162,8 +162,6 @@ import { latestTestSupplyProbeSupply } from './test-supply-probe-pass-journal.js
 
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: the ledgers are this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /**
  * Per-area adverse bar: a source area names itself as a derivation
  * target only with at least this many adverse outcomes inside the
@@ -203,11 +201,6 @@ function pushExample(list: string[], jobId: string): void {
 }
 
 const NO_CHANGE = 'If the candidates journal has since gained valid agent-derived rows (the feed retires on the first one), the adverse area picture has recovered on its own, the recorded adverse rows trace to a one-off incident the fleet already absorbed, the cause is owner-side state this repo does not own, or the evidence is noise the bars should have refused — report no-change and name the evidence.';
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
-}
 
 // ---------------------------------------------------------------------------
 // Adverse fold — the recorded predicate and per-area tallies

@@ -1,4 +1,4 @@
-import { updateFeedDiagnosis } from '../core/update-feed-diagnosis.js';
+import { updateWhy } from '../core/desktop/update-why.js';
 
 const USAGE = `Usage: phm fleet update-why [--json]
   Explain why the installed app sees no update, from the public update feed only.
@@ -8,7 +8,7 @@ const USAGE = `Usage: phm fleet update-why [--json]
 `;
 
 interface FleetUpdateWhyDeps {
-  diagnose?: typeof updateFeedDiagnosis;
+  diagnose?: typeof updateWhy;
 }
 
 export async function cmdFleetUpdateWhy(args: string[], deps: FleetUpdateWhyDeps = {}): Promise<number> {
@@ -17,7 +17,7 @@ export async function cmdFleetUpdateWhy(args: string[], deps: FleetUpdateWhyDeps
     process.stderr.write('usage: phm fleet update-why [--json]\n');
     return 2;
   }
-  const result = await (deps.diagnose ?? updateFeedDiagnosis)();
+  const result = await (deps.diagnose ?? updateWhy)();
   process.stdout.write((args.includes('--json') ? JSON.stringify(result) : result.message) + '\n');
   return 0;
 }

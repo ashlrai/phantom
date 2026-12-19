@@ -299,10 +299,6 @@ export function isUniverseId(value: unknown): value is string {
   return typeof value === 'string' && UNIVERSE_ID_RE.test(value);
 }
 
-export function isSha256Hex(value: unknown): value is string {
-  return typeof value === 'string' && UNIVERSE_SHA256_RE.test(value);
-}
-
 export function isSafeIntegerInRange(value: unknown, min: number, max: number): value is number {
   return Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max;
 }

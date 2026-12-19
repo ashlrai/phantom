@@ -65,10 +65,11 @@ import { lstat, open, opendir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 
+import { readMutationBody, sendInvalid } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import type { NeedsYouItem } from './workbench-types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   FLEET_ENGINES,
   FLEET_PAUSED_REPO_KINDS,
@@ -1685,37 +1686,6 @@ export interface FleetLiveActionResult {
   snapshot: FleetLiveSnapshotV1 | null;
 }
 
-function sendInvalid(res: ServerResponse, message: string): void {
-  sendJson(res, 400, { code: 'VERSE_INVALID', error: message });
-}
-
-async function readMutationBody(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, maxBytes?: number): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  let raw: string;
-  try {
-    raw = await readBody(req, maxBytes);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed as Record<string, unknown>;
-}
-
 function exactKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean {
   const own = Object.keys(value);
   if (!required.every((k) => Object.prototype.hasOwnProperty.call(value, k))) return false;
@@ -1903,7 +1873,7 @@ async function handleDropJobs(ctx: VerseApiContext, req: IncomingMessage, res: S
     return true;
   }
   if (method === 'POST') {
-    const body = await readMutationBody(ctx, req, res, DROP_JOB_BODY_MAX_BYTES);
+    const body = await readMutationBody(ctx, req, res, { maxBytes: DROP_JOB_BODY_MAX_BYTES });
     if (!body) return true;
     await applyDropJob(res, body);
     return true;

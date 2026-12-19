@@ -24,7 +24,7 @@ on:
     # Full suite about every two hours (FULL-2H). Same full lanes as the
     # six-hour cron; shares ci-full-dispatch-master so a newer full run replaces
     # an older one still running.
-    - cron: "17 1,3,5,7,9,10,13,15,17,19,21,23 * * *"
+    - cron: "17 1,3,5,7,9,13,15,17,19,21,23 * * *"
     # Daily install smokes only. Distinct from the six-hour cron so the full
     # matrix can require that exact schedule and stay off this run.
     - cron: "17 11 * * *"
@@ -71,7 +71,7 @@ permissions:
 # PR runs cancel superseded revisions. merge_group, schedule, dispatch and
 # workflow_call runs each get their own group (keyed by run_id) and never cancel.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) || (github.event_name == 'schedule' && github.ref == 'refs/heads/master' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *')) && 'ci-full-dispatch-master' || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id))) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) || (github.event_name == 'schedule' && github.ref == 'refs/heads/master' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *')) && 'ci-full-dispatch-master' || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id))) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) }}
 
 jobs:
@@ -198,6 +198,8 @@ jobs:
       # (run 49210292824). Push does not run this step and does not use
       # github.event.before. The checkout is fetch-depth 1; the preceding
       # "Fetch the candidate range" step already fetches this same base SHA.
+      # merge_group has no head ref either: when the version carriers changed,
+      # the script reads the queued PR named by merge_group.head_ref.
       - name: Require release-please provenance for version bumps
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -205,6 +207,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          MERGE_GROUP_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           node --test .github/tests/release-version-provenance.test.mjs
           node .github/scripts/release-version-provenance.mjs
@@ -1262,6 +1266,27 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      # Pull requests and the merge queue reuse the latest master tsc build info
+      # and dist/ that linux-general shard 1 saves, pruned to what a clean build
+      # keeps before its non-tsc steps run, so the prepack `npm run build` below
+      # recompiles only changed files. Every build step, the pack lifecycle and
+      # the install still run. Read-only here: this job never saves the state.
+      # Scheduled and dispatched smokes keep building from an empty tree.
+      - name: Restore incremental build state
+        id: incremental
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Install this commit and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs commit
       - name: Install the published release and run phm --version
@@ -1416,7 +1441,7 @@ jobs:
   site:
     name: Site PR (ecosystem)
     needs: classify
-    if: needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1459,7 +1484,7 @@ jobs:
     # leaves them for the full lane, which builds first. The Merge Gate still reports.
     name: Docs PR (docs-only)
     needs: classify
-    if: needs.classify.outputs.lane == 'docs' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'docs' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1500,7 +1525,7 @@ jobs:
     needs: classify
     # Direct master pushes take the seconds-fast gate only; a push event whose
     # ref is a tag is the reusable M33 verify call and keeps the full matrix.
-    if: needs.classify.outputs.lane == 'full' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'full' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     # Node 22.15 is the hard minimum — install.sh and CONTRIBUTING.md both enforce it.
     # Ubuntu is the exhaustive authority, partitioned by Vitest's deterministic
     # file sharding so the full suite has margin below the hermetic hard cap.
@@ -1767,6 +1792,24 @@ jobs:
           path: dist
           key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
 
+      # macOS shared-queue job only: restore the latest prior macOS dist + tsc build
+      # info (saved by mac-general shard 1) so a dist miss compiles incrementally.
+      # Never saved from here, and the exact-key save below skips incremental builds.
+      - name: Restore incremental build state
+        id: incremental
+        if: runner.os == 'macOS' && steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Build
         shell: bash
         env:
@@ -1801,7 +1844,7 @@ jobs:
           printf 'ASHLR_PACK_SMOKE_RECORD_SHA256=%s\n' "$record_sha" >> "$GITHUB_ENV"
 
       - name: Save build cache
-        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.incremental.outputs.cache-matched-key == ''
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1940,7 +1983,7 @@ jobs:
     # general Mac matrix, so waiting on mac-isolated only added a second Mac
     # queue wait to every PR.
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: CI (Node 22, ${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -1984,7 +2027,7 @@ jobs:
     # partition runs on every master push, reusable workflow_call runs and any PR
     # labelled `ci:full-mac`. Merge-queue commits defer it like PRs: the master
     # push that follows the queue still runs it.
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Mac exhaustive (${{ matrix.shard }}/4)
     runs-on: macos-15
     # macOS-specific general files only (test/config/darwin-lane-membership.mjs);
@@ -2049,6 +2092,21 @@ jobs:
         with:
           path: dist
           key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+      - name: Restore incremental build state
+        id: incremental
+        if: steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Build
         env:
           DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
@@ -2063,8 +2121,18 @@ jobs:
           else
             npm run build
           fi
+      - name: Save incremental build state
+        if: steps.dist.outputs.cache-hit != 'true' && steps.incremental.outputs.cache-hit != 'true' && matrix.shard == 1 && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
       - name: Save macOS build
-        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # The exact-key build cache holds only clean builds; incremental ones are not saved here.
+        if: steps.dist.outputs.cache-hit != 'true' && steps.incremental.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -2115,7 +2183,7 @@ jobs:
     # The complete general inventory, duration-balanced over twelve Linux
     # runners (free on this public repository); Mac exhaustive keeps only the
     # macOS-specific files. Same triggers as mac-general.
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Linux exhaustive (${{ matrix.shard }}/12)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -2174,6 +2242,21 @@ jobs:
         with:
           path: dist
           key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+      - name: Restore incremental build state
+        id: incremental
+        if: steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Build
         env:
           DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
@@ -2185,8 +2268,18 @@ jobs:
           else
             npm run build
           fi
+      - name: Save incremental build state
+        if: steps.dist.outputs.cache-hit != 'true' && steps.incremental.outputs.cache-hit != 'true' && matrix.shard == 1 && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
       - name: Save Linux build
-        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # The exact-key build cache holds only clean builds; incremental ones are not saved here.
+        if: steps.dist.outputs.cache-hit != 'true' && steps.incremental.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -2205,14 +2298,19 @@ jobs:
           retention-days: 7
   mac-isolated-shards:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-') && needs.classify.outputs.mac_slice == ''
-    name: Mac exhaustive (isolated shard ${{ matrix.shard }}/2)
-    runs-on: macos-15
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-') && needs.classify.outputs.mac_slice == ''
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Shards 1-2 hold the macOS isolated cases; shard 3 holds the POSIX
+      # isolated cases (no macOS dependency) on hosted Linux.
       matrix:
-        shard: [1, 2]
+        include:
+          - { shard: 1, os: macos-15, name: 'Mac exhaustive (isolated shard 1/2)' }
+          - { shard: 2, os: macos-15, name: 'Mac exhaustive (isolated shard 2/2)' }
+          - { shard: 3, os: ubuntu-latest, name: 'Linux exhaustive (isolated POSIX)' }
     # Full-audit FIFO pools are shared across runs; release jobs use other groups.
     # FIFO preserves up to 100 pending jobs per pool; GitHub cancels overflow.
     concurrency:
@@ -2268,6 +2366,21 @@ jobs:
         with:
           path: dist
           key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+      - name: Restore incremental build state
+        id: incremental
+        if: steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+      - name: Prune stale incremental outputs
+        if: steps.incremental.outputs.cache-matched-key != ''
+        run: node scripts/ci-prune-incremental-dist.mjs
       - name: Build
         env:
           DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
@@ -2282,8 +2395,18 @@ jobs:
           else
             npm run build
           fi
+      - name: Save incremental build state
+        if: steps.dist.outputs.cache-hit != 'true' && steps.incremental.outputs.cache-hit != 'true' && matrix.shard == 1 && github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            dist
+            node_modules/.cache/phantom-backend.tsbuildinfo
+          key: phantom-tsc-incremental-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
       - name: Save macOS build
-        if: steps.dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        # The exact-key build cache holds only clean builds; incremental ones are not saved here.
+        if: steps.dist.outputs.cache-hit != 'true' && steps.incremental.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -2318,13 +2441,13 @@ jobs:
           compression-level: 0
           retention-days: 7
       - name: Clean disposable native launchd fixture
-        if: always()
+        if: always() && runner.os == 'macOS'
         run: node scripts/cleanup-launchd-test.mjs
 
 
   mac-isolated:
     needs: [classify, mac-isolated-shards]
-    if: always() && needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: always() && needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Mac exhaustive (isolated)
     runs-on: macos-15
     timeout-minutes: 15
@@ -2436,7 +2559,8 @@ jobs:
           }
           one="$(latest_shard 1)"
           two="$(latest_shard 2)"
-          node .github/scripts/ci-qualification-combine-isolated.mjs "$one" "$two"
+          three="$(latest_shard 3)"
+          node .github/scripts/ci-qualification-combine-isolated.mjs "$one" "$two" "$three"
       - name: Observe advisory Mac impact shadow
         if: needs.classify.outputs.mac_slice == ''
         id: shadow
@@ -2478,7 +2602,7 @@ jobs:
     # Own checkout and fixtures remain independent evidence. Queues with the
     # isolated lane rather than after it, so a PR waits on one Mac queue, not two.
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     runs-on: macos-latest
     timeout-minutes: 20
     # Full-audit FIFO pools are shared across runs; release jobs use other groups.
@@ -2679,7 +2803,7 @@ jobs:
 
   windows-service-authority:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Windows service authority (Server 2022)
     runs-on: windows-2022
     timeout-minutes: 15
@@ -3000,7 +3124,7 @@ jobs:
     # produces this receipt; half-hour release preparation is never evidence.
     name: Master full qualification
     needs: [secret-shape, secret-scan, classify, quick, clean-tree, authority-drift, fast-gate, site, docs, ci, ci-shared-macos, linux-general, mac-general, mac-isolated, native-macos-broker-foundation, windows-service-authority, merge-gate, release-build]
-    if: ${{ always() && github.event_name == 'schedule' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *') && github.ref == 'refs/heads/master' }}
+    if: ${{ always() && github.event_name == 'schedule' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *') && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -3033,7 +3157,7 @@ jobs:
     # pinned scrub.pl. Retention 7 days.
     name: Daily fixup queue
     needs: [secret-shape, secret-scan, classify, site, docs, ci, ci-shared-macos, linux-general, mac-general, mac-isolated, native-macos-broker-foundation, windows-service-authority, merge-gate, release-build]
-    if: ${{ always() && ((github.event_name == 'schedule' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,10,13,15,17,19,21,23 * * *')) || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && ((github.event_name == 'schedule' && (github.event.schedule == '17 */6 * * *' || github.event.schedule == '17 1,3,5,7,9,13,15,17,19,21,23 * * *')) || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -56,6 +56,7 @@ import {
   type VerseModelOption,
   type VerseWindowSource,
 } from './types.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Claude — transcribed from the CLI's embedded catalog
@@ -302,10 +303,6 @@ const fileCache = new Map<string, CacheEntry>();
 /** Test seam: forget every cached catalog read. */
 export function resetModelWindowCaches(): void {
   fileCache.clear();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**
@@ -566,7 +563,6 @@ export function readGrokCatalog(nativeStatePath: string): GrokCatalogEntry[] | n
 /** Grok 0.2.118's catalog, for a seat that has none yet. Names are the catalog's. */
 const GROK_DOCUMENTED_MODELS: readonly GrokCatalogEntry[] = [
   ['grok-4.7', 'Grok 4.7'],
-  ['grok-4.7-build-fast', 'Grok 4.7 Fast'],
   ['grok-4.6', 'Grok 4.6'],
   ['grok-4.5', 'Grok 4.5'],
 ].map(([id, name]) => ({

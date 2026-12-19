@@ -94,7 +94,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -125,11 +125,6 @@ export const OUTCOMES_CRASH_MIN = 2;
 const MAX_TITLE_CHARS = 200;
 /** The journal's path inside the fleet runs dir (dispatchd's MD + "/outcomes.log"). */
 const OUTCOMES_LOG_RELATIVE = join('metrics', 'outcomes.log');
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name the gate matches: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 // ---------------------------------------------------------------------------

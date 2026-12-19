@@ -6,7 +6,7 @@ import styles from '../shell/ShortcutsOverlay.module.css';
 export function FleetPaneShortcuts({ platform }: { platform: KeyPlatform }) {
   const panes = usePanes();
   // Settings can be opened before the chat has loaded the pane registrations.
-  useEffect(() => { void import('../panes/index.js'); }, []);
+  useEffect(() => { void import('../panes/index.js').catch(() => {}); }, []);
   const keyedPanes = panes.filter((pane) => pane.shortcut !== null);
   return (
     <section className={styles.section} aria-label="Fleet panes" style={{ marginTop: 'var(--space-6)' }}>

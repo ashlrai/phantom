@@ -32,7 +32,7 @@ describe('spend ledger pool selection', () => {
     const file = fixture();
     const json = await run(['--json', '--pool', 'pool', '--file', file]);
     const text = await run(['--file', file, '--pool', 'pool']);
-    expect(json.code).toBe(0); expect(text.code).toBe(0);
+    expect(json.code).toBe(1); expect(text.code).toBe(1);
     expect(JSON.parse(json.output)).toMatchObject({ counts: { valid: 2, invalid: 1, listed: 2 },
       selection: { pool: 'pool', matched: 1, listed: 1, observation: 'observed' },
       measured: { merged: 1, quota: { known: 0, unknown: 1, total: null }, cost: { total: 2 } } });
@@ -48,7 +48,7 @@ describe('spend ledger pool selection', () => {
     expect(missing.code).toBe(1);
     expect(JSON.parse(missing.output)).toMatchObject({ selection: { matched: 0, observation: 'unknown' }, rows: [], measured: { cost: { total: null } } });
     const all = await run(['--file', file, '--json']);
-    expect(all.code).toBe(0);
+    expect(all.code).toBe(1);
     expect(JSON.parse(all.output)).toMatchObject({ counts: { listed: 2 }, measured: { cost: { total: 9 } } });
     expect(JSON.parse(all.output)).not.toHaveProperty('selection');
   });

@@ -179,7 +179,9 @@ describe('M571 local production gate v1', () => {
     expect(local.gates.find((gate) => gate.id === 'native-clippy')?.cmd).toEqual([
       'cargo', 'clippy', '--locked', '--offline', '--all-targets', '--', '-D', 'warnings',
     ]);
-    expect(local.gates.find((gate) => gate.id === 'native-audit')?.cmd).toContain('RUSTSEC-2024-0429');
+    expect(local.gates.find((gate) => gate.id === 'native-audit')?.cmd).toEqual([
+      'cargo-audit', 'audit', '--file', 'Cargo.lock',
+    ]);
     const drifted = structuredClone(contract);
     drifted.localProductionGate.gates[0].cmd = ['true'];
     expect(() => validateLocalProductionContract(drifted)).toThrow(/closed v1 command/u);

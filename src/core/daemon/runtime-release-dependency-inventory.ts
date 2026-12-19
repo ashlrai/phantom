@@ -21,9 +21,9 @@ import {
   isPathContained as isContained,
   isPlainRecord,
   sameStatSnapshot as sameSnapshot,
-  sha256Hex,
   strictCanonicalJson,
 } from './runtime-protocol-shared.js';
+import { sha256Hex } from '../util/sha256.js';
 
 /**
  * The source lockfile selects the build-time runtime closure only. Published

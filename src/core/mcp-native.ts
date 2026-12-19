@@ -26,12 +26,8 @@ import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import type { AshlrConfig, NativeToolDef, NativeToolSafety, ProposalStatus } from './types.js';
-import { loadConfig } from './config.js';
-import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster, ROSTER_SOURCES } from './fleet/agent-roster.js';
 import { PROACTIVE_PROFILE_INPUT_SCHEMA, PROACTIVE_PROFILE_PATCH_SCHEMA } from './proactive/schema.js';
-import { listChannelRegistry } from './agents/channel-registry.js';
-import { AGENT_MESH_INPUT_SCHEMA } from './agents/mesh.js';
-import { coordinationSummary } from './agents/claim-store.js';
+import { AGENT_MESH_INPUT_SCHEMA } from './agents/mesh-input-schema.js';
 import { killSwitchOn } from './sandbox/policy.js';
 import { audit } from './sandbox/audit.js';
 import {
@@ -43,13 +39,12 @@ import {
   type NativeToolResult,
 } from './knowledge/index.js';
 import type { OversightSnapshot } from './fleet/oversight-export.js';
-import { readDecisions } from './fleet/decisions-ledger.js';
-import { DROP_JOB_LANES, DROP_JOB_TIERS, DropJobExistsError, DropJobValidationError, resolveDropJobRoot, writeDropJob } from './fleet/drop-job-writer.js';
-import { SURFACES } from './fleet/surface-owner.js';
-import { listProposals } from './inbox/store.js';
+import { DROP_JOB_LANES, DROP_JOB_TIERS } from './fleet/drop-job-contract.js';
+import { SURFACES } from './fleet/surface-map.js';
 import { FLEET_APPS } from './fleet/app-await.js';
 import { EVIDENCE_SCHEMAS, recordEvidence, validEvidenceArgs } from './intent/mcp-evidence.js';
-import { TEAM_TOOL_SCHEMAS } from './teams/tools.js';
+import { TEAM_TOOL_SCHEMAS } from './teams/tool-schemas.js';
+import { ROSTER_SOURCES } from './fleet/roster-sources.js';
 import { desktopOperatorTools } from './desktop/operator-mcp.js';
 import { selfSurfaceTools } from './desktop/self-surface-mcp.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
@@ -59,9 +54,12 @@ import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
 // dashboards/seams/orient/knowledge graphs — and a missing build can never
 // crash mcp-native at load time. Static imports remain for symbols the tool
 // DEFINITIONS and callNativeTool's structural gates need synchronously:
-// schema objects (proactive, team, fleet apps, drop-job enums), killSwitchOn,
-// audit, scrubSecrets/textResult output hygiene, and listProposals/
-// readDecisions behind the synchronous deriveRoutingData contract.
+// schema objects and pure data (proactive, team, fleet apps, drop-job enums,
+// roster sources, the mesh selector and the surface catalog — each held in a
+// dependency-free leaf module), killSwitchOn, audit, and scrubSecrets/
+// textResult output hygiene. Config, the roster probers, the inbox/decisions
+// stores, the channel registry and the drop-job writer load inside the call
+// path that serves them.
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -119,13 +117,15 @@ export interface RoutingData {
  * Derive real routing history from proposal records (engineModel is always
  * populated by M127) and merge any routing-tagged decisions-ledger entries
  * that carry a reason field. Sorted newest-first, bounded to `limit`.
- * Never throws — returns empty data on any failure.
+ * Never rejects — resolves to empty data on any failure. Async so the inbox
+ * store and decisions ledger stay out of the tools/list import graph.
  */
-export function deriveRoutingData(limit = 50): RoutingData {
+export async function deriveRoutingData(limit = 50): Promise<RoutingData> {
   const rows: RoutingRow[] = [];
 
   // 1. Source from proposals — each proposal carries engineModel (e.g. "codex:gpt-5.5")
   try {
+    const { listProposals } = await import('./inbox/store.js');
     const proposals = listProposals();
     for (const p of proposals) {
       const em = p.engineModel;
@@ -148,6 +148,7 @@ export function deriveRoutingData(limit = 50): RoutingData {
   //    These are sparse — only add entries whose ts is NOT already covered by proposals.
   const proposalTs = new Set(rows.map((r) => r.ts));
   try {
+    const { readDecisions } = await import('./fleet/decisions-ledger.js');
     const decisions = readDecisions({ limit: 200 });
     for (const d of decisions) {
       if (typeof d.engine !== 'string') continue;
@@ -287,11 +288,18 @@ const TOOLS: NativeToolImpl[] = [
     description: 'Inspect local durable bus capacity and live/expired counts. Missing or unavailable sources have unknown counts.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     safety: 'read',
-    handler: async () => ({
-      ...(await import('./fleet/bus-inbox.js')).inspectBusInbox(),
-      adapters: listChannelRegistry(),
-      coordination: coordinationSummary(),
-    }),
+    handler: async () => {
+      const [inbox, registry, claims] = await Promise.all([
+        import('./fleet/bus-inbox.js'),
+        import('./agents/channel-registry.js'),
+        import('./agents/claim-store.js'),
+      ]);
+      return {
+        ...inbox.inspectBusInbox(),
+        adapters: registry.listChannelRegistry(),
+        coordination: claims.coordinationSummary(),
+      };
+    },
   },
   {
     name: 'phantom_agent_bus_post',
@@ -326,6 +334,7 @@ const TOOLS: NativeToolImpl[] = [
     }, required: ['id', 'lane', 'tier', 'body'], additionalProperties: false },
     safety: 'append',
     handler: async args => {
+      const { resolveDropJobRoot, writeDropJob, DropJobExistsError, DropJobValidationError } = await import('./fleet/drop-job-writer.js');
       try {
         const { file, bytes, at } = await writeDropJob(resolveDropJobRoot(), {
           id: args.id as string, lane: args.lane as string, tier: args.tier as string, body: args.body as string,
@@ -586,7 +595,10 @@ const TOOLS: NativeToolImpl[] = [
       provider: { type: 'string', enum: [...ROSTER_SOURCES] },
     }, additionalProperties: false },
     safety: 'read',
-    handler: async args => selectAgentRoster(await collectAgentRoster(), parseRosterViewOptions(args) ?? {}),
+    handler: async args => {
+      const { collectAgentRoster, parseRosterViewOptions, selectAgentRoster } = await import('./fleet/agent-roster.js');
+      return selectAgentRoster(await collectAgentRoster(), parseRosterViewOptions(args) ?? {});
+    },
   },
   {
     name: 'phm_context_brief',
@@ -1268,7 +1280,7 @@ const TOOLS: NativeToolImpl[] = [
     handler: async (args, _cfg) => {
       const rawLimit = typeof args['limit'] === 'number' ? args['limit'] : 50;
       const limit = Math.max(1, Math.min(100, Math.floor(rawLimit)));
-      return deriveRoutingData(limit);
+      return await deriveRoutingData(limit);
     },
   },
 
@@ -4095,21 +4107,29 @@ export function registerNativeTools(tools: readonly NativeToolImpl[]): void {
   }
 }
 
-const PREPARATIONS = new Map<() => Promise<unknown>, Promise<unknown> | null>();
+const PREPARATIONS = new Map<
+  () => Promise<unknown>,
+  { when?: (toolName: string) => boolean; run: Promise<unknown> | null }
+>();
 
 /**
  * Register entry-point setup that tool handlers need but tools/list does not.
- * It runs once, before the first handler, so its import graph stays off gateway
- * startup. A failed preparation is not retried and never fails the call.
+ * It runs once, before the first matching handler, so its import graph stays
+ * off gateway startup and unrelated tool calls. A failed preparation is not
+ * retried and never fails the call.
  */
-export function registerNativeToolPreparation(prepare: () => Promise<unknown>): void {
-  if (!PREPARATIONS.has(prepare)) PREPARATIONS.set(prepare, null);
+export function registerNativeToolPreparation(
+  prepare: () => Promise<unknown>,
+  when?: (toolName: string) => boolean,
+): void {
+  if (!PREPARATIONS.has(prepare)) PREPARATIONS.set(prepare, { when, run: null });
 }
 
-async function runNativeToolPreparations(): Promise<void> {
-  for (const [prepare, started] of PREPARATIONS) {
-    const run = started ?? prepare().catch(() => undefined);
-    PREPARATIONS.set(prepare, run);
+async function runNativeToolPreparations(toolName: string): Promise<void> {
+  for (const [prepare, entry] of PREPARATIONS) {
+    if (entry.when && !entry.when(toolName)) continue;
+    const run = entry.run ?? prepare().catch(() => undefined);
+    entry.run = run;
     await run;
   }
 }
@@ -4408,6 +4428,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
       ? 'invalid orders arguments' : null;
   } else if (name === 'phm_agent_roster') {
     const object = rawArgs !== null && typeof rawArgs === 'object' && !Array.isArray(rawArgs);
+    const { parseRosterViewOptions } = await import('./fleet/agent-roster.js');
     invalid = !object || !parseRosterViewOptions(args) ? 'invalid roster arguments' : null;
   } else if (name === 'phantom_fleet_verbs') {
     const object = rawArgs !== null && typeof rawArgs === 'object' && !Array.isArray(rawArgs);
@@ -4442,6 +4463,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
   // ── Execute ────────────────────────────────────────────────────────────────
   let cfg: AshlrConfig;
   try {
+    const { loadConfig } = await import('./config.js');
     cfg = loadConfig();
   } catch (err) {
     auditNativeCall(`${tool.name} keys=${argKeys} — config load failed`, 'error');
@@ -4453,7 +4475,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
   }
 
   try {
-    await runNativeToolPreparations();
+    await runNativeToolPreparations(tool.name);
     const payload = await tool.handler(args, cfg);
     if (name === 'phantom_fleet_apps_follow') {
       const failed = isRefusalPayload(payload);

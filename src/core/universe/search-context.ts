@@ -1,8 +1,9 @@
+import { isFiniteNumber as finite } from '../util/is-finite-number.js';
+import { isSha256Hex as hash } from '../util/sha256.js';
 import {
   canonical, digest, hasExactOwnKeys as exact, isPlainObject as object,
-  isSafeIntegerInRange as integer, isSha256Hex as hash, UNIVERSE_ID_RE as ID,
+  isSafeIntegerInRange as integer, UNIVERSE_ID_RE as ID,
 } from './artifacts.js';
-import { isFiniteNumber as finite } from '../util/is-finite-number.js';
 import type {
   UniverseElite, UniverseSearchAttempt, UniverseSearchContext, UniverseSearchContextReceipt,
   UniverseSummary, UniverseTrial, UniverseVariant,

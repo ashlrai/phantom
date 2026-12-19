@@ -40,6 +40,7 @@ import type {
   MergeRisk,
   RepoEnforcement,
 } from './fleet-types.js';
+import { isRecord } from '../util/is-record.js';
 
 const STATE_VERSION = 1 as const;
 const MAX_STATE_BYTES = 256 * 1024;
@@ -274,43 +275,39 @@ function ensureStateDir(): { ok: true } | { ok: false; reason: string } {
 // Codec
 // ---------------------------------------------------------------------------
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function isIsoOrNull(value: unknown): boolean {
   return value === null || (typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)));
 }
 
 function validate(raw: unknown, key: string): FleetMergeStateV1 | string {
-  if (!isObject(raw)) return 'record is not an object';
+  if (!isRecord(raw)) return 'record is not an object';
   if (raw['v'] !== STATE_VERSION) return 'unknown record version';
   if (raw['key'] !== key) return 'record key does not match its file';
   if (raw['kind'] !== 'change' && raw['kind'] !== 'revert') return 'record kind is invalid';
   if (typeof raw['repo'] !== 'string' || !NAME_WITH_OWNER_RE.test(raw['repo'])) return 'record repo is not owner/name';
   if (typeof raw['repoPath'] !== 'string' || raw['repoPath'].length === 0) return 'record repoPath is missing';
   if (raw['proposalId'] !== null && typeof raw['proposalId'] !== 'string') return 'record proposalId is invalid';
-  if (!isObject(raw['gates'])) return 'record gates are invalid';
+  if (!isRecord(raw['gates'])) return 'record gates are invalid';
   if (!isIsoOrNull(raw['createdAt']) || !isIsoOrNull(raw['updatedAt']) || !isIsoOrNull(raw['judgeWaitSince'])) {
     return 'record timestamps are invalid';
   }
-  if (raw['pr'] !== null && !isObject(raw['pr'])) return 'record pr is invalid';
-  if (isObject(raw['pr'])) {
+  if (raw['pr'] !== null && !isRecord(raw['pr'])) return 'record pr is invalid';
+  if (isRecord(raw['pr'])) {
     const pr = raw['pr'];
     if (!Number.isSafeInteger(pr['number']) || Number(pr['number']) < 1) return 'record PR number is invalid';
     if (typeof pr['headSha'] !== 'string' || !/^[0-9a-f]{40}$/.test(pr['headSha'])) return 'record PR head is invalid';
     if (typeof pr['baseSha'] !== 'string' || !/^[0-9a-f]{40}$/.test(pr['baseSha'])) return 'record PR base is invalid';
     if (typeof pr['ownerLane'] !== 'boolean' || typeof pr['ledgered'] !== 'boolean') return 'record PR flags are invalid';
   }
-  if (raw['merge'] !== null && !isObject(raw['merge'])) return 'record merge attempt is invalid';
-  if (raw['landing'] !== null && !isObject(raw['landing'])) return 'record landing is invalid';
+  if (raw['merge'] !== null && !isRecord(raw['merge'])) return 'record merge attempt is invalid';
+  if (raw['landing'] !== null && !isRecord(raw['landing'])) return 'record landing is invalid';
   if (raw['autopilot'] !== undefined && raw['autopilot'] !== null) {
     const memo = raw['autopilot'];
-    if (!isObject(memo) || !Array.isArray(memo['actions']) || memo['actions'].length > AUTOPILOT_MEMO_MAX_ACTIONS) {
+    if (!isRecord(memo) || !Array.isArray(memo['actions']) || memo['actions'].length > AUTOPILOT_MEMO_MAX_ACTIONS) {
       return 'record autopilot memo is invalid';
     }
     for (const action of memo['actions'] as unknown[]) {
-      if (!isObject(action)
+      if (!isRecord(action)
         || !AUTOPILOT_ACTION_KINDS.includes(action['kind'] as AutopilotActionKind)
         || typeof action['at'] !== 'string' || action['at'].length > 40 || !Number.isFinite(Date.parse(action['at']))
         || (action['detail'] !== null && (typeof action['detail'] !== 'string' || action['detail'].length > MAX_AUTOPILOT_DETAIL_CHARS))) {
@@ -524,7 +521,7 @@ export function rollupFleetPrChecks(rollup: unknown): ChecksMemo['state'] {
   if (!Array.isArray(rollup) || rollup.length === 0) return 'none';
   let pending = false;
   for (const entry of rollup) {
-    if (!isObject(entry)) {
+    if (!isRecord(entry)) {
       pending = true;
       continue;
     }
@@ -548,7 +545,7 @@ export function rollupFleetPrChecks(rollup: unknown): ChecksMemo['state'] {
 
 /** Validate the raw `gh pr view --json` object; null when the PR itself is undescribed (→ class `unknown`). */
 export function parseFleetPrGhState(raw: unknown): FleetPrGhState | null {
-  if (!isObject(raw)) return null;
+  if (!isRecord(raw)) return null;
   const number = raw['number'];
   const state = raw['state'];
   const headSha = raw['headRefOid'];

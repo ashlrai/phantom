@@ -50,7 +50,7 @@ function signature(data:Uint8Array) {
   return Buffer.from(`untrusted comment: fixture\n${Buffer.concat([Buffer.from('ED'),keyId,s]).toString('base64')}\ntrusted comment: ${comment}\n${sign(null,Buffer.concat([s,Buffer.from(comment)]),privateKey).toString('base64')}\n`).toString('base64');
 }
 function archive(rows:{path:string;data:string|Buffer;mode?:number;directory?:boolean}[]) {
-  const parts:Buffer[]=[];
+  const parts:Uint8Array[]=[];
   for(const row of rows) {
     const data=Buffer.from(row.data),header=new Header({path:row.path,type:row.directory?'Directory':'File',size:data.length,mode:row.mode??0o644,uid:0,gid:0,mtime:new Date(0)});
     header.encode();parts.push(header.block!,data,Buffer.alloc((512-data.length%512)%512));
@@ -417,16 +417,84 @@ describe('managed consumer upgrade',()=> {
     fs.cpSync(join(staging,fs.readdirSync(staging)[0]!,'package'),destination,{recursive:true});
     fs.unlinkSync(f.current);fs.symlinkSync(destination,f.current);
     f.owned.hostCensus=()=>({state:'unsupported',activeJobs:0,unknown:1});
-    Object.assign(f.admission,{grantState:'none',active:false,grantId:'',envelopeDigest:'',surfaceDigest:''});
+    Object.assign(f.admission,{grantState:'none',active:false,grantId:'',envelopeDigest:'',surfaceDigest:'',leaseCount:1,unknownLeases:0});
     const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true,apply:true});
     expect(held).toMatchObject({state:'held',reason:'update-grant-unavailable',applied:false,authorityResumed:false,
       installed:{version:'3.30.76'},candidate:{version:'3.30.76'},app:{state:'update-available'},
-      daemon:{restart:{reason:'drain-interlock-unsupported'}}});
+      daemon:{restart:{reason:'drain-interlock-unsupported'}},
+      hold:{
+        candidate:{signed:true,available:true,appOnly:true,version:'3.30.76'},
+        drainInterlock:{state:'unsupported',unattended:false,reason:'drain-interlock-unsupported'},
+        grant:{state:'missing',rawState:'none'},
+        leases:{active:1,unknown:0,keepAppRunning:true},
+        approvalOffer:{available:false,missingPreconditions:expect.arrayContaining(['drain-interlock-unsupported','grant-missing'])},
+        manualMaintenance:{supported:true,stopClearsGrantHold:false,command:expect.stringMatching(/ --apply --owner-confirm$/)},
+      }});
     expect(held).not.toHaveProperty('ownerAction');
     expect(held.steps.join(' ')).toMatch(/cannot drain unattended.*Stop alone does not resolve/);
+    expect(held.steps.join(' ')).toMatch(/Active or unknown execution leases/);
     await expect(applyConsumerDesktopUpgrade(held)).resolves.toMatchObject({state:'held',applied:false});
     expect(f.quit).not.toHaveBeenCalled();expect(f.deps.residentStop).not.toHaveBeenCalled();
     expect(fs.realpathSync(f.current)).toBe(destination);
+  });
+
+  it('distinguishes unreadable grant, unsupported drain interlock, and unknown leases for same-version CLI / older app (issue #13924)', async()=>{
+    const f=coveredFixture();
+    await expect(inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true})).resolves.toMatchObject({state:'ready'});
+    const staging=join(f.home,'.ashlr/updates/consumer-staging');
+    const destination=join(dirname(f.old),f.manifest.source.revision);
+    fs.cpSync(join(staging,fs.readdirSync(staging)[0]!,'package'),destination,{recursive:true});
+    fs.chmodSync(destination,0o700);
+    fs.unlinkSync(f.current);fs.symlinkSync(destination,f.current);
+    f.owned.hostCensus=()=>({state:'unsupported',activeJobs:0,unknown:1});
+    Object.assign(f.admission,{grantState:'invalid',active:false,grantId:null,envelopeDigest:null,surfaceDigest:null,leaseCount:0,unknownLeases:2});
+    const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true,to:'3.30.76'});
+    expect(held).toMatchObject({
+      state:'held',
+      reason:'update-grant-unavailable',
+      applied:false,
+      authorityResumed:false,
+      installed:{version:'3.30.76'},
+      candidate:{version:'3.30.76'},
+      app:{state:'update-available',reason:'native-signed-update'},
+      daemon:{restart:{reason:'drain-interlock-unsupported'}},
+      hold:{
+        candidate:{signed:true,available:true,appOnly:true,version:'3.30.76'},
+        drainInterlock:{state:'unsupported',unattended:false,reason:'drain-interlock-unsupported'},
+        grant:{state:'unreadable',rawState:'invalid'},
+        leases:{active:0,unknown:2,keepAppRunning:true},
+        approvalOffer:{available:false,missingPreconditions:expect.arrayContaining(['drain-interlock-unsupported','grant-unreadable'])},
+        manualMaintenance:{supported:true,stopClearsGrantHold:false,command:null},
+      },
+    });
+    expect(held).not.toHaveProperty('ownerAction');
+    expect(held).not.toHaveProperty('remedyCommand');
+    expect(held.steps.join(' ')).toMatch(/already current.*drain-interlock-unsupported.*unreadable or invalid.*Stop alone does not resolve.*phm authority grant/);
+    await expect(applyConsumerDesktopUpgrade(held)).resolves.toMatchObject({state:'held',applied:false});
+    expect(f.quit).not.toHaveBeenCalled();expect(f.deps.residentStop).not.toHaveBeenCalled();
+    expect(fs.realpathSync(f.current)).toBe(destination);
+  });
+
+  it('holds fail-closed with hold diagnostics when approval authority is unavailable on a supported host', async()=>{
+    const f=coveredFixture();
+    f.admission.grantState='expired';
+    f.admission.active=false;
+    delete f.deps.ownedUpdate!.authority;
+    const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true});
+    expect(held).toMatchObject({
+      state:'held',
+      reason:'update-grant-unavailable',
+      applied:false,
+      hold:{
+        candidate:{signed:true,available:true,appOnly:false,version:'3.30.76'},
+        drainInterlock:{state:'supported',unattended:true,reason:null},
+        grant:{state:'expired',rawState:'expired'},
+        approvalOffer:{available:false,missingPreconditions:expect.arrayContaining(['approval-authority-unavailable','grant-expired'])},
+        manualMaintenance:{supported:true,stopClearsGrantHold:false,command:null},
+      },
+    });
+    expect(held).not.toHaveProperty('ownerAction');
+    expect(held.steps.join(' ')).toMatch(/expired.*Stop alone does not resolve/);
   });
 
   it('plans and applies the Pro paired upgrade without native handoff or owner confirmation', async()=>{
@@ -718,5 +786,289 @@ describe('managed consumer upgrade',()=> {
     for(const args of [['--upgrade','--owner-confirm'],['--rollback','--apply','--owner-confirm'],['--apply','--owner-confirm']])expect(()=>parseDesktopInstallArgs(['install',...args])).toThrow();
     for(const args of [['--rollback','--upgrade'],['--rollback','--to','3.30.35'],['--rollback','--require-app'],['--upgrade','--upgrade'],['--upgrade','--to'],['--upgrade','--to','v3.30.35'],['--require-app'],['--to','3.30.35']])expect(()=>parseDesktopInstallArgs(['install',...args])).toThrow();
     const f=fixture(),emit=vi.fn();expect(await cmdDesktop(['install','--upgrade','--to','3.30.35'],undefined,emit,undefined,f.deps)).toBe(0);expect(emit).toHaveBeenCalledWith(expect.objectContaining({state:'ready'}));
+  });
+
+  describe('content-addressed public artifact cache', () => {
+    function publishRelease(f: ReturnType<typeof coveredFixture>, version: string, revisionChar: string) {
+      const revision = revisionChar.repeat(40), tree = 'd'.repeat(40);
+      const launcher = fs.readFileSync(resolve(import.meta.dirname, '../bin/ashlr'));
+      const cli = archive([
+        {path:'package/package.json',data:JSON.stringify({name:'@ashlr/phantom',version,type:'module',bin:{ashlr:'bin/ashlr',phm:'bin/ashlr'}})},
+        {path:'package/bin/ashlr',data:launcher,mode:0o755},
+        {path:'package/dist/build-identity.json',data:JSON.stringify({schemaVersion:1,packageVersion:version,revision,dirty:false,provenance:'git'})},
+        {path:'package/dist/cli/index.js',data:f.code},{path:'package/dist/core/universe/index.js',data:f.code},
+        {path:'package/dist/core/authority/fixture.js',data:f.code},{path:'package/dist/authority-surface.json',data:JSON.stringify(f.surface)},
+      ]);
+      const mkArtifact = (filename: string, data: Buffer) => ({
+        filename, url: `https://github.com/ashlrai/phantom/releases/download/v${version}/${filename}`,
+        bytes: data.length, sha256: sha(data), signature: signature(data),
+      });
+      const manifest = {
+        ...f.manifest,
+        version,
+        source: {revision, tree},
+        cli: {...mkArtifact(`ashlr-phantom-${version}.tgz`, cli), packageName: '@ashlr/phantom' as const, binName: 'ashlr' as const},
+        app: {...f.manifest.app, ...mkArtifact(`Phantom_${version}_aarch64.app.tar.gz`, Buffer.from('pending'))},
+        qualification: {...f.manifest.qualification, packageSha256: sha(cli), producer: {...f.manifest.qualification.producer, eventSha: revision}, audit: {...f.manifest.qualification.audit, revision}},
+      } as CompatibleUpdateManifest;
+      const marker = canonicalJson({schemaVersion:1,version,source:manifest.source,authoritySurfaceDigest:f.surface.digest,packageSha256:sha(cli)});
+      const app = archive([
+        ...['Phantom.app','Phantom.app/Contents','Phantom.app/Contents/MacOS','Phantom.app/Contents/Resources'].map(path=>({path,data:'',directory:true,mode:0o755})),
+        {path:'Phantom.app/Contents/Info.plist',data:JSON.stringify({CFBundleName:'Phantom',CFBundleDisplayName:'Phantom',CFBundleIdentifier:'ai.ashlr.desktop',CFBundleExecutable:'ashlr-desktop',CFBundleShortVersionString:version,CFBundleVersion:version})},
+        {path:'Phantom.app/Contents/MacOS/ashlr-desktop',data:f.code,mode:0o755},{path:'Phantom.app/Contents/MacOS/ashlr',data:f.code,mode:0o755},
+        {path:'Phantom.app/Contents/Resources/phantom-release.json',data:marker},
+      ]);
+      Object.assign(manifest.app, mkArtifact(manifest.app.filename, app));
+      const extractDir = join(f.root, `source-${version}-${revisionChar}`);
+      fs.mkdirSync(extractDir, {mode: 0o700});
+      const extracted = qualifiedUpdate.extractSignedAppArchive(app, extractDir);
+      manifest.app.inventorySha256 = f.io.appInventory(extracted);
+      const manifestText = canonicalJson(manifest);
+      const discovery = Buffer.from(canonicalJson({
+        version,
+        platforms: {'darwin-aarch64': {url: manifest.app.url, signature: manifest.app.signature}},
+        phantom: {manifestText, signature: signature(Buffer.from(manifestText))},
+      }));
+      f.published.set(manifest.app.url, app);
+      f.published.set(manifest.cli.url, cli);
+      f.published.set(`https://github.com/ashlrai/phantom/releases/download/v${version}/latest.json`, discovery);
+      f.published.set('https://github.com/ashlrai/phantom/releases/latest/download/latest.json', discovery);
+      return manifest;
+    }
+
+    function allocatedTreeBytes(root: string): number {
+      const statBytes = (s: fs.Stats) => Math.max(Number.isFinite(s.blocks) && s.blocks > 0 ? s.blocks * 512 : 0, s.size);
+      let total = statBytes(fs.lstatSync(root));
+      for (const name of fs.readdirSync(root)) {
+        const child = join(root, name);
+        const s = fs.lstatSync(child);
+        total += s.isDirectory() ? allocatedTreeBytes(child) : statBytes(s);
+      }
+      return total;
+    }
+
+    it('reuses exact verified public downloads across repeated held inspections without duplicating downloads or staging trees', async () => {
+      const f = coveredFixture();
+      Object.assign(f.admission, {grantState:'none', active:false, grantId:'', envelopeDigest:'', surfaceDigest:''});
+      const opt = {...options, requireApp: true};
+      const cacheRoot = join(f.home, '.ashlr/updates/consumer-artifact-cache');
+      const stagingRoot = join(f.home, '.ashlr/updates/consumer-staging');
+
+      const first = await inspectConsumerDesktopUpgrade(f.deps, opt);
+      expect(first).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      const artifactCallsAfterFirst = vi.mocked(f.deps.download).mock.calls
+        .map(c => c[0])
+        .filter(url => url === f.manifest.app.url || url === f.manifest.cli.url);
+      expect(artifactCallsAfterFirst).toHaveLength(2);
+      expect(fs.readdirSync(stagingRoot)).toEqual([]);
+      const entries = fs.readdirSync(cacheRoot).filter(n => n.startsWith('entry-'));
+      expect(entries).toHaveLength(1);
+      const entryDir = join(cacheRoot, entries[0]!);
+      const appIno = fs.lstatSync(join(entryDir, 'app.tar.gz')).ino;
+      const cliIno = fs.lstatSync(join(entryDir, 'package.tgz')).ino;
+      const extractedAppIno = fs.lstatSync(join(entryDir, 'app/Phantom.app/Contents/Info.plist')).ino;
+      const extractedPkgIno = fs.lstatSync(join(entryDir, 'package/package.json')).ino;
+
+      const second = await inspectConsumerDesktopUpgrade(f.deps, opt);
+      const third = await inspectConsumerDesktopUpgrade(f.deps, opt);
+      expect(second).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      expect(third).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      // Cached bytes are never an approval or ready admission.
+      expect(await applyConsumerDesktopUpgrade(second)).toMatchObject({state:'held', reason:'inspection-required'});
+
+      // Only latest.json was fetched again; app and CLI artifacts were reused without re-download or re-extraction.
+      const artifactCallsTotal = vi.mocked(f.deps.download).mock.calls
+        .map(c => c[0])
+        .filter(url => url === f.manifest.app.url || url === f.manifest.cli.url);
+      expect(artifactCallsTotal).toHaveLength(2);
+      expect(fs.readdirSync(stagingRoot)).toEqual([]);
+      expect(fs.readdirSync(cacheRoot).filter(n => n.startsWith('entry-'))).toEqual(entries);
+      expect(fs.lstatSync(join(entryDir, 'app.tar.gz')).ino).toBe(appIno);
+      expect(fs.lstatSync(join(entryDir, 'package.tgz')).ino).toBe(cliIno);
+      expect(fs.lstatSync(join(entryDir, 'app/Phantom.app/Contents/Info.plist')).ino).toBe(extractedAppIno);
+      expect(fs.lstatSync(join(entryDir, 'package/package.json')).ino).toBe(extractedPkgIno);
+      expect(fs.readdirSync(join(cacheRoot, 'leases'))).toEqual([]);
+    });
+
+    it('misses cache on a changed manifest and bounds real allocated bytes while keeping unknown objects untouched', async () => {
+      const f = coveredFixture();
+      Object.assign(f.admission, {grantState:'none', active:false, grantId:'', envelopeDigest:'', surfaceDigest:''});
+      let clock = 1_700_000_000_000;
+      f.owned.now = () => clock;
+      const opt = {...options, requireApp: true};
+      const cacheRoot = join(f.home, '.ashlr/updates/consumer-artifact-cache');
+
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      const firstEntries = fs.readdirSync(cacheRoot).filter(n => n.startsWith('entry-'));
+      expect(firstEntries).toHaveLength(1);
+      const firstBytes = allocatedTreeBytes(join(cacheRoot, firstEntries[0]!));
+
+      // Place unknown objects in cache root and a rollback journal + previous release outside cache.
+      write(join(cacheRoot, 'stranger.txt'), 'do-not-evict');
+      write(join(cacheRoot, 'unknown-dir/keep.txt'), 'do-not-evict');
+      const journalPath = join(f.home, '.local/share/ashlr/upgrade.json');
+      write(journalPath, JSON.stringify({schema:'desktop-upgrade-journal.v1', previous:{version:'3.30.74', release:'9'.repeat(40)}, current:{version:'3.30.75', release:basename(f.old)}}));
+
+      // Bound cache to fit one entry's real allocated bytes, not two.
+      f.deps.artifactCacheMaxBytes = firstBytes + 1024;
+      clock += 5_000;
+      const v2 = publishRelease(f, '3.30.77', 'e');
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable', candidate:{version:'3.30.77'}});
+
+      // Changed manifest triggered a fresh download for v2 and evicted the unleased v1 entry.
+      const v2Downloads = vi.mocked(f.deps.download).mock.calls.map(c => c[0]).filter(url => url === v2.app.url || url === v2.cli.url);
+      expect(v2Downloads).toHaveLength(2);
+      const remainingEntries = fs.readdirSync(cacheRoot).filter(n => n.startsWith('entry-'));
+      expect(remainingEntries).toHaveLength(1);
+      expect(remainingEntries[0]).not.toBe(firstEntries[0]);
+      expect(allocatedTreeBytes(join(cacheRoot, remainingEntries[0]!))).toBeLessThanOrEqual(f.deps.artifactCacheMaxBytes);
+      // Unknown objects and release/recovery state are untouched.
+      expect(fs.readFileSync(join(cacheRoot, 'stranger.txt'), 'utf8')).toBe('do-not-evict');
+      expect(fs.readFileSync(join(cacheRoot, 'unknown-dir/keep.txt'), 'utf8')).toBe('do-not-evict');
+      expect(fs.existsSync(journalPath)).toBe(true);
+      expect(fs.existsSync(f.old)).toBe(true);
+    });
+
+    it('rejects mismatched cache bytes (archive, provenance, or missing download fallback)', async () => {
+      const f = coveredFixture();
+      Object.assign(f.admission, {grantState:'none', active:false, grantId:'', envelopeDigest:'', surfaceDigest:''});
+      const opt = {...options, requireApp: true};
+      const cacheRoot = join(f.home, '.ashlr/updates/consumer-artifact-cache');
+
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      const entryDir = join(cacheRoot, fs.readdirSync(cacheRoot).find(n => n.startsWith('entry-'))!);
+
+      // Tamper with cached app.tar.gz bytes (preserving 0o600 ownership).
+      const appArchive = join(entryDir, 'app.tar.gz');
+      const original = fs.readFileSync(appArchive);
+      const corrupted = Buffer.from(original);
+      corrupted[0] = corrupted[0]! ^ 0xff;
+      fs.writeFileSync(appArchive, corrupted, {mode: 0o600});
+      fs.chmodSync(appArchive, 0o600);
+
+      // Inspection rejects tampered cache bytes and re-downloads fresh verified bytes.
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      const appCallsAfterRepair = vi.mocked(f.deps.download).mock.calls.filter(c => c[0] === f.manifest.app.url);
+      expect(appCallsAfterRepair).toHaveLength(2);
+      expect(fs.readFileSync(appArchive).equals(original)).toBe(true);
+
+      // Tamper with cached bundled provenance record inside extracted app tree.
+      const provenance = join(entryDir, 'app/Phantom.app/Contents/Resources/phantom-release.json');
+      write(provenance, JSON.stringify({tampered: true}), 0o644);
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      expect(vi.mocked(f.deps.download).mock.calls.filter(c => c[0] === f.manifest.app.url)).toHaveLength(3);
+
+      // Tamper with cached package.tgz AND poison upstream download -> holds with artifact-mismatch (never trusts cache).
+      const cliArchive = join(entryDir, 'package.tgz');
+      fs.writeFileSync(cliArchive, Buffer.from('bad-cached-cli'), {mode: 0o600});
+      fs.chmodSync(cliArchive, 0o600);
+      f.published.set(f.manifest.cli.url, Buffer.from('bad-upstream-cli'));
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'artifact-mismatch'});
+    });
+
+    it('preserves a leased cache entry during concurrent inspections and retains active/approved stages', async () => {
+      const f = oneAskFixture('changed');
+      let clock = 1_700_000_000_000;
+      f.owned.now = () => clock;
+      const opt = {...options, requireApp: true};
+      const cacheRoot = join(f.home, '.ashlr/updates/consumer-artifact-cache');
+      const stagingRoot = join(f.home, '.ashlr/updates/consumer-staging');
+
+      // Pause inspection A inside authority.draft while its cache lease on v1 is active.
+      let enteredDraft!: () => void;
+      const draftEntered = new Promise<void>(resolveDraft => { enteredDraft = resolveDraft; });
+      let releaseDraft!: () => void;
+      const draftGate = new Promise<void>(resolveGate => { releaseDraft = resolveGate; });
+      const origDraft = f.draft.getMockImplementation()!;
+      f.draft.mockImplementationOnce(async (surface, now) => {
+        enteredDraft();
+        await draftGate;
+        return origDraft(surface, now);
+      });
+
+      // Start inspection A (v1) -> acquires cache entry + lease, then pauses in authority.draft.
+      const inspectionA = inspectConsumerDesktopUpgrade(f.deps, opt);
+      await draftEntered;
+
+      const v1EntryName = fs.readdirSync(cacheRoot).find(n => n.startsWith('entry-'))!;
+      expect(v1EntryName).toBeDefined();
+      const v1Bytes = allocatedTreeBytes(join(cacheRoot, v1EntryName));
+      expect(fs.readdirSync(join(cacheRoot, 'leases')).some(n => n.startsWith(`lease-${v1EntryName.slice(6)}-`))).toBe(true);
+
+      // Concurrently run inspection B for a different manifest (v2) with tight byte bound that would evict v1 if unleased.
+      clock += 5_000;
+      publishRelease(f, '3.30.77', 'e');
+      const depsB: ConsumerUpgradeDependencies = {
+        ...f.deps,
+        artifactCacheMaxBytes: v1Bytes + 1024,
+        ownedUpdate: {
+          ...f.deps.ownedUpdate!,
+          dependencies: {...f.owned, admission: () => ({...f.admission, grantState:'none', active:false, grantId:'', envelopeDigest:'', surfaceDigest:''})},
+        },
+      };
+      expect(await inspectConsumerDesktopUpgrade(depsB, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable', candidate:{version:'3.30.77'}});
+      // Leased v1 cache entry MUST be preserved during concurrent inspection!
+      expect(fs.existsSync(join(cacheRoot, v1EntryName))).toBe(true);
+
+      // Release inspection A; it finishes creating approval stage for v1.
+      releaseDraft();
+      const planA = await inspectionA;
+      expect(planA).toMatchObject({state:'held', reason:'update-surface-changed', ownerAction:{touchId:true}});
+      const stageId = planA.ownerAction!.command.split(' ').at(-1)!;
+      const stageDir = join(stagingRoot, `upgrade-${stageId}`);
+
+      // Approve stageId while work is queued -> approved stage sits in consumer-staging.
+      expect(await approveConsumerDesktopUpdate(f.deps, stageId)).toMatchObject({state:'held', scheduleHint:'next-low-activity-window'});
+      expect(fs.existsSync(join(stageDir, 'approval.json'))).toBe(true);
+
+      // Another held inspection with tight cache bound evicts unleased v1 cache entry,
+      // but explicitly retains the approved stage, approval files, and previous release.
+      clock += 5_000;
+      publishRelease(f, '3.30.78', 'c');
+      expect(await inspectConsumerDesktopUpgrade(depsB, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable', candidate:{version:'3.30.78'}});
+      expect(fs.existsSync(join(stageDir, 'approval-request.json'))).toBe(true);
+      expect(fs.existsSync(join(stageDir, 'approval.json'))).toBe(true);
+      expect(fs.existsSync(f.old)).toBe(true);
+
+      // Drain work and verify the retained approved stage still applies cleanly.
+      f.setQueued(false);
+      expect(await retryApprovedConsumerDesktopUpdate(f.deps, stageId)).toMatchObject({state:'upgraded', applied:true, authorityResumed:true});
+    });
+
+    it('fails closed on unknown ownership in cache entries and lease directory', async () => {
+      const f = coveredFixture();
+      Object.assign(f.admission, {grantState:'none', active:false, grantId:'', envelopeDigest:'', surfaceDigest:''});
+      const opt = {...options, requireApp: true};
+      const cacheRoot = join(f.home, '.ashlr/updates/consumer-artifact-cache');
+
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable'});
+      const entryName = fs.readdirSync(cacheRoot).find(n => n.startsWith('entry-'))!;
+      const entryDir = join(cacheRoot, entryName);
+      const downloadsBefore = vi.mocked(f.deps.download).mock.calls.filter(c => c[0] === f.manifest.app.url).length;
+
+      // Unexpected child inside cache entry -> fail closed, do not delete or re-download.
+      const extraFile = join(entryDir, 'unexpected.bin');
+      write(extraFile, 'stranger');
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'unsafe-stage'});
+      expect(fs.existsSync(extraFile)).toBe(true);
+      expect(vi.mocked(f.deps.download).mock.calls.filter(c => c[0] === f.manifest.app.url)).toHaveLength(downloadsBefore);
+      fs.unlinkSync(extraFile);
+
+      // Group-readable archive inside cache entry -> fail closed, do not delete or re-download.
+      fs.chmodSync(join(entryDir, 'app.tar.gz'), 0o644);
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'unsafe-stage'});
+      expect(fs.statSync(join(entryDir, 'app.tar.gz')).mode & 0o777).toBe(0o644);
+      expect(vi.mocked(f.deps.download).mock.calls.filter(c => c[0] === f.manifest.app.url)).toHaveLength(downloadsBefore);
+      fs.chmodSync(join(entryDir, 'app.tar.gz'), 0o600);
+
+      // Unknown file in leases/ -> eviction fails closed (evicts nothing) even under tight bound.
+      const strangerLease = join(cacheRoot, 'leases/unknown-lease.txt');
+      write(strangerLease, 'unknown');
+      f.deps.artifactCacheMaxBytes = 1;
+      publishRelease(f, '3.30.77', 'e');
+      expect(await inspectConsumerDesktopUpgrade(f.deps, opt)).toMatchObject({state:'held', reason:'update-grant-unavailable', candidate:{version:'3.30.77'}});
+      expect(fs.existsSync(entryDir)).toBe(true);
+      expect(fs.existsSync(strangerLease)).toBe(true);
+    });
   });
 });

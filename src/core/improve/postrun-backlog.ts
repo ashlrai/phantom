@@ -112,7 +112,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -155,11 +155,6 @@ const JOB_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const POSTRUN_MAX_ATTEMPTS = 3;
 /** The journal's path inside the fleet runs dir (postrun_pr.py appends dispatchd.log). */
 const POSTRUN_LOG_RELATIVE = 'dispatchd.log';
-/** The repository name the machinery serves; the gate matches on it. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 export type PostrunKind =
   | 'skip-off' | 'skip-no-record' | 'skip-repo' | 'skip-lookup' | 'skip-other'

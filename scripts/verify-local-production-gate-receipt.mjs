@@ -43,7 +43,7 @@ export const LOCAL_PRODUCTION_GATE_COMMANDS = Object.freeze([
   ['native-check', ['cargo', 'check', '--locked', '--offline', '--all-targets'], 'desktop/src-tauri', 1_200_000],
   ['native-clippy', ['cargo', 'clippy', '--locked', '--offline', '--all-targets', '--', '-D', 'warnings'], 'desktop/src-tauri', 1_200_000],
   ['native-test', ['cargo', 'test', '--locked', '--offline'], 'desktop/src-tauri', 1_200_000],
-  ['native-audit', ['cargo-audit', 'audit', '--file', 'Cargo.lock', '--ignore', 'RUSTSEC-2024-0429'], 'desktop/src-tauri', 600_000],
+  ['native-audit', ['cargo-audit', 'audit', '--file', 'Cargo.lock'], 'desktop/src-tauri', 600_000],
 ]);
 export const LOCAL_PRODUCTION_GATE_IDS = Object.freeze(
   LOCAL_PRODUCTION_GATE_COMMANDS.map(([id]) => id),

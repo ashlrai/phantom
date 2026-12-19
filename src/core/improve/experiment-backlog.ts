@@ -200,7 +200,7 @@
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { ledgerJobId } from '../fleet/empty-cause.js';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
@@ -273,11 +273,6 @@ export const EXPERIMENT_STALLED_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is bounded by the record schema; flatten, scrub and cap anyway. */
 const FIELD_MAX = 160;
-/** The fleet's own repository label: experiment evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-const fleetRepoName = (repo: string): string =>
-  (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
 /**
  * The live exposure states: canary and expanded are the only states

@@ -1,5 +1,5 @@
 /** Typed digest references preserve public redaction without exempting arbitrary hex secrets. */
-import { isSha256Hex } from './validation.js';
+import { isSha256Hex } from '../util/sha256.js';
 
 const DIGEST_FIELDS = new Set(['packetDigest', 'resultDigest', 'reportDigest', 'checkedResultDigest',
   'id', 'attemptId', 'reportId', 'eventId', 'inputDigest', 'snapshotDigest', 'taskDigest',

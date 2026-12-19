@@ -1,7 +1,8 @@
 import { isAbsolute } from 'node:path';
 import { QUEUE_TIER_SCOPE, isQueueTier, type QueueTier } from '../drive/queue-tier.js';
+import { isSha256Hex } from '../util/sha256.js';
 import {
-  hasExactOwnKeys as exact, isPlainObject as object, isUniverseId as id, isSha256Hex,
+  hasExactOwnKeys as exact, isPlainObject as object, isUniverseId as id,
   UNIVERSE_GIT_OID_RE,
 } from '../universe/artifacts.js';
 import { fileOperationsPathKey, validFileOperationsPath } from '../universe/generation.js';

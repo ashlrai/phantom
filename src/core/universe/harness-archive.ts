@@ -4,9 +4,10 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { readImmutablePrivateRecords, writeImmutablePrivateRecord,
   type ImmutablePrivateRecordCodec, type ImmutablePrivateRecordStoreConfig } from '../util/immutable-private-record-store.js';
+import { isSha256Hex as hash } from '../util/sha256.js';
 import {
   canonical, digest, hasExactDataKeys, inspectPrivateDirectory, isPlainObject,
-  isSha256Hex as hash, isUniverseId as id, readArtifactSnapshot,
+  isUniverseId as id, readArtifactSnapshot,
 } from './artifacts.js';
 import { containsControlChars, isCanonicalAbsolutePath as absolute } from './input-guards.js';
 

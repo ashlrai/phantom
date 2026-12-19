@@ -13,7 +13,7 @@ const reading = (pool: string, hoursAgo: number, used: number, reset: string | n
 const snap = (source_state: UsageHistoryV1['source_state'], pools: UsageHistoryV1['pools']): UsageHistoryV1 =>
   ({ schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: iso(NOW), source_state, pools });
 const fakeReader = (history: UsageHistoryV1) => vi.fn(async () => history);
-const POOL_KEYS = ['pool', 'used_pct', 'observed_at', 'reset_at', 'verdict', 'pace_per_hour', 'pace_6h_per_hour',
+const POOL_KEYS = ['pool', 'used_pct', 'observed_at', 'reset_at', 'verdict', 'reason', 'pace_per_hour', 'pace_6h_per_hour',
   'runway_hours', 'hours_to_reset', 'hours_early', 'unspent_pct', 'target_pace_per_hour'];
 
 const HEALTHY = snap('healthy', projectUsageHistory([
@@ -47,7 +47,7 @@ describe('phm fleet usage-brief', () => {
     expect(text).toContain('claude: 40% used · resets ');
     expect(text).toContain('(in 3d 0h) · verdict runs dry early · pace 2.5 pts/h · target 0.83 pts/h');
     expect(text).toContain('devin: 0% used');
-    expect(text).toContain('verdict unknown · pace unknown · target unknown');
+    expect(text).toContain('verdict unknown (only one reading) · pace unknown · target unknown');
   });
 
   it('keeps an unmeasured pool explicitly unknown in both formats', async () => {
@@ -170,12 +170,12 @@ describe('phm fleet usage-brief', () => {
     const doc = JSON.parse(rawJson) as any;
     expect(doc.pools).toHaveLength(3);
     expect(doc.pools.find((p: any) => p.pool === 'evil [31m')).toEqual({ pool: 'evil [31m', used_pct: 12,
-      observed_at: iso(NOW - H), reset_at: RESET, verdict: 'on pace', pace_per_hour: 1.5, pace_6h_per_hour: null,
+      observed_at: iso(NOW - H), reset_at: RESET, verdict: 'on pace', reason: null, pace_per_hour: 1.5, pace_6h_per_hour: null,
       runway_hours: 10, hours_to_reset: 20, hours_early: null, unspent_pct: null, target_pace_per_hour: 1 });
     expect(Object.keys(doc).sort()).toEqual(['generated_at', 'pools', 'pools_omitted', 'pools_total',
       'schema', 'source_state', 'truncated', 'v'].sort());
     for (const banned of [marker, '/Users/', '/private/', '\u001b',
-      '"source":', '"reason":', '"sentence":', '"advice":', '"points":', '"ideal":', '"resets":',
+      '"source":', '"sentence":', '"advice":', '"points":', '"ideal":', '"resets":',
       '"window_start":', '"ideal_pct":', '"nested":', '"secret_extra":', '"rows":', '"pace":']) {
       expect(rawJson).not.toContain(banned);
     }

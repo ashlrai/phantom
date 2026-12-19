@@ -34,8 +34,10 @@
  * lane's `free` a tick before status.json publishes them. When slots.json
  * is absent or unparseable the market is unmeasured: `launchable` keeps
  * the prompt-filtered hint count, `openSupply`/`blocked`/`scored` stay
- * null, and the verdict falls back to the global lane-open count — the
- * status-quo approximation, never a guessed zero. The fallback still
+ * null, and the supply comparison falls back to the global lane-open
+ * count — the status-quo approximation, never a guessed zero, and never
+ * a verdict: `launchableExitCode` reports the plan unknown (exit 2)
+ * while the market is unmeasured. The fallback still
  * knows the one market rule measurement cannot change: the local lanes
  * (`codex-local`, `omlx`) run explicitly hinted jobs only, so lane-open
  * rows never count toward them.
@@ -53,9 +55,10 @@
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { FILLER_ID } from './lane-starve.js';
 import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
+import { queueStatusFreshnessAt } from './queue-status-read.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, MARKET_LANE_ID, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
@@ -86,12 +89,15 @@ export interface LaunchableLane {
   /**
    * Surviving lane-open rows the market would not reject on this lane —
    * the share of `openRows` that can actually reach it; null when
-   * unmeasured, where the verdict falls back to the global count.
+   * unmeasured, where the exit verdict stays unknown rather than falling
+   * back to the global count.
    */
   openSupply: number | null;
 }
 
 export interface LaunchablePlan {
+  /** Requested per-job lane alternatives. Null means the market or live status is unknown. */
+  failover?: LaneFailoverJob[] | null;
   /** Lanes sorted by name; `launchable` counts only rows whose prompt file exists. */
   lanes: LaunchableLane[];
   /**
@@ -127,6 +133,15 @@ export interface LaunchablePlan {
    * stay honest rather than guessing a zero.
    */
   marketMeasured: boolean;
+}
+
+export interface LaneFailoverJob {
+  job: string;
+  lane: string;
+  tier: string;
+  reasons: string[];
+  /** Independent alternatives at the observed tick, not reserved slots. */
+  alternatives: Array<{ lane: string; free: number }>;
 }
 
 export interface LaunchableInputs {
@@ -166,6 +181,8 @@ export interface LaunchableInputs {
 }
 
 export interface LaunchableOptions {
+  /** Include job-level eligibility for blocked preferred lanes. */
+  failover?: boolean;
   /** queue/FILLER_HOLD exists: filler rows are held. */
   fillerHold?: boolean;
   /** Prompt path -> whether the file exists; the only IO the plan needs. */
@@ -173,9 +190,6 @@ export interface LaunchableOptions {
   /** Evaluation clock in ms since epoch; decides `statusFresh` and adaptive.json freshness. */
   now?: number;
 }
-
-/** Same freshness window `phm fleet unfed` applies to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -207,6 +221,38 @@ const ELIGIBLE = 'deferred_after_selection';
  */
 const DISK_DEFER_CODES: ReadonlySet<string> = new Set([ELIGIBLE, FIX_MAIN_IN_FLIGHT, DRAIN_IN_FLIGHT]);
 
+function planFailover(
+  rows: readonly ReadyMarketRow[], views: ReadonlyMap<string, ReturnType<typeof marketLaneView>>,
+  slots: Record<string, unknown>, health: ReadonlyMap<string, boolean>, sharedFree: number | null,
+  diskGuarded: ReadonlySet<string> | null | undefined,
+): LaneFailoverJob[] {
+  const candidates = [...views].filter(([lane]) => MARKET_LANE_ID.test(lane)).map(([lane, view]) => {
+    const slot = slots[lane];
+    const target = isRecord(slot)
+      ? laneLaunchTarget(laneLaunchTarget(view.target, count(slot.target) ? slot.target : null), count(slot.hard_cap) ? slot.hard_cap : null)
+      : view.target;
+    const unavailable = health.get(lane) === false || (isRecord(slot) && slot.executor_ready === false) ? 'lane_unhealthy'
+      : slot !== undefined && !isRecord(slot) ? 'lane_unknown' : null;
+    const free = Math.max(0, Math.min(target - view.running, sharedFree ?? Infinity));
+    return { lane, view: { ...view, target }, unavailable, free };
+  });
+  return rows.flatMap(row => {
+    if (row.hint === null) return [];
+    const codes = (candidate: typeof candidates[number]): string[] => candidate.unavailable
+      ? [candidate.unavailable] : derivedRowCodes(row, candidate.lane, candidate.view);
+    const source = candidates.find(candidate => candidate.lane === row.hint);
+    const reasons = source ? codes(source) : ['lane_missing'];
+    if (reasons.length === 1 && reasons[0] === ELIGIBLE) return [];
+    const alternatives = diskGuarded?.has(row.id) ? [] : candidates.filter(candidate => {
+      if (candidate.lane === row.hint || candidate.free === 0) return false;
+      if (candidate.view.costClass === 'metered' && row.maxCostClass !== 'metered') return false;
+      const verdict = codes(candidate);
+      return verdict.length === 1 && verdict[0] === ELIGIBLE;
+    }).map(({ lane, free }) => ({ lane, free })).sort((a, b) => b.free - a.free || a.lane.localeCompare(b.lane));
+    return [{ job: row.id, lane: row.hint, tier: row.tier, reasons, alternatives }];
+  });
+}
+
 /**
  * The launchable supply plan. Throws on an unreadable status snapshot —
  * the CLI reports that as its exit-2 failure; every other input degrades
@@ -218,12 +264,8 @@ export async function planLaunchable(
 ): Promise<LaunchablePlan> {
   const data: unknown = JSON.parse(inputs.statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
-  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
   const nowMs = options.now;
-  const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
-    : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
-      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(data, nowMs);
   const paused = data.paused === true || (typeof data.paused === 'string' && data.paused.trim().length > 0);
   const sharedFree = paused ? 0 : dispatcherAdmissionHeadroom(data.admission, data.last_tick);
   const market = inputs.market ?? null;
@@ -349,21 +391,25 @@ export async function planLaunchable(
     statusAsOf,
     statusFresh,
     marketMeasured: ctx !== null,
+    ...(options.failover ? { failover: ctx !== null && statusFresh === true
+      ? planFailover(surviving, views, ctx.slots, laneHealthy, sharedFree, marksLive ? inputs.diskGuarded : null)
+      : null } : {}),
   };
 }
 
 /**
  * Exit status for the live verdict: a stale or unproven-fresh snapshot
- * cannot support one — the same rule `phm fleet unfed` applies. Lane-open
- * rows are shared supply the market may place on any lane that accepts
- * open work — never a local lane — so a lane is under-supplied only when
- * even all of them could not fill it. When the market was measured each
- * lane counts only the open rows it would not reject (`openSupply`);
- * unmeasured, the global `openRows` stands in for every lane except the
- * local lanes, which the market's explicit-hint rule bars from open
- * supply whether measured or not.
+ * cannot support one — the same rule `phm fleet unfed` applies — and
+ * neither can an unmeasured market: when `marketMeasured` is false every
+ * lane's `launchable`/`openSupply` is the prompt-filtered hint
+ * approximation, so a 0 or 1 computed from it would report a guessed
+ * verdict as a measured one. The rows still print; only the exit refuses
+ * to call them a verdict. On a measured plan a lane is under-supplied
+ * only when even all of its market-eligible lane-open rows could not
+ * fill its free slots — lane-open supply is shared work the market may
+ * place on any lane that accepts open work, never a local lane.
  */
 export function launchableExitCode(plan: LaunchablePlan): 0 | 1 | 2 {
-  if (plan.statusFresh !== true) return 2;
-  return plan.lanes.some(l => l.free > l.launchable + (l.openSupply ?? (LOCAL_LANES.has(l.lane) ? 0 : plan.openRows))) ? 1 : 0;
+  if (plan.statusFresh !== true || plan.marketMeasured !== true) return 2;
+  return plan.lanes.some(l => l.free > l.launchable + (l.openSupply ?? 0)) ? 1 : 0;
 }

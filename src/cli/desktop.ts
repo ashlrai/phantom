@@ -37,7 +37,8 @@ Operator verbs read and drive macOS apps through the desktop-operator helper.
 See docs/DESKTOP-OPERATOR.md. phm desktop <verb> --help prints operator usage.
 `;
 export function parseDesktopInstallArgs(args: readonly string[]): {apply: boolean; mode?:ConsumerUpgradeOptions['mode']; requireApp?:boolean; to?:string; ownerConfirm?:boolean} | null {
-  if (!args.length || args.length===1 && ['help','--help','-h'].includes(args[0]!)) return null;
+  // Help wins over every other flag, so install --apply --help prints usage and installs nothing.
+  if (!args.length || args.length===1 && args[0]==='help' || args.some(arg=>arg==='--help'||arg==='-h')) return null;
   const invalid=()=>{throw new Error('Invalid desktop install arguments');};
   if(args[0]!=='install')return invalid();
   const flags=new Set<string>();let to:string|undefined;
@@ -69,21 +70,15 @@ export async function cmdDesktop(args: string[], dependencies?: ConsumerInstallD
       return result?.scheduleHint ? 75 : 0;
     }
     if (args.length !== 3 || args[1] !== 'status' || args[2] !== '--json') {console.error(USAGE);return 2;}
-    const {readNativeUpdateStatus}=await import('../core/desktop/native-update-status.js');
+    const nativeStatusModule = await import('../core/desktop/native-update-status.js');
     const home = realHome();
-    console.log(JSON.stringify({
-      ...readNativeUpdateStatus(),
-      drain: {
-        automaticDrain: false,
-        reason: 'drain-interlock-unsupported',
-        localInterlock: desktopUpdateInterlockPresent() ? 'held-or-unreadable' : 'clear',
-        ...(process.platform === 'darwin' && {
-          hostCensus: home ? readDesktopHostInterlockCensus(home) : {state: 'unsupported', activeJobs: 0, unknown: 1},
-        }),
-        remedy: 'Engage operator Stop and let local work drain before installing.',
-      },
-      hostedReleaseTrain: readHostedReleaseTrainPause(),
-    }));
+    console.log(JSON.stringify(nativeStatusModule.buildDesktopUpdateStatus({
+      home,
+      readNative: () => nativeStatusModule.readNativeUpdateStatus(),
+      readInterlock: () => desktopUpdateInterlockPresent(),
+      readHostCensus: targetHome => readDesktopHostInterlockCensus(targetHome),
+      readHostedPause: () => readHostedReleaseTrainPause(),
+    })));
     return 0;
   }
   if (head === 'self') return (await import('./desktop-self.js')).cmdDesktopSelf(args.slice(1));

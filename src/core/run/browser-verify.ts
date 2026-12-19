@@ -21,7 +21,7 @@
  * is a callable API; callers decide when to invoke it.
  */
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { credentialSpawn as spawn } from '../integrations/secrets.js';
@@ -31,6 +31,7 @@ import {
   visualGroundingEvidenceFromResult,
   type VisualGroundingResult,
 } from '../visual/grounding.js';
+import { tryEnsureDir } from '../util/ensure-dir.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 // ---------------------------------------------------------------------------
@@ -210,11 +211,7 @@ export function detectDriver(repoDir: string): DriverInfo {
 
 function screenshotDir(): string {
   const dir = join(homedir(), '.ashlr', 'browser-verify');
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch {
-    // ignore — caller handles missing path gracefully
-  }
+  tryEnsureDir(dir);
   return dir;
 }
 

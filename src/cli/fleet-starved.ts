@@ -3,14 +3,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { StarvedLane, StarvedRead } from '../core/fleet/lane-starved.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
-import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import {
+  plainQueueText as plain, queueStatusFailureMessage, queueStatusFreshnessAt, readQueueStatusReport,
+  statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
+} from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_STARVED_SCHEMA = 'fleet.starved.v1';
 /** A lane with none running turns the view red once it has this many jobs queued. */
 export const FLEET_STARVED_RED_QUEUED = 10;
-/** Same freshness window `phm fleet unfed` and `phm fleet launchable` apply to status.json's last_tick. */
-const STATUS_FRESH_MS = 120_000;
 
 export type FleetStarvedStatus = 'ok' | 'red';
 
@@ -52,7 +53,7 @@ export interface FleetStarvedView {
   statusAsOf: string | null;
   /**
    * Whether the snapshot is fresh enough to describe now: `last_tick` parses,
-   * is not in the future, and is within STATUS_FRESH_MS of the evaluation
+   * is not in the future, and is within QUEUE_STATUS_FRESH_MS of the evaluation
    * clock; null when the caller supplies no clock (freshness unknown).
    */
   statusFresh: boolean | null;
@@ -64,39 +65,10 @@ export type FleetStarvedLanesReader = () => Promise<StarvedRead | null>;
 
 const USAGE = `Usage: ashlr fleet starved [--json]
 Name lanes with free slots and no ready rows ("claude: 8 free slots, 0 ready rows for 42 min; next step: add work for claude"), count the READY rows waiting on a held or drained pool, then read queue/status.json and print one plain line per lane that still has queued work: running of target, queued, marked starved when running is below target while the admission reason starts with at_cap, then the admission running, cap and reason. Target is the launch target: the configured target tightened by the controller's effective_target shed. Read-only; the queue is never written.
-Exits 1 when any lane has ${FLEET_STARVED_RED_QUEUED} or more queued and none running, or when a lane has free slots and no ready rows. The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.
+Exits 1 when any lane has ${FLEET_STARVED_RED_QUEUED} or more queued and none running, or when a lane has free slots and no ready rows. The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. Missing, unreadable, invalid or stale status or unavailable supplemental lane evidence exits 2, even when a backlog is observed; --json carries statusAsOf and statusFresh.
 Related: ashlr fleet lane-share, ashlr fleet admission.`;
 
 const COMMAND = 'phm fleet starved';
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
-  return value as Record<string, unknown>;
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid count');
-  return value;
-}
-
-/** A count that stays unknown (null) instead of failing the whole report. */
-function maybeCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-/** Drop control characters so a lane name or reason stays one plain line. */
-function plain(value: string): string {
-  return Array.from(value, char => {
-    const code = char.codePointAt(0)!;
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
-  }).join('').trim();
-}
-
-function admitReason(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') throw new Error('Invalid admit reason');
-  return plain(value) || null;
-}
 
 /** Starved lanes (free slots, no ready rows) from the lanes read, biggest gap first. */
 export function idleStarved(read: StarvedRead | null): Pick<FleetStarvedView, 'starved_lanes' | 'waiting_elsewhere' | 'open_rows'> {
@@ -110,10 +82,7 @@ export function idleStarved(read: StarvedRead | null): Pick<FleetStarvedView, 's
 /** Project only the lanes with queued work plus the admission verdict. Never copies the rest of the status file. */
 export function explainFleetStarved(value: unknown, idle: StarvedRead | null = null, now?: number): FleetStarvedView {
   const status = record(value);
-  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
-  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
-  const statusFresh = now === undefined || !Number.isFinite(now) ? null
-    : status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && now >= tickMs && now - tickMs <= STATUS_FRESH_MS;
+  const { statusAsOf, statusFresh } = queueStatusFreshnessAt(status, now);
   const admission = record(status.admission);
   const cap = count(admission.cap);
   const running = count(admission.running);
@@ -149,12 +118,14 @@ export function explainFleetStarved(value: unknown, idle: StarvedRead | null = n
 
 function formatFleetStarved(view: FleetStarvedView): string {
   const idle = view.starved_lanes ?? [];
+  const unavailable = view.starved_lanes === null;
   const lines = idle.map(row => row.line);
   if (idle.length > 0 && view.waiting_elsewhere !== null && view.waiting_elsewhere > 0) {
     lines.push(`${view.waiting_elsewhere} READY ${view.waiting_elsewhere === 1 ? 'row is' : 'rows are'} waiting on a held or drained pool.`);
   }
   lines.push(...view.lanes.map(lane =>
     `${lane.lane}: ${lane.running} of ${lane.target} running, ${lane.queued} queued${lane.starved ? ' starved' : ''}`));
+  if (unavailable) lines.push('Ready-row/starvation evidence is unavailable; the fleet verdict is unknown.');
   const admission = view.admission;
   lines.push(`admission: ${admission.running} running of cap ${admission.cap}, reason: ${admission.reason ?? 'none'}`);
   if (view.statusFresh === false) {
@@ -202,6 +173,7 @@ export async function cmdFleetStarved(
   // A stale or untimestamped snapshot cannot support a live verdict: the
   // counts above are the dispatcher's last published state, so exit 2 the
   // same way `fleet unfed` and `fleet launchable` do.
-  if (view.statusFresh !== true) return 2;
+  // Unknown evidence takes precedence over an observed red backlog.
+  if (view.statusFresh !== true || view.starved_lanes === null) return 2;
   return view.status === 'red' || (view.starved_lanes?.length ?? 0) > 0 ? 1 : 0;
 }

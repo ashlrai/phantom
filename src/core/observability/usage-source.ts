@@ -70,8 +70,8 @@ export function dashNormalize(absPath: string): string {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-/** Chunk size for the streaming reader (64 KiB). */
-const READ_CHUNK = 64 * 1024;
+/** Chunk size for the streaming reader (256 KiB — fewer readSync calls per GB). */
+const READ_CHUNK = 256 * 1024;
 /**
  * Hard cap on bytes scanned per transcript (256 MiB). Transcripts can be
  * hundreds of MB; this bounds worst-case work while still covering any
@@ -95,11 +95,20 @@ const MAX_BYTES_PER_FILE = 256 * 1024 * 1024;
  * ≤TAIL_FINGERPRINT_BYTES bytes ending there (captured while scanning, so
  * the caller fingerprints the tail without a second open+read), or null when
  * the file could not be opened. Never throws.
+ *
+ * When `byteNeedle` is given, a line whose raw bytes do not contain it skips
+ * the utf8 decode and the callback entirely — on a corpus where ~85% of
+ * lines are non-assistant rows, this removes most of the decode work. The
+ * needle must be pure ASCII so byte matching equals string matching (a
+ * multi-byte UTF-8 sequence never produces an ASCII byte). Byte accounting
+ * (`consumed`, the tail fingerprint window) is independent of the callback,
+ * so skipped lines change nothing else.
  */
 function eachLine(
   filePath: string,
   start: number,
   cb: (line: string, complete: boolean) => void,
+  byteNeedle?: Buffer,
 ): { consumed: number; tail: Buffer } | null {
   let fd: number;
   try {
@@ -137,7 +146,8 @@ function eachLine(
         const piece = view.subarray(from, nl);
         const bytes = carry.length > 0 ? Buffer.concat([...carry, piece]) : piece;
         carry = [];
-        const line = bytes.toString("utf8").trim();
+        const wanted = byteNeedle === undefined || bytes.indexOf(byteNeedle) !== -1;
+        const line = wanted ? bytes.toString("utf8").trim() : "";
         from = nl + 1;
         consumed = position - n + from;
         // Snapshot the ≤TAIL-byte window ending at this line end: bytes of the
@@ -162,8 +172,11 @@ function eachLine(
     }
 
     // Flush any trailing line without a newline.
-    const last = Buffer.concat(carry).toString("utf8").trim();
-    if (last.length > 0) cb(last, false);
+    const lastBytes = Buffer.concat(carry);
+    if (byteNeedle === undefined || lastBytes.indexOf(byteNeedle) !== -1) {
+      const last = lastBytes.toString("utf8").trim();
+      if (last.length > 0) cb(last, false);
+    }
   } finally {
     try {
       fs.closeSync(fd);
@@ -179,7 +192,7 @@ function extractClaudeEvent(
   raw: unknown,
   project: string,
   sinceMs: number
-): UsageEvent | null {
+): { event: UsageEvent; tsMs: number } | null {
   if (typeof raw !== "object" || raw === null) return null;
   const obj = raw as Record<string, unknown>;
 
@@ -190,12 +203,9 @@ function extractClaudeEvent(
   const ts = typeof obj["timestamp"] === "string" ? obj["timestamp"] : null;
   if (!ts) return null;
 
-  // Filter by window early
-  try {
-    if (new Date(ts).getTime() < sinceMs) return null;
-  } catch {
-    return null;
-  }
+  // Filter by window early. NaN is kept: it passes every window, like before.
+  const tsMs = new Date(ts).getTime();
+  if (tsMs < sinceMs) return null;
 
   // Model and usage are nested under `message`
   const message = obj["message"];
@@ -226,14 +236,17 @@ function extractClaudeEvent(
   if (tokensIn === 0 && tokensOut === 0) return null;
 
   return {
-    ts,
-    project,
-    model,
-    source: "claude",
-    tokensIn,
-    tokensOut,
-    cacheRead,
-    cacheWrite,
+    event: {
+      ts,
+      project,
+      model,
+      source: "claude",
+      tokensIn,
+      tokensOut,
+      cacheRead,
+      cacheWrite,
+    },
+    tsMs,
   };
 }
 
@@ -296,6 +309,16 @@ interface ClaudeFileMemo {
 }
 
 const TAIL_FINGERPRINT_BYTES = 256;
+
+/**
+ * Raw-byte gate for the transcript scanner: a line can only produce a
+ * ClaudeLineEvent when it passes lineEvent's `"type":"assistant"` check —
+ * either the compact literal or the spaced regex — and both require the
+ * ASCII word `assistant` to appear in the line at all. Lines without it are
+ * skipped before their utf8 decode. ASCII is byte-preserving in UTF-8, so
+ * the byte check admits exactly the lines the string check could.
+ */
+const ASSISTANT_BYTE_NEEDLE = Buffer.from("assistant", "ascii");
 
 function readRange(filePath: string, start: number, length: number): Buffer | null {
   if (length <= 0) return Buffer.alloc(0);
@@ -538,10 +561,10 @@ function lineEvent(line: string, project: string): ClaudeLineEvent | null {
   } catch {
     return null; // malformed line — skip silently
   }
-  const event = extractClaudeEvent(parsed, project, Number.NEGATIVE_INFINITY);
-  if (!event) return null;
-  event.model = internModel(event.model);
-  return { tsMs: new Date(event.ts).getTime(), key: claudeMessageKey(parsed), event };
+  const extracted = extractClaudeEvent(parsed, project, Number.NEGATIVE_INFINITY);
+  if (!extracted) return null;
+  extracted.event.model = internModel(extracted.event.model);
+  return { tsMs: extracted.tsMs, key: claudeMessageKey(parsed), event: extracted.event };
 }
 
 /**
@@ -573,7 +596,7 @@ function claudeFileLines(
     const item = lineEvent(line, project);
     if (!item) return;
     (complete ? target.lines : transient).push(item);
-  });
+  }, ASSISTANT_BYTE_NEEDLE);
   claudeFileMemo.delete(filePath);
   if (scanned === null) {
     claudeMemoLines -= before;

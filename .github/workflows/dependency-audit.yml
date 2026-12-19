@@ -136,8 +136,9 @@ jobs:
         working-directory: src/raycast
         run: bash ../../scripts/npm-audit-with-osv-fallback.sh "Raycast production graph" package-lock.json --omit=dev
 
-      # The only exception is the still-open, externally contained Linux GLib
-      # advisory. New RustSec vulnerabilities continue to fail this job.
+      # No RustSec exceptions: the lockfile resolves glib 0.22 through Tauri
+      # 2.13 / gtk-rs 0.19, so RUSTSEC-2024-0429 no longer applies. Every
+      # RustSec vulnerability fails this job.
       - name: Audit desktop Cargo dependencies
         if: ${{ !cancelled() }}
-        run: cargo-audit audit --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2024-0429
+        run: cargo-audit audit --file desktop/src-tauri/Cargo.lock

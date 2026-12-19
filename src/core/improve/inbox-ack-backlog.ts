@@ -61,7 +61,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { INBOX_ACKS_LIMIT_MAX, readInboxAcks, type InboxAckReportRow } from '../fleet/inbox-acks-read.js';
@@ -86,8 +86,6 @@ export const INBOX_ACK_STUCK_MS = 24 * 60 * 60 * 1000;
 const INBOX_ACK_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
-/** The fleet's own repository label: ack evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 
 export type InboxAckCellKind = 'no-channel' | 'no-sender' | 'stuck';
 
@@ -122,11 +120,6 @@ export interface InboxAckItemsOptions {
   limit?: number;
   /** Clock anchoring the window and the stuck bar (default: now). */
   now?: Date;
-}
-
-/** The repository name the fleet machinery records: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /**

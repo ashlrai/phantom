@@ -230,6 +230,16 @@ export const DECISION_KINDS: Readonly<Record<DecisionKind, DecisionKindSpec>> = 
     safetyAdjacent: true,
     callSites: ['exported: classifyOperatorIntent (Leader/Telegram)'],
   }),
+  'fleet-triage': spec({
+    kind: 'fleet-triage',
+    description: 'Bounded fleet triage (job done? lane stalled or guardrail-stalled? PR superseded?): escalate-only toward caution; advises triage, never admission.',
+    primary: 'verdict',
+    labels: [],
+    threshold: 0.85,
+    timeoutMs: 4_000,
+    safetyAdjacent: false,
+    callSites: ['exported: decideJobDone, decideLaneStall, decidePrSuperseded (fleet triage)'],
+  }),
 };
 
 export const ALL_DECISION_KINDS: readonly DecisionKind[] = Object.keys(DECISION_KINDS) as DecisionKind[];

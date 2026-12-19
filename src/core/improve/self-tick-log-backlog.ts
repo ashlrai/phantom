@@ -108,7 +108,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
@@ -129,8 +129,6 @@ export const SELF_TICK_LOG_MIN_FATAL = 3;
 export const SELF_TICK_LOG_MIN_REFUSED = 3;
 /** Future-skew allowance on report timestamps, the sibling feeds' one-minute tolerance for same-host clock drift. */
 export const SELF_TICK_LOG_FUTURE_SKEW_MS = 60_000;
-/** The fleet's own repository label: self-tick evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
@@ -330,11 +328,6 @@ export function foldSelfTickLogEvidence(
     refusedEvents: parsed.refusedEvents,
     tailRefusedEvents: parsed.tailRefusedEvents,
   };
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 function coverageNote(coverage: SelfTickLogCoverage, skewedDocs: number): string {

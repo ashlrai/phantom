@@ -83,7 +83,7 @@ const USAGE = `Usage: ashlr fleet lane-starve [--json]
 List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once as open_rows, split into open_filler and open_real under the same FILLER_ID rule. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. The report also carries disk_gate, the runs-volume reading (free_gb, reuse_only_below_gb, reuse_only) behind the marks — dispatchd's own published disk_free_gb sample when status.json carries it, else a live statvfs — a carried mark is live deferral evidence only while reuse_only holds, so marks on a recovered volume are stale leftovers, not a live block. Says when queue/FILLER_HOLD exists. Read-only.
 Parked rows are not runnable work and are not counted.
 Lane alerts honor operator HOLD, dispatcher pause and closed fleet admission; the report's fleet_stop/fleet_stop_why name the recorded stop (admission_stopped or global_admission, the same verdict fleet unfed reports) and its reason, and admission_closed marks the ticks whose pause or admission evidence suppressed every lane verdict — so an empty lanes list under a stop reads as the stop's verdict rather than an evaluated all-clear.
-Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved; missing, unreadable, invalid or stale dispatcher status exits 2.`;
+Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved; suppressed lane evaluation or missing, unreadable, invalid or stale dispatcher status exits 2.`;
 
 export interface LaneStarveIo {
   /** Returns file text, or null when the file does not exist. */
@@ -400,5 +400,5 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
     }
     if (report.filler_hold) console.log('FILLER_HOLD is set: filler is held.');
   }
-  return report.lanes.length > 0 ? 1 : 0;
+  return report.admission_closed ? 2 : report.lanes.length > 0 ? 1 : 0;
 }

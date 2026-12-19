@@ -30,16 +30,15 @@ import { listBusInboxAfter } from '../core/fleet/bus-inbox.js';
 import { createSlackLeaderAdapter, flushSlackLeaderReplies, readSlackDeliveryPolicy } from '../core/agents/slack-leader.js';
 import { ownerStatusReply } from '../core/agents/owner-status-reply.js';
 import { defaultRuntimeLine } from '../core/agents/owner-status-runtime-line.js';
-import { buildDotEvidencePacket } from '../core/comms/dot-evidence-packet.js';
-import { formatDotEvidenceReply } from '../core/comms/dot-evidence-reply.js';
-import { resolveDotBridgeOwner } from '../core/comms/dot-bridge-owner.js';
+import { composeSlackDotEvidenceReply } from '../core/comms/slack-dot-evidence-reply.js';
 import { defaultDotEvidenceDeps } from './fleet-dot-evidence.js';
 import { createClaimNoticeTick } from './channels-slack-claim-tick.js';
 import { createSlackNoticeHealth } from './slack-notice-health.js';
+import { abortableSleep } from '../core/util/await-support.js';
 
 /** Read-only Dot evidence for a long live-evidence ask (runtime, claims, bridge owner). */
 const dotEvidenceReply = async (now: Date): Promise<string> =>
-  formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
+  composeSlackDotEvidenceReply(now, { packetDeps: defaultDotEvidenceDeps });
 
 function connectSlackSocket(url: string): SlackSocketSession {
   const ws = new WebSocket(url);
@@ -81,8 +80,18 @@ async function cmdSlackStatus(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--frame'] });
   if (bad) return refuseRead(args, bad.message);
   let frame: string | undefined;
+  let json = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--frame') frame = args[++i];
+    const arg = args[i]!;
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (arg === '--frame') {
+      frame = args[++i];
+      continue;
+    }
+    return refuseRead(args, 'status accepts only --json and --frame <cli>');
   }
   const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
   if (frame !== undefined && adapter === undefined) return refuseRead(args, `unknown --frame cli: ${frame}`);
@@ -90,14 +99,14 @@ async function cmdSlackStatus(args: string[]): Promise<number> {
   const lines = slackBridgeStatusLines(status);
   if (adapter !== undefined) {
     const framed = frameSlackStatus(adapter.cli, lines);
-    if (args.includes('--json')) {
+    if (json) {
       console.log(JSON.stringify({ ...status, framed }));
     } else {
       console.log(framed);
     }
     return 0;
   }
-  if (args.includes('--json')) {
+  if (json) {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }
@@ -177,11 +186,6 @@ async function cmdSlackTransport(args: string[], run: boolean): Promise<number> 
   let disconnected = false;
   const stop = (): void => { stopped = true; controller.abort(); socket?.close(); };
   const deadlineTimer = run ? setTimeout(stop, seconds * 1000) : undefined;
-  const sleep = (): Promise<void> => new Promise(resolve => {
-    if (controller.signal.aborted) { resolve(); return; }
-    const done = (): void => { clearTimeout(timer); controller.signal.removeEventListener('abort', done); resolve(); };
-    const timer = setTimeout(done, 1000); controller.signal.addEventListener('abort', done, { once: true });
-  });
   const counts = { sent: 0, duplicate: 0, uncertain: 0, refused: 0 };
   // Run mode only: proactive ASSIGNED / RELEASED / BLOCKED / VERIFIED notices.
   // The pass appends bus notes that the drain below delivers under its gates.
@@ -237,9 +241,9 @@ async function cmdSlackTransport(args: string[], run: boolean): Promise<number> 
           counts[result.status]++;
           // The channel API permits roughly one post/second. Never spin on an
           // uncertain outcome; a future pass performs read-only reconciliation.
-          await sleep();
+          await abortableSleep(1000, controller.signal);
         }
-        await sleep();
+        await abortableSleep(1000, controller.signal);
       }
       if (disconnected) throw new Error('slack-socket-disconnected');
     }

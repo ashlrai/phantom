@@ -44,6 +44,7 @@ import * as path from 'node:path';
 import {
   openStableDirectoryGuard,
   readStableRegularFile,
+  readStableRegularTextOrEmpty,
 } from '../src/core/util/stable-file-read.js';
 
 let root: string;
@@ -215,5 +216,15 @@ describe('openStableDirectoryGuard', () => {
       reason: 'unsafe-path',
     });
     expect(race.closes).toBe(0);
+  });
+});
+
+describe('readStableRegularTextOrEmpty', () => {
+  it('returns text for a bounded regular file and empty string on missing or oversized reads', () => {
+    fs.writeFileSync(recordPath('comms.toml'), 'confirmedByMason = true\n', { mode: 0o600 });
+    expect(readStableRegularTextOrEmpty(anchor, 'comms.toml', 64 * 1024)).toBe('confirmedByMason = true\n');
+    expect(readStableRegularTextOrEmpty(anchor, 'missing.toml', 64 * 1024)).toBe('');
+    expect(readStableRegularTextOrEmpty(anchor, 'comms.toml', 8)).toBe('');
+    expect(readStableRegularTextOrEmpty(anchor, '../escape.toml', 64 * 1024)).toBe('');
   });
 });

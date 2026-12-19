@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 
-import { hasNoQuery, readMutationBody, readQuery, sendInvalid } from '../src/core/verse/api-http.js';
+import { hasNoQuery, queryOf, readMutationBody, readQuery, sendInvalid, sendNotFound, sendRefused } from '../src/core/verse/api-http.js';
 
 function fakeRes() {
   const out = { status: 0, body: null as unknown, res: null as unknown as ServerResponse };
@@ -32,6 +32,15 @@ describe('verse api-http helpers', () => {
     const out = fakeRes();
     sendInvalid(out.res, 'bad input');
     expect(out).toMatchObject({ status: 400, body: { code: 'VERSE_INVALID', error: 'bad input' } });
+  });
+
+  it('sendNotFound writes a 404 and sendRefused writes 409 VERSE_REFUSED', () => {
+    const notFound = fakeRes();
+    sendNotFound(notFound.res, 'GET /api/verse/wiki');
+    expect(notFound).toMatchObject({ status: 404, body: { error: 'not found: GET /api/verse/wiki' } });
+    const refused = fakeRes();
+    sendRefused(refused.res, 'not enrolled');
+    expect(refused).toMatchObject({ status: 409, body: { code: 'VERSE_REFUSED', error: 'not enrolled' } });
   });
 
   it('readQuery and hasNoQuery allow valid params and reject unknown or malformed queries', () => {
@@ -78,6 +87,19 @@ describe('verse api-http helpers', () => {
     }
   });
 
+  it('readMutationBody rejects body keys outside allowedKeys (400, 64-char key bound)', async () => {
+    const extra = fakeRes();
+    expect(await readMutationBody(CTX, fakeReq({ headers: HEADERS, body: '{"a":1,"b":2}' }), extra.res, { allowedKeys: ['a'] })).toBeNull();
+    expect(extra).toMatchObject({ status: 400, body: { code: 'VERSE_INVALID', error: 'unknown key: b' } });
+    const longKey = `key-${'x'.repeat(100)}`;
+    const truncated = fakeRes();
+    expect(await readMutationBody(CTX, fakeReq({ headers: HEADERS, body: `{"${longKey}":1}` }), truncated.res, { allowedKeys: [] })).toBeNull();
+    expect(truncated).toMatchObject({ status: 400, body: { code: 'VERSE_INVALID', error: `unknown key: ${longKey.slice(0, 64)}` } });
+    const ok = fakeRes();
+    expect(await readMutationBody(CTX, fakeReq({ headers: HEADERS, body: '{"a":1}' }), ok.res, { allowedKeys: ['a', 'b'] })).toEqual({ a: 1 });
+    expect(ok.status).toBe(0);
+  });
+
   it('readMutationBody returns {} for empty bodies and parses valid JSON objects', async () => {
     const emptyOut = fakeRes();
     expect(await readMutationBody(CTX, fakeReq({ headers: HEADERS, body: '' }), emptyOut.res)).toEqual({});
@@ -85,5 +107,12 @@ describe('verse api-http helpers', () => {
     const okOut = fakeRes();
     expect(await readMutationBody(CTX, fakeReq({ headers: HEADERS, body: '{"action":"arm","ok":true}' }), okOut.res)).toEqual({ action: 'arm', ok: true });
     expect(okOut.status).toBe(0);
+  });
+
+  it('queryOf maps single-valued parameters and answers null for repeats or a bad URL', () => {
+    expect(queryOf(fakeReq({ url: '/x' }))).toEqual(new Map());
+    expect(queryOf(fakeReq({ url: '/x?session=abc&port=3000' }))).toEqual(new Map([['session', 'abc'], ['port', '3000']]));
+    expect(queryOf(fakeReq({ url: '/x?a=1&a=2' }))).toBeNull();
+    expect(queryOf(fakeReq({ url: 'http://[' }))).toBeNull();
   });
 });

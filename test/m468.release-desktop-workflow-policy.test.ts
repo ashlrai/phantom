@@ -231,26 +231,28 @@ describe('M468 desktop release workflow supply-chain policy', () => {
     },
   );
 
-  it('keeps the quarantined GLib advisory registry-visible instead of creating false closure', () => {
+  it('resolves the GLib advisory through registry glib >=0.20, never a false closure', () => {
     const glibPackages = [
       ...cargoLock.matchAll(
         /\[\[package\]\]\nname = "glib"\n([\s\S]*?)(?=\n\[\[package\]\]|$)/g,
       ),
     ];
     expect(glibPackages).toHaveLength(1);
-    expect(glibPackages[0]?.[1]).toContain('version = "0.18.5"');
-    expect(glibPackages[0]?.[1]).toContain(
-      'source = "registry+https://github.com/rust-lang/crates.io-index"',
-    );
-    expect(glibPackages[0]?.[1]).toContain(
-      'checksum = "233daaf6e83ae6a12a52055f568f9d7cf4671dabb78ff9560ab6da230ce00ee5"',
-    );
+    const glib = glibPackages[0]?.[1] ?? '';
+    const [major, minor] = (glib.match(/^version = "(\d+)\.(\d+)\.\d+"$/m) ?? [])
+      .slice(1)
+      .map(Number);
+    // RUSTSEC-2024-0429 / GHSA-wrw7-89jp-8q8g: patched in glib 0.20.0.
+    expect(major === 0 && (minor ?? 0) >= 20).toBe(true);
+    expect(glib).toContain('source = "registry+https://github.com/rust-lang/crates.io-index"');
+    expect(glib).toMatch(/^checksum = "[0-9a-f]{64}"$/m);
+    expect(cargoLock).not.toMatch(/\nname = "glib(?:-sys)?"\nversion = "0\.1[0-9]\./);
 
     expect(cargoManifest).not.toMatch(/^\s*\[(?:patch|replace)(?:\.|\])/m);
     expect(cargoConfigText).not.toMatch(/replace-with|vendored-sources|^\s*directory\s*=/m);
     expect(dependencySecurityPolicy).toContain('A path, git, or vendored replacement for GLib');
     expect(dependencySecurityPolicy).toContain('could create a false clean result');
-    expect(dependencySecurityPolicy).toContain('Dependabot alert 32 must remain open');
+    expect(dependencySecurityPolicy).toContain('Resolving the advisory does not lift the Linux desktop quarantine');
   });
 
   it('removes both quick-xml highs with the smallest registry lock update', () => {
