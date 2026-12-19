@@ -63,8 +63,8 @@ function parseArgs(args: string[]): ParsedArgs {
 
 function cmdValidate(args: string[]): number {
   const opts = parseArgs(args);
-  if (!opts.jobs && !opts.tests && !opts.macShard) {
-    console.error('error: `phm daily-fix validate` has nothing to check.\nFix: pass `--jobs <names>`, `--tests <pattern>` and/or `--mac-shard <n>`, e.g. `phm daily-fix validate --jobs ci,mac-general`.');
+  if (opts.json === false && (!opts.jobs && !opts.tests && !opts.macShard)) {
+    console.error('daily-fix validate: requires --jobs, --tests, and/or --mac-shard');
     return 2;
   }
 
@@ -147,7 +147,7 @@ function cmdFilter(args: string[]): number {
 function cmdDispatch(args: string[]): number {
   const opts = parseArgs(args);
   if (!opts.jobs && !opts.tests) {
-    console.error('error: `phm daily-fix dispatch` has nothing to dispatch.\nFix: pass `--jobs <names>` and/or `--tests <pattern>`, e.g. `phm daily-fix dispatch --jobs ci`.');
+    console.error('daily-fix dispatch: requires --jobs and/or --tests');
     return 2;
   }
 

@@ -30,7 +30,6 @@ const USAGE = `Usage: phm autopilot <pr-number|pr-url|--all> [options]
   --json                 one JSON object per tick`;
 
 import { DEFAULT_FIXER } from '../core/autopilot/act.js';
-import { failureMessage } from './errors.js';
 
 export { DEFAULT_FIXER };
 
@@ -38,11 +37,6 @@ export function repoFromRemote(url: string): string | null {
   const m = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m ? m[1]! : null;
 }
-
-const AUTOPILOT_FLAG_EXAMPLE: Record<string, string> = {
-  '--repo': 'owner/name', '--checkout': '~/code/repo', '--fixer': '"claude -p"', '--verify': '"npm test"',
-  '--prefix': 'codex/', '--max-pushes': '3', '--interval': '90',
-};
 
 export function parsePrRef(ref: string | undefined): { number: number; repo: string | null } | null {
   if (!ref) return null;
@@ -64,29 +58,26 @@ export async function cmdAutopilot(argv: string[]): Promise<number> {
   const all = (n: string) => args.flatMap((a, i) => (a === n && args[i + 1] !== undefined ? [args[i + 1]!] : []));
   const sweep = args[0] === '--all';
   const ref = sweep ? { repo: null, number: 0 } : parsePrRef(args[0]);
-  if (!ref) {
-    console.error(`error: ${args[0] ? `\`${args[0]}\` is not a pull request` : 'no pull request given'}. Pass a PR number or URL, e.g. \`phm autopilot 123\`, or \`phm autopilot --all\` for every open autopilot PR.\n${USAGE}`);
-    return 2;
-  }
+  if (!ref) { console.error(USAGE); return 2; }
   // A value flag at the very end would otherwise read as absent and fall back to its default.
   for (const flag of ['--repo', '--checkout', '--fixer', '--verify', '--prefix', '--max-pushes', '--interval']) {
-    if (args.some((a, i) => a === flag && args[i + 1] === undefined)) { console.error(`error: ${flag} needs a value, e.g. \`phm autopilot ${sweep ? '--all' : '123'} ${flag} ${AUTOPILOT_FLAG_EXAMPLE[flag]}\`.`); return 2; }
+    if (args.some((a, i) => a === flag && args[i + 1] === undefined)) { console.error(`${flag} needs a value`); return 2; }
   }
   const checkout = val('--checkout') ?? process.cwd();
   let repo = val('--repo') ?? ref.repo;
   if (!repo) {
     try { repo = repoFromRemote(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: checkout, encoding: 'utf8' })); } catch { repo = null; }
   }
-  if (!repo) { console.error('error: could not tell which repository to use (no `origin` remote in the checkout and no PR URL given).\nFix: pass `--repo owner/name`, or run from a clone that has one (`git remote add origin <url>`).'); return 2; }
+  if (!repo) { console.error('Could not tell the repository; pass --repo owner/name.'); return 2; }
 
   const { tick, liveGuards, DEFAULT_OWNED_PREFIXES } = await import('../core/autopilot/act.js');
   const { listOwnedPrs, readViewer } = await import('../core/autopilot/github.js');
   const { DEFAULT_LIMITS } = await import('../core/autopilot/diagnose.js');
   const maxPushes = val('--max-pushes') ? Number(val('--max-pushes')) : DEFAULT_LIMITS.maxPushes;
-  if (!Number.isSafeInteger(maxPushes) || maxPushes < 0) { console.error(`error: --max-pushes must be a whole number of pushes, 0 or more (got "${val('--max-pushes')}").\nFix: e.g. \`phm autopilot ${sweep ? '--all' : '123'} --max-pushes 3\`.`); return 2; }
+  if (!Number.isSafeInteger(maxPushes) || maxPushes < 0) { console.error('--max-pushes must be a whole number'); return 2; }
   const intervalSec = Number(val('--interval') ?? 90);
   // setTimeout treats any delay above 2^31-1 ms as 1 ms, which would turn --watch into a busy poll.
-  if (!Number.isFinite(intervalSec) || intervalSec * 1000 > 2_147_483_647) { console.error(`error: --interval must be a number of seconds up to 2147483 (got "${val('--interval')}").\nFix: e.g. \`phm autopilot --all --watch --interval 90\`.`); return 2; }
+  if (!Number.isFinite(intervalSec) || intervalSec * 1000 > 2_147_483_647) { console.error('--interval must be a number of seconds up to 2147483'); return 2; }
   const interval = Math.max(15, intervalSec) * 1000;
   const json = args.includes('--json');
   const fixer = args.includes('--no-fixer') ? null : val('--fixer') ? splitCommand(val('--fixer')!) : [...DEFAULT_FIXER];
@@ -114,7 +105,7 @@ export async function cmdAutopilot(argv: string[]): Promise<number> {
       try {
         numbers = (await listOwnedPrs(repo, await readViewer(), opts.ownedPrefixes)).filter((n) => !finished.has(n) || args.includes('--watch'));
       } catch (err) {
-        console.error(`! ${failureMessage('listing open PRs', err, 'check the GitHub CLI with `gh auth status` (sign in with `gh auth login`), then retry.')}`);
+        console.error(`! could not list open PRs: ${err instanceof Error ? err.message : String(err)}`);
         numbers = [];
       }
       if (!json && !numbers.length) console.log(`-> ${repo}: no open autopilot PRs`);
