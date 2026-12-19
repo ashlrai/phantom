@@ -10,7 +10,7 @@ const node = (id: string, ram: number, cores: number, boot: number, over: Partia
       cores: Array.from({ length: cores }, () => ({ total: 1, idle: 1 })) }, ...over };
 };
 
-it('groups workers per Mac and shows oversubscription against each RAM budget', () => {
+it('groups workers per Mac and shows oversubscription against each admission budget', () => {
   const mbp = NOW - 86_400_000, muse = NOW - 7_200_000, air = NOW - 3_600_000;
   const nodes = [
     node('mbp-w1', 128, 18, mbp, { slots: 22 }), node('mbp-w2', 128, 18, mbp, { slots: 22 }),
@@ -21,9 +21,10 @@ it('groups workers per Mac and shows oversubscription against each RAM budget', 
   expect(hosts.map(h => h.id)).toEqual(['air-w1', 'mbp-w1', 'muse']);
   const byId = Object.fromEntries(hosts.map(h => [h.id, h]));
   expect(byId['mbp-w1']).toMatchObject({ liveWorkers: 2, liveSlots: 44, oversubscribed: false });
-  expect(byId['muse']).toMatchObject({ liveWorkers: 8, liveSlots: 8, ramSlots: 4, oversubscribed: true, inferred: true });
-  expect(byId['air-w1']).toMatchObject({ liveSlots: 8, caps: ['claude', 'codex'], oversubscribed: false });
-  expect(totals).toMatchObject({ hosts: 3, liveWorkers: 14, liveSlots: 60, oversubscribedHosts: 1, unplacedNodes: 0 });
+  expect(byId['muse']).toMatchObject({ liveWorkers: 8, liveSlots: 8, ramSlots: 1, oversubscribed: true, inferred: true });
+  // 4 Air workers x 2 slots = 8 against the 16 GB admission budget of 3.
+  expect(byId['air-w1']).toMatchObject({ liveSlots: 8, ramSlots: 3, caps: ['claude', 'codex'], oversubscribed: true });
+  expect(totals).toMatchObject({ hosts: 3, liveWorkers: 14, liveSlots: 60, oversubscribedHosts: 2, unplacedNodes: 0 });
 });
 
 it('never fabricates: offline workers are not live, missing telemetry is unplaced, unreported slots make sums unknown', () => {

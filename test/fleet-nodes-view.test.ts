@@ -49,7 +49,8 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', readOnly: true, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 'unknown',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75,
+        admission: 'node-a: admitting, 8 of 8 slots free (memory 38% free, load 0.3 per core)', lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 'unknown',
         stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
@@ -890,7 +891,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'readOnly', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'admission', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('the agent-docs shape names every field the --json rows carry', async () => {
@@ -971,7 +972,7 @@ describe('phm nodes', () => {
 
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
-      'node-a (this computer): ready for work | memory free 12.0 GB | disk free unknown | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',
+      'node-a (this computer): ready for work | admission node-a: admitting, 8 of 8 slots free (memory 38% free, load 0.3 per core) | memory free 12.0 GB | disk free unknown | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',
       'node-b: ready for work | memory free unknown | disk free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0 | open 0',
     ].join('\n'));
     vi.restoreAllMocks();

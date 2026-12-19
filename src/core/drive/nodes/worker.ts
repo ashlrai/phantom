@@ -9,7 +9,7 @@ import type { JobClaim } from './index.js';
 import { probeLocalModelCaps, type LocalLaneProbeDeps } from './local-model-caps.js';
 import { callPool, type PoolConfig } from './pool-host.js';
 import { NODE_HEARTBEAT_MS, isHostStats, validId } from './state.js';
-import { nodeRamSlots, readNodeCapacity, type NodeCapacity } from './capacity.js';
+import { nodeSlotBudget, readNodeCapacity, type NodeCapacity } from './capacity.js';
 import { nodeBeatCapacity } from './capacity-sample.js';
 import { hostSlots, type HostSlotLease } from './host-slots.js';
 import { localPhmVersion, versionCap } from './phm-version.js';
@@ -17,6 +17,7 @@ import { lightRecipe, restockLight } from './light.js';
 import { probeLocalAuth } from './auth-probe.js';
 import { NODE_PROVIDERS, isNodeProvider, providerSessionEnv, resolveProviderBinary, type NodeProvider, type ProviderBinaries, type ProviderBinaryDeps } from './provider-binary.js';
 import { probeRunnerPacks } from './runner-packs.js';
+import { nodeProfile, profileAdmission } from './profiles.js';
 import type { JobView } from './index.js';
 import { sampleHostStats } from './capacity.js';
 
@@ -147,7 +148,10 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
   await checkDriveExecutable(runner);
   if (nodeStopped()) return { held: 'host-paused' };
   if (light && (config.node !== 'muse' || config.owner !== 'ashlr')) return { held: 'light-owner-node-mismatch' };
-  const capacityNow = () => readNodeCapacity(light);
+  // One admission (admission.ts) for every read: whole-host gates, this
+  // node's RAM-scaled limits and its fleet-profile override, if any.
+  const policy = profileAdmission(nodeProfile(config.node));
+  const capacityNow = () => readNodeCapacity(light, { node: config.node, policy });
   const capacity = capacityNow();
   if (capacity.held) return { held: capacity.held, capacity };
   const auth = light ? probeLocalAuth() : undefined;
@@ -222,9 +226,9 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
       holdBatch(initial, { held: 'attempt-unavailable' });
       throw error;
     }
-    if (admission.held) return holdBatch(initial, { held: admission.held });
+    if (admission.held) return holdBatch(initial, { held: admission.held, ...(admission.reason ? { reason: admission.reason } : {}) });
     let hostLease: HostSlotLease | null;
-    try { hostLease = hostSlots().acquire(nodeRamSlots(admission.ramBytes)); }
+    try { hostLease = hostSlots().acquire(nodeSlotBudget(admission.ramBytes, policy)); }
     catch { return holdBatch(initial, { slots: 0, held: 'host-slots-unmeasured' }); }
     if (!hostLease) return holdBatch(initial, { slots: 0, held: 'host-slots-exhausted' });
     try { return await runAttempt(hostLease, initial); }
@@ -237,7 +241,7 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     if (pulled.demoted || !pulled.result['pulled']) return holdBatch(initial, { pulled: false });
     const claim = pulled.result['claim'] as JobClaim;
     const job = pulled.result['job'] as JobView;
-    const jobCapacity = () => readNodeCapacity(light, { ...(job.pack ? { pack: job.pack } : {}), lease: hostLease });
+    const jobCapacity = () => readNodeCapacity(light, { node: config.node, policy, ...(job.pack ? { pack: job.pack } : {}), lease: hostLease });
     const lease = [...identity, '--job', claim.jobId, '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
     // A claim we will not run is handed back at once; stranding it until expiry shows the job
     // as running while nothing executes. Only a permanent inability (`decline`) bars this session from

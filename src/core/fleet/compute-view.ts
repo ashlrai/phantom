@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { parseState } from '../drive/nodes/state.js';
 import { isHostStats, type HostStats } from '../drive/nodes/state.js';
-import { nodeRamSlots, sampleHostStats } from '../drive/nodes/capacity.js';
+import { nodeSlotBudget, sampleHostStats } from '../drive/nodes/capacity.js';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { summarizeHosts, type ComputeHost, type ComputePoolTotals } from './compute-hosts.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -126,7 +126,7 @@ export async function readFleetCompute(options: {
         if (claims.length > 512) truncated = true;
         nodes.set(n.nodeId, { id: clean(n.nodeId), local: false, owners: (n.owners ?? []).map(clean),
           heartbeatAt: n.heartbeatAt || null, state: nodeLiveness(n.heartbeatAt, now, cadenceMs),
-          caps: n.caps ? n.caps.slice(0, 32).map(clean) : null, slots: n.slots ?? null, ramSlots: isHostStats(n.hostStats) ? nodeRamSlots(n.hostStats.ramTotal) : null, stats: isHostStats(n.hostStats) ? n.hostStats : null, pressure: null, memguardPaused: null,
+          caps: n.caps ? n.caps.slice(0, 32).map(clean) : null, slots: n.slots ?? null, ramSlots: isHostStats(n.hostStats) ? nodeSlotBudget(n.hostStats.ramTotal) : null, stats: isHostStats(n.hostStats) ? n.hostStats : null, pressure: null, memguardPaused: null,
           jobs: claims.slice(0, 512).map(j => ({ job: clean(j.id), owner: j.owner ? clean(j.owner) : null })) });
       }
     } catch { sources[key] = 'invalid'; }
@@ -143,7 +143,7 @@ export async function readFleetCompute(options: {
   const existing = nodes.get(localNodeId);
   nodes.set(localNodeId, { id: localNodeId, local: true, owners: existing?.owners ?? [],
     heartbeatAt: existing?.heartbeatAt ?? null, state: existing?.state ?? 'unknown', slots: existing?.slots ?? null,
-    caps: existing?.caps ?? null, jobs: existing?.jobs ?? [], stats: sample, ramSlots: sample ? nodeRamSlots(sample.ramTotal) : null,
+    caps: existing?.caps ?? null, jobs: existing?.jobs ?? [], stats: sample, ramSlots: sample ? nodeSlotBudget(sample.ramTotal) : null,
     pressure: freshMachine && ['normal', 'warning', 'critical'].includes(String(pressure)) ? String(pressure) : null,
     memguardPaused: freshMachine && typeof machine.memguardPaused === 'boolean' ? machine.memguardPaused : null });
   // A worker configured on this computer whose record is absent (workers leave the pool

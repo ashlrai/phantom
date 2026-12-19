@@ -14,10 +14,12 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
-import { sampleHostStats } from '../drive/nodes/capacity.js';
+import { admissionPolicy, admitNode, pressureFromHostStats, type AdmissionPolicy, type HostPressure, type NodeAdmission } from '../drive/nodes/admission.js';
+import { readHostPressure, sampleHostStats } from '../drive/nodes/capacity.js';
+import { profileAdmissionLookup } from '../drive/nodes/profiles.js';
 import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
-import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, NODE_OFFLINE_MS, routable } from '../drive/nodes/router.js';
+import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, NODE_OFFLINE_MS, routable, routerAdmission } from '../drive/nodes/router.js';
 import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
 import { compareReleaseVersions, isVersionCap, localPhmVersion, versionFromCaps, type DriftStatus } from '../drive/nodes/phm-version.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
@@ -63,6 +65,13 @@ export interface NodeRow {
   diskFreeBytes: number | Unknown;
   /** One-minute load average. */
   load: number | Unknown;
+  /** Whole-host admission in plain words (drive/nodes/admission.ts):
+   * "muse: swap 8.4 GB used (ceiling 4 GB), refusing" or "air: admitting, 2
+   * of 3 slots free". This computer is measured live (memory, kernel
+   * pressure, swap, disk, load); a peer is judged from its latest beat
+   * telemetry plus the capacity hold its own measurement reported. Absent
+   * when there is no fresh evidence. */
+  admission?: string;
   cpuHeadroomPercent: number | Unknown;
   lanes: string[] | Unknown;
   /** The gh-login verdict this computer's live sessions last reported — the
@@ -184,6 +193,8 @@ export interface NodesViewDeps {
   readRegistry(): NodesRegistry;
   /** This computer's own numeric sample; may throw. */
   localStats(): HostStats;
+  /** This computer's whole-host pressure for its admission line; may throw. Absent judges it from localStats. */
+  localPressure?(): HostPressure;
   hostName(): string;
   /** IANA zone for the clock in `state`; defaults to the local zone. */
   timeZone?: string;
@@ -216,6 +227,38 @@ const HELD_WORDS: Record<string, string> = {
   'memory-pressure': 'low memory', 'memory-unmeasured': 'memory not measured',
   'disk-pressure': 'low disk space', 'disk-unmeasured': 'disk not measured',
 };
+
+/** This computer's own readings plus the per-node admission overrides. */
+interface LocalEvidence {
+  name: string;
+  stats: HostStats | null;
+  pressure: HostPressure | null;
+  selfNode: string | null;
+  policyFor: (nodeId: string) => Partial<AdmissionPolicy>;
+}
+
+/** One machine's admission verdict: this computer from its live pressure, a
+ * peer from its freshest live record's beat telemetry. A hold the node itself
+ * measured (swap or kernel pressure never travel in the beat) refuses even
+ * when the telemetry alone would admit. Null without fresh evidence. */
+function machineAdmission(
+  name: string, isSelf: boolean, local: LocalEvidence,
+  newest: NodeRecord | undefined, held: string | undefined, running: number, nowMs: number,
+): NodeAdmission | null {
+  let admission: NodeAdmission | null = null;
+  if (isSelf) {
+    const pressure = local.pressure ?? (local.stats && isHostStats(local.stats) ? pressureFromHostStats(local.stats) : null);
+    if (pressure) admission = admitNode(name, pressure, admissionPolicy(pressure.ramBytes, local.policyFor(local.selfNode ?? name)), running);
+  } else if (newest) {
+    const measured = routerAdmission(newest, nowMs, local.policyFor(newest.nodeId));
+    if (measured) admission = { ...measured, node: name, reason: measured.reason.replace(newest.nodeId, name) };
+  }
+  if (held && !admission?.held) {
+    const detail = `${HELD_WORDS[held] ?? held} (reported by the node)`;
+    return { node: name, admit: false, slots: 0, maxSlots: admission?.maxSlots ?? 0, running, held: null, detail, reason: `${name}: ${detail}, refusing` };
+  }
+  return admission;
+}
 const MOBILE_OS = /^(?:ios|android|tvos)$/i;
 
 /** A millisecond time as ISO text; "unknown" outside the representable range. */
@@ -285,7 +328,8 @@ const laneCaps = (record: NodeRecord): string[] => (record.caps ?? []).filter(ca
 
 /** Pure join of the tailnet read, the registry snapshot and this computer's sample. */
 function buildNodesView(
-  peers: TailnetPeers, registry: NodesRegistry | null, local: { name: string; stats: HostStats | null },
+  peers: TailnetPeers, registry: NodesRegistry | null,
+  local: LocalEvidence,
   now: Date, options: { home?: string; timeZone?: string; runningVersion?: string | null } = {},
 ): NodesView {
   const nowMs = now.getTime(), asOf = Number.isFinite(nowMs) ? now.toISOString() : UNKNOWN;
@@ -500,6 +544,11 @@ function buildNodesView(
     const slotsUnbounded = localRegistry && live.length > 0 && live.every(record => record.slots === undefined);
     const held = live.map(record => record.capacity?.held).find(Boolean);
     const newest = [...live].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
+    const admission = machineAdmission(machine.name, machine.isSelf, local, newest, held ?? undefined,
+      jobs === UNKNOWN ? 0 : jobs.length, nowMs);
+    // Over a whole-host gate the node takes no new work even when its own
+    // (possibly older) build did not report a hold: unowned load counts.
+    const overGate = admission?.held ? admission.detail : null;
     const joined = machine.isSelf || machine.records.length > 0;
     const newestBeat = machine.records.reduce((max, record) => Math.max(max, record.heartbeatAt), Number.NEGATIVE_INFINITY);
     const heartbeatAgeSeconds = Number.isFinite(newestBeat) && Number.isFinite(nowMs) ? Math.max(0, Math.round((nowMs - newestBeat) / 1000)) : UNKNOWN;
@@ -519,7 +568,7 @@ function buildNodesView(
       // the clause so the fleet view never reads a stale node as taking
       // work once its slots free up.
       const stale = heartbeatStale ? '; heartbeat stale' : '';
-      if (held || slots === 0 && jobs.length === 0) { stateCode = 'held'; words = `holding: ${HELD_WORDS[held ?? ''] ?? 'no job slots open'}${stale}`; }
+      if (held || overGate || slots === 0 && jobs.length === 0) { stateCode = 'held'; words = `holding: ${overGate ?? HELD_WORDS[held ?? ''] ?? 'no job slots open'}${stale}`; }
       else if (slots === 0) { stateCode = 'busy'; words = `busy: ${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} running, no free slots${stale}`; }
       else if (machine.reachable !== true || slots === UNKNOWN) {
         stateCode = UNKNOWN; words = `Phantom running; ${machine.reachable !== true ? 'reachability' : 'free slots'} unknown${stale}`;
@@ -550,6 +599,7 @@ function buildNodesView(
     return {
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
       ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
+      ...(admission ? { admission: admission.reason } : {}),
       lanes: machine.records.length ? [...new Set((live.length ? live : machine.records).flatMap(laneCaps))].sort() : UNKNOWN,
       // The gh fence routing applies is per live session: one 'ok' session
       // can take gh work even when a sibling session never probed, so the
@@ -716,7 +766,10 @@ export function readNodesView(deps: NodesViewDeps): NodesView {
   // phmVersion dep leaves every node's drift unmeasured, never a guessed
   // verdict — the advertised phmVersion still reports either way.
   const runningVersion = deps.phmVersion === undefined ? null : attempt(() => deps.phmVersion!());
-  return buildNodesView(peers, attempt(() => deps.readRegistry()), { name: attempt(() => deps.hostName()) ?? '', stats: attempt(() => deps.localStats()) },
+  const registry = attempt(() => deps.readRegistry());
+  const policyFor = attempt(() => profileAdmissionLookup()) ?? (() => ({}));
+  return buildNodesView(peers, registry, { name: attempt(() => deps.hostName()) ?? '', stats: attempt(() => deps.localStats()),
+    pressure: deps.localPressure === undefined ? null : attempt(() => deps.localPressure!()), selfNode: registry?.selfNode ?? null, policyFor },
     now, { home: attempt(() => deps.peers.homeDir()) ?? '', timeZone: deps.timeZone, runningVersion });
 }
 
@@ -738,5 +791,5 @@ export function readNodesRegistry(): NodesRegistry {
 }
 
 export function defaultNodesViewDeps(): NodesViewDeps {
-  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, hostName: hostname, phmVersion: localPhmVersion };
+  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, localPressure: readHostPressure, hostName: hostname, phmVersion: localPhmVersion };
 }

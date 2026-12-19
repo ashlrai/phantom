@@ -15,7 +15,8 @@ import { NODE_RUNTIME_INSTALL, NODE_RUNTIME_MIN, nodeRuntimeSupported } from '..
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
-import { allocatableMemoryHeadroom, assessNodeCapacity, type NodeCapacity } from '../core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, assessNodeCapacity, readHostCpu, type NodeCapacity } from '../core/drive/nodes/capacity.js';
+import { nodeProfile, profileAdmission } from '../core/drive/nodes/profiles.js';
 import { omlxEndpointFix, type LocalLaneJoinReport, type LocalLaneProbe, type LocalLaneProbeDeps, type OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
@@ -2951,7 +2952,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // advertised bound — `slots`/`slotsBound` and each beat's measured
       // sample own that. A null read (probe seam or a platform with no
       // honest figure) leaves the field unreported, never a guessed number.
-      const capacity = (deps.joinCapacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskRead)))();
+      // Whole-host admission (admission.ts): RAM-scaled slots, this node's
+      // fleet-profile override and the load gate, with a plain-words reason.
+      const joinedNode = String(out['nodeId']);
+      const capacity = (deps.joinCapacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskRead, false,
+        { readCpu: readHostCpu, node: joinedNode, policy: profileAdmission(nodeProfile(joinedNode)) })))();
       if (capacity !== null) out['capacity'] = capacity;
     }
     // complete closes the manual claim loop pull opened; name the pull that

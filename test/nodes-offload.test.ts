@@ -214,15 +214,16 @@ describe('nodes offload', () => {
 
   it('a known doctor gap still rules a remote computer out', async () => {
     // node-b's live heartbeat measures 5 GB free — under the 20 GB floor — so
-    // the doctor reports a gap and the plan refuses it even though its caps
-    // and slots look fine.
+    // admission holds it and the plan refuses it even though its caps and
+    // slots look fine.
     const lowDisk = { ...stats(1), diskFree: 5e9 };
     const report = await readNodesOffload(deps(busy, {
       nodes: [node('node-a'), node('node-b', { hostStats: lowDisk })], probe: probeSelfOnly,
     }), { dryRun: true });
     expect(report.moves).toEqual([]);
     expect(report.stays).toHaveLength(3);
-    expect(report.reasons.some(r => r.includes('node-b: only 5 GB free'))).toBe(true);
+    // The whole-host admission gate (drive/nodes/admission.ts) holds it first, by name.
+    expect(report.reasons).toContain('node-b is not ready: holding: disk 4.7 GB free (floor 20 GB)');
   });
 
   it('mirrors the claim bridge: host-bound rows and unshipped packs stay home', async () => {
