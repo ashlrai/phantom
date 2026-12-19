@@ -27,7 +27,6 @@ import {
   readCodexRolloutFrom,
   readCodexRolloutTail,
   resetCodexRolloutCaches,
-  summarizeCodexRollout,
   uuidV7Millis,
   type CodexTokenTotals,
 } from '../src/core/verse/codex-rollout.js';
@@ -199,7 +198,6 @@ describe('bounded reads', () => {
   it('returns null, never throws, for missing, pruned, symlinked or out-of-range files', () => {
     const file = rolloutPath(threadIdAt(BASE));
     expect(readCodexRolloutTail(file)).toBeNull();
-    expect(summarizeCodexRollout(file)).toBeNull();
     writeFileSync(file, tokenCount(BASE, { input: 1, output: 1 }, { input: 1, output: 1 }));
     expect(readCodexRolloutFrom(file, 10_000_000)).toBeNull();
     expect(readCodexRolloutFrom(file, -1)).toBeNull();
@@ -207,19 +205,6 @@ describe('bounded reads', () => {
     symlinkSync(file, link);
     expect(readCodexRolloutTail(link)).toBeNull();
     expect(readCodexRolloutTail(join(work))).toBeNull();
-  });
-});
-
-describe('summarizeCodexRollout', () => {
-  it('extracts the last token_count, the task_started window and compactions after an offset', () => {
-    const file = rolloutPath(threadIdAt(BASE));
-    const head = taskStarted(BASE, 828_400) + tokenCount(BASE + 1, { input: 100, output: 5 }, { input: 100, output: 5 }, 828_400) + compacted(BASE + 2);
-    writeFileSync(file, head + compacted(BASE + 3) + tokenCount(BASE + 4, { input: 100, output: 5 }, { input: 40_000, output: 100 }, 828_400));
-    const all = summarizeCodexRollout(file)!;
-    expect(all.lastTokenCount).toMatchObject({ lastTotalTokens: 40_100, lastInputTokens: 40_000, modelContextWindow: 828_400 });
-    expect(all.taskStartedWindow).toBe(828_400);
-    expect(all.compactions).toBe(2);
-    expect(summarizeCodexRollout(file, { afterOffset: head.length })!.compactions).toBe(1);
   });
 });
 
