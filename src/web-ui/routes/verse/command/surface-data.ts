@@ -33,8 +33,7 @@
  * the surfaces route every write through useGuardedAction, which opens the
  * token dialog first) and invalidate exactly the keys they change.
  */
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
@@ -52,6 +51,7 @@ import type { VerseActivityResponse } from '../../../../core/verse/workbench-typ
 import type { FleetHistoryResponse } from '../../../../core/verse/fleet-history-types.js';
 import type { ReasoningDigest } from '../../../../core/reasoning/types.js';
 import type { CapacityHistoryResponse } from '../../../../core/routing/capacity-history-types.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 /** A read that is allowed to be absent (the autonomy folder's shape, reused). */
 export type OptionalRead<T> = OptionalFleetRead<T>;
@@ -190,12 +190,8 @@ export const seatHistoryQuery = optionalQuery(SURFACE_KEYS.seatHistory, SEAT_HIS
 // Writes
 // ---------------------------------------------------------------------------
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseControlLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseControlLockedError, path, body);
 }
 
 /**

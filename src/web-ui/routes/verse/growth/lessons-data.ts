@@ -11,8 +11,6 @@
  * the card says so). Writes pull the held mutation token and are routed
  * through useGuardedAction by the panel, which opens the token dialog first.
  */
-import { apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { invalidate } from '../../../data/cache.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
 import { optionalQuery } from '../command/surface-data.js';
@@ -24,6 +22,7 @@ import {
   type KnowledgeDecisionRequest,
   type LessonsStateV1,
 } from '../../../../core/learn/retro/types.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const LESSONS_KEY = 'verse-learning-lessons';
 
@@ -42,10 +41,7 @@ export function narrowLessons(raw: unknown): LessonsStateV1 | null {
 export const lessonsQuery = optionalQuery(LESSONS_KEY, VERSE_LESSONS_PATH, 'Lessons', narrowLessons);
 
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseControlLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
+  const result = await postWithHeldToken<T>(VerseControlLockedError, path, body);
   invalidate(LESSONS_KEY);
   return result;
 }

@@ -41,12 +41,12 @@ import {
   type CloudLaunchResponse,
   type CloudOverviewResponse,
 } from '../../../../core/cloud/types.js';
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { refreshActivity } from '../shell/useActivity.js';
 import type { OptionalRead } from '../command/surface-data.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const CLOUD_KEY = 'verse-cloud';
 
@@ -130,12 +130,8 @@ export const cloudQuery: QueryDef<OptionalRead<CloudOverviewResponse>> = {
   },
 };
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new CloudLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(CloudLockedError, path, body);
 }
 
 function settled(): void {

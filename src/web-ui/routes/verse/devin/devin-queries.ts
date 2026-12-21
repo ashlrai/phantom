@@ -22,13 +22,13 @@ import {
   type DevinLaunchResponse,
   type DevinOverviewResponse,
 } from '../../../../core/devin/types.js';
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { refreshActivity } from '../shell/useActivity.js';
 import type { OptionalRead } from '../command/surface-data.js';
 import { narrowDevinOverview } from './devin-model.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const DEVIN_KEY = 'verse-devin';
 export const DEVIN_POLL_MS = 60_000;
@@ -77,12 +77,8 @@ export const devinQuery: QueryDef<OptionalRead<DevinOverviewResponse>> = {
   },
 };
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new DevinLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(DevinLockedError, path, body);
 }
 
 function settled(): void {

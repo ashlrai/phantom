@@ -12,8 +12,7 @@
  * "not available here", never a broken page). Writes pull the held mutation
  * token and invalidate exactly what they change.
  */
-import { apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
+import { apiGet } from '../../../data/client.js';
 import { getQuerySnapshot, invalidate, refetchQuery } from '../../../data/cache.js';
 import { fleetStatusQuery, fleetActivityQuery } from '../../../data/queries.js';
 import { verseControlQuery, VerseControlLockedError } from '../autonomy/control-queries.js';
@@ -27,6 +26,7 @@ import type {
   FleetControlStateV1,
   FleetRunLogV1,
 } from '../../../../core/fleet/fleet-control-types.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const FLEET_CONTROL_PATH = '/api/verse/fleet/control';
 export const FLEET_CONTROL_QUEUE_PATH = '/api/verse/fleet/control/queue';
@@ -57,12 +57,8 @@ export function narrowFleetQueue(raw: unknown): FleetControlQueueV1 | null {
 export const fleetControlQuery = optionalQuery(FLEET_CONTROL_KEYS.state, FLEET_CONTROL_PATH, 'The fleet controls', narrowFleetControl);
 export const fleetQueueQuery = optionalQuery(FLEET_CONTROL_KEYS.queue, FLEET_CONTROL_QUEUE_PATH, 'The fleet queue', narrowFleetQueue);
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseControlLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseControlLockedError, path, body);
 }
 
 /** Native operations change disk state outside the HTTP mutation/SSE path. */

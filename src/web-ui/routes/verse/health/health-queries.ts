@@ -7,11 +7,11 @@
  * resolves the seat's own login command privately and opens it in Terminal.
  */
 import type { VerseHealthResponse } from '../../../../core/verse/health-types.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { refetchQuery } from '../../../data/cache.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const VERSE_HEALTH_KEY = 'verse-health';
 export const VERSE_HEALTH_URL = '/api/verse/health';
@@ -38,12 +38,8 @@ export function oneShotFetcher<T>(first: () => Promise<T>, fallback: () => Promi
   };
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 /** Run a health sweep now and publish its result to every health reader. */

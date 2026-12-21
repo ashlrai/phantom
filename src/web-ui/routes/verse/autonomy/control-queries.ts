@@ -25,8 +25,7 @@
  */
 import { VERSE_AUDIT_MAX_LIMIT } from './control-types.js';
 import type { GoalSummary, QueryDef } from '../../../data/queries.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import { pauseFleet, resumeFleet } from '../../../data/mutations.js';
 import type {
@@ -43,6 +42,7 @@ import type {
   VerseScopePatch,
 } from './control-types.js';
 import { isRecord } from '../../../../core/util/is-record.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const VERSE_CONTROL_KEY = 'verse-control';
 export const VERSE_CAPS_KEY = 'verse-caps';
@@ -144,12 +144,8 @@ export class VerseControlLockedError extends Error {
   }
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseControlLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseControlLockedError, path, body);
 }
 
 /** Every panel in the cockpit reads through one of these three. */

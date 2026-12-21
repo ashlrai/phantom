@@ -11,8 +11,8 @@
  * Everything is gathered in one `CheckpointClient` object so tests (and a
  * future pane host) can hand the panel a fake.
  */
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, getReadClientProof, reportSessionExpired, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
+import { getReadClientProof, reportSessionExpired } from '../../../data/auth-store.js';
 import { isRemoteMobileMode } from '../../../data/remote-mode.js';
 import type {
   VerseCheckpointApplyResponse,
@@ -25,6 +25,7 @@ import type {
   VerseCheckpointReviewResponse,
 } from '../../../../core/verse/checkpoint-types.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const CHECKPOINTS_API = '/api/verse/checkpoints';
 
@@ -55,12 +56,8 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 export interface ReviewInput {

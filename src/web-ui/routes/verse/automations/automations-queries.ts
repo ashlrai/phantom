@@ -17,8 +17,8 @@ import type {
   AutomationsOverviewResponse,
   AutomationV1,
 } from '../../../../core/automations/types.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { apiGet } from '../../../data/client.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
@@ -32,15 +32,8 @@ export const automationsQuery: QueryDef<AutomationsOverviewResponse> = {
   fetch: (signal) => apiGet<AutomationsOverviewResponse>(AUTOMATIONS_PATH, signal),
 };
 
-function token(): string {
-  const t = getMutationToken();
-  if (!t) throw new VerseMutationLockedError();
-  return t;
-}
-
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await apiPost<T>(path, body, token());
-  touchMutationHold();
+  const res = await postWithHeldToken<T>(VerseMutationLockedError, path, body);
   invalidate(AUTOMATIONS_KEY);
   return res;
 }

@@ -15,8 +15,8 @@
  * Verse write (verse-queries.ts): no token → VerseMutationLockedError, which
  * the caller's token gate turns into the unlock dialog.
  */
-import { ApiError, apiPost } from '../../../data/client.js';
-import { getMutationToken, getReadClientProof, reportSessionExpired, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError } from '../../../data/client.js';
+import { getReadClientProof, reportSessionExpired } from '../../../data/auth-store.js';
 import type {
   VerseGitActionResponse,
   VerseGitCommitRequest,
@@ -28,6 +28,7 @@ import type {
 } from '../../../data/api-types.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 import type { GitStatusView } from './git-model.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const GIT_API = '/api/verse/git';
 
@@ -75,12 +76,8 @@ export function fetchGitDiff(root: string, scope: VerseGitDiffScope, file: strin
   return gitGet<GitDiffView>(`${GIT_API}/diff?${params.toString()}`, signal);
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 export function commitGit(req: VerseGitCommitRequest): Promise<VerseGitActionResponse> {

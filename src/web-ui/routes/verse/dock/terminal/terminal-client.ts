@@ -10,9 +10,9 @@ import type {
   VerseTerminalListResponse,
   VerseTerminalTab,
 } from '../../../../data/api-types.js';
-import { getMutationToken, touchMutationHold } from '../../../../data/auth-store.js';
-import { apiGet, apiPost } from '../../../../data/client.js';
+import { apiGet } from '../../../../data/client.js';
 import { VERSE_TERMINAL_PATH } from '../../../../../core/verse/workbench-types.js';
+import { postWithHeldToken } from '../../../../data/held-token-post.js';
 
 /** Raised when a write is attempted with no mutation token held. */
 export class TerminalLockedError extends Error {
@@ -22,12 +22,8 @@ export class TerminalLockedError extends Error {
   }
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new TerminalLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(TerminalLockedError, path, body);
 }
 
 function tabPath(id: string, action: 'input' | 'resize' | 'kill' | 'stream'): string {

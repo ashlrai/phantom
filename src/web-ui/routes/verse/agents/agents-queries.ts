@@ -19,9 +19,9 @@ import type {
 } from '../../../../core/verse/agents/types.js';
 import { VERSE_AGENTS_PATH } from '../../../../core/verse/agents/types.js';
 import type { VerseGitPr } from '../../../../core/verse/workbench-types.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { invalidate } from '../../../data/cache.js';
-import { ApiError, DispatchDisabledError, apiGet, apiPost } from '../../../data/client.js';
+import { ApiError, DispatchDisabledError, apiGet } from '../../../data/client.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { createVerseSession, invalidateVerseLists, VerseMutationLockedError, VERSE_ACTIVITY_KEY } from '../verse-queries.js';
 
@@ -34,15 +34,8 @@ export const agentsBoardQuery: QueryDef<AgentBoardResponse> = {
   fetch: (signal) => apiGet<AgentBoardResponse>(VERSE_AGENTS_PATH, signal),
 };
 
-function token(): string {
-  const t = getMutationToken();
-  if (!t) throw new VerseMutationLockedError();
-  return t;
-}
-
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await apiPost<T>(path, body, token());
-  touchMutationHold();
+  const res = await postWithHeldToken<T>(VerseMutationLockedError, path, body);
   invalidate(AGENTS_KEY);
   invalidate(VERSE_ACTIVITY_KEY);
   return res;

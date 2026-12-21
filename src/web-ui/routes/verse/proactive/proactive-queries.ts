@@ -3,11 +3,11 @@ import { decodeCompanionWire, projectCompanionWire } from '../../../../core/proa
 import type { CompanionTask, CompanionCommand, CompanionWrite, CompanionTaskInput } from '../../../../core/proactive/coordination-types.js';
 import type { ProactiveProfile, ProactiveProfileInput, ProactiveProfilePatch, ProactiveProfilesResponse } from '../../../../core/proactive/types.js';
 import { VERSE_PROACTIVE_AGENTS_PATH } from '../../../../core/proactive/types.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { invalidate } from '../../../data/cache.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const PROACTIVE_KEY = 'verse-proactive-agents';
 function validProfile(value: unknown): value is ProactiveProfile {
@@ -44,10 +44,7 @@ export const proactiveProfilesQuery: QueryDef<ProactiveProfilesResponse> = {
   },
 };
 async function write<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
+  const result = await postWithHeldToken<T>(VerseMutationLockedError, path, body);
   invalidate(PROACTIVE_KEY);
   return result;
 }

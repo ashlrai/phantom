@@ -21,8 +21,7 @@
  * page actions. The dedicated console has no daemon SSE, so `useFleetPolling`
  * re-reads them only while this section and the document are visible.
  */
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { useRefetch } from '../../../data/hooks.js';
@@ -38,6 +37,7 @@ import type {
   ServingRuntimeSnapshot,
 } from './fleet-contract.js';
 import { projectFleet, projectLocalOnly, projectServingRuntime } from './fleet-model.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const VERSE_RUNTIME_KEY = 'verse-runtime';
 export const VERSE_FLEET_KEY = 'verse-fleet';
@@ -106,12 +106,8 @@ export const localOnlyQuery: QueryDef<OptionalFleetRead<LocalOnlyPolicy>> = {
 // Writes
 // ---------------------------------------------------------------------------
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseControlLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseControlLockedError, path, body);
 }
 
 /**

@@ -14,9 +14,9 @@
  * a queued follow-up when nothing is running, and [Send now]. Both go through
  * the engine's one `sendTurn` chokepoint, like POST /sessions/:id/turns.
  */
-import { getMutationToken, getReadClientProof, reportSessionExpired, touchMutationHold } from '../../../data/auth-store.js';
+import { getReadClientProof, reportSessionExpired } from '../../../data/auth-store.js';
 import { invalidate } from '../../../data/cache.js';
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { isRemoteMobileMode } from '../../../data/remote-mode.js';
 import type {
   VerseAttachment,
@@ -37,6 +37,7 @@ import {
   VERSE_SESSION_CONTROLS_PATH,
 } from '../../../../core/verse/workbench-types.js';
 import { VERSE_SESSIONS_KEY, VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 /** POST /queue and /send answer with the queue plus the turn they started, if any. */
 export type VerseQueueSendResult = VerseQueueResponse & { sentTurnId: string | null };
@@ -72,12 +73,8 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token, signal);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body, signal);
 }
 
 const enc = encodeURIComponent;

@@ -24,8 +24,7 @@ import type {
   VerseTerminalSettings,
   VerseTerminalTab,
 } from '../../../data/api-types.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { apiGet } from '../../../data/client.js';
 import {
   VERSE_TERMINAL_ASSIST_PATH,
   VERSE_TERMINAL_HISTORY_CLEAR_PATH,
@@ -37,6 +36,7 @@ import {
 } from '../../../../core/verse/workbench-types.js';
 import { searchSessionFiles } from '../composer/composer-queries.js';
 import { TerminalLockedError, terminalApi, type TerminalApi } from '../dock/terminal/terminal-client.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export interface TerminalHistoryQuery {
   q?: string;
@@ -68,12 +68,8 @@ export interface PanelTerminalApi extends TerminalApi {
   launch?(req: VerseTerminalLaunchRequest): Promise<VerseTerminalLaunchResponse>;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new TerminalLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(TerminalLockedError, path, body);
 }
 
 const tabBase = (id: string) => `${VERSE_TERMINAL_PATH}/${encodeURIComponent(id)}`;
