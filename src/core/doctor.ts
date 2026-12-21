@@ -391,11 +391,11 @@ async function checkGit(): Promise<DoctorCheck> {
 /** ~/.local/bin on PATH */
 async function observePathCopies(): Promise<PathCopy[]> {
   if (process.platform === 'win32') return [];
+  const names = ['phm', 'ashlr'] as const;
+  const listings = await Promise.all(names.map((name) => runCmd('which', ['-a', name])));
   const copies: PathCopy[] = [];
-  for (const name of ['phm', 'ashlr'] as const) {
-    const listed = await runCmd('which', ['-a', name]);
-    if (!listed) continue;
-    for (const line of listed.split('\n')) {
+  names.forEach((name, i) => {
+    for (const line of (listings[i] ?? '').split('\n')) {
       const path = line.trim();
       if (!path.startsWith('/')) continue;
       let target: string | null = null;
@@ -406,7 +406,7 @@ async function observePathCopies(): Promise<PathCopy[]> {
       }
       copies.push({ name, target });
     }
-  }
+  });
   return copies;
 }
 
@@ -1563,6 +1563,8 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
     .then((m) => m.getProviderRegistry(cfg))
     .catch(() => null);
   const git = checkGit();
+  // Started with the wave so its two `which -a` spawns overlap it, not trail it.
+  const pathCopies = observePathCopies();
   const phmPath = Promise.resolve(findDoctorExecutable('phm'));
   const installed = phmPath.then(checkAshlrInstalled);
 
@@ -1600,7 +1602,7 @@ export async function runDoctor(cfg: AshlrConfig): Promise<DoctorReport> {
   checks.push(await git);
   const phm = await phmPath;
   checks.push(checkLocalBin(phm));
-  checks.push(checkPathReleases(await observePathCopies()));
+  checks.push(checkPathReleases(await pathCopies));
   checks.push(await installed);
   checks.push(checkConfig());
   checks.push(checkIndex());

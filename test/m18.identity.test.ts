@@ -188,6 +188,13 @@ describe('getIdentity — phantom binary not on PATH', () => {
     expect(id.tier).toBeNull();
     expect(id.team).toBeNull();
   });
+
+  it('spawns phantom once: a spawn error is not retried as plain text', () => {
+    let spawns = 0;
+    _spawnSyncImpl = () => { spawns++; return spawnNotFound(); };
+    getIdentity();
+    expect(spawns).toBe(1);
+  });
 });
 
 // ---------------------------------------------------------------------------
