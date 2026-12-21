@@ -154,11 +154,27 @@ function parseBody(body) {
   return typeof body === 'string' ? JSON.parse(body) : body;
 }
 
+export const READ_ATTEMPTS = 3;
+const transient = (status) => status === 0 || status === 429 || status >= 500;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Reads are idempotent, so a transient failure (network, 429, 5xx) is retried
+// before the pass gives up. One flaky read must not fail the daily run.
 async function apiGet(gh, path) {
-  const result = await gh(['api', '--method', 'GET', path]);
-  if (!result?.ok) return { ok: false, status: result?.status ?? 0, body: null };
-  try { return { ok: true, status: result.status ?? 200, body: parseBody(result.body) }; }
-  catch { return { ok: false, status: 0, body: null }; }
+  let last = { ok: false, status: 0, body: null };
+  for (let attempt = 1; attempt <= READ_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) await pause(250 * attempt);
+    let result;
+    try { result = await gh(['api', '--method', 'GET', path]); }
+    catch { result = null; }
+    if (result?.ok) {
+      try { return { ok: true, status: result.status ?? 200, body: parseBody(result.body) }; }
+      catch { last = { ok: false, status: 0, body: null }; continue; }
+    }
+    last = { ok: false, status: result?.status ?? 0, body: null };
+    if (!transient(last.status)) break;
+  }
+  return last;
 }
 
 function checksFrom(body) {
@@ -181,14 +197,22 @@ function checksFrom(body) {
   return { checks, total: body.total_count, page: runs.length };
 }
 
+// A commit that is still receiving check runs can change total_count between
+// pages. Re-read the whole listing once instead of treating that as unreadable.
 async function checkPages(gh, repo, sha) {
+  const first = await checkPagesOnce(gh, repo, sha);
+  return first.ok || !first.shifted ? first : checkPagesOnce(gh, repo, sha);
+}
+
+async function checkPagesOnce(gh, repo, sha) {
   const checks = [];
   let total = null;
   for (let page = 1; page <= PAGE_CAP; page += 1) {
     const reply = await apiGet(gh, `repos/${repo}/commits/${sha}/check-runs?per_page=100&page=${page}`);
     if (!reply.ok) return { ok: false };
     const parsed = checksFrom(reply.body);
-    if (!parsed || (Number.isSafeInteger(parsed.total) && total != null && parsed.total !== total)) return { ok: false };
+    if (!parsed) return { ok: false };
+    if (Number.isSafeInteger(parsed.total) && total != null && parsed.total !== total) return { ok: false, shifted: true };
     total = Number.isSafeInteger(parsed.total) ? parsed.total : null;
     checks.push(...parsed.checks);
     if (parsed.page < 100 || (total != null && checks.length >= total)) return { ok: true, checks, complete: true };

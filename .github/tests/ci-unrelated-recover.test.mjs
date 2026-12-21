@@ -349,6 +349,41 @@ test('an unreadable ruleset performs no recovery', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a transient read failure is retried', async () => {
+  const reader = route(apiMap());
+  let failures = 2;
+  const gh = async (args, input) => {
+    if (args.at(-1).includes(`/commits/${master}/check-runs`) && failures-- > 0) return { ok: false, status: 503, body: '' };
+    return reader.gh(args, input);
+  };
+  const loaded = await loadSnapshot(gh, REPO);
+  assert.equal(loaded.ok, true);
+  assert.equal(failures, -1);
+});
+
+test('a total that shifts between pages is re-read once', async () => {
+  const rows = (from, count) => Array.from({ length: count }, (_, i) => ({ ...checkRun(from + i, 'success'), name: `job ${from + i}` }));
+  const reader = route(apiMap());
+  let pass = 0;
+  const gh = async (args, input) => {
+    const path = args.at(-1);
+    if (!path.includes(`/commits/${master}/check-runs`)) return reader.gh(args, input);
+    const page = Number(/&page=(\d+)/.exec(path)[1]);
+    if (page === 1) { pass += 1; return { ok: true, status: 200, body: JSON.stringify({ total_count: pass === 1 ? 150 : 101, check_runs: rows(1, 100) }) }; }
+    return { ok: true, status: 200, body: JSON.stringify({ total_count: pass === 1 ? 151 : 101, check_runs: rows(101, 1) }) };
+  };
+  const loaded = await loadSnapshot(gh, REPO);
+  assert.equal(loaded.ok, true);
+  assert.equal(pass, 2);
+});
+
+test('a permanent read failure is not retried', async () => {
+  let calls = 0;
+  const gh = async () => { calls += 1; return { ok: false, status: 404, body: '' }; };
+  assert.equal((await loadSnapshot(gh, REPO)).ok, false);
+  assert.equal(calls, 2);
+});
+
 test('the sparse checkout includes every file the tests read', () => {
   const workflow = readFileSync(new URL('../workflows/unrelated-pr-recover.yml', import.meta.url), 'utf8');
   const block = workflow.match(/sparse-checkout: \|\n((?: {12}\S.*\n)+)/);
