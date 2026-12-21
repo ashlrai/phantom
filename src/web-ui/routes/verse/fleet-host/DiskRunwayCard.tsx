@@ -12,7 +12,13 @@ export function DiskRunwayCard({ visible }: { visible: boolean }) {
   const refetch = useRefetch(diskRunwayQuery);
   usePollWhileVisible(refetch, 30_000, { enabled: visible, refreshOnShow: false });
   const data = read.data;
-  if (!data) return null;
+  if (!data) {
+    if (read.status !== 'error') return null;
+    return <section className={styles.section} aria-label="Disk runway">
+      <h3 className={styles.title}>Disk runway</h3>
+      <p className={styles.muted} role="status" data-tone="warn">Disk runway could not be read. Free space and runway are unknown.</p>
+    </section>;
+  }
   const { forecast, lines } = data;
   const free = forecast.freeGb;
   const rate = forecast.consumptionGbPerHour;
