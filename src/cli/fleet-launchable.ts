@@ -343,7 +343,12 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     else if (!jobs.length) console.log('No jobs blocked on their preferred lane.');
     else for (const job of jobs) console.log(`${job.job} (${job.tier}) on ${job.lane}: ${job.reasons.join(', ').replaceAll('_', ' ')}. ${
       job.alternatives.length ? `Alternatives: ${job.alternatives.map(lane => `${lane.lane} (${lane.free} free)`).join(', ')}` : 'No eligible alternative with free capacity.'}`);
-    return jobs === null ? 2 : jobs.length ? 1 : 0;
+    if (!json && plan.statusFresh !== true) {
+      console.log(plan.statusAsOf === null
+        ? 'Status snapshot age unknown: status.json has no readable last_tick; failover results are historical and the current verdict is unknown.'
+        : `Status snapshot is stale or future-dated: last dispatcher tick ${plan.statusAsOf}; failover results are historical and the current verdict is unknown.`);
+    }
+    return plan.statusFresh !== true || jobs === null ? 2 : jobs.length ? 1 : 0;
   }
   if (json) console.log(JSON.stringify(report));
   else {
