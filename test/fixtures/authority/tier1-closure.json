@@ -2352,7 +2352,6 @@
     "src/core/resources/pacing.ts",
     "src/core/resources/pacing/horizon.ts",
     "src/core/resources/pacing/index.ts",
-    "src/core/resources/pacing/readings.ts",
     "src/core/resources/performance.ts",
     "src/core/resources/pool-bridge-evidence.ts",
     "src/core/resources/pool-cli-versions.ts",
