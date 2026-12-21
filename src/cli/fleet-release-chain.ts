@@ -9,7 +9,7 @@
  * signing marker `release-sign/autorun/sha-<sha>.rc`, the `Reason:`/`held`
  * line of the newest signing log, the release version in that log's name,
  * and the installed app version read through the existing update-status
- * reader (src/core/app-update-status.ts, #4195).
+ * reader (src/core/release/train.ts).
  *
  * READ-ONLY: it only stats and reads files under the runs dir and reads the
  * installed bundle plist — nothing signs, publishes, or writes.
@@ -19,7 +19,7 @@
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { readInstalledBundleVersion } from '../core/app-update-status.js';
+import { readInstalledBundleVersion } from '../core/release/train.js';
 import { readReleaseChainStatus, type ReleaseChainStatus } from '../core/fleet/release-chain-status.js';
 
 export const FLEET_RELEASE_CHAIN_USAGE = 'ashlr fleet release-chain [--runs-dir DIR] [--json]';

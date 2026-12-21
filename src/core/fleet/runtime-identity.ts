@@ -13,7 +13,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readInstalledBundleVersion } from '../app-update-status.js';
+import { readInstalledBundleVersion } from '../release/train.js';
 import { defaultStatePath } from './main-red-age.js';
 
 export const UNKNOWN = 'unknown';

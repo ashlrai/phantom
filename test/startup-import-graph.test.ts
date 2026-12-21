@@ -386,4 +386,18 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(startupClosure(['src/cli/today.ts']).files.size).toBeLessThan(180);
     expect(startupClosure(['src/cli/asks.ts']).files.size).toBeLessThan(125);
   });
+
+  it('keeps the desktop update verifier off readers of the installed app version', () => {
+    // readInstalledBundleVersion and versionNewer live in release/train.ts
+    // (builtins only); app-update-status.ts re-exports them. The runtime
+    // identity, tailnet peer and release-chain verbs were 156-158 modules,
+    // now 4-6.
+    for (const root of ['src/cli/fleet-runtime-identity.ts', 'src/cli/fleet-release-chain.ts', 'src/core/fleet/runtime-identity.ts']) {
+      const { files, packages } = startupClosure([root]);
+      expect(files, `${root} loads the desktop update verifier again`).not.toContain('src/core/desktop/qualified-update.ts');
+      expect(files).not.toContain('src/core/app-update-status.ts');
+      expect([...packages]).not.toContain('tar');
+    }
+    expect(startupClosure(['src/cli/fleet-runtime-identity.ts']).files.size).toBeLessThan(30);
+  });
 });
