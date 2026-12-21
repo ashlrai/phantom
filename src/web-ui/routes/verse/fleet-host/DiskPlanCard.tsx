@@ -12,7 +12,14 @@ export function DiskPlanCard({ visible }: { visible: boolean }) {
   // Folder scans are slow; poll gently.
   usePollWhileVisible(refetch, 300_000, { enabled: visible, refreshOnShow: false });
   const data = read.data;
-  if (!data) return null;
+  if (!data) {
+    // A 404 or malformed report reads as null data with no error: that stays hidden. Only a failed read says so.
+    if (read.status !== 'error') return null;
+    return <section className={styles.section} aria-label="Disk plan" title="GET /api/verse/fleet/memory/disk-plan · phm disk --plan --json">
+      <h3 className={styles.title}>Disk plan</h3>
+      <p className={styles.muted} role="status">Disk plan is unknown: the first reading failed. Retrying.</p>
+    </section>;
+  }
   const { report } = data;
   return <section className={styles.section} aria-label="Disk plan" title="GET /api/verse/fleet/memory/disk-plan · phm disk --plan --json">
     <h3 className={styles.title}>Disk plan</h3>
