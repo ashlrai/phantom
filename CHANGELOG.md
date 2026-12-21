@@ -16,6 +16,21 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.29](https://github.com/ashlrai/phantom/compare/v4.0.28...v4.0.29) (2026-12-21)
+
+
+### Changes
+
+* **RQ-LF-CONSOLIDATE-PHANTOM-1221152780:** RQ-LF-CONSOLIDATE-PHANTOM-1221152780 ([#14739](https://github.com/ashlrai/phantom/issues/14739)) ([ea6c938](https://github.com/ashlrai/phantom/commit/ea6c9384c383492f01de4d379a44c000c7ce7740))
+* **RQ-LF-PERF-PHANTOM-1221144717:** RQ-LF-PERF-PHANTOM-1221144717: bus readers load 91 fewer mod ([#14735](https://github.com/ashlrai/phantom/issues/14735)) ([c10dc93](https://github.com/ashlrai/phantom/commit/c10dc9370549da4304c8fdafced24dff3176c494))
+* **RQ-LF-PERF-PHANTOM-1221145031:** RQ-LF-PERF-PHANTOM-1221145031: perf, `phm fleet self-tick` r ([#14738](https://github.com/ashlrai/phantom/issues/14738)) ([35f7bc6](https://github.com/ashlrai/phantom/commit/35f7bc6beb8bc4b3dd55a01b653a7f5ae19555ed))
+* **RQ-LF-TESTGAP-PHANTOM-1221143896R2:** RQ-LF-TESTGAP-PHANTOM-1221143896R2 (recovery of RQ-LF-TESTGA ([#14740](https://github.com/ashlrai/phantom/issues/14740)) ([e2ee656](https://github.com/ashlrai/phantom/commit/e2ee656276a75f7cede022c50678ba1ffb324b81))
+* **RQ-LF-TESTGAP-PHANTOM-1221151266:** RQ-LF-TESTGAP-PHANTOM-1221151266 ([#14737](https://github.com/ashlrai/phantom/issues/14737)) ([d560f7b](https://github.com/ashlrai/phantom/commit/d560f7ba7765333f12068e367eb88d2c2f66f411))
+* **RQ-PHX-DISKSTALEC1695:** RQ-PHX-DISKSTALEC1695 ([#14732](https://github.com/ashlrai/phantom/issues/14732)) ([e667ad1](https://github.com/ashlrai/phantom/commit/e667ad162dd0fe3ce3f4e0413e0f5baf8e7c813d))
+* **RQ-PHX-LEADERREPLIESKEEPC1698:** RQ-PHX-LEADERREPLIESKEEPC1698 ([#14736](https://github.com/ashlrai/phantom/issues/14736)) ([6a28ac1](https://github.com/ashlrai/phantom/commit/6a28ac1489ee835fb68c58a24ee117110196143e))
+* **RQ-TELEMETRYFRESHQ8:** RQ-TELEMETRYFRESHQ8 ([#14734](https://github.com/ashlrai/phantom/issues/14734)) ([2b65ef8](https://github.com/ashlrai/phantom/commit/2b65ef831269415e60f0404495d84d991a7e77c3))
+* **RQ-UPKEEP-DOCS-phantom-20261221:** RQ-UPKEEP-DOCS-phantom-20261221 ([#14731](https://github.com/ashlrai/phantom/issues/14731)) ([b2e4b42](https://github.com/ashlrai/phantom/commit/b2e4b42687c5beaf596dcfad9e3c345352691d18))
+
 ## [Unreleased]
 
 ### Documentation
