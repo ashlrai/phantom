@@ -291,37 +291,21 @@ export function getIdentity(): Identity {
 
   // ── 1. Cloud status: login state + user + tier ────────────────────────────
   //
-  // The first probe is `phantom cloud status` itself — a spawn error here
-  // (ENOENT when phantom is absent) degrades to notLoggedIn below, so no
-  // separate `--version` presence check is needed.
-  //
-  //
-  // Try --json first; fall back to plain text.  Both paths go through the
-  // same parser which handles JSON then falls back to human-text heuristic.
+  // One `--json` probe; parseCloudStatus also reads plain-text output. A spawn
+  // error (ENOENT when phantom is absent, or a timeout) degrades to
+  // notLoggedIn below. A second `phantom cloud status` spawn after a spawn
+  // error could not succeed (nothing to run, or the same hang), so there is none.
   let loggedIn = false;
   let user: string | null = null;
   let tier: string | null = null;
 
   {
-    // First attempt: structured JSON output.
     const { stdout: jsonOut, error: jsonErr } = runPhantom(['cloud', 'status', '--json']);
     if (jsonErr === undefined && jsonOut.trim().length > 0) {
       const parsed = parseCloudStatus(jsonOut);
       loggedIn = parsed.loggedIn;
       user = parsed.user;
       tier = parseTier(jsonOut);
-    }
-
-    // If JSON probe gave nothing useful, try plain text.
-    if (!loggedIn && jsonErr !== undefined) {
-      const { stdout: txtOut, stderr: txtErr } = runPhantom(['cloud', 'status']);
-      const combined = txtOut + txtErr;
-      if (combined.trim().length > 0) {
-        const parsed = parseCloudStatus(combined);
-        loggedIn = parsed.loggedIn;
-        user = parsed.user;
-        // Tier not available from plain text — stays null.
-      }
     }
   }
 
@@ -336,14 +320,6 @@ export function getIdentity(): Identity {
     const { stdout: jsonOut, error: jsonErr } = runPhantom(['team', 'list', '--json']);
     if (jsonErr === undefined && jsonOut.trim().length > 0) {
       team = parseTeamName(jsonOut);
-    }
-
-    // Fallback: plain text team list.
-    if (team === null && jsonErr !== undefined) {
-      const { stdout: txtOut } = runPhantom(['team', 'list']);
-      if (txtOut.trim().length > 0) {
-        team = parseTeamName(txtOut);
-      }
     }
   }
 
