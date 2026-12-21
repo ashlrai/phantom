@@ -11,8 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdFleetSelfTick } from '../src/cli/fleet-self-tick.js';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cmdFleetSelfTick, loadSelfTickPass } from '../src/cli/fleet-self-tick.js';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
@@ -153,6 +153,8 @@ const fakeNotices: SelfTickStep = async () => ({ exitCode: 0, output: JSON.strin
 const quietSweep = { steps: { 'order-notices': fakeNotices, 'landed-sweep': fakeSweep } };
 
 describe('fleet self-tick', () => {
+  // The step verbs load lazily on the first pass; load them here, not inside the first test.
+  beforeAll(() => loadSelfTickPass(), 60_000);
   it('resolves through the fleet convention and owns its --help', async () => {
     expect(resolveFleetSubcommand('self-tick'))
       .toEqual({ module: './fleet-self-tick.js', exportName: 'cmdFleetSelfTick' });

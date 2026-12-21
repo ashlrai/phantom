@@ -45,27 +45,11 @@ import {
 } from './local-store-lock.js';
 import { noticeOverdueSlackRequests, noticeOverdueTeammateTexts } from '../comms/teammate-overdue.js';
 import { appendSelfTickLine, writeSelfTickLast } from './self-tick-last.js';
+import { SELF_TICK_STEP_ORDER, type SelfTickStepName } from './self-tick-hooks.js';
 
-export type SelfTickStepName = 'reset-release' | 'lane-autohold' | 'planner-tick' | 'inbox-acks' | 'owner-live' | 'order-notices' | 'board-notify' | 'recheck-record' | 'needs-triage' | 'teammate-overdue' | 'landed-sweep' | 'stray-stop' | 'meter-incident' | 'waste-incident' | 'cos-work';
-/** Fixed execution order — release first so the planner sees freed slots; cos-work last. */
-export const SELF_TICK_STEP_ORDER: readonly SelfTickStepName[] = [
-  'reset-release',
-  'lane-autohold',
-  'stray-stop',
-  'meter-incident',
-  'planner-tick',
-  'inbox-acks',
-  'owner-live',
-  'order-notices',
-  'board-notify',
-  'recheck-record',
-  'needs-triage',
-  'waste-incident',
-  'teammate-overdue',
-  'landed-sweep',
-  // A model turn must never delay release, planner, acks, notices or the sweep.
-  'cos-work',
-];
+// The step names and their order live in the import-free self-tick-hooks.ts leaf, so the
+// read-only last-run reader (self-tick-last.ts) does not load this runner's graph.
+export { SELF_TICK_STEP_ORDER, type SelfTickStepName };
 /** Lock path relative to the runs dir, under the queue/ directory. */
 export const SELF_TICK_LOCK = 'queue/self-tick.lock';
 
