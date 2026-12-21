@@ -17,7 +17,6 @@ import { openDockPane } from '../dock/dock-store.js';
 import { agentBusPageQuery } from '../fleet-bus/agent-bus-queries.js';
 import { fleetOrgMapQuery } from '../fleet/org-map-query.js';
 import { advanceCores, fresh, isFleetCompute, isFleetSessionMap, loadRatio, type CoreHistory, type MapSession } from './compute-model.js';
-import type { FleetLaneView } from '../../../../core/fleet/lane-console.js';
 import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
 import { Switch } from '../../../components/primitives/Switch.js';
 import { SkeletonCard, SkeletonLine } from '../../../components/primitives/Skeleton.js';
@@ -55,25 +54,6 @@ const HEAT_WARM = 0.7;
 const HEAT_HOT = 0.999;
 export function heatBand(ratio: number): 'hot' | 'warm' | 'cool' {
   return ratio >= 1 ? 'hot' : ratio >= HEAT_WARM ? 'warm' : 'cool';
-}
-
-/**
- * Does a lane card have anything to show? With no reading at all it is one
- * honest line ("No readings yet …") instead of five separate "unknown"s; any
- * single known value brings back the full card, so nothing known is hidden.
- */
-export function laneHasReadings(
-  lane: {
-    liveJobs?: FleetLaneView['liveJobs'];
-    slotTarget?: FleetLaneView['slotTarget'];
-    hold?: FleetLaneView['hold'];
-    credit: Pick<FleetLaneView['credit'], 'resetAt' | 'observedAt'>;
-  },
-  compute: FleetCompute['lanes'][string] | undefined,
-): boolean {
-  return lane.liveJobs != null || lane.slotTarget != null || lane.hold != null
-    || compute?.hardCap != null || compute?.quotaOk != null
-    || lane.credit.resetAt != null || lane.credit.observedAt != null;
 }
 
 /** The lane card's edge colour. A hold outranks quota; a lane with neither reading stays unknown, never green. */

@@ -17,7 +17,7 @@ import {
   until,
 } from './needs-you-model.js';
 import { CLAUDE_CONTEXT_SEAT, CODEX_CONTEXT_SEAT, LOCAL_SEAT_V2 } from '../seat-fixtures.test-support.js';
-import { canGoBack, canGoForward, cycleRecent, EMPTY_NAV_HISTORY, NAV_HISTORY_LIMIT, pushNav, stepNav } from './nav-history.js';
+import { cycleRecent, EMPTY_NAV_HISTORY, NAV_HISTORY_LIMIT, pushNav, stepNav } from './nav-history.js';
 import { activity, approvalNeed, chatFailedNeed, vetoNeed } from './shell-fixtures.test-support.js';
 
 function item(kind: NeedsYouItem['kind'], over: Partial<NeedsYouItem> = {}): NeedsYouItem {
@@ -164,13 +164,13 @@ describe('nav history', () => {
     expect(h.entries[1]).toEqual({ section: 'fleet', sessionId: null });
     h = pushNav(h, { section: 'mind', sessionId: null });
     h = stepNav(h, -1)!.history;
-    expect(canGoForward(h)).toBe(true);
+    expect(stepNav(h, 1)).not.toBeNull();
     h = pushNav(h, { section: 'growth', sessionId: null });
     expect(h.entries.map((e) => e.section)).toEqual(['command', 'fleet', 'growth']);
-    expect(canGoForward(h)).toBe(false);
+    expect(stepNav(h, 1)).toBeNull();
     for (let i = 0; i < NAV_HISTORY_LIMIT + 10; i += 1) h = pushNav(h, { section: i % 2 ? 'fleet' : 'mind', sessionId: null });
     expect(h.entries).toHaveLength(NAV_HISTORY_LIMIT);
-    expect(canGoBack(h)).toBe(true);
+    expect(stepNav(h, -1)).not.toBeNull();
   });
 
   it('refines "Chat, nothing open" into the chat that opened', () => {

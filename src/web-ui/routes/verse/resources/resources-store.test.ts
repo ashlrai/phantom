@@ -12,7 +12,6 @@ import {
   setResourcesBar,
   setResourcesCompact,
   setResourcesSummary,
-  toggleResources,
 } from './resources-store.js';
 
 beforeEach(() => {
@@ -29,12 +28,12 @@ describe('resources-store', () => {
     expect(getResourcesUi()).toMatchObject({ open: false, pinned: false, summary: null });
   });
 
-  it('opens, closes and toggles', () => {
+  it('opens and closes', () => {
     openResources();
     expect(getResourcesUi().open).toBe(true);
-    toggleResources();
+    closeResources();
     expect(getResourcesUi().open).toBe(false);
-    toggleResources();
+    openResources();
     closeResources();
     expect(getResourcesUi().open).toBe(false);
   });

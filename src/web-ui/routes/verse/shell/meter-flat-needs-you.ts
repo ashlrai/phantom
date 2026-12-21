@@ -7,7 +7,7 @@ const METER_FLAT_KIND = 'meter-flat';
 const TITLE_MAX = 120;
 const URGENT_MINUTES = 60;
 
-/** The same newest-100 window the rail chip reads; reuses the bus routes, adds none. */
+/** The newest-100 window of the bus; reuses the bus routes, adds none. */
 export const meterFlatBusQuery: QueryDef<AgentBusReceipt[]> = {
   key: 'verse-meter-flat-bus',
   fetch: async signal => {

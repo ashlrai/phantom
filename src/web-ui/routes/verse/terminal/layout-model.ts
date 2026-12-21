@@ -165,11 +165,6 @@ export function setArrangement(layout: TerminalLayout, groupId: string, directio
   return { ...layout, groups: layout.groups.map((g) => (g.id === groupId ? { ...g, direction } : g)) };
 }
 
-/** Row → column → grid → row. */
-export function nextArrangement(direction: GroupArrangement): GroupArrangement {
-  return ARRANGEMENTS[(ARRANGEMENTS.indexOf(direction) + 1) % ARRANGEMENTS.length]!;
-}
-
 /** Zoom the focused pane to fill its group, or put it back. A single pane never zooms. */
 export function toggleZoom(layout: TerminalLayout, groupId: string): TerminalLayout {
   const group = layout.groups.find((g) => g.id === groupId);
@@ -232,13 +227,6 @@ export function neighborPane(group: Pick<TerminalGroup, 'panes' | 'direction'>, 
     if (!best || primary < best.primary || (primary === best.primary && secondary < best.secondary)) best = { id: c.id, primary, secondary };
   }
   return best?.id ?? null;
-}
-
-/** The next / previous pane in order, wrapping. */
-export function cyclePane(group: Pick<TerminalGroup, 'panes'>, from: string, delta: 1 | -1): string {
-  const i = group.panes.indexOf(from);
-  if (i < 0) return group.panes[0] ?? from;
-  return group.panes[(i + delta + group.panes.length) % group.panes.length]!;
 }
 
 export function setMode(layout: TerminalLayout, tabId: string, mode: LeafMode): TerminalLayout {

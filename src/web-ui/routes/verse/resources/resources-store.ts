@@ -77,10 +77,6 @@ export function closeResources(): void {
   patch({ open: false });
 }
 
-export function toggleResources(): void {
-  patch({ open: !state.open });
-}
-
 export function setResourcesPinned(pinned: boolean): void {
   patch({ pinned });
 }

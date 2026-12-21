@@ -28,10 +28,8 @@ import {
   loadLayout,
   MAX_PANES_PER_GROUP,
   arrangementAfterSplit,
-  cyclePane,
   gridShape,
   neighborPane,
-  nextArrangement,
   paneCells,
   setArrangement,
   toggleZoom,
@@ -230,8 +228,6 @@ describe('layout: tabs and splits', () => {
     expect(neighborPane({ panes: ['a', 'b'], direction: 'row' }, 'a', 'right')).toBe('b');
     expect(neighborPane({ panes: ['a', 'b'], direction: 'row' }, 'a', 'down')).toBeNull();
     expect(neighborPane({ panes: ['a', 'b'], direction: 'column' }, 'b', 'up')).toBe('a');
-    expect(cyclePane({ panes: ['a', 'b', 'c'] }, 'c', 1)).toBe('a');
-    expect(nextArrangement('row')).toBe('column');
     expect(arrangementAfterSplit('row', 2, 'row')).toBe('row');
     expect(arrangementAfterSplit('row', 1, 'column')).toBe('column');
   });

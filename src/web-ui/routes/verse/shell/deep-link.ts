@@ -67,13 +67,6 @@ export function parseTerminalLink(href: string): TerminalLink | null {
   return match ? { tabId: match[1]!, blockId: match[2] ?? null } : null;
 }
 
-/** The `verse://terminal/<tab>[/<block>]` link of a tab (a block id that is not one is left off). */
-export function terminalLinkUrl(tabId: string, blockId?: string | null): string {
-  if (!TERMINAL_TAB_ID_RE.test(tabId)) throw new RangeError('not a terminal tab id');
-  const block = blockId && TERMINAL_BLOCK_ID_RE.test(blockId) ? `/${blockId}` : '';
-  return `verse://terminal/${tabId}${block}`;
-}
-
 /** Read a link from a query string (`?chat=…&pane=…`, `?terminal=…&block=…`); null when it names nothing valid. */
 export function parseDeepLink(search: string): VerseDeepLink | null {
   let params: URLSearchParams;

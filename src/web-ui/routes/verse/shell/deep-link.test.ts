@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { activateDockChat, getDockState, openPaneInChat, resetDockStore } from '../dock/dock-store.js';
 import { parseDesktopCommand } from './command-keys.js';
-import { consumeDeepLink, deepLinkUrl, hasDeepLink, parseDeepLink, parseTerminalLink, terminalLinkUrl } from './deep-link.js';
+import { consumeDeepLink, deepLinkUrl, hasDeepLink, parseDeepLink, parseTerminalLink } from './deep-link.js';
 
 describe('parseDeepLink', () => {
   it('reads a chat, a pane, or both — and renames a legacy pane id', () => {
@@ -97,14 +97,6 @@ describe('terminal links (3.15)', () => {
     ]) {
       expect(parseTerminalLink(bad), bad).toBeNull();
     }
-  });
-
-  it('writes the link a parse reads back, leaving a bad block off and refusing a bad tab', () => {
-    expect(terminalLinkUrl('t-ab12')).toBe('verse://terminal/t-ab12');
-    expect(terminalLinkUrl('t-ab12', 'b-7')).toBe('verse://terminal/t-ab12/b-7');
-    expect(terminalLinkUrl('t-ab12', 'b-nope')).toBe('verse://terminal/t-ab12');
-    expect(parseTerminalLink(terminalLinkUrl('t-ab12', 'b-7'))).toEqual({ tabId: 't-ab12', blockId: 'b-7' });
-    expect(() => terminalLinkUrl('../x')).toThrow(RangeError);
   });
 
   it('reads ?terminal=<tab>&block=<block>, keeping the old forms exactly as they were', () => {

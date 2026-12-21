@@ -11,7 +11,6 @@ import {
   DOCK_PANE_IDS,
   dockPresentation,
   clampDockHeight,
-  isDockPaneId,
   normalizePaneId,
   sanitizeDockState,
   VERSE_UI_STORAGE_KEY,
@@ -37,9 +36,9 @@ describe('dock panes', () => {
   });
 
   it('accepts any well-formed id (a unit may register it later) and renames legacy ones', () => {
-    expect(isDockPaneId('terminal')).toBe(true);
-    expect(isDockPaneId('test-runner')).toBe(true);
-    for (const bad of ['', 'Browser', '9lives', 'a b', 'x'.repeat(41), 7, null]) expect(isDockPaneId(bad), String(bad)).toBe(false);
+    expect(normalizePaneId('terminal')).toBe('terminal');
+    expect(normalizePaneId('test-runner')).toBe('test-runner');
+    for (const bad of ['', 'Browser', '9lives', 'a b', 'x'.repeat(41), 7, null]) expect(normalizePaneId(bad), String(bad)).toBeNull();
     expect(normalizePaneId('preview')).toBe('browser');
     expect(normalizePaneId('files')).toBe('files');
     expect(normalizePaneId('Not!')).toBeNull();

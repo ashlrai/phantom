@@ -110,16 +110,6 @@ export function narrowSendResult(raw: unknown): LeaderSendResult | null {
   return { message, reply: narrowMessage(raw['reply']), directive: narrowDirective(raw['directive']) };
 }
 
-/**
- * POST /actions/<id>/approve → the approval's thread messages (Mason's
- * approval and the Leader's acknowledgement), readable ones only.
- */
-export function narrowApprovalThread(raw: unknown): LeaderThreadMessage[] {
-  if (!isRecord(raw) || !isRecord(raw['thread'])) return [];
-  const t = raw['thread'];
-  return [narrowMessage(t['message']), narrowMessage(t['reply'])].filter((m): m is LeaderThreadMessage => m !== null);
-}
-
 // ---------------------------------------------------------------------------
 // Optimistic sends and the merge
 // ---------------------------------------------------------------------------

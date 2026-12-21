@@ -22,7 +22,6 @@ import {
   searchSessions,
   setSessionContextMode,
   updatePreferences,
-  verseContextFitQuery,
   versePreferencesQuery,
   verseProjectMemoryQuery,
   writeProjectMemory,
@@ -231,7 +230,6 @@ describe('context fit', () => {
     const { calls } = installFetch(() => json(fit));
     await fetchContextFit({ projectPath: '/a' });
     expect(calls[0]!.path).toBe('/api/verse/context-fit?projectPath=%2Fa');
-    expect(verseContextFitQuery({ projectPath: '/a' }).key).toBe('verse-context-fit:/api/verse/context-fit?projectPath=%2Fa');
   });
 });
 
