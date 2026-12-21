@@ -16,10 +16,10 @@
  * shape docs/VERSE-WORKSPACES.md §3 rules out, and it should be impossible to
  * write by accident at this layer too.
  */
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const MCP_SNAPSHOT_KEY = 'verse-mcp-snapshot';
 export const MCP_CLI_HEALTH_KEY = 'verse-mcp-cli-health';
@@ -77,12 +77,8 @@ export class McpLockedError extends Error {
   }
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new McpLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(McpLockedError, path, body);
 }
 
 /** The spec an operator typed. Env VALUES are real here and only here. */

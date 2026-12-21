@@ -12,8 +12,8 @@
  * Everything is injectable (`ComputerApi`) so the runner and the component
  * are tested on fakes.
  */
-import { getMutationToken, hasMutationHold, touchMutationHold } from '../../../data/auth-store.js';
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
+import { hasMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import {
   VERSE_COMPUTER_COMMANDS_PATH,
   VERSE_COMPUTER_KILL_PATH,
@@ -25,6 +25,7 @@ import {
   type VerseComputerState,
 } from '../../../../core/verse/computer-types.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 /** The long-poll's server-side wait (the route caps it at 20 s). */
 export const COMPUTER_POLL_WAIT_MS = 20_000;
@@ -45,12 +46,8 @@ export interface ComputerApi {
   canWrite(): boolean;
 }
 
-async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token, signal);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body, signal);
 }
 
 export function isCommandGone(err: unknown): boolean {

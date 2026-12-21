@@ -14,12 +14,12 @@
  */
 import type { VerseAppsResponse, VerseTerminalListResponse } from '../../../../core/verse/workbench-types.js';
 import { VERSE_APPS_PATH, VERSE_TERMINAL_PATH } from '../../../../core/verse/workbench-types.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { refetchQuery } from '../../../data/cache.js';
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { oneShotFetcher } from '../health/health-queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const APPS_KEY = 'verse-apps';
 export const TERMINAL_STATUS_KEY = 'verse-terminal-status';
@@ -57,12 +57,8 @@ export const terminalStatusQuery: QueryDef<OptionalResult<VerseTerminalListRespo
   fetch: (signal) => optional<VerseTerminalListResponse>(VERSE_TERMINAL_PATH, signal),
 };
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 /** Re-ask the login shell for PATH and re-probe every row; every reader sees the result. */

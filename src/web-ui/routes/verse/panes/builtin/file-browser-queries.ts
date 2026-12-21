@@ -10,22 +10,17 @@
  * unlock dialog. `signal` reaches apiPost so a collapsed pane or a newer
  * click can cancel a read still in flight.
  */
-import { apiPost } from '../../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../../data/auth-store.js';
 import { VerseMutationLockedError } from '../../verse-queries.js';
 import type {
   VerseFileBrowseResponse,
   VerseFileReadResponse,
 } from '../../../../../core/verse/workbench-types.js';
+import { postWithHeldToken } from '../../../../data/held-token-post.js';
 
 const FILES_API = '/api/verse/files';
 
-async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token, signal);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body, signal);
 }
 
 /** One directory of one chat root. `path` is '' (or omitted) for the root itself. */

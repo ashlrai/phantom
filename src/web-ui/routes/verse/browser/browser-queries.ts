@@ -6,8 +6,8 @@
  *
  * Everything is injectable (`BrowserApi`) so the panel's tests run on fakes.
  */
-import { getMutationToken, hasMutationHold, touchMutationHold } from '../../../data/auth-store.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { hasMutationHold } from '../../../data/auth-store.js';
+import { apiGet } from '../../../data/client.js';
 import {
   VERSE_BROWSER_ACCESS_PATH,
   VERSE_BROWSER_ALLOWANCE_PATH,
@@ -26,6 +26,7 @@ import { VERSE_PREVIEW_TARGETS_PATH } from '../../../../core/verse/workbench-typ
 import type { VerseAttachment, VerseAttachmentUpload } from '../../../../core/verse/workbench-types.js';
 import { uploadAttachment } from '../composer/composer-queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export interface BrowserApi {
   policy(sessionId: string, signal?: AbortSignal): Promise<VerseBrowserPolicy>;
@@ -48,12 +49,8 @@ export interface BrowserApi {
 
 const q = (params: Record<string, string>): string => new URLSearchParams(params).toString();
 
-async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token, signal);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body, signal);
 }
 
 export const browserApi: BrowserApi = {

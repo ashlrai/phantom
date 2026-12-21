@@ -29,7 +29,7 @@ import type {
   VerseSessionMetaUpdate,
 } from '../../../core/verse/workbench-types.js';
 import { VERSE_ACTIVITY_PATH, VERSE_ACTIVITY_SEEN_PATH, VERSE_SESSION_META_PATH } from '../../../core/verse/workbench-types.js';
-import { getMutationToken, touchMutationHold } from '../../data/auth-store.js';
+import { getMutationToken } from '../../data/auth-store.js';
 import { ApiError, apiGet, apiPost } from '../../data/client.js';
 import { invalidate } from '../../data/cache.js';
 import type { QueryDef } from '../../data/queries.js';
@@ -37,6 +37,7 @@ import type { QueryDef } from '../../data/queries.js';
 // The bootstrap read has a module of its own (the phone app's first paint
 // needs it without the rest of this file); re-exported here unchanged.
 import { VERSE_BOOTSTRAP_KEY } from './verse-bootstrap-query.js';
+import { postWithHeldToken } from '../../data/held-token-post.js';
 export { VERSE_BOOTSTRAP_KEY, verseBootstrapQuery } from './verse-bootstrap-query.js';
 export const VERSE_SESSIONS_KEY = 'verse-sessions';
 
@@ -60,12 +61,8 @@ export class VerseMutationLockedError extends Error {
   }
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 /** Sidebar + resources panel both read these; refresh them after any write. */

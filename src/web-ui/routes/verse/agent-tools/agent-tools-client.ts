@@ -5,8 +5,7 @@
  * `VerseMutationLockedError` when none is held; reads carry the read-client
  * proof. Injectable (`AgentToolsApi`) so components test on fakes.
  */
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { apiGet } from '../../../data/client.js';
 import {
   VERSE_MCP_ACTIVITY_PATH,
   VERSE_MCP_CONFIRM_PATH,
@@ -21,6 +20,7 @@ import {
   type VerseMcpConfirmAnswer,
 } from '../../../../core/verse/verse-mcp-types.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export interface AgentToolsApi {
   state(sessionId: string, signal?: AbortSignal): Promise<VerseAgentToolsState>;
@@ -34,12 +34,8 @@ export interface AgentToolsApi {
 
 const q = (params: Record<string, string>): string => new URLSearchParams(params).toString();
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 export const agentToolsApi: AgentToolsApi = {

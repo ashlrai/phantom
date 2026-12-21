@@ -14,9 +14,8 @@
 import type { CreateBotRequest, CreateBotResult } from '../../core/agents/bot-templates.js';
 import type { OnboardLocalModelsResult } from '../../core/onboard.js';
 import { emitAgentDecision } from './agent-decisions.js';
-import { apiPost } from './client.js';
-import { getMutationToken, touchMutationHold } from './auth-store.js';
 import { invalidate, invalidatePrefix } from './cache.js';
+import { postWithHeldToken } from './held-token-post.js';
 
 class MissingMutationTokenError extends Error {
   constructor() {
@@ -25,12 +24,8 @@ class MissingMutationTokenError extends Error {
   }
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new MissingMutationTokenError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(MissingMutationTokenError, path, body);
 }
 
 export async function pauseFleet(): Promise<void> {

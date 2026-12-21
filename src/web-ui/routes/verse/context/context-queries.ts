@@ -42,13 +42,14 @@ import type {
   VerseProjectMemoryWrite,
   VerseSearchResponse,
 } from '../../../../core/verse/types.js';
-import { getMutationToken, reportSessionExpired, getReadClientProof, touchMutationHold } from '../../../data/auth-store.js';
+import { reportSessionExpired, getReadClientProof } from '../../../data/auth-store.js';
 import { invalidate, invalidatePrefix } from '../../../data/cache.js';
-import { ApiError, apiPost } from '../../../data/client.js';
+import { ApiError } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { invalidateVerseLists, verseSessionPath, VERSE_SESSIONS_KEY, VerseMutationLockedError } from '../verse-queries.js';
 import { setVerseSession } from '../verse-store.js';
 import { asClause } from '../autonomy/format.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const VERSE_PREFERENCES_KEY = 'verse-preferences';
 /** Prefix of every per-project memory key; `invalidatePrefix` reaches all of them. */
@@ -95,12 +96,8 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseMutationLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseMutationLockedError, path, body);
 }
 
 function withQuery(path: string, params: URLSearchParams): string {

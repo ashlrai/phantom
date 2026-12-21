@@ -29,8 +29,7 @@
  *     `setKill(true)` and therefore the emergency stop wearing a quieter name
  *     (see the header of DaemonControls.tsx).
  */
-import { ApiError, apiGet, apiPost } from '../../../data/client.js';
-import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { useRefetch } from '../../../data/hooks.js';
@@ -44,6 +43,7 @@ import type {
   OvernightStopRule,
 } from './overnight-contract.js';
 import { projectOvernight } from './overnight-model.js';
+import { postWithHeldToken } from '../../../data/held-token-post.js';
 
 export const VERSE_OVERNIGHT_KEY = 'verse-overnight';
 export const OVERNIGHT_PATH = '/api/verse/overnight';
@@ -93,12 +93,8 @@ export const overnightQuery: QueryDef<OptionalFleetRead<OvernightStatus>> = {
 // Writes
 // ---------------------------------------------------------------------------
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const token = getMutationToken();
-  if (!token) throw new VerseControlLockedError();
-  const result = await apiPost<T>(path, body, token);
-  touchMutationHold();
-  return result;
+function post<T>(path: string, body: unknown): Promise<T> {
+  return postWithHeldToken<T>(VerseControlLockedError, path, body);
 }
 
 function invalidateOvernight(): void {
