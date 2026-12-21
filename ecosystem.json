@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-20T15:14:20.090Z",
+  "asOf": "2026-12-21T18:54:39.087Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
     "stars": 57,
-    "commits": 27256,
+    "commits": 27262,
     "forks": 30
   },
   "repos": [
@@ -16,9 +16,9 @@
       "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
       "stars": 10,
       "forks": 6,
-      "commits": 15757,
+      "commits": 15759,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-19T22:44:27Z"
+      "pushedAt": "2026-12-21T07:20:41Z"
     },
     {
       "repo": "phantom-secrets",
@@ -26,9 +26,9 @@
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
       "stars": 20,
       "forks": 5,
-      "commits": 1754,
+      "commits": 1755,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-19T21:46:22Z"
+      "pushedAt": "2026-12-21T14:25:05Z"
     },
     {
       "repo": "locus",
@@ -36,9 +36,9 @@
       "description": "Identity plane for coding agents: wrong account, impossible. Multi-account MCP/CLI bindings so agents never act in the wrong tenant. Works with Phantom: phm.dev",
       "stars": 4,
       "forks": 2,
-      "commits": 1321,
+      "commits": 1324,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-19T18:40:33Z"
+      "pushedAt": "2026-12-21T14:24:39Z"
     },
     {
       "repo": "lexicon",
@@ -58,7 +58,7 @@
       "forks": 3,
       "commits": 2517,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-20T00:01:48Z"
+      "pushedAt": "2026-12-21T06:04:05Z"
     },
     {
       "repo": "ashlr-stack",
@@ -68,7 +68,7 @@
       "forks": 2,
       "commits": 1962,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-19T21:41:35Z"
+      "pushedAt": "2026-12-21T14:24:24Z"
     },
     {
       "repo": "ashlr-plugin",
@@ -78,7 +78,7 @@
       "forks": 4,
       "commits": 2123,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-20T00:03:56Z"
+      "pushedAt": "2026-12-21T14:24:34Z"
     },
     {
       "repo": "ashlr-core-efficiency",
