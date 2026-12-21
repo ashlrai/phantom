@@ -16,6 +16,13 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.28](https://github.com/ashlrai/phantom/compare/v4.0.27...v4.0.28) (2026-12-21)
+
+
+### Changes
+
+* **FIXUP-CI-phantom-unrelated-pr-recover-129783:** FIXUP-CI Unrelated PR recovery (run 50594129783) ([#14724](https://github.com/ashlrai/phantom/issues/14724)) ([ca30192](https://github.com/ashlrai/phantom/commit/ca3019202c99f82443c290d146c663130d14ec9a))
+
 ## [Unreleased]
 
 ### Documentation
