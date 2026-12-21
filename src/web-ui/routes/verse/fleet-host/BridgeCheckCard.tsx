@@ -1,5 +1,6 @@
 import { Button } from '../../../components/primitives/index.js';
 import { useQuery, useRefetch, useRefresh } from '../../../data/hooks.js';
+import { teamPaneReadState } from '../fleet-team/team-pane-read.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { bridgeCheckAsOf, bridgeCheckHeadline, bridgeClaimsLine, bridgeRuntimeLine, parseBridgeCheck, sectionFailing, type BridgeCheckView } from './bridge-check-model.js';
 import { bridgeCheckQuery } from './bridge-check-query.js';
@@ -28,12 +29,16 @@ export function BridgeCheckCard({ visible }: { visible: boolean }) {
   usePollWhileVisible(refetch, 30_000, { enabled: visible, refreshOnShow: false });
   if (!visible) return null;
   const view = read.data ? parseBridgeCheck(read.data) : null;
+  const readState = teamPaneReadState({ status: read.status, hasData: view !== null, error: read.error, updatedAt: read.updatedAt, nowMs: Date.now() });
   return <section className={styles.section} aria-label="Bridge check">
-    {read.status === 'error' ? <p className={styles.muted}>Bridge: unknown (read failed)</p>
+    {view ? <>
+      {readState.failureNote ? <p className={styles.muted} role="status">{readState.failureNote}</p> : null}
+      <BridgeCheckBody view={view} />
+    </>
+      : read.status === 'error' ? <p className={styles.muted}>Bridge: unknown (read failed)</p>
       : read.data === null ? <p className={styles.muted}>The bridge check API has not landed in this build yet.</p>
       : read.data === undefined ? <p className={styles.muted} role="status">Reading bridge check…</p>
-      : view === null ? <p className={styles.muted}>Bridge: unknown (unexpected report shape)</p>
-      : <BridgeCheckBody view={view} />}
+      : <p className={styles.muted}>Bridge: unknown (unexpected report shape)</p>}
     <Button size="sm" onClick={refresh} aria-label="Refresh bridge check">Refresh</Button>
   </section>;
 }
