@@ -428,8 +428,20 @@ expire after 30 minutes. Unknown counts are `null`, measured zero stays `0`, and
 time. Stale lane running, queued, available and merge values are `null` in the
 outer projection too. The snapshot caps displayed lane rows at 16 and reports
 `laneActivityTruncated`; fleet activity totals use all lanes before that cap.
+The `telemetry` object reports dispatcher and jobs-ledger freshness, each with
+`state`, `observedAt`, `observedVia`, `ageMs` and `maxAgeMs`, plus plain-language
+`warnings` with source and state codes. The dispatcher tick expires after 60
+seconds and the jobs ledger after one hour. The ledger uses its newest validated
+event time, or the file's modification time for a completely empty ledger.
+Missing, degraded, undated, stale or future-dated ledger evidence makes
+`publishedLastHour` unknown (`null`). A fresh ledger with no publications
+reports `0`. The existing publication display cap also leaves the total unknown.
 This read-only command uses `ASHLR_RUNS_DIR` when configured.
 Journal prose and guardian repo labels are omitted from this measurements view.
+
+Acceptance: as simple and intuitive as possible, fewer steps, plain words,
+one obvious path, and every human surface backed by a typed API or CLI
+that agents can use (code-first, agent-native).
 
 ### Machine load
 

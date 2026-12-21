@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -33,6 +33,7 @@ async function fixture(lastTick = now, paused: boolean | string = false, admissi
   await writeFile(join(root, 'queue/ready.tsv'), 'job-a\tphantom\tshed\twork\tfixture\n');
   await writeFile(join(root, 'queue/claimed.tsv'), 'job-b\tshed\twork\t12:00\t1767268800\n');
   await writeFile(join(root, 'metrics/jobs.jsonl'), '');
+  await utimes(join(root, 'metrics/jobs.jsonl'), new Date(now), new Date(now));
   return fleetStatusApi(root, () => now);
 }
 
