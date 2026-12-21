@@ -123,3 +123,27 @@ describe('config error guidance', () => {
     expect(/^\s+at .*config/m.test(String(result.stderr))).toBe(debug);
   });
 });
+
+describe('core verb refusals say what is missing and what to run', () => {
+  it('config get and set without a key or value', () => {
+    const get = run(['config', 'get']);
+    expect(get.status).toBe(2);
+    expect(get.stderr).toContain('Missing the setting name: run `phm config list` to see settings, then e.g. `phm config get editor`.');
+    const set = run(['config', 'set', 'editor']);
+    expect(set.status).toBe(2);
+    expect(set.stderr).toContain('Usage: ashlr config set <key> <value>. Missing the value for "editor": run `phm config get editor`');
+    expect(String(get.stderr) + String(set.stderr)).not.toMatch(/\n\s+at /);
+  });
+
+  it('ls with an unknown category and go with no match name the index rebuild', () => {
+    const ls = run(['ls', 'no-such-category']);
+    expect(ls.status).toBe(1);
+    expect(ls.stderr).toContain('No items found in category "no-such-category".');
+    expect(ls.stderr).toContain('`phm index --refresh`');
+    const go = run(['go', 'zzzz-no-such-item']);
+    expect(go.status).toBe(1);
+    expect(go.stderr).toContain('No items match "zzzz-no-such-item". The index may predate that folder');
+    expect(go.stderr).toContain('Rebuild it with `phm index --refresh`, or browse everything with `phm ls`.');
+    expect(String(ls.stderr) + String(go.stderr)).not.toMatch(/\n\s+at /);
+  });
+});

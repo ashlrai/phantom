@@ -3,7 +3,7 @@
  * Thin handler; the store and rules live in src/core/cos/drafts.ts. Approve records
  * the decision only and never sends. See docs/DRAFTS.md.
  */
-import { approveDraft, DraftError, getDraft, isDraftStatus, listDrafts, rejectDraft, type Draft } from '../core/cos/drafts.js';
+import { approveDraft, DraftError, getDraft, isDraftStatus, listDrafts, NO_SUCH_DRAFT, rejectDraft, type Draft } from '../core/cos/drafts.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameOutboundDraft, frameOutboundDraftList } from '../core/agents/bus-cli-adapters.js';
 
@@ -68,7 +68,7 @@ export async function cmdDrafts(args: string[], deps: { runsDir?: string } = {})
     }
     if (verb === 'show') {
       const draft = await getDraft(id!, deps.runsDir);
-      if (!draft) throw new DraftError('No such draft.');
+      if (!draft) throw new DraftError(NO_SUCH_DRAFT);
       if (frameCli !== undefined) {
         const framed = frameOutboundDraft(frameCli, draft);
         if (json) emit({ ok: true, draft, framed });

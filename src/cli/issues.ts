@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { groupIssues, retryIssues, type IssueReport, type IssueRetry } from '../core/queue/issues.js';
 import { QueueStore } from '../core/queue/store.js';
+import { cliErrorMessage } from './errors.js';
 
 const HELP = `Usage: phm issues [--retry] [--dir <queue-directory>] [--json]
 Groups failed queue jobs by what went wrong. Ids and times are ignored, so the
@@ -41,8 +42,13 @@ export async function cmdIssues(args: string[]): Promise<number> {
     }
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Issues unavailable';
-    if (json) console.log(JSON.stringify({ error: message })); else console.error(message);
-    return 1;
+    // A mistyped flag is bad usage (exit 2) with a pointer at the accepted flags;
+    // anything else is a store failure, explained by the shared Why/Fix mapper.
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    const usage = typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS_');
+    const raw = error instanceof Error ? error.message : 'Issues unavailable';
+    const message = usage ? `${raw.replace(/\.$/, '')}. Run \`phm issues --help\` to see supported options.` : cliErrorMessage(error);
+    if (json) console.log(JSON.stringify({ error: usage ? message : raw })); else console.error(message);
+    return usage ? 2 : 1;
   }
 }

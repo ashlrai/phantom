@@ -928,6 +928,17 @@ const { bold, dim, red, green, yellow, cyan, gray, magenta } = makeColors(true);
 
 // ─── Utility ──────────────────────────────────────────────────────────────────
 
+/**
+ * `phm go` / `phm open` found nothing. The index is a snapshot, so a folder
+ * added since the last build is the usual cause; say so and name the rebuild.
+ */
+function noIndexMatchMessage(query: string): string {
+  return `No items match "${query}". The index may predate that folder, or the name is spelled differently. ` +
+    'Rebuild it with `phm index --refresh`, or browse everything with `phm ls`.';
+}
+
+const CONFIG_SET_USAGE = 'Usage: ashlr config set <key> <value>';
+
 function die(msg: string, code = 1): never {
   console.error(red('error: ') + msg);
   process.exit(code);
@@ -1242,7 +1253,7 @@ async function cmdGo(args: string[]): Promise<void> {
   let chosen: IndexedItem | null = null;
 
   if (candidates.length === 0 && query) {
-    die(`No items match "${query}".`);
+    die(noIndexMatchMessage(query));
   } else if (candidates.length === 1) {
     chosen = candidates[0];
   } else {
@@ -1676,7 +1687,9 @@ async function cmdLs(args: string[]): Promise<void> {
       items = idx.items.filter(i => (i.category ?? '').toLowerCase().includes(q));
     }
     if (items.length === 0) {
-      die(`No items found in category "${catFilter}".`);
+      const known = [...new Set(idx.items.map(i => i.category).filter((c): c is string => Boolean(c)))].sort();
+      die(`No items found in category "${catFilter}". ${known.length ? `Known categories: ${known.join(', ')}. ` : ''}` +
+        'Run `phm ls` to list everything, or `phm index --refresh` if the folder was added since the last index.');
     }
   }
 
@@ -1732,7 +1745,7 @@ async function cmdOpen(args: string[]): Promise<void> {
   if (query) {
     const candidates = filterItems(idx.items, query);
     if (candidates.length === 0) {
-      die(`No items match "${query}".`);
+      die(noIndexMatchMessage(query));
     }
     // Take top match directly if score is unambiguous, else pick
     chosen = candidates[0];
@@ -1894,10 +1907,10 @@ async function cmdConfig(args: string[]): Promise<void> {
   // print usage to stdout and exit 0; otherwise refuse with exit 2.
   if (subCmd === 'set' && (args.includes('--help') || args.includes('-h'))) {
     if (args[1] === '--help' || args[1] === '-h') {
-      console.log('Usage: ashlr config set <key> <value>');
+      console.log(CONFIG_SET_USAGE);
       return;
     }
-    die('Usage: ashlr config set <key> <value>', 2);
+    die(CONFIG_SET_USAGE, 2);
   }
 
   if (wantsHelp(args) || subCmd === 'help') {
@@ -1939,7 +1952,7 @@ async function cmdConfig(args: string[]): Promise<void> {
 
   if (subCmd === 'get') {
     const key = args[1];
-    if (!key) die('Usage: ashlr config get <key>', 2);
+    if (!key) die('Usage: ashlr config get <key>. Missing the setting name: run `phm config list` to see settings, then e.g. `phm config get editor`.', 2);
     const val = getConfigValue(cfg, key);
     if (val === undefined) {
       die('Setting not found in config. Run `phm config list` to see the main settings and check the spelling.');
@@ -1961,7 +1974,7 @@ async function cmdConfig(args: string[]): Promise<void> {
     // Plain scalar value: args[2] when --json is not present
     const rawValue    = hasJsonFlag ? undefined : args[2];
 
-    if (!key) die('Usage: ashlr config set <key> <value>', 2);
+    if (!key) die(`${CONFIG_SET_USAGE}. Missing the setting name: run \`phm config list\` to see settings, then e.g. \`phm config set editor code\`.`, 2);
     assertSafeConfigKey(key);
     const repairHandoffV2WasEnabled = cfg.foundry?.repairHandoffV2Write === true;
     const previousRepairHandoffV2Activation = cfg.foundry?.repairHandoffV2Activation
@@ -2000,7 +2013,7 @@ async function cmdConfig(args: string[]): Promise<void> {
       console.log(`${green('set')} ${key} = ${shown}`);
       return;
     }
-    if (rawValue === undefined) die(`Usage: ashlr config set <key> <value>`, 2);
+    if (rawValue === undefined) die(`${CONFIG_SET_USAGE}. Missing the value for "${key}": run \`phm config get ${key}\` to see the current one, then \`phm config set ${key} <value>\`.`, 2);
     setConfigValue(cfg, key, rawValue);
     persistConfigSet(cfg, repairHandoffV2WasEnabled, previousRepairHandoffV2Activation, key);
     const shown = isSensitiveKey(key) ? '<redacted>' : rawValue;
