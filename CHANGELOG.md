@@ -24,6 +24,24 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 - Correct `docs/ROUTINES.md` examples to use the canonical `phm routines` spelling throughout the user-facing guide.
 - Add front-door pointers for `phm node readiness --json`, `phm fleet replay --json`, and voice command mode (`⌃⌥⇧V`) so README and the docs index match current commands and desktop behavior.
 
+### Since v4.0.20
+
+Merged after v4.0.20 (#14643 onward), written in plain words. Bridge bookkeeping and test-only changes are left out.
+
+**Desktop**
+
+- Keep the Leader journal on screen when a refresh fails. The pane shows a warning line ("Last refresh failed ... showing data from <age>") above the last good notes, and only shows the bare error when there is nothing to keep ([#14679](https://github.com/ashlrai/phantom/pull/14679)).
+- Explain signed app-only update holds when the CLI is already current. `phm desktop update status --json` and `phm desktop install --upgrade --require-app` now report the signed candidate (`hold.candidate.appOnly`), whether the host supports the drain interlock (`drain-interlock-unsupported`, `unattended: false`), the grant state and leases, and the missing preconditions in `approvalOffer.missingPreconditions`. Holds stay fail-closed ([#14647](https://github.com/ashlrai/phantom/pull/14647)). See `DESKTOP.md`.
+
+**Performance**
+
+- Stop `phm onboard`, `phm demo` and `phm stack` from loading the daemon loop at startup. It is now imported only on the branch that ticks ([#14661](https://github.com/ashlrai/phantom/pull/14661)).
+- Speed up memory snapshot validation so a maximum-size snapshot (4096 events) no longer times out ([#14667](https://github.com/ashlrai/phantom/pull/14667)).
+
+**Windows**
+
+- Raise the default Windows private-storage ACL adapter timeout from 5 to 15 seconds and retry batch timeouts, so a cold PowerShell start on a loaded host no longer reads as an unavailable outward mutation fence ([#14596](https://github.com/ashlrai/phantom/pull/14596)).
+
 ### Since v4.0.7
 
 Merged after v4.0.7 and the 4.0.8 task-id one-liners below, written here in plain words. Test-only fixes and generated-file refreshes are left out.
