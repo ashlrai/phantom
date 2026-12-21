@@ -5,7 +5,7 @@
  * is sent, and the text is untrusted, so it renders plain.
  */
 import type { LeaderRepliesV1 } from '../../../../core/fleet/mason-outbox.js';
-import { apiGet } from '../../../data/client.js';
+import { ApiError, apiGet } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
@@ -36,16 +36,21 @@ export function LeaderRepliesCard({ visible = true, limit = 3 }: { visible?: boo
   const refresh = useRefetch(query);
   usePollWhileVisible(refresh, 60_000, { enabled: visible });
   const report = reportOf(read.data);
-  if (!report) return null;
+  const failed = Boolean(read.error) || read.status === 'error';
+  // An older server without the route answers 404: the card stays hidden. Any other failed first read says so.
+  const missingRoute = read.error instanceof ApiError && read.error.status === 404;
+  if (!report && !(failed && !missingRoute)) return null;
   return <section className={styles.card} aria-label="From your leader">
     <h3>From your leader</h3>
-    {report.replies.length > 0 && <ul>
+    {!report && <p role="status" data-unknown>Leader replies are unavailable right now. Try again.</p>}
+    {report && failed && <p role="status">Refresh failed; showing the last replies, which may be stale.</p>}
+    {report && report.replies.length > 0 && <ul>
       {report.replies.slice(0, limit).map(reply => <li key={`${reply.at} ${reply.text}`} className={styles.reply}>
         <span className={styles.replyWhen} {...(reply.at === 'unknown' ? { 'data-unknown': true } : {})}>{replyWhen(reply.at)}</span>
         <p>{reply.text}</p>
       </li>)}
     </ul>}
-    {report.sourceState !== 'healthy'
+    {!report ? null : report.sourceState !== 'healthy'
       ? <p data-unknown>Unknown: {report.reason ?? 'the plan log could not be read.'}</p>
       : report.replies.length === 0 ? <p role="status">{LEADER_REPLIES_EMPTY}</p> : null}
   </section>;
