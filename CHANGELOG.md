@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.27 |
-| Latest dated changelog release (2026-12-21) | 4.0.27 |
+| Source package | 4.0.28 |
+| Latest dated changelog release (2026-12-21) | 4.0.28 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -229,6 +229,13 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.28] - 2026-12-21
+
+
+### Changes
+
+* **FIXUP-CI-phantom-unrelated-pr-recover-129783:** FIXUP-CI Unrelated PR recovery (run 50594129783) ([#14724](https://github.com/ashlrai/phantom/issues/14724)) ([ca30192](https://github.com/ashlrai/phantom/commit/ca3019202c99f82443c290d146c663130d14ec9a))
 
 ## [4.0.27] - 2026-12-21
 
