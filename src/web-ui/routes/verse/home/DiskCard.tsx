@@ -34,8 +34,11 @@ export function DiskCard({ visible = true }: { visible?: boolean }) {
   const refresh = useRefetch(query);
   usePollWhileVisible(refresh, 5 * 60_000, { enabled: visible });
   const report = reportOf(read.data);
+  const failed = Boolean(read.error) || read.status === 'error';
+  const stale = failed && report !== null;
+  const lastSuccess = typeof read.updatedAt === 'number' ? new Date(read.updatedAt).toISOString() : null;
   let body;
-  if (read.status === 'error' && !report) body = <p data-unknown>Unknown: the worktree list could not be read.</p>;
+  if (failed && !report) body = <p data-unknown>Unknown: the worktree list could not be read.</p>;
   // Before the first read, or any other payload (an older server), the card stays hidden.
   else if (!report) return null;
   else if (report.counts.total === 0) {
@@ -50,8 +53,15 @@ export function DiskCard({ visible = true }: { visible?: boolean }) {
       <p>Safe to remove: {counts.safe} ({bytesText(report.reclaimableBytes)}{report.reclaimableComplete ? '' : ' or more'}).</p>
       {!report.sourcesOk && <p data-unknown>Some records could not be read, so nothing is marked safe.</p>}
       {over && <p>To list the removal commands, run <code className={styles.command}>phm worktrees --reap --plan</code></p>}
-      {counts.safe > 0 && <p>To remove them, run <code className={styles.command}>phm worktrees --reap --apply</code></p>}
+      {counts.safe > 0 && (stale
+        ? <p>Refresh the card before removing anything.</p>
+        : <p>To remove them, run <code className={styles.command}>phm worktrees --reap --apply</code></p>)}
     </>;
   }
-  return <section className={styles.card} aria-label="Disk"><h3>Disk</h3>{body}</section>;
+  return <section className={styles.card} aria-label="Disk">
+    <h3>Disk</h3>
+    {stale ? <p role="status">Refresh failed; showing the last worktree counts, which may be stale. Last successful update:{' '}
+      {lastSuccess === null ? 'time unavailable' : <time dateTime={lastSuccess}>{lastSuccess}</time>}.</p> : null}
+    {body}
+  </section>;
 }
