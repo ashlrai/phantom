@@ -19,8 +19,12 @@ export interface InterjectReceipt {
   busEventId?: string;
   ackBy?: string;
   ackAt?: string;
+  overdue?: boolean;
   text: string;
 }
+
+export const MIRROR_OVERDUE_MS = 2 * 60_000;
+export const ACK_OVERDUE_MS = 10 * 60_000;
 
 /** Bus receivedAt is stamped by the server; allow some clock skew. */
 const SKEW_MS = 5 * 60_000;
@@ -45,13 +49,14 @@ export function clockTime(ms: number): string {
 
 export const shortBusId = (id: string): string => id.length > 8 ? id.slice(-8) : id;
 
-export function buildInterjectReceipt(send: InterjectSend, busEvents: readonly AgentBusReceipt[], _now: number = Date.now()): InterjectReceipt {
+export function buildInterjectReceipt(send: InterjectSend, busEvents: readonly AgentBusReceipt[], now: number = Date.now()): InterjectReceipt {
   if (send.phase === 'sending') return { state: 'sending', inboxWritten: false, text: 'sending…' };
   if (send.phase === 'failed') {
     return { state: 'failed', inboxWritten: false, text: `not sent${send.error ? ` · ${send.error}` : ''}` };
   }
   const received = `received ${clockTime(send.sentAtMs)}`;
   const inbox = send.duplicate ? 'already in inbox' : 'inbox line written';
+  const validTime = Number.isFinite(now) && Number.isFinite(send.sentAtMs);
   const wanted = send.text.trim();
   // Earliest matching mirror: from Mason, an interjection, same text, not older than this send.
   const mirror = [...busEvents]
@@ -62,14 +67,27 @@ export function buildInterjectReceipt(send: InterjectSend, busEvents: readonly A
         && row.receivedAt >= send.sentAtMs - SKEW_MS;
     })
     .sort((a, c) => a.cursor - c.cursor)[0];
-  if (!mirror) return { state: 'received', inboxWritten: true, text: `${received} · ${inbox} · awaiting bus event` };
+  if (!mirror) {
+    const text = `${received} · ${inbox} · awaiting bus event`;
+    const elapsed = now - send.sentAtMs;
+    if (validTime && elapsed >= MIRROR_OVERDUE_MS) {
+      return { state: 'received', inboxWritten: true, overdue: true, text: `${text} · no bus event after ${Math.floor(elapsed / 60_000)}m` };
+    }
+    return { state: 'received', inboxWritten: true, text };
+  }
   const busEventId = mirror.envelope.id;
   const base = `${received} · ${inbox} · bus event ${shortBusId(busEventId)}`;
   const ack = [...busEvents]
     .filter(row => row.cursor > mirror.cursor && row.envelope.id !== busEventId && row.envelope.from !== 'mason'
       && busReplyId(body(row)) === busEventId)
     .sort((a, c) => a.cursor - c.cursor)[0];
-  if (!ack) return { state: 'received', inboxWritten: true, busEventId, text: base };
+  if (!ack) {
+    const elapsed = now - mirror.receivedAt;
+    if (validTime && elapsed >= ACK_OVERDUE_MS) {
+      return { state: 'received', inboxWritten: true, busEventId, overdue: true, text: `${base} · no agent ack after ${Math.floor(elapsed / 60_000)}m` };
+    }
+    return { state: 'received', inboxWritten: true, busEventId, text: base };
+  }
   const ackAt = clockTime(ack.receivedAt);
   return { state: 'acknowledged', inboxWritten: true, busEventId, ackBy: ack.envelope.from, ackAt,
     text: `${base} · acknowledged by ${ack.envelope.from} ${ackAt}` };
