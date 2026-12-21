@@ -1,20 +1,9 @@
 import { formatRelative } from '../verse-model.js';
+import { boundedErrorMessage } from '../../../../core/util/errors.js';
 
 export interface JournalReadState {
   show: 'data' | 'error-only' | 'loading' | 'not-landed';
   failureNote: string | null;
-}
-
-const MAX_MESSAGE = 200;
-
-function errorMessage(error: unknown): string {
-  let text: string;
-  try {
-    text = error instanceof Error ? error.message : String(error);
-  } catch {
-    text = 'unknown error';
-  }
-  return text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE - 1)}…` : text;
 }
 
 /** Decide what the journal pane shows; a failed refresh keeps the last reading. */
@@ -28,7 +17,7 @@ export function journalReadState(input: {
 }): JournalReadState {
   if (input.dataIsNull) return { show: 'not-landed', failureNote: null };
   const failed = input.status === 'error';
-  if (failed && !input.hasData) return { show: 'error-only', failureNote: errorMessage(input.error) };
+  if (failed && !input.hasData) return { show: 'error-only', failureNote: boundedErrorMessage(input.error) };
   if (input.hasData) {
     if (!failed) return { show: 'data', failureNote: null };
     const at = input.updatedAt;
@@ -36,7 +25,7 @@ export function journalReadState(input: {
       ? formatRelative(new Date(at).toISOString(), input.nowMs)
       : '';
     const shown = age ? `showing data from ${age}` : 'showing older data';
-    return { show: 'data', failureNote: `Last refresh failed: ${errorMessage(input.error)} · ${shown}` };
+    return { show: 'data', failureNote: `Last refresh failed: ${boundedErrorMessage(input.error)} · ${shown}` };
   }
   return { show: 'loading', failureNote: null };
 }
