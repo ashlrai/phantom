@@ -18,12 +18,10 @@ import type {
   FleetHistorySource,
 } from '../../../core/verse/fleet-history-types.js';
 import type { ChartStatus } from './ChartFrame.js';
-import type { BarStackProps } from './BarStack.js';
 import type { FunnelStage } from './Funnel.js';
 import type { SwimlaneLane } from './Swimlane.js';
 import type { CalendarDatum } from './CalendarHeatmap.js';
 import type { AreaTrendSeries } from './AreaTrend.js';
-import { toneColor } from './colors.js';
 import { formatDayLabel } from './format.js';
 
 const REASON_TEXT: Record<string, string> = {
@@ -70,39 +68,6 @@ export function historyStatus(history: FleetHistoryResponse, source: FleetHistor
 /** "Sep 3" for a day row (the wire's days are already in the caller's zone). */
 export function dayLabel(day: FleetHistoryDay): string {
   return formatDayLabel(day.day);
-}
-
-/** Runs per day as done / failed / aborted / unfinished — status tones, legend-labelled. */
-export function runsByDay(history: FleetHistoryResponse): Pick<BarStackProps, 'categories' | 'segments' | 'values' | 'status' | 'caveat'> {
-  return {
-    categories: history.days.map(dayLabel),
-    segments: [
-      { id: 'done', label: 'Done', color: toneColor('success') },
-      { id: 'failed', label: 'Failed', color: toneColor('danger') },
-      { id: 'aborted', label: 'Aborted', color: toneColor('neutral') },
-      { id: 'unfinished', label: 'Unfinished', color: toneColor('running') },
-    ],
-    values: history.days.map((d) => [d.runs.done, d.runs.failed, d.runs.aborted, d.runs.unfinished]),
-    status: historyStatus(history, history.sources.runs),
-    caveat: sourceCaveat('Run counts', history.sources.runs),
-  };
-}
-
-/** Judge verdicts per day (the considered ones, plus failed judge calls). */
-export function verdictsByDay(history: FleetHistoryResponse): Pick<BarStackProps, 'categories' | 'segments' | 'values' | 'status' | 'caveat'> {
-  return {
-    categories: history.days.map(dayLabel),
-    segments: [
-      { id: 'ship', label: 'Ship', color: toneColor('success') },
-      { id: 'review', label: 'Review', color: toneColor('warning') },
-      { id: 'noise', label: 'Noise', color: toneColor('neutral') },
-      { id: 'harmful', label: 'Harmful', color: toneColor('danger') },
-      { id: 'failed', label: 'Judge failed', color: toneColor('unknown') },
-    ],
-    values: history.days.map((d) => [d.judged.ship, d.judged.review, d.judged.noise, d.judged.harmful, d.judged.failed]),
-    status: historyStatus(history, history.sources.decisions),
-    caveat: sourceCaveat('Verdict counts', history.sources.decisions),
-  };
 }
 
 /** Proposal pipeline for the window (cumulative stages — see FleetHistoryFunnel). */

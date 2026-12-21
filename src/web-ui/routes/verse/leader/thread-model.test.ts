@@ -11,7 +11,6 @@ import {
   latestLeaderMessage,
   mergeThread,
   narrowDirectives,
-  narrowApprovalThread,
   narrowMessage,
   narrowQuestionForm,
   narrowSendResult,
@@ -80,13 +79,6 @@ describe('narrowing', () => {
       ['d2', 'Second', 'verse'],
     ]);
     expect(narrowDirectives([directive({ id: 'd1', text: 'x' })])).toBeNull();
-  });
-
-  it('reads an approval’s thread messages; a body without them is empty', () => {
-    const message = msg({ id: 'ap', from: 'mason', kind: 'action', actionIds: ['a2'], text: 'Approved.' });
-    const reply = msg({ id: 'ack', kind: 'action', actionIds: ['a2'], text: 'Applied now.' });
-    expect(narrowApprovalThread({ ok: true, code: 200, outcome: 'applied', message: 'Applied.', action: null, thread: { message, reply } }).map((m) => m.id)).toEqual(['ap', 'ack']);
-    expect(narrowApprovalThread({ ok: false, code: 404, outcome: null, message: 'Unknown.', action: null, thread: null })).toEqual([]);
   });
 });
 

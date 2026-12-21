@@ -16,7 +16,3 @@ export function workModeForSection(section: WorkbenchSectionId): WorkMode | null
   // Shared tools belong to either intent. A settings visit is not a mode change.
   return null;
 }
-
-export function workModeSection(mode: WorkMode): 'chat' | 'fleet' {
-  return mode === 'with-me' ? 'chat' : 'fleet';
-}

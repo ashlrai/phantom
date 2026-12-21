@@ -407,26 +407,6 @@ export function seatSubscription(seat: VerseSeat, now: number = Date.now()): Sea
   };
 }
 
-/**
- * How much of a freshness claim the evidence supports. A reading served from
- * another process's shared file, or from an operator-seeded baseline, is not
- * a live probe and must not be presented as one.
- */
-export function evidenceNote(source: SeatSubscriptionView['evidenceSource']): string | null {
-  switch (source) {
-    case 'collector':
-      return null;
-    case 'shared-evidence':
-      return 'read from another collector’s shared evidence, not probed here';
-    case 'baseline':
-      return 'operator-seeded baseline, not a live reading';
-    case 'none':
-      return 'no evidence source — nothing here was measured';
-    default:
-      return null;
-  }
-}
-
 function parseableInstant(iso: string | null | undefined): iso is string {
   return typeof iso === 'string' && Number.isFinite(Date.parse(iso));
 }

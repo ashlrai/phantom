@@ -50,7 +50,3 @@ export function mergeByTime(threadItems: readonly MergedLine[], busRows: readonl
   while (next < replies.length) result.push({ type: 'bus', row: replies[next++]! });
   return result;
 }
-
-export function countNewReplies(rows: readonly BusReply[], sinceMs: number): number {
-  return rows.filter(row => Date.parse(row.at) > sinceMs).length;
-}

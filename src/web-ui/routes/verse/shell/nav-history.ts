@@ -49,14 +49,6 @@ export function pushNav(history: NavHistory, entry: NavEntry): NavHistory {
   return { entries, index: entries.length - 1 };
 }
 
-export function canGoBack(history: NavHistory): boolean {
-  return history.index > 0;
-}
-
-export function canGoForward(history: NavHistory): boolean {
-  return history.index >= 0 && history.index < history.entries.length - 1;
-}
-
 /** Step `delta` (−1 back, +1 forward). Null when there is nowhere to go. */
 export function stepNav(history: NavHistory, delta: -1 | 1): { history: NavHistory; entry: NavEntry } | null {
   const index = history.index + delta;

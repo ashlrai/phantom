@@ -1,11 +1,23 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { markCheckComplete } from '../../data/auth-store.js';
 import { evictAll } from '../../data/cache.js';
-import { RailBusChip } from '../../routes/verse/shell/RailStatus.js';
+import { meterFlatBusQuery } from '../../routes/verse/shell/meter-flat-needs-you.js';
 import { NotificationBell } from './NotificationBell.js';
 import { NotificationCenter } from './NotificationCenter.js';
 import { __resetNotificationStoreForTests, getNotificationSnapshot } from './notification-store.js';
+
+/** Polls the bus the way the rail does: the newest-100 window, every 15 s. */
+function RailBusPoll() {
+  useEffect(() => {
+    const read = () => { void meterFlatBusQuery.fetch(); };
+    read();
+    const timer = setInterval(read, 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return null;
+}
 
 afterEach(() => { cleanup(); markCheckComplete(false); evictAll(); __resetNotificationStoreForTests(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -28,7 +40,7 @@ it('shows the rail-poll reply in the bell once across subsequent polls', async (
   });
   vi.stubGlobal('fetch', fetch);
   const intervals = vi.spyOn(globalThis, 'setInterval');
-  render(<><NotificationBell /><NotificationCenter /><RailBusChip openBus={() => undefined} /></>);
+  render(<><NotificationBell /><NotificationCenter /><RailBusPoll /></>);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications, 1 open, 0 urgent' })).toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Notifications, 1 open, 0 urgent' }));
   expect(screen.getByText('leader replied on the bus')).toBeInTheDocument();

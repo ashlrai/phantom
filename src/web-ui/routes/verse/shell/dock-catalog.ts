@@ -46,10 +46,6 @@ export function normalizePaneId(value: unknown): DockPaneId | null {
   return PANE_ID_RE.test(id) ? id : null;
 }
 
-export function isDockPaneId(value: unknown): value is DockPaneId {
-  return typeof value === 'string' && PANE_ID_RE.test(value);
-}
-
 /**
  * Layout rules. Widths in CSS px, measured against the WINDOW, not the chat
  * column: "resizable from 320px to 60% of the window".

@@ -15,19 +15,15 @@ import {
   EXTRA_ROOTS_REACHABLE_NOTE,
   extraRootsCaveat,
   extraRootsNote,
-  isMultiRoot,
   MAX_WORKSPACE_ROOTS,
   moveRoot,
   orderedWorkspaceRoots,
   priorityOf,
-  rankPathsByPriority,
   ROOT_PRIORITY_NOTE,
   rootCaveat,
   rootGitLine,
   rootRowLabel,
-  rootScopeLabel,
   rootTone,
-  sessionRootPaths,
   validateRootSet,
   validateWorkspaceDraft,
   workspacePrimary,
@@ -47,23 +43,6 @@ function root(overrides: Partial<VerseRootStatus> = {}): VerseRootStatus {
     ...overrides,
   };
 }
-
-describe('sessionRootPaths', () => {
-  it('a pre-workspace session yields exactly its primary', () => {
-    expect(sessionRootPaths({ projectPath: '/a' })).toEqual(['/a']);
-    expect(isMultiRoot({ projectPath: '/a' })).toBe(false);
-  });
-
-  it('keeps the primary first and drops a duplicate of it', () => {
-    expect(sessionRootPaths({ projectPath: '/a', extraRoots: ['/b', '/a'] })).toEqual(['/a', '/b']);
-    expect(isMultiRoot({ projectPath: '/a', extraRoots: ['/b'] })).toBe(true);
-  });
-
-  it('labels the extra count without hiding the primary', () => {
-    expect(rootScopeLabel({ projectPath: '/a' }, 'service')).toBe('service');
-    expect(rootScopeLabel({ projectPath: '/a', extraRoots: ['/b', '/c'] }, 'service')).toBe('service +2');
-  });
-});
 
 describe('rootGitLine', () => {
   it('is null for a non-repo, so the caller can say so in words', () => {
@@ -289,28 +268,12 @@ describe('moveRoot', () => {
   });
 });
 
-describe('priority ranking', () => {
+describe('priority lookup', () => {
   const priorities = { '/critical': 'critical', '/low': 'low', '/high': 'high' } as const;
 
   it('treats an absent path as normal, exactly as the server does', () => {
     expect(priorityOf('/unranked', priorities)).toBe('normal');
     expect(priorityOf('/unranked', undefined)).toBe('normal');
     expect(priorityOf('/low', priorities)).toBe('low');
-  });
-
-  it('orders critical → high → normal → low', () => {
-    expect(rankPathsByPriority(['/low', '/unranked', '/critical', '/high'], priorities))
-      .toEqual(['/critical', '/high', '/unranked', '/low']);
-  });
-
-  it('is stable, so re-ranking one repo never shuffles the rest', () => {
-    expect(rankPathsByPriority(['/a', '/b', '/c'], {})).toEqual(['/a', '/b', '/c']);
-    expect(rankPathsByPriority(['/a', '/b', '/critical', '/c'], priorities))
-      .toEqual(['/critical', '/a', '/b', '/c']);
-  });
-
-  it('adds and removes nothing — ordering only', () => {
-    const paths = ['/low', '/critical', '/unranked'];
-    expect([...rankPathsByPriority(paths, priorities)].sort()).toEqual([...paths].sort());
   });
 });

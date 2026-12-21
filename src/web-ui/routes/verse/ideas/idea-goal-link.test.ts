@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GoalSummary } from '../../../data/queries.js';
 import { rankIdeas } from './ideas-model.js';
-import { filterIdeasByGoal, goalChipText, ideaGoalId } from './idea-goal-link.js';
+import { goalChipText, ideaGoalId } from './idea-goal-link.js';
 
 const items = [
   { id: 'one', title: 'One', source: 'goal-drift', goalId: 'g1' },
@@ -19,9 +19,5 @@ describe('idea goal links', () => {
     expect(goalChipText('g1', goals)).toBe(`for: ${'x'.repeat(60)}`);
     expect(goalChipText('missing', goals)).toBe('for: goal missing');
     expect(goalChipText(null, goals)).toBeNull();
-  });
-  it('filters by goal or keeps all ideas', () => {
-    expect(filterIdeasByGoal(rows, 'all')).toEqual(rows);
-    expect(filterIdeasByGoal(rows, 'g1')).toEqual([rows[0]]);
   });
 });

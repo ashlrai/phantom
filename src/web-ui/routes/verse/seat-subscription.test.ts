@@ -11,7 +11,6 @@ import { describeResetAt } from '../../../core/verse/seat-readiness.js';
 import type { VerseSeat } from '../../data/api-types.js';
 import { seatCapacity } from './verse-model.js';
 import {
-  evidenceNote,
   formatResetInstant,
   seatCapacityWindowLabel,
   seatSubscription,
@@ -216,15 +215,6 @@ describe('seatSubscription — no signal is never zero', () => {
 });
 
 describe('seatSubscription — provenance is part of the claim', () => {
-  it('stays silent about a live collector reading and speaks up about every other kind', () => {
-    expect(evidenceNote('collector')).toBeNull();
-    expect(evidenceNote('shared-evidence')).toMatch(/not probed here/);
-    expect(evidenceNote('baseline')).toMatch(/not a live reading/);
-    expect(evidenceNote('none')).toMatch(/nothing here was measured/);
-    // The V1 fallback path has no provenance to report, and invents none.
-    expect(evidenceNote(null)).toBeNull();
-  });
-
   it('carries the evidence source and the observation instant off the record', () => {
     const view = seatSubscription(CLAUDE_MAX_SEAT);
     expect(view.evidenceSource).toBe('collector');

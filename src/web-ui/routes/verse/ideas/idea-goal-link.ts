@@ -10,7 +10,3 @@ export function goalChipText(goalId: string | null, goals: readonly GoalSummary[
   const objective = goals.find(goal => goal.id === goalId)?.objective;
   return `for: ${objective ? objective.slice(0, 60) : `goal ${goalId}`}`;
 }
-
-export function filterIdeasByGoal(ideas: readonly IdeaRow[], goalId: string | 'all'): IdeaRow[] {
-  return goalId === 'all' ? [...ideas] : ideas.filter(idea => ideaGoalId(idea) === goalId);
-}

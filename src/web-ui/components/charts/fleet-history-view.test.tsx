@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import type { FleetHistoryDay, FleetHistoryResponse, FleetHistorySource } from '../../../core/verse/fleet-history-types.js';
 import { BarStack } from './BarStack.js';
 import { Funnel } from './Funnel.js';
-import { historyStatus, pipelineFunnel, runLanes, runsByDay, scorecardSeries, sourceCaveat, verdictsByDay, dailyValues } from './fleet-history-view.js';
+import { dayLabel, historyStatus, pipelineFunnel, runLanes, scorecardSeries, sourceCaveat, dailyValues } from './fleet-history-view.js';
 
 const healthy: FleetHistorySource = { state: 'healthy', complete: true, reasons: [], recordsRead: 10, recordsSkipped: 0, lastRecordAt: null };
 
@@ -47,18 +47,14 @@ function history(overrides: Partial<FleetHistoryResponse> = {}): FleetHistoryRes
 }
 
 describe('fleet-history-view', () => {
-  it('maps runs per day onto status-toned stacked columns', () => {
-    const props = runsByDay(history());
-    expect(props.categories).toEqual(['Sep 22', 'Sep 23']);
-    expect(props.values[0]).toEqual([2, 1, 0, 0]);
-    expect(props.status).toEqual({ kind: 'ready' });
-    render(<BarStack title="Runs per day" width={400} {...props} />);
-    expect(screen.getByRole('img').getAttribute('aria-label')).toContain('Highest: Sep 22 with 3.');
+  it('labels days and reports a readable window as ready', () => {
+    expect(history().days.map(dayLabel)).toEqual(['Sep 22', 'Sep 23']);
+    expect(historyStatus(history(), history().sources.runs)).toEqual({ kind: 'ready' });
   });
 
   it('shows the designed dark state when the fleet is dark', () => {
-    const props = runsByDay(history({ darkSince: '2026-09-01T19:10:00.000Z' }));
-    render(<BarStack title="Runs per day" {...props} />);
+    const dark = history({ darkSince: '2026-09-01T19:10:00.000Z' });
+    render(<BarStack title="Runs per day" categories={[]} segments={[]} values={[]} status={historyStatus(dark, dark.sources.runs)} />);
     expect(screen.getByText('Fleet dark since Sep 1')).toBeInTheDocument();
   });
 
@@ -93,8 +89,7 @@ describe('fleet-history-view', () => {
     });
   });
 
-  it('maps verdicts and daily values', () => {
-    expect(verdictsByDay(history()).segments.map((s) => s.id)).toEqual(['ship', 'review', 'noise', 'harmful', 'failed']);
+  it('maps daily values', () => {
     expect(dailyValues(history(), (d) => d.runs.started)).toEqual([{ day: '2026-09-22', value: 3 }, { day: '2026-09-23', value: 0 }]);
   });
 });

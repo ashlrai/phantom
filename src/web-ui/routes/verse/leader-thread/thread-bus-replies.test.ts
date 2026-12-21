@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentBusReceipt } from '../fleet-bus/agent-bus-queries.js';
 import type { MergedLine } from './thread-merge-model.js';
-import { busRepliesToMason, countNewReplies, mergeByTime } from './thread-bus-replies.js';
+import { busRepliesToMason, mergeByTime } from './thread-bus-replies.js';
 
 const receipt = (cursor: number, to = 'mason', body: unknown = { kind: 'ack', text: 'Got it' }): AgentBusReceipt => ({
   cursor, receivedAt: cursor * 1000, envelope: { id: `id-${cursor}`, from: 'claude-leader', to, priority: 'P2', ttl: 2000, body },
@@ -30,7 +30,6 @@ describe('bus replies to Mason', () => {
     expect(rows[1]?.excerpt).toMatch(/^\{"kind":"report"/);
     expect(rows[1]?.replyTo).toBe('fake-request');
     expect(rows.map(row => row.expired)).toEqual([false, false]);
-    expect(countNewReplies(rows, 1000)).toBe(1);
   });
 
   it('inserts replies by time while retaining thread order for ties and undated entries', () => {

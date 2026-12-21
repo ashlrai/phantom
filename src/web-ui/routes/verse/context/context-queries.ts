@@ -54,8 +54,6 @@ import { postWithHeldToken } from '../../../data/held-token-post.js';
 export const VERSE_PREFERENCES_KEY = 'verse-preferences';
 /** Prefix of every per-project memory key; `invalidatePrefix` reaches all of them. */
 export const VERSE_MEMORY_KEY_PREFIX = 'verse-memory:';
-/** Prefix of every context-fit key (one per root set). */
-export const VERSE_CONTEXT_FIT_KEY_PREFIX = 'verse-context-fit:';
 
 // ---------------------------------------------------------------------------
 // Transport
@@ -256,12 +254,6 @@ export function contextFitPath(q: ContextFitQuery): string {
 /** How big the reachable code is, in estimated tokens. Zero spend (git ls-files + stat). */
 export function fetchContextFit(q: ContextFitQuery, signal?: AbortSignal): Promise<VerseContextFit> {
   return getJson<VerseContextFit>(contextFitPath(q), signal);
-}
-
-/** Cache-backed form, keyed by the exact root set, for pickers that re-render often. */
-export function verseContextFitQuery(q: ContextFitQuery): QueryDef<VerseContextFit> {
-  const path = contextFitPath(q);
-  return { key: `${VERSE_CONTEXT_FIT_KEY_PREFIX}${path}`, fetch: (signal) => getJson<VerseContextFit>(path, signal) };
 }
 
 // ---------------------------------------------------------------------------

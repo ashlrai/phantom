@@ -19,7 +19,6 @@ import type {
   VerseEngine,
   VerseRootPriority,
   VerseRootStatus,
-  VerseSession,
   VerseWorkspace,
   VerseWorkspaceRoot,
 } from '../../data/api-types.js';
@@ -27,32 +26,6 @@ import { isAbsolutePath } from './verse-model.js';
 
 /** Hard cap, mirroring VERSE_MAX_WORKSPACE_ROOTS on the server. */
 export const MAX_WORKSPACE_ROOTS = 8;
-
-/** Every root a session can reach, primary first. Mirrors `verseSessionRoots`. */
-export function sessionRootPaths(session: Pick<VerseSession, 'projectPath' | 'extraRoots'>): string[] {
-  const out = [session.projectPath];
-  for (const root of session.extraRoots ?? []) {
-    if (typeof root === 'string' && root.length > 0 && !out.includes(root)) out.push(root);
-  }
-  return out;
-}
-
-/** True when this session reaches more than its primary folder. */
-export function isMultiRoot(session: Pick<VerseSession, 'projectPath' | 'extraRoots'>): boolean {
-  return sessionRootPaths(session).length > 1;
-}
-
-/**
- * Short label for a session's folder scope: the primary's name, plus how many
- * more it carries. Used where only one line fits (a sidebar row, a pill).
- */
-export function rootScopeLabel(
-  session: Pick<VerseSession, 'projectPath' | 'extraRoots'>,
-  primaryName: string,
-): string {
-  const extra = sessionRootPaths(session).length - 1;
-  return extra > 0 ? `${primaryName} +${extra}` : primaryName;
-}
 
 /**
  * One line of git identity for a root.
@@ -113,41 +86,12 @@ export const ROOT_PRIORITY_ORDER: readonly VerseRootPriority[] =
 export const ROOT_PRIORITY_NOTE =
   'Priority orders the repositories the fleet already has. It never adds one — a repository that is not enrolled stays out of reach at every priority.';
 
-/**
- * Sort weight; lower sorts first. Mirrors `VERSE_ROOT_PRIORITY_RANK` on the
- * server so the list the operator re-ranks here and the list the autonomous
- * lane walks cannot be ordered differently.
- */
-export const ROOT_PRIORITY_RANK: Record<VerseRootPriority, number> = {
-  critical: 0,
-  high: 1,
-  normal: 2,
-  low: 3,
-};
-
 /** A path's priority, treating an absent key as `normal` (as the server does). */
 export function priorityOf(
   path: string,
   priorities: Readonly<Record<string, VerseRootPriority>> | undefined,
 ): VerseRootPriority {
   return priorities?.[path] ?? 'normal';
-}
-
-/**
- * Paths most-important-first.
- *
- * STABLE: two paths at the same priority keep the order they were given, so
- * re-ranking one repo never silently shuffles the rest. Ordering only — this
- * neither adds nor removes a path.
- */
-export function rankPathsByPriority(
-  paths: readonly string[],
-  priorities: Readonly<Record<string, VerseRootPriority>> | undefined,
-): string[] {
-  return paths
-    .map((path, index) => ({ path, index, rank: ROOT_PRIORITY_RANK[priorityOf(path, priorities)] }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((entry) => entry.path);
 }
 
 // ---------------------------------------------------------------------------
