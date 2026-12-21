@@ -1,4 +1,5 @@
-import { defaultRuntimeIdentityDeps, readRuntimeIdentity, type RuntimeIdentityDeps, UNKNOWN } from '../core/fleet/runtime-identity.js';
+import { readRuntimeIdentity, type RuntimeIdentityDeps, UNKNOWN } from '../core/fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../core/fleet/runtime-identity-live.js';
 
 const usage = 'Usage: ashlr fleet runtime-identity [--json] [--require-fresh] [--max-age-seconds <number>] [--help]';
 const help = `${usage}\n--require-fresh exits 2 unless the state timestamp is fresh and host and asOf are known.\n--max-age-seconds requires fresh evidence with a known age within the positive budget.\nThis does not verify state content, assignment, enqueue, claim access, or dispatch.`;

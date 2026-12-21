@@ -7,14 +7,15 @@
  * cannot be read is the string "unknown" plus a `reasons[]` entry; nothing is
  * guessed. Output is sanitized: the home directory becomes `~`, IPv4/IPv6
  * addresses are dropped, and no environment value is ever read.
+ *
+ * The live readers (`defaultRuntimeIdentityDeps`) live in
+ * runtime-identity-live.ts: the installed-bundle reader sits beside the
+ * desktop update inspector (about 150 modules), and most importers here only
+ * want `UNKNOWN`, `sanitizeIdentityText` or the tailscale runner.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
-import { homedir, hostname, platform } from 'node:os';
+import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readInstalledBundleVersion } from '../app-update-status.js';
-import { defaultStatePath } from './main-red-age.js';
 
 export const UNKNOWN = 'unknown';
 /** Fleet state older than this is reported stale. */
@@ -149,24 +150,6 @@ export function readRuntimeIdentity(deps: RuntimeIdentityDeps): RuntimeIdentity 
     host, platform: plat, asOf: Number.isFinite(now.getTime()) ? now.toISOString() : UNKNOWN,
     installedVersion: installed, sourceVersion: source, versionDrift,
     fleetState, tailnetName, reasons,
-  };
-}
-
-/** Live dependencies: read-only stat/read plus `tailscale status --json` only. */
-export function defaultRuntimeIdentityDeps(): RuntimeIdentityDeps {
-  return {
-    hostname: () => hostname(),
-    platform: () => platform(),
-    now: () => new Date(),
-    homeDir: () => homedir(),
-    statePath: () => defaultStatePath(),
-    statMtimeMs: path => statSync(path).mtimeMs,
-    // src/core/fleet and dist/core/fleet both sit three levels under the package root.
-    readSourcePackageJson: () => readFileSync(join(fileURLToPath(new URL('../../../', import.meta.url)), 'package.json'), 'utf8'),
-    installedVersion: readInstalledBundleVersion,
-    // tailscale resolves PATH, then the known install locations (the macOS
-    // app bundle and the fixed bin dirs); anything else is a plain exec.
-    exec: (cmd, args) => execTailscaleAware(cmd, args),
   };
 }
 

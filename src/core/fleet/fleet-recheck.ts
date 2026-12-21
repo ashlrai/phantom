@@ -103,12 +103,12 @@ import {
   type RecheckCoordinationListing,
 } from './recheck-coordination-bind.js';
 import {
-  defaultRuntimeIdentityDeps,
   readRuntimeIdentity,
   sanitizeIdentityText,
   UNKNOWN,
   type RuntimeIdentity,
 } from './runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from './runtime-identity-live.js';
 
 const FLEET_RECHECK_SCHEMA = 'fleet.recheck.v1';
 /** Per-reader bound; a stalled reader can never hold the verdict open. */

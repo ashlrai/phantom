@@ -5,7 +5,8 @@
  * and IPs). A reader that throws yields the unavailable shape with a fixed
  * reason, never the thrown text.
  */
-import { readRuntimeIdentity, defaultRuntimeIdentityDeps, type RuntimeIdentity } from '../fleet/runtime-identity.js';
+import { readRuntimeIdentity, type RuntimeIdentity } from '../fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../fleet/runtime-identity-live.js';
 import { readTailnetPeers, defaultTailnetPeersDeps, type TailnetPeers } from '../fleet/tailnet-peers.js';
 
 export interface FleetMachines {

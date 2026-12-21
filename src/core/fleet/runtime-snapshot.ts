@@ -5,7 +5,7 @@ import { PROCESS_SNAPSHOT_MAX_AGE_MS, readClaimExecution, type ClaimExecutionRep
 import { readFleetBoard } from './coordination.js';
 import { projectCoordinationReturns } from './coordination-returns-view.js';
 import { defaultStatePath } from './main-red-age.js';
-import { defaultRuntimeIdentityDeps } from './runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from './runtime-identity-live.js';
 import { readFleetRunsDirState } from './runs-dir-state.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from './tailnet-peers.js';
 import { treeVersionFromPackageJson } from '../verse/release-version-guard.js';

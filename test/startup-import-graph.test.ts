@@ -386,4 +386,23 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(startupClosure(['src/cli/today.ts']).files.size).toBeLessThan(180);
     expect(startupClosure(['src/cli/asks.ts']).files.size).toBeLessThan(125);
   });
+
+  it('keeps the desktop update inspector off importers of the runtime identity text helpers', () => {
+    // Thirty modules import runtime-identity.ts for UNKNOWN, sanitizeIdentityText
+    // or execTailscaleAware; only the live readers in runtime-identity-live.ts
+    // need app-update-status.ts and its ~150-module update inspector.
+    // runtime-identity.ts 156 source modules before, 1 after; tailnet-peers
+    // 158 -> 3, nodes 209 -> 88, fleet board 277 -> 159, inbox and work-mine ~530 -> ~455.
+    const { files } = startupClosure(['src/core/fleet/runtime-identity.ts']);
+    expect(files, 'runtime-identity loads the update inspector again').not.toContain('src/core/app-update-status.ts');
+    expect(files.size).toBeLessThan(5);
+    expect(startupClosure(['src/core/fleet/runtime-identity-live.ts']).files).toContain('src/core/app-update-status.ts');
+    for (const [root, max] of [
+      ['src/cli/fleet-tailnet-peers.ts', 10], ['src/cli/nodes.ts', 120], ['src/cli/fleet-board.ts', 200], ['src/cli/comms-inbox.ts', 500],
+    ] as const) {
+      const closure = startupClosure([root]).files;
+      expect(closure, `${root} loads the update inspector again`).not.toContain('src/core/desktop/qualified-update.ts');
+      expect(closure.size, root).toBeLessThan(max);
+    }
+  });
 });

@@ -1,5 +1,6 @@
 import { buildDotEvidencePacket, type DotEvidenceDeps } from '../core/comms/dot-evidence-packet.js';
-import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../core/fleet/runtime-identity-live.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { readSlackRequestTrace } from '../core/agents/slack-request-trace.js';
 import { readFleetBoard } from '../core/fleet/coordination.js';

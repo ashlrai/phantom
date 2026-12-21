@@ -12,7 +12,8 @@ import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { readChannelHealth, type ChannelHealth, type ChannelHealthReport, type ChannelName } from '../fleet/channel-health.js';
 import { defaultTailnetPeersDeps, readTailnetPeers, type TailnetPeers } from '../fleet/tailnet-peers.js';
-import { defaultRuntimeIdentityDeps, readRuntimeIdentity, sanitizeIdentityText, STALE_AFTER_SECONDS, type RuntimeIdentity } from '../fleet/runtime-identity.js';
+import { readRuntimeIdentity, sanitizeIdentityText, STALE_AFTER_SECONDS, type RuntimeIdentity } from '../fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../fleet/runtime-identity-live.js';
 
 export const RUNTIME_LINE_MAX_CHARS = 240;
 /** readChannelHealth can spend ~2 s per pgrep; cap the whole read so the

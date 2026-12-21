@@ -12,7 +12,8 @@ import { readFleetRunsDirState } from '../core/fleet/runs-dir-state.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
-import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { readRuntimeIdentity } from '../core/fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../core/fleet/runtime-identity-live.js';
 import { isRecord } from '../core/util/is-record.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_TICKS, MAX_FLEET_BUS_HOPS, readFleetLoop, readFleetStatus, readFleetBusHops,

@@ -8,7 +8,8 @@ import {
   buildDotEvidencePacket, DOT_EVIDENCE_SCHEMA, type DotEvidenceDeps, type DotEvidencePacket,
 } from '../comms/dot-evidence-packet.js';
 import { resolveDotBridgeOwner } from '../comms/dot-bridge-owner.js';
-import { defaultRuntimeIdentityDeps, readRuntimeIdentity } from '../fleet/runtime-identity.js';
+import { readRuntimeIdentity } from '../fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../fleet/runtime-identity-live.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../fleet/tailnet-peers.js';
 import { readSlackRequestTrace } from '../agents/slack-request-trace.js';
 import { readFleetBoard } from '../fleet/coordination.js';

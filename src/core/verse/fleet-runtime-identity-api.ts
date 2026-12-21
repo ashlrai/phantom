@@ -7,11 +7,11 @@ import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import {
   UNKNOWN,
-  defaultRuntimeIdentityDeps,
   readRuntimeIdentity,
   type RuntimeIdentity,
   type RuntimeIdentityDeps,
 } from '../fleet/runtime-identity.js';
+import { defaultRuntimeIdentityDeps } from '../fleet/runtime-identity-live.js';
 import { nodeReachView, readNodeReachSources, type NodeReachRow } from '../fleet/node-reach-view.js';
 import { handleFleetBridgeCheckApi, VERSE_FLEET_BRIDGE_CHECK_PATH } from './fleet-bridge-check-api.js';
 import { handleFleetClaimDriftApi, VERSE_FLEET_CLAIM_DRIFT_PATH } from './fleet-claim-drift-api.js';
