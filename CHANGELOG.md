@@ -16,6 +16,24 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.30](https://github.com/ashlrai/phantom/compare/v4.0.29...v4.0.30) (2026-12-21)
+
+
+### Changes
+
+* **RQ-LF-DEADCODE-PHANTOM-1221164878:** RQ-LF-DEADCODE-PHANTOM-1221164878: web-ui exports with no pr ([#14751](https://github.com/ashlrai/phantom/issues/14751)) ([eb04b52](https://github.com/ashlrai/phantom/commit/eb04b5265b9bbed31e21aaec22e5feb8bf992f8f))
+* **RQ-LF-DEADCODE-PHANTOM-1221172834:** RQ-LF-DEADCODE-PHANTOM-1221172834 ([#14753](https://github.com/ashlrai/phantom/issues/14753)) ([63297d3](https://github.com/ashlrai/phantom/commit/63297d3974a72dfe3602b8fcef1c3bce3fa59f4b))
+* **RQ-LF-ERRMSG-PHANTOM-1221173141:** BRIDGE_NOTES: RQ-LF-ERRMSG-PHANTOM-1221173141 (phantom: errm ([#14756](https://github.com/ashlrai/phantom/issues/14756)) ([5b84c1e](https://github.com/ashlrai/phantom/commit/5b84c1ef64a4a200db015fcce00dc2a9d0240a46))
+* **RQ-LF-PERF-PHANTOM-1221163357:** RQ-LF-PERF-PHANTOM-1221163357: phantom perf ([#14750](https://github.com/ashlrai/phantom/issues/14750)) ([47dfd90](https://github.com/ashlrai/phantom/commit/47dfd90fc8f49d54cf7198e0d308d1407eb2f57f))
+* **RQ-LF-PERF-PHANTOM-1221174769:** RQ-LF-PERF-PHANTOM-1221174769 ([#14757](https://github.com/ashlrai/phantom/issues/14757)) ([f26f2bc](https://github.com/ashlrai/phantom/commit/f26f2bc7ee8fe265bfebf82c9936920acf115877))
+* **RQ-LF-TESTGAP-PHANTOM-1221165592:** RQ-LF-TESTGAP-PHANTOM-1221165592 ([#14749](https://github.com/ashlrai/phantom/issues/14749)) ([eeb5a6c](https://github.com/ashlrai/phantom/commit/eeb5a6ce4d0acc92607ef50fcbb3c2ccc6a3ff45))
+* **RQ-LF-TESTGAP-PHANTOM-1221173148:** RQ-LF-TESTGAP-PHANTOM-1221173148 ([#14755](https://github.com/ashlrai/phantom/issues/14755)) ([25a8142](https://github.com/ashlrai/phantom/commit/25a814255b058978aee2a9dd1cf56f0a6c21ca75))
+* **RQ-LF-TESTGAP-PHANTOM-1221174362:** RQ-LF-TESTGAP-PHANTOM-1221174362: testgap ([#14758](https://github.com/ashlrai/phantom/issues/14758)) ([7049312](https://github.com/ashlrai/phantom/commit/7049312bbd388b5f3ce42da4bf30b541e4bedec8))
+* **RQ-PHX-DISKFORECASTFIRSTFAILC1708:** RQ-PHX-DISKFORECASTFIRSTFAILC1708 ([#14759](https://github.com/ashlrai/phantom/issues/14759)) ([9916a1d](https://github.com/ashlrai/phantom/commit/9916a1d103c476905e4dc9b9b6d2d4650426d6cb))
+* **RQ-PHX-DISKPLANFIRSTFAILC1707:** RQ-PHX-DISKPLANFIRSTFAILC1707 ([#14754](https://github.com/ashlrai/phantom/issues/14754)) ([5363f64](https://github.com/ashlrai/phantom/commit/5363f64cb683143e1f9cfb7e6ebcae05b303f2ae))
+* **RQ-PHX-DISKRUNWAYFIRSTFAILC1706:** RQ-PHX-DISKRUNWAYFIRSTFAILC1706 ([#14752](https://github.com/ashlrai/phantom/issues/14752)) ([cc978a4](https://github.com/ashlrai/phantom/commit/cc978a48df5475c2560c748e1c69f9b89937088e))
+* **RQ-PHX-HOSTLOADFIRSTFAILC1705:** RQ-PHX-HOSTLOADFIRSTFAILC1705 ([#14748](https://github.com/ashlrai/phantom/issues/14748)) ([363fb48](https://github.com/ashlrai/phantom/commit/363fb4828811b47628b72c0fe017ff51ce46acd4))
+
 ## [Unreleased]
 
 ### Documentation
