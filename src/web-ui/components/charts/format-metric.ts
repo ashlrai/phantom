@@ -2,7 +2,8 @@
 const metric = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 });
 
 export function formatMetric(value: number | null | undefined): string {
-  return typeof value === 'number' && Number.isFinite(value) ? metric.format(value) : '—';
+  // `|| 0` folds -0 to 0: Intl prints negative zero as "-0".
+  return typeof value === 'number' && Number.isFinite(value) ? metric.format(value || 0) : '—';
 }
 
 export function formatMetricUsd(value: number | null | undefined): string {

@@ -11,15 +11,17 @@
  *
  * Returns `{ n }` on success or `{ error }` with the canonical message
  * (`--<name> requires a positive integer, got: <raw|(missing)>`) on failure.
- * Mirrors the inline `parseInt(...,10)` + `isNaN || <= 0` checks the command
- * parsers used, including the `(missing)` placeholder for an absent value.
+ * The whole value must be decimal digits (surrounding whitespace allowed) and
+ * fit a safe integer: `parseInt` alone read `1e3` as 1, `1.5` as 1 and
+ * `5abc` as 5, so a typo silently ran with a different number. An absent
+ * value reports the `(missing)` placeholder.
  */
 export function parsePositiveInt(
   name: string,
   raw: string | undefined,
 ): { n: number } | { error: string } {
-  const n = raw !== undefined ? parseInt(raw, 10) : NaN;
-  if (isNaN(n) || n <= 0) {
+  const n = raw !== undefined && /^\s*\d+\s*$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(n) || n <= 0) {
     return { error: `--${name} requires a positive integer, got: ${raw ?? '(missing)'}` };
   }
   return { n };

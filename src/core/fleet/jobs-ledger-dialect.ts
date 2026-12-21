@@ -17,6 +17,8 @@ import { canonicalJson } from '../authority/canonical-json.js';
 import { parseDispatchEventLine } from '../fabric/dispatch-events.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
 import { ledgerAtMs, ledgerEventName, ledgerPhase } from './empty-cause.js';
+/** Job id across job|job_id|jobId|id; one definition, re-exported for dialect readers. */
+export { ledgerJobId } from './empty-cause.js';
 import { STRAY_ID_PATTERN } from './stray-slots.js';
 
 /** Identity of a parsed Git-operation receipt, including any producer metadata. */
@@ -28,8 +30,6 @@ export function gitOperationReceiptKey(row: Record<string, unknown>, line: strin
   }
 }
 
-/** job|job_id|jobId|id — the same set empty-cause.ledgerRows folds on. */
-const JOB_ID_KEYS = ['job', 'job_id', 'jobId', 'id'] as const;
 const TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt'] as const;
 
 const pickString = (row: Record<string, unknown>, keys: readonly string[]): string | null => {
@@ -39,11 +39,6 @@ const pickString = (row: Record<string, unknown>, keys: readonly string[]): stri
   }
   return null;
 };
-
-/** Job id across job|job_id|jobId|id — first non-empty string. */
-export function ledgerJobId(row: Record<string, unknown>): string | null {
-  return pickString(row, JOB_ID_KEYS);
-}
 
 /**
  * Phases that prove a PR reached a verdict. dispatchd `_vc_event` infers an
