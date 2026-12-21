@@ -4,7 +4,7 @@
  * reader that throws or reports itself unavailable becomes an "unknown" fact.
  */
 import { join } from 'node:path';
-import { readInstalledBundleVersion, versionNewer } from '../app-update-status.js';
+import { readInstalledBundleVersion, versionNewer } from '../release/train.js';
 import { readPeerLedger, type PeerLedgerReport } from '../agentnet/peer-ledger.js';
 import { gatherBriefFacts, type BriefFacts } from '../comms/leader-brief.js';
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';

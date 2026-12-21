@@ -4,7 +4,7 @@
  * independently so one failing source reads "unknown" instead of failing the
  * brief. A missing reading is never rendered as zero.
  */
-import { readInstalledBundleVersion, versionNewer } from '../app-update-status.js';
+import { readInstalledBundleVersion, versionNewer } from '../release/train.js';
 import { defaultReleasePublicReader, discoverLatestRelease } from '../release-public-facts.js';
 import { listGoalsDetailed } from '../goals/store.js';
 import { progressOf } from '../goals/advance.js';

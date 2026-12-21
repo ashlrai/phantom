@@ -1,44 +1,15 @@
 /** Local desktop update inspection. Never downloads, installs, or restarts. */
-import {execFileSync} from 'node:child_process';
 import {constants, lstatSync, openSync, fstatSync, readSync, closeSync} from 'node:fs';
 import {userInfo} from 'node:os';
 import {join} from 'node:path';
 import {createDesktopUpdateDependencies, inspectQualifiedDesktopUpdate, type DesktopUpdateResult} from './desktop/qualified-update.js';
 import {getDesktopUpdateTrustForProfile} from './desktop/update-trust.js';
+import {readInstalledBundleVersion, versionNewer, bundleVersionFromPlist} from './release/train.js';
 
-const INSTALLED_PLIST = '/Applications/Phantom.app/Contents/Info.plist';
 const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-/** True only when the staged release is a higher major.minor.patch than the installed app. */
-export function versionNewer(candidate: string, installed: string): boolean {
-  const left = RELEASE_VERSION.exec(candidate);
-  const right = RELEASE_VERSION.exec(installed);
-  if (!left || !right) return false;
-  for (let part = 1; part <= 3; part++) {
-    const difference = Number(left[part]) - Number(right[part]);
-    if (difference !== 0) return difference > 0;
-  }
-  return false;
-}
-
-/** Installed bundle identity. A stage file is not the running app. */
-export function bundleVersionFromPlist(raw: unknown): string | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const row = raw as Record<string, unknown>;
-  if (row.CFBundleIdentifier !== 'ai.ashlr.desktop' || typeof row.CFBundleShortVersionString !== 'string') return null;
-  return RELEASE_VERSION.test(row.CFBundleShortVersionString) ? row.CFBundleShortVersionString : null;
-}
-
-export function readInstalledBundleVersion(): string | null {
-  if (process.platform !== 'darwin') return null;
-  try {
-    const stdout = execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', INSTALLED_PLIST], {
-      encoding: 'utf8', timeout: 5_000, maxBuffer: 128 * 1024,
-    });
-    if (Buffer.byteLength(stdout, 'utf8') > 128 * 1024) return null;
-    return bundleVersionFromPlist(JSON.parse(stdout));
-  } catch { return null; }
-}
+// The pure readers live in the builtins-only release/train.ts so version-only callers skip this module's verifier imports.
+export {versionNewer, bundleVersionFromPlist, readInstalledBundleVersion};
 
 export interface AppUpdateStatus {
   current: string | null;
