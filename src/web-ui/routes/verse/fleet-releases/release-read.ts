@@ -1,5 +1,6 @@
 import { formatRelative } from '../verse-model.js';
 import type { releaseChainQuery } from '../sections/release-chain-query.js';
+import { boundedErrorMessage } from '../../../../core/util/errors.js';
 
 type ReleaseData = Awaited<ReturnType<(typeof releaseChainQuery)['fetch']>>;
 type Release = NonNullable<NonNullable<ReleaseData>['release']>;
@@ -8,18 +9,6 @@ export interface ReleaseReadState {
   release: Release | undefined;
   failureNote: string | null;
   log: string;
-}
-
-const MAX_MESSAGE = 200;
-
-function errorMessage(error: unknown): string {
-  let text: string;
-  try {
-    text = error instanceof Error ? error.message : String(error);
-  } catch {
-    text = 'unknown error';
-  }
-  return text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE - 1)}…` : text;
 }
 
 /** What the Release card shows; a failed refresh keeps the last good reading. */
@@ -42,5 +31,5 @@ export function releaseReadState(input: {
     ? formatRelative(new Date(at).toISOString(), input.nowMs)
     : '';
   const shown = age ? `showing data from ${age}` : 'showing older data';
-  return { release, failureNote: `Last refresh failed: ${errorMessage(input.error)} · ${shown}`, log };
+  return { release, failureNote: `Last refresh failed: ${boundedErrorMessage(input.error)} · ${shown}`, log };
 }

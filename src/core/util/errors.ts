@@ -14,6 +14,20 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * {@link errorMessage} for display: never throws (a hostile `toString` yields
+ * 'unknown error') and caps the text at `max` characters with a trailing `…`.
+ */
+export function boundedErrorMessage(error: unknown, max = 200): string {
+  let text: string;
+  try {
+    text = errorMessage(error);
+  } catch {
+    text = 'unknown error';
+  }
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /** True when a thrown value carries `code: 'ENOENT'`. Null-safe. */
 export function isEnoent(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT';
