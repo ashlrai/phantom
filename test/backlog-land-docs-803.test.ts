@@ -12,7 +12,7 @@ describe('PR #9859 community onboarding preservation', () => {
     expect(doc).toContain('**New to the project?**');
     expect(doc).toContain('under the [Code of Conduct](CODE_OF_CONDUCT.md)');
     expect(doc).toContain('are the starter queue');
-    expect(doc).toContain('[The Dev Shack](https://discord.gg/jBQrSU6XeD)');
+    expect(doc).toContain('[Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG)');
     // Keep the setup guidance already landed from #9699.
     expect(doc).toContain('gh repo fork ashlrai/phantom --clone=false');
     expect(read('llms.txt').startsWith('# Phantom')).toBe(true);
@@ -35,7 +35,7 @@ describe('PR #9859 community onboarding preservation', () => {
         expect(url.searchParams.get('q')).toMatch(/^is:issue is:open label:"(?:good first issue|help wanted)"$/);
       } else {
         expect(url.hostname).toBe('discord.gg');
-        expect(url.pathname).toBe('/jBQrSU6XeD');
+        expect(url.pathname).toBe('/rtBcPuDJxG');
       }
     }
     for (const label of ['good first issue', 'help wanted']) {

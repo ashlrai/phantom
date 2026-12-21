@@ -23,7 +23,7 @@ describe('PR #9859 contributor welcome preservation', () => {
       expect(match?.pathname).toBe('/ashlrai/phantom/issues');
       expect(match?.searchParams.get('q')).toBe(`is:issue is:open label:"${label}"`);
     }
-    expect(welcome).toContain('[The Dev Shack](https://discord.gg/jBQrSU6XeD)');
+    expect(welcome).toContain('[Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG)');
     expect(guide).toContain('gh auth login');
     expect(guide).toContain('gh repo fork ashlrai/phantom --clone=false');
     expect(guide).toContain('JSONC-tolerant');

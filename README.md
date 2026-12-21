@@ -10,13 +10,13 @@ Bring signed-in coding CLIs, supported cloud and API resources, and tool-capable
 [![GitHub stars](https://img.shields.io/github/stars/ashlrai/phantom?logo=github)](https://github.com/ashlrai/phantom)
 [![npm downloads](https://img.shields.io/npm/dm/%40ashlr%2Fphantom?logo=npm&label=npm%20downloads)](https://www.npmjs.com/package/@ashlr/phantom)
 [![Latest release](https://img.shields.io/github/v/release/ashlrai/phantom?sort=semver)](https://github.com/ashlrai/phantom/releases/latest)
-[![Discord](https://img.shields.io/badge/Discord-The%20Dev%20Shack-5865F2?logo=discord&logoColor=white)](https://discord.gg/jBQrSU6XeD)
+[![Discord](https://img.shields.io/badge/Discord-Ashlr%20Engineering%20Lab-5865F2?logo=discord&logoColor=white)](https://discord.gg/rtBcPuDJxG)
 
 [Quickstart](#quickstart) · [Documentation](docs/README.md) · [For agents](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-MCP-CLI.md) · [Guided onboarding](https://github.com/ashlrai/phantom/blob/master/docs/ECOSYSTEM-ONBOARDING.md)
 
 **macOS · Windows · Linux** — run the [CLI and browser workbench](#quickstart) on any of the three. A [native desktop app](#the-desktop-app-macos) is available for Apple silicon Macs; provider and daemon capabilities vary by platform.
 
-**Like what you're building with Phantom?** Click **Star** at the top of this repo. For release notifications, choose **Watch → Custom → Releases**. New here? [Make your first verified change](https://github.com/ashlrai/phantom/tree/master/examples/first-verified-change) with the coding agent you already use. Want to build with us? [Make a first contribution](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md) or [join Dev Shack](https://discord.gg/jBQrSU6XeD).
+**Like what you're building with Phantom?** Click **Star** at the top of this repo. For release notifications, choose **Watch → Custom → Releases**. New here? [Make your first verified change](https://github.com/ashlrai/phantom/tree/master/examples/first-verified-change) with the coding agent you already use. Want to build with us? [Make a first contribution](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md) or [join Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG).
 
 ## Mission
 
@@ -223,7 +223,7 @@ AshlrAI is an engineering firm. We build tools like Phantom to make our own work
 - **Start here:** read [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md). Your coding agent can follow [AGENTS.md](https://github.com/ashlrai/phantom/blob/master/AGENTS.md) and [llms.txt](https://github.com/ashlrai/phantom/blob/master/llms.txt).
 - **Pick an issue:** [`good first issue`](https://github.com/ashlrai/phantom/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/ashlrai/phantom/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 - **See the whole lineup:** [ashlr.ai/open-source](https://ashlr.ai/open-source).
-- **Talk with us:** [The Dev Shack](https://discord.gg/jBQrSU6XeD) on Discord.
+- **Talk with us:** [Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG) on Discord.
 
 ### Star history
 

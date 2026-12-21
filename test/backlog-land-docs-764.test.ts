@@ -31,7 +31,7 @@ describe('PR #7065 contributor introduction preservation', () => {
       'CODE_OF_CONDUCT.md',
       'https://github.com/ashlrai/phantom/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22',
       'https://github.com/ashlrai/phantom/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22',
-      'https://discord.gg/jBQrSU6XeD',
+      'https://discord.gg/rtBcPuDJxG',
     ]);
     for (const target of targets) {
       if (target.startsWith('https://')) {
