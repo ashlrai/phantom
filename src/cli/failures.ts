@@ -118,7 +118,7 @@ export async function cmdFailures(args: string[], deps: FailuresDeps = {}): Prom
   const moduleRoot = fileURLToPath(new URL('../../', import.meta.url));
   const root = deps.root ?? [process.cwd(), moduleRoot].find(r => existsSync(join(r, FAILURE_LIBRARY_PATH))) ?? process.cwd();
   const libraryPath = join(root, FAILURE_LIBRARY_PATH);
-  if (!existsSync(libraryPath)) { process.stderr.write('error: ' + FAILURE_LIBRARY_PATH + ' not found; run from a Phantom checkout\n'); return 2; }
+  if (!existsSync(libraryPath)) { process.stderr.write('error: ' + FAILURE_LIBRARY_PATH + ' not found. Run `cd <your-phantom-checkout>` first, then `phm failures scan`.\n'); return 2; }
   let library: FailureLibrary;
   try { library = loadFailureLibrary(libraryPath); } catch (error) { process.stderr.write('error: cannot read failure library: ' + (error instanceof Error ? error.message : String(error)) + '\n'); return 1; }
 

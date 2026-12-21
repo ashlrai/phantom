@@ -20,7 +20,7 @@ export function parsePositiveInt(
 ): { n: number } | { error: string } {
   const n = raw !== undefined ? parseInt(raw, 10) : NaN;
   if (isNaN(n) || n <= 0) {
-    return { error: `--${name} requires a positive integer, got: ${raw ?? '(missing)'}` };
+    return { error: `--${name} requires a positive integer, got: ${raw ?? '(missing)'} (pass a whole number above 0, e.g. --${name} 5)` };
   }
   return { n };
 }

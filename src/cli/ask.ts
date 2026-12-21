@@ -331,7 +331,7 @@ export async function cmdAsk(args: string[]): Promise<number> {
       process.stderr.write(
         red('error: ') +
         `not enrolled: ${parsed.repo}\n` +
-        '       ask is scoped to enrolled repos. Enroll first: ashlr enroll add <path>\n',
+        '       ask is scoped to enrolled repos. Enroll it with `phm enroll add <path>`, then retry.\n',
       );
       return 1;
     }
@@ -352,7 +352,8 @@ export async function cmdAsk(args: string[]): Promise<number> {
   if (!askFn) {
     process.stderr.write(
       red('error: ') +
-      'ask command requires src/core/knowledge/ask.ts (M25 module not yet built).\n',
+      '`phm ask` could not load its knowledge module, so this Phantom install looks incomplete or out of date.\n' +
+      '       Run `phm update` (from a source checkout: `npm ci && npm run build`).\n',
     );
     return 1;
   }
@@ -375,7 +376,7 @@ export async function cmdAsk(args: string[]): Promise<number> {
     ) {
       process.stderr.write(
         red('error: ') + 'No knowledge indexed yet.\n' +
-        dim('  Run ') + cyan('ashlr knowledge build') + dim(' to index enrolled repos first.\n'),
+        dim('  Run ') + cyan('phm knowledge build') + dim(' to index enrolled repos first, then retry.\n'),
       );
       return 1;
     }

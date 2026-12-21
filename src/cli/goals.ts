@@ -439,7 +439,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
         if (!core.isEnrolled(abs)) {
           return failCli(
             `repo not enrolled for autonomous work: ${abs}\n` +
-              '         Enroll it first (e.g. `ashlr enroll add <repo>`) before binding a goal.',
+              '         Enroll it with `phm enroll add <repo>` before binding a goal.',
             1,
           );
         }
@@ -646,7 +646,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
       if (!core.isEnrolled(repo)) {
         return failCli(
           `repo not enrolled for autonomous work: ${repo}\n` +
-            '         Enroll it with `ashlr enroll add <repo>`.',
+            '         Enroll it with `phm enroll add <repo>`, then retry.',
           1,
         );
       }
@@ -780,7 +780,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
         ? core.pauseMilestone(id, parsed.arg2)
         : core.resumeMilestone(id, parsed.arg2);
       if (!updated) {
-        return failCli(`goal or milestone not found: ${id}${parsed.arg2 ? ` / ${parsed.arg2}` : ''}`, 1);
+        return failCli(`goal or milestone not found: ${id}${parsed.arg2 ? ` / ${parsed.arg2}` : ''}\n       List goal ids and milestones with \`phm goals list\`.`, 1);
       }
       const verb = parsed.sub === 'pause' ? 'paused' : 'resumed';
       if (parsed.json) out(JSON.stringify(updated, null, 2));
@@ -794,7 +794,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
       const milestoneId = parsed.arg2;
       if (!id || !milestoneId) return failCli('skip requires a goal id and a milestone id.', 2);
       const updated = core.skipMilestone(id, milestoneId);
-      if (!updated) return failCli(`goal or milestone not found: ${id} / ${milestoneId}`, 1);
+      if (!updated) return failCli(`goal or milestone not found: ${id} / ${milestoneId}\n       List goal ids and milestones with \`phm goals list\`.`, 1);
       if (parsed.json) out(JSON.stringify(updated, null, 2));
       else out(green('✓ ') + `skipped milestone ${milestoneId}`);
       return 0;
