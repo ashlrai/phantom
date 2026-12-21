@@ -18,7 +18,14 @@ export function HostLoadCard({ visible }: { visible: boolean }) {
   const refetch = useRefetch(hostLoadQuery);
   usePollWhileVisible(refetch, 15_000, { enabled: visible, refreshOnShow: false });
   const report = read.data;
-  if (!report) return null;
+  if (!report) {
+    // A 404 or malformed report reads as null data with no error: that stays hidden. Only a failed read says so.
+    if (read.status !== 'error') return null;
+    return <section className={styles.section} aria-label="Host">
+      <h3 className={styles.title}>Host</h3>
+      <p className={styles.muted} role="status">Host load is unknown: the first reading failed. Retrying.</p>
+    </section>;
+  }
   const groups = report.groups.filter(group => group.cpuPercent > 0);
   return <section className={styles.section} aria-label="Host">
     <h3 className={styles.title}>Host</h3>
