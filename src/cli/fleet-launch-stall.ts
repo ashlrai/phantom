@@ -17,7 +17,11 @@ export async function cmdFleetLaunchStall(args: string[]): Promise<number> {
   }
   let text: string;
   try { text = await readFile(join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'dispatchd.log'), 'utf8'); }
-  catch { console.error('Unable to read dispatchd.log.'); return 2; }
+  catch {
+    if (json) console.log(JSON.stringify({ readOnly: true, status: 'unavailable', reason: 'dispatchd-log-unreadable' }));
+    else console.error('Unable to read dispatchd.log.');
+    return 2;
+  }
   const report = parseLaunchStall(text, min);
   if (json) console.log(JSON.stringify(report));
   else if (report.startTime !== null) console.log(`Launch stall since ${report.startTime}: ${report.minutes} minutes; queued: ${report.lastQ}; reaped: ${report.lastReap}; limit: ${min} minutes.`);
