@@ -23,10 +23,30 @@ export interface FleetRunsEvent { at: string; kind: string; text: string }
 export interface FleetRunsPublish { job: string; lane: string|null; url: string|null; at: string }
 export interface FleetRunsClaim { job: string; lane: string; tier: string; at: string }
 type Health = 'healthy'|'missing'|'degraded';
+export interface FleetTelemetryFreshness {
+  state: 'fresh' | 'stale' | 'future' | 'missing' | 'degraded' | 'undated';
+  observedAt: string | null;
+  observedVia: 'tick' | 'event' | 'file' | null;
+  ageMs: number | null;
+  maxAgeMs: number;
+}
+
+export function telemetryFreshness(health: Health, observedAt: string | null,
+  observedVia: FleetTelemetryFreshness['observedVia'], now: number, maxAgeMs: number): FleetTelemetryFreshness {
+  const at = observedAt === null ? NaN : Date.parse(observedAt);
+  const ageMs = Number.isFinite(at) && at <= now ? now - at : null;
+  const state = health === 'missing' ? 'missing' : at > now ? 'future' : health === 'degraded' ? 'degraded'
+    : ageMs === null ? 'undated' : ageMs > maxAgeMs ? 'stale' : 'fresh';
+  return { state, observedAt, observedVia, ageMs, maxAgeMs };
+}
+
+const METRICS_WINDOW_MS = 3_600_000;
 export interface FleetRunsDirState {
   leader?: { lane: string|null; model: string|null; lastSuccessAt: string|null };
   v: 1; generatedAt: string; runsDirPresent: boolean; sourceState: Health;
   sources: Record<'status'|'claimed'|'events'|'metrics'|'claudeLane'|'switches'|'drop', Health>;
+  /** Present on new snapshots; newest validated ledger timestamp, or file time for an empty ledger. */
+  metricsFreshness?: FleetTelemetryFreshness;
   lastTick: string|null; paused: boolean|null; memFreePct: number|null; diskFreeGb: number|null;
   /** Shared admission headroom at lastTick, null when unpublished or unusable. */
   admissionHeadroom?: number|null;
@@ -87,6 +107,7 @@ function metrics(text: string, nowMs: number) {
   const tokensByLane: Record<string, number> = {};
   const publishes: FleetRunsPublish[] = [];
   let corrupt = false;
+  let newestAt: number | null = null;
   for (const line of text.split(/\r?\n/).filter(Boolean)) {
     let row: Record<string, unknown>;
     try { row = object(JSON.parse(line)); } catch { corrupt = true; continue; }
@@ -95,8 +116,10 @@ function metrics(text: string, nowMs: number) {
     const laneFields = [row.lane, row.pool];
     const laneBad = laneFields.some(value => value !== null && value !== undefined && !validLane(String(value)));
     if (!safeId(job) || !timestamp(stamp) || laneBad) { corrupt = true; continue; }
-    const age = nowMs - Date.parse(stamp);
-    if (age < 0 || age > 3600000) continue;
+    const at = Date.parse(stamp);
+    if (newestAt === null || at > newestAt) newestAt = at;
+    const age = nowMs - at;
+    if (age < 0 || age > METRICS_WINDOW_MS) continue;
     const lane = ledgerLane(row);
     const event = ledgerEventName(row);
     if (event === 'finish' && lane && number(row.tokens_total) !== null) {
@@ -110,7 +133,7 @@ function metrics(text: string, nowMs: number) {
     } else if (event === 'finish') corrupt = true;
   }
   publishes.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return { tokensByLane, publishes: publishes.slice(0, 50), corrupt };
+  return { tokensByLane, publishes: publishes.slice(0, 50), corrupt, newestAt };
 }
 export function parseJobsMetrics(text: string, nowMs: number): { tokensByLane: Record<string, number>; publishes: FleetRunsPublish[] } {
   const { tokensByLane, publishes } = metrics(text, nowMs);
@@ -118,7 +141,7 @@ export function parseJobsMetrics(text: string, nowMs: number): { tokensByLane: R
 }
 
 /** Descriptor-bound reads cap allocation even if dispatchd appends during the read. Symlinks are refused. */
-async function read(path: string, tail = false): Promise<{ text: string; clipped: boolean }> {
+async function read(path: string, tail = false): Promise<{ text: string; clipped: boolean; modifiedAt: string }> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
@@ -134,7 +157,8 @@ async function read(path: string, tail = false): Promise<{ text: string; clipped
       offset += result.bytesRead;
     }
     const text = bytes.subarray(0, offset).toString('utf8');
-    return { text: start ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text, clipped: start > 0 };
+    return { text: start ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text,
+      clipped: start > 0 || offset < bytes.length, modifiedAt: info.mtime.toISOString() };
   } finally { await file.close(); }
 }
 const missing = (e: unknown) => object(e).code === 'ENOENT';
@@ -164,12 +188,13 @@ async function readLaunchRecords(root: string, now: number): Promise<LaunchRecor
   }
   return records;
 }
-export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}): Promise<FleetRunsDirState> {
+export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}): Promise<FleetRunsDirState & { metricsFreshness: FleetTelemetryFreshness }> {
   const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const now = (opts.now ?? Date.now)();
-  const state: FleetRunsDirState = {
+  const state: FleetRunsDirState & { metricsFreshness: FleetTelemetryFreshness } = {
     v: 1, generatedAt: new Date(now).toISOString(), runsDirPresent: false, sourceState: 'missing',
     sources: { status: 'missing', claimed: 'missing', events: 'missing', metrics: 'missing', claudeLane: 'missing', switches: 'missing', drop: 'missing' },
+    metricsFreshness: telemetryFreshness('missing', null, null, now, METRICS_WINDOW_MS),
     lastTick: null, paused: null, memFreePct: null, diskFreeGb: null, lanes: [], switches: [], claudeLane: null,
     publishesLastHour: [], events: [], claimed: [], drop: { pending: [], done: 0 }, notRunning: [],
   };
@@ -242,6 +267,12 @@ export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}):
       // complete hourly totals. Keep those unknown when any prefix was omitted.
       tokens = tail.clipped ? {} : result.tokensByLane; state.publishesLastHour = result.publishes;
       if (tail.clipped || result.corrupt) state.sources.metrics = 'degraded';
+      // An empty file has no event time. Its own modification time is the
+      // only available observation; a freshly copied old event keeps its old stamp.
+      const empty = !tail.clipped && !tail.text.trim();
+      const observedAt = result.newestAt !== null ? new Date(result.newestAt).toISOString() : empty ? tail.modifiedAt : null;
+      state.metricsFreshness = telemetryFreshness(state.sources.metrics, observedAt,
+        result.newestAt !== null ? 'event' : empty ? 'file' : null, now, METRICS_WINDOW_MS);
     }),
     guarded('claudeLane', async () => { state.claudeLane = clean((await read(join(root, 'queue/claude-lane.state'))).text.split(/\r?\n/)[0], 200) || null; }),
     guarded('switches', async () => {
@@ -262,7 +293,11 @@ export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}):
       if (!(await lstat(join(base, 'done'))).isDirectory()) throw new Error('invalid done directory');
     }),
   ]);
-  for (const lane of state.lanes) lane.tokensLastHour = state.sources.metrics === 'healthy' ? tokens[lane.lane] ?? 0 : tokens[lane.lane] ?? null;
+  if (state.sources.metrics !== 'healthy' && state.metricsFreshness.state === 'missing') {
+    state.metricsFreshness = telemetryFreshness(state.sources.metrics, null, null, now, METRICS_WINDOW_MS);
+  }
+  for (const lane of state.lanes) lane.tokensLastHour = state.metricsFreshness.state === 'fresh'
+    ? tokens[lane.lane] ?? 0 : state.metricsFreshness.state === 'degraded' ? tokens[lane.lane] ?? null : null;
   const claimedLane = new Map(state.claimed.map(claim => [claim.job, claim.lane]));
   const tail = metricsTail as { text: string; clipped: boolean } | null;
   state.notRunning = fleetNotRunning({ lanes: state.lanes, launches: launches.map(record => ({ ...record, lane: claimedLane.get(record.job) ?? null })),

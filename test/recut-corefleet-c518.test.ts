@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetRunsDirState } from '../src/core/fleet/runs-dir-state.js';
@@ -57,6 +57,7 @@ it('keeps status health independent while metrics recover from unknown to measur
   expect(damaged.sources).toMatchObject({ status: 'healthy', metrics: 'degraded' });
   expect(damaged.lanes[0]!.tokensLastHour).toBeNull();
   await writeFile(path, '');
+  await utimes(path, new Date(tick), new Date(tick));
   const recovered = await read();
   expect(recovered.sources).toMatchObject({ status: 'healthy', metrics: 'healthy' });
   expect(recovered.lanes[0]).toMatchObject({ healthy: false, tokensLastHour: 0 });

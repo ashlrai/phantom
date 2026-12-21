@@ -58,8 +58,8 @@ describe('standalone fleet host runs MCP', () => {
     const { result, text } = await call(client);
     expect(result.isError).not.toBe(true);
     const projection = JSON.parse(text);
-    const expected = await readFleetRunsDirState({ runsDir });
-    expect(projection).toEqual({ ...expected, generatedAt: projection.generatedAt });
+    const expected = await readFleetRunsDirState({ runsDir, now: () => Date.parse(projection.generatedAt) });
+    expect(projection).toEqual(expected);
     expect(projection).toMatchObject({
       runsDirPresent: true, sourceState: 'healthy',
       lanes: [{ lane: 'codex-personal', running: 1, target: 2 }],

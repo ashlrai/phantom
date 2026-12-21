@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetRunsDirState } from '../src/core/fleet/runs-dir-state.js';
@@ -28,6 +28,7 @@ it('forgets measured totals when metrics disappear and observes their replacemen
     expect(missing.sources).toMatchObject({ status: 'healthy', metrics: 'missing' });
     expect(missing.lanes[0]).toMatchObject({ healthy: true, tokensLastHour: null });
     await writeFile(metricsPath, '');
+    await utimes(metricsPath, new Date(tick), new Date(tick));
     const repaired = await read();
     expect(repaired.sources).toMatchObject({ status: 'healthy', metrics: 'healthy' });
     expect(repaired.lanes[0]).toMatchObject({ healthy: true, tokensLastHour: 0 });

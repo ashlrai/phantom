@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetRunsDirState } from '../src/core/fleet/runs-dir-state.js';
@@ -25,6 +25,7 @@ it('re-reads measured rollups after source loss and repair without retaining sta
   const options = { runsDir, now: () => Date.parse('2026-11-16T12:00:00Z') };
   await writeFile(path, status(128, 7));
   await writeFile(metricsPath, '');
+  await utimes(metricsPath, new Date(options.now()), new Date(options.now()));
   const initial = await readFleetRunsDirState(options);
   expect(initial.diskFreeGb).toBe(128);
   expect(initial.lanes[0]).toMatchObject({ merged24h: 7, mergeRate24h: 0, tokensLastHour: 0 });

@@ -96,6 +96,15 @@ describe('dispatchd runs directory', () => {
     expect(result.tokensByLane).toEqual({ 'codex-personal': 11 });
     expect(result.publishes).toEqual([{ job: 'RQ-DIAL-2', lane: null, url: 'https://github.com/example/fake/pull/3', at: '2026-10-31T00:25:00Z' }]);
   });
+  it.each([[0, 'fresh', 0], [3_600_001, 'stale', null], [-1, 'future', null]] as const)(
+    'reports token activity from the newest event with age %i', async (age, state, tokens) => {
+      const dir = await fixture();
+      const ts = new Date(nowMs - age).toISOString();
+      await writeFile(join(dir, 'metrics/jobs.jsonl'), JSON.stringify({ event: 'finish', job: 'RQ-FAKE-1', lane: 'codex-personal', tokens_total: 0, ts }));
+      const s = await snapshot(dir);
+      expect(s.metricsFreshness).toMatchObject({ state, observedAt: ts, observedVia: 'event' });
+      expect(s.lanes[0].tokensLastHour).toBe(tokens);
+    });
   it('reads only complete metrics lines from the last MiB', async () => {
     const dir = await fixture();
     const row = JSON.stringify({ event: 'finish', job: 'RQ-FAKE-1', lane: 'codex-personal', tokens_total: 7, ts: '2026-10-31T00:20:00Z' });

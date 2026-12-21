@@ -9,7 +9,7 @@
  * drop directory counts done/ receipts separately from pending lanes.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetRunsDirState } from '../src/core/fleet/runs-dir-state.js';
@@ -52,6 +52,7 @@ describe('readFleetRunsDirState measured rollups (recut SRC C477)', () => {
       }),
       'metrics/jobs.jsonl': '',
     });
+    await utimes(join(runsDir, 'metrics/jobs.jsonl'), new Date(NOW), new Date(NOW));
     const state = await readFleetRunsDirState({ runsDir, now: () => NOW });
     expect(state.sources.status).toBe('healthy');
     expect(state.diskFreeGb).toBe(128.5);
