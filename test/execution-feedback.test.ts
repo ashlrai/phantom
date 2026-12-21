@@ -2,7 +2,7 @@ import { rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildExecutionFeedback, lookupExecutionFeedback, readExecutionFeedback, readExecutionFeedbackSnapshot, leaderExecutionFeedback, type ExecutionProposalRead } from '../src/core/fleet/execution-feedback.js';
+import { buildExecutionFeedback, lookupExecutionFeedback, readExecutionFeedback, readExecutionFeedbackSnapshot, type ExecutionProposalRead } from '../src/core/fleet/execution-feedback.js';
 import { dispatchProductionDir, readDispatchProductionEventsDetailed, materializeDispatchProductionAttemptEnvelope, type DispatchProductionEvent, type DispatchProductionEventsReadResult } from '../src/core/fleet/dispatch-production-ledger.js';
 import { retroFromExecutionFailure } from '../src/core/learn/retro/extract.js';
 import { sweepRetros, type RetroSweepDeps } from '../src/core/learn/retro/sweep.js';
@@ -15,7 +15,7 @@ function event(n = 1, outcome: DispatchProductionEvent['outcome'] = 'engine-fail
   return materializeDispatchProductionAttemptEnvelope({
     schemaVersion: 1, ts: new Date(NOW - 1000).toISOString(),
     attemptId: `attempt-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
-    runId: `run-${n}`, itemId: `work-${n}`, source: 'backlog',
+    runId: `run-${n}`, itemId: `work-${n}`, source: 'issue',
     repo: '/private/secret-repo', title: 'secret prompt account@private.example',
     backend: 'codex', tier: 'frontier', assignedBy: 'budget-policy', routeReason: 'private reason',
     outcome, proposalCreated: outcome === 'proposal-created', ...(outcome === 'proposal-created' ? { proposalId: `proposal-${n}` } : {}),
@@ -50,7 +50,6 @@ describe('recorded execution feedback', () => {
     expect(replay.view.observedCounts.failed).toBe(1);
     expect(replay.view.coverage.duplicateRows).toBe(1);
     expect(replay.view.digest).toBe(once.view.digest);
-    expect(leaderExecutionFeedback(replay)).toEqual(leaderExecutionFeedback(once));
   });
   it('refuses conflicting same-attempt finals instead of selecting whichever row arrived last', () => {
     const failed = event();

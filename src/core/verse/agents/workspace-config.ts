@@ -250,12 +250,3 @@ export function slugifyAgentName(title: string, now: Date = new Date()): string 
   return `agent-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
 }
 
-/** `name`, or `name-2`, `name-3`… — the first that `taken` does not contain. */
-export function uniqueSlug(name: string, taken: (candidate: string) => boolean): string {
-  if (!taken(name)) return name;
-  for (let i = 2; i < 1000; i += 1) {
-    const candidate = `${name.slice(0, 56)}-${i}`;
-    if (!taken(candidate)) return candidate;
-  }
-  return `${name.slice(0, 48)}-${Date.now().toString(36)}`;
-}

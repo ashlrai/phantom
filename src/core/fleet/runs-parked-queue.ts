@@ -217,11 +217,6 @@ function parseSkips(text: string, nowMs: number, limit?: number): { skips: Prech
   return { skips: rows.slice(0, boundedLimit(limit)).map((row) => row.value), last24h, dropped, repeatedSkips };
 }
 
-export function parsePrecheckSkips(text: string, nowMs: number, limit?: number): { skips: PrecheckSkip[]; last24h: number } {
-  const { skips, last24h } = parseSkips(text, nowMs, limit);
-  return { skips, last24h };
-}
-
 export async function readSource(path: string, max: number, tail: boolean): Promise<{ state: Source; text: string; updatedAt: string | null }> {
   let file: Awaited<ReturnType<typeof open>> | undefined;
   try {

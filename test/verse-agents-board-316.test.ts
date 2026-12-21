@@ -19,7 +19,6 @@ import {
   parseWorkspaceConfig,
   portBlockAvailable,
   slugifyAgentName,
-  uniqueSlug,
   workspaceEnv,
   WorkspacePortsExhaustedError,
 } from '../src/core/verse/agents/workspace-config.js';
@@ -224,7 +223,6 @@ describe('workspace.json', () => {
     expect(allocatePortBlock(25, [{ base: 41_000, count: 10 }])).toBe(41_025);
     expect(slugifyAgentName('Fix the Login redirect!')).toBe('fix-the-login-redirect');
     expect(slugifyAgentName('✨', new Date(2026, 8, 27, 9, 5))).toBe('agent-20260927-0905');
-    expect(uniqueSlug('a', (c) => c === 'a' || c === 'a-2')).toBe('a-3');
     expect(workspaceEnv({ path: '/w', name: 'n', rootPath: '/r', portBase: 41000, portCount: 10 })).toEqual({
       ASHLR_WORKSPACE_PATH: '/w', ASHLR_WORKSPACE_NAME: 'n', ASHLR_ROOT_PATH: '/r', ASHLR_PORT: '41000', ASHLR_PORT_COUNT: '10',
     });

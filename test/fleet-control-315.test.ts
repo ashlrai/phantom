@@ -27,7 +27,7 @@ import { fleetMirrorsDir } from '../src/core/fleet/repo-identity.js';
 import { applyFleetControlAction, readFleetControlQueue, defaultFleetControlDeps, projectFleetControlTickProgress } from '../src/core/fleet/fleet-control.js';
 import type { DaemonLivenessV1 } from '../src/core/daemon/liveness.js';
 import type { DaemonTickProgressRead } from '../src/core/daemon/tick-progress.js';
-import { requestRunCancel, runCancelRequested, RUN_CANCEL_TTL_MS, sweepRunCancelRequests } from '../src/core/fleet/run-cancel.js';
+import { requestRunCancel, runCancelRequested, RUN_CANCEL_TTL_MS } from '../src/core/fleet/run-cancel.js';
 import { editTaskAsOperator, enqueueTask, readTaskQueue } from '../src/core/fleet/task-source.js';
 import { handleFleetControlApi, setFleetControlDepsForTest } from '../src/core/verse/fleet-control-api.js';
 import type { AuthorityStatusV1 } from '../src/core/authority/types.js';
@@ -248,7 +248,6 @@ describe('run-cancel', () => {
     expect(runCancelRequested('run-other')).toBeNull();
     const later = Date.now() + RUN_CANCEL_TTL_MS + 60_000;
     expect(runCancelRequested('run-abc', { nowMs: later })).toBeNull();
-    expect(sweepRunCancelRequests({ nowMs: later })).toBe(1);
   });
 
   it('refuses a malformed run id', () => {

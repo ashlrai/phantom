@@ -297,11 +297,6 @@ async function defaultLastGapQueued(runsDir: string, nowMs: number): Promise<num
 
 export interface AutofillLaneRow { lane: string; starved: boolean; fed: number; why: string }
 
-/** One line per lane: "claude: starved, fed 4 (...)" or "codex-personal: not starved (out of usage ...)". */
-export function autofillLaneLines(rows: readonly AutofillLaneRow[]): string[] {
-  return rows.map(r => r.starved ? `${r.lane}: starved, fed ${r.fed} (${r.why})` : `${r.lane}: not starved (${r.why})`);
-}
-
 /** One pass: for each starved lane, fill it up to the hourly cap, unless autofill is off. */
 export async function runAutofillTick(o: AutofillTickOptions): Promise<AutofillTickReport> {
   const nowMs = o.now();

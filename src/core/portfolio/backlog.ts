@@ -239,11 +239,6 @@ function persistBacklog(backlog: Backlog, opts: { fullSnapshot: boolean }): void
 }
 
 /** Append work under the same lock used by queue pruning and backlog persistence. */
-export function enqueueBacklogItems(items: WorkItem[]): number {
-  const result = enqueueBacklogItemsDetailed(items);
-  return result.ok ? result.enqueued : 0;
-}
-
 export function enqueueBacklogItemsDetailed(items: WorkItem[]): { ok: boolean; enqueued: number } {
   if (items.length === 0) return { ok: true, enqueued: 0 };
   try {

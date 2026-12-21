@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdQueueAutofill } from '../src/cli/queue-autofill.js';
 import {
-  AUTOFILL_EVENT_SCHEMA, AUTOFILL_STATUS_SCHEMA, autofillLaneLines, readAutofillEvents, runAutofillTick, type AutofillTickOptions, type LaneSnapshotView,
+  AUTOFILL_EVENT_SCHEMA, AUTOFILL_STATUS_SCHEMA, readAutofillEvents, runAutofillTick, type AutofillTickOptions, type LaneSnapshotView,
 } from '../src/core/fleet/autofill-run.js';
 import { QueueStore } from '../src/core/queue/store.js';
 
@@ -63,7 +63,7 @@ describe('autofill tick', () => {
     const lanes = { alpha: 0, bravo: 0, charlie: 0, delta: 0 };
     const report = await tick(lanes, { fill: async o => ({
       schema: 'queue.autofill.v1', lane: o.lane, min: 6, ...o.counts, applied: true, summary: 'ok', skipped: [],
-      drafted: Array.from({ length: o.limit ?? 0 }, (_, i) => ({ id: `RQ-${o.lane}${i}`, repo: 'phantom', tier: 'work', goal: 'g', acceptance: 'a', why: 'w' })),
+      drafted: Array.from({ length: o.limit ?? 0 }, (_, i) => ({ id: `RQ-${o.lane}${i}`, repo: 'phantom', tier: 'work', goal: 'g', prompt: 'p', acceptance: 'a', why: 'w', source: 'idea' as const })),
     }) });
     expect(report.runs.map(r => r.applied)).toEqual([4, 4, 4, 0]);
     expect(report.runs[3]!.reason).toBe('hourly cap');
@@ -200,7 +200,6 @@ describe('autofill picks starved lanes from the status facts', () => {
   it('says why a starved lane was not fed when autofill is off', async () => {
     const report = await runAutofillTick({ runsDir, apply: true, now: () => NOW, root, entries: [], readLanes: fromStatus, readOff: async () => true });
     expect(report.lanes!.find(r => r.lane === 'claude')).toEqual({ lane: 'claude', starved: true, fed: 0, why: 'autofill off' });
-    expect(autofillLaneLines(report.lanes!)[0]).toBe('claude: starved, fed 0 (autofill off)');
   });
 });
 

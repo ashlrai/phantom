@@ -430,11 +430,6 @@ export function listRepoHolds(opts: { nowMs?: number } = {}): RepoHold[] {
   return read.holds.filter((h) => isHoldActive(h, nowMs));
 }
 
-/** Active holds on one repo (case-insensitive). Throws exactly when listRepoHolds does. */
-export function repoHoldsFor(repo: string, opts: { nowMs?: number } = {}): RepoHold[] {
-  return listRepoHolds(opts).filter((h) => sameRepo(h.repo, repo));
-}
-
 /**
  * Drop expired holds from the store and ledger each as `hold:cleared`
  * ("expired"). Housekeeping only — listRepoHolds already ignores expired

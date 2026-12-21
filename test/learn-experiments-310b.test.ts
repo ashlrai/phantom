@@ -27,7 +27,7 @@ vi.mock('../src/core/authority/ledger.js', () => ({
 }));
 vi.mock('../src/core/authority/effective-config.js', () => ({ currentStandingPolicy: () => null }));
 
-import { pairedDifferenceConfidence95, wilsonInterval95 } from '../src/core/fleet/external-skill-shadow-eval.js';
+import { pairedDifferenceConfidence95 } from '../src/core/fleet/external-skill-shadow-eval.js';
 import {
   EXPERIMENT_SLOTS,
   LOCAL_EVAL_EXERCISABLE,
@@ -180,9 +180,6 @@ describe('paired 95% CI (Newcombe hybrid score) at n = 8', () => {
     expect(pairedDifferenceConfidence95({ bothPass: 0, treatmentOnly: 0, controlOnly: 0, bothFail: 0 })).toBeNull();
     expect(pairedDifferenceConfidence95({ bothPass: -1, treatmentOnly: 2, controlOnly: 0, bothFail: 0 })).toBeNull();
     expect(pairedDifferenceConfidence95({ bothPass: 1.5, treatmentOnly: 2, controlOnly: 0, bothFail: 0 })).toBeNull();
-    expect(wilsonInterval95(3, 0)).toBeNull();
-    expect(wilsonInterval95(9, 8)).toBeNull();
-    expect(wilsonInterval95(4, 8)).toEqual({ lower: expect.any(Number), upper: expect.any(Number) });
   });
 });
 

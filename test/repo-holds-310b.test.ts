@@ -34,7 +34,6 @@ const {
   authorityStateDir,
   HOLD_PERMISSIONS,
   listRepoHolds,
-  repoHoldsFor,
   repoHoldsPath,
   setRepoHold,
   sweepExpiredRepoHolds,
@@ -84,7 +83,7 @@ describe('repo holds — store', () => {
 
   it('matches repos case-insensitively (a hold on AshlrAI/Binshield pauses ashlrai/binshield)', () => {
     setRepoHold({ repo: 'AshlrAI/Binshield', kind: 'owner-hold', actor: 'mason', hold: { reason: 'paused', until: null } }, { nowMs: T0 });
-    expect(repoHoldsFor('ashlrai/binshield', { nowMs: T0 })).toHaveLength(1);
+    expect(listRepoHolds({ nowMs: T0 })).toHaveLength(1);
     // …and a second set of the same kind replaces instead of duplicating.
     setRepoHold({ repo: 'ashlrai/binshield', kind: 'owner-hold', actor: 'mason', hold: { reason: 'still paused', until: null } }, { nowMs: T0 });
     expect(listRepoHolds({ nowMs: T0 })).toHaveLength(1);

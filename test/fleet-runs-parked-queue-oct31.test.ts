@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { journalStartIso, localTimestamp, parseParkedState, parsePrecheckSkips, readFleetQueue } from '../src/core/fleet/runs-parked-queue.js';
+import { journalStartIso, localTimestamp, parseParkedState, readFleetQueue } from '../src/core/fleet/runs-parked-queue.js';
 
 import { cmdFleetRunsRead } from '../src/cli/fleet-runs-read.js';
 
@@ -87,8 +87,6 @@ describe('fleet parked queue', () => {
   it('recognizes states and handles unparseable timestamps and unsafe skip fields', () => {
     expect(parseParkedState('PARKED-BYHAND.codex-local')).toEqual({ parked: true, reason: 'BYHAND', lane: 'codex-local' });
     expect(parseParkedState('READY')).toEqual({ parked: false, reason: null, lane: null });
-    const result = parsePrecheckSkips('bad time\tJOB-1\t13\treason\n2026-10-31 08:00:00\tJOB-2\t13\t/Users/example\n', now);
-    expect(result).toEqual({ skips: [{ at: 'bad time', job: 'JOB-1', code: '13', reason: 'reason' }], last24h: 0 });
   });
   it('caps and sorts jobs, handles headers, and clamps skip limits', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fleet-queue-'));
