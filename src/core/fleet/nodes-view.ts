@@ -14,7 +14,8 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
-import { sampleHostStats } from '../drive/nodes/capacity.js';
+import { sampleNodeHostStats } from '../drive/nodes/host-stats.js';
+import type { NodeAppStatus } from '../drive/nodes/app-status.js';
 import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
 import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, NODE_OFFLINE_MS, routable } from '../drive/nodes/router.js';
@@ -64,6 +65,7 @@ export interface NodeRow {
   /** One-minute load average. */
   load: number | Unknown;
   cpuHeadroomPercent: number | Unknown;
+  apps?: NodeAppStatus[];
   lanes: string[] | Unknown;
   /** The gh-login verdict this computer's live sessions last reported — the
    * join that advertised `gh` or a `--probe-auth` beat. 'ok' when any live
@@ -547,9 +549,13 @@ function buildNodesView(
       ? null : compareReleaseVersions(phmVersion, options.runningVersion);
     const drift: DriftStatus | undefined = order === null || order === 0 ? undefined : order < 0 ? 'behind' : 'ahead';
     const latency = machineLatency(machine);
+    const appSample = machine.isSelf ? local.stats : newest?.hostStats;
+    const apps = isHostStats(appSample) && (machine.isSelf || appSample.sampledAtMs <= nowMs && nowMs - appSample.sampledAtMs <= HEARTBEAT_OFFLINE_MS)
+      ? appSample.apps : undefined;
     return {
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
       ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
+      ...(apps === undefined ? {} : { apps }),
       lanes: machine.records.length ? [...new Set((live.length ? live : machine.records).flatMap(laneCaps))].sort() : UNKNOWN,
       // The gh fence routing applies is per live session: one 'ok' session
       // can take gh work even when a sibling session never probed, so the
@@ -738,5 +744,5 @@ export function readNodesRegistry(): NodesRegistry {
 }
 
 export function defaultNodesViewDeps(): NodesViewDeps {
-  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleHostStats, hostName: hostname, phmVersion: localPhmVersion };
+  return { peers: defaultTailnetPeersDeps(), readRegistry: readNodesRegistry, localStats: sampleNodeHostStats, hostName: hostname, phmVersion: localPhmVersion };
 }

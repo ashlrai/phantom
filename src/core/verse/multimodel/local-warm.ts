@@ -21,10 +21,10 @@
 import type { LocalWarmResult } from './types.js';
 import { anthropicVersionHeaders } from '../../run/model-catalog.js';
 import { localSpeedBinding, localSpeedKey, type LocalSpeedBinding } from '../local-throughput.js';
+import { leaseOllamaModel, OLLAMA_KEEP_ALIVE } from '../../run/ollama-lifecycle.js';
+import { restrictedModelMac } from '../../drive/nodes/pool-config.js';
 
 export const LOCAL_WARM_TIMEOUT_MS = 90_000;
-/** How long a warmed model stays resident in Ollama. */
-export const LOCAL_KEEP_ALIVE = '30m';
 const WARM_PROMPT = 'Reply with the single word: ready';
 
 export function isLoopbackUrl(raw: string): boolean {
@@ -88,8 +88,10 @@ export async function warmLocalModel(
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), opts.timeoutMs ?? LOCAL_WARM_TIMEOUT_MS);
   const started = now();
+  let releaseApp: (() => void) | undefined;
   try {
     if (lane === 'ollama') {
+      releaseApp = await leaseOllamaModel(base, target.model, abort.signal);
       const res = await fetchImpl(`${base}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -97,7 +99,7 @@ export async function warmLocalModel(
           model: target.model,
           prompt: WARM_PROMPT,
           stream: false,
-          keep_alive: LOCAL_KEEP_ALIVE,
+          keep_alive: OLLAMA_KEEP_ALIVE,
           options: { num_predict: 24, temperature: 0 },
         }),
         signal: abort.signal,
@@ -120,6 +122,7 @@ export async function warmLocalModel(
         error: null,
       };
     }
+    if (restrictedModelMac()) return fail('llama-server inference is held on this pool Mac.');
     const res = await fetchImpl(`${base}/v1/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...anthropicVersionHeaders('llama-server') },
@@ -138,5 +141,6 @@ export async function warmLocalModel(
     return fail(abort.signal.aborted ? 'The model took too long to load.' : 'The local runtime is not reachable.', ms);
   } finally {
     clearTimeout(timer);
+    releaseApp?.();
   }
 }

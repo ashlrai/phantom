@@ -43,6 +43,17 @@ const NO_POOL: NodesRegistry = { source: 'none', state: null, selfNode: null, po
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('readNodesView', () => {
+  it('projects current app observations while leaving stale or absent samples unmeasured', () => {
+    const apps = [{ id: 'ollama', launchedByPhantom: true, idleSeconds: 90 }];
+    const d = deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry([
+      node('node-b', { hostStats: { ...stats(8, 4), apps } }),
+      node('node-c', { hostStats: { ...stats(8, 4), apps, sampledAtMs: NOW - 10 * 60_000 } }),
+    ]));
+    d.localStats = () => ({ ...stats(20, 2), sampledAtMs: NOW + 1, apps: [] });
+    const view = readNodesView(d);
+    expect(view.nodes.map(row => [row.name, row.apps])).toEqual([['node-a', []], ['node-b', apps], ['node-c', undefined]]);
+  });
+
   it('local only: one row for this computer, measured here, told how to join', () => {
     const view = readNodesView(deps(tailnet([]), NO_POOL));
     expect(view).toEqual({

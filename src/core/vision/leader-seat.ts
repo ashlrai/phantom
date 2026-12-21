@@ -14,6 +14,7 @@ import { join } from 'node:path';
 
 import type { AshlrConfig, EngineCommand } from '../types.js';
 import { DEFAULT_LOCAL_MODEL_TAG } from '../run/model-catalog.js';
+import { leaseOllamaModel, OLLAMA_KEEP_ALIVE } from '../run/ollama-lifecycle.js';
 import { buildGrokCliHeadlessCommand, extractGrokStreamText, restrictClaudeCommand } from '../run/engine-registry.js';
 import { assertPermitted, endpointPermitted, enginePermitted } from '../policy/local-only.js';
 import type { BudgetPolicy, RoutingRequest, SeatDecision } from '../routing/types.js';
@@ -614,7 +615,8 @@ export function ollamaLeaderTransport(
   opts: { maxOutputTokens?: number; contextTokens?: number | null; json?: boolean } = {},
 ): LeaderComplete {
   return async (system, user) => {
-    const url = `${baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')}/api/chat`;
+    const base = baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
+    const url = `${base}/api/chat`;
     // LOCAL-ONLY GATE: a remote inference host configured as "ollama" is a cloud endpoint.
     assertPermitted(endpointPermitted(url, cfg));
     const controller = new AbortController();
@@ -625,7 +627,9 @@ export function ollamaLeaderTransport(
     }, timeoutMs);
     const options: Record<string, number> = { temperature: 0.2, num_predict: opts.maxOutputTokens ?? 4_096 };
     if (typeof opts.contextTokens === 'number' && opts.contextTokens > 0) options['num_ctx'] = opts.contextTokens;
+    let releaseApp: (() => void) | undefined;
     try {
+      releaseApp = await leaseOllamaModel(base, model, controller.signal);
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -633,6 +637,7 @@ export function ollamaLeaderTransport(
           model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
           stream: true,
+          keep_alive: OLLAMA_KEEP_ALIVE,
           // JSON-constrained decoding: the memo parser fails closed on prose,
           // so asking the runtime for an object is the cheap way to not fail.
           // Free-text callers (the router gateway) pass json: false. Omitted
@@ -651,6 +656,7 @@ export function ollamaLeaderTransport(
       throw err;
     } finally {
       clearTimeout(timer);
+      releaseApp?.();
     }
   };
 }

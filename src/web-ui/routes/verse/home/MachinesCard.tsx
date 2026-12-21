@@ -5,6 +5,7 @@
  * (the desktop Home) each running job is a button that opens that job's messages; without it the names are plain text.
  */
 import { NODES_POOL_SCHEMA, type NodesPool } from '../../../../core/fleet/nodes-pool-types.js';
+import { isNodeAppList } from '../../../../core/drive/nodes/app-status.js';
 import { apiGet, ApiError } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
@@ -27,6 +28,7 @@ export function narrowNodesPool(raw: unknown): NodesPool | null {
   for (const row of raw.nodes as unknown[]) {
     if (!object(row) || !text(row.name) || !text(row.state) || !STATUSES.includes(row.status as string) || !['on', 'off', 'unknown'].includes(row.offload as string)
       || !measured(row.freeSlots) || !measured(row.load) || !measured(row.freeMemoryBytes) || !measured(row.freeDiskGb) || typeof row.lastSeen !== 'string'
+      || (Object.hasOwn(row, 'apps') && !isNodeAppList(row.apps))
       || !(row.jobsRunning === 'unknown' || (Array.isArray(row.jobsRunning) && row.jobsRunning.length <= 500 && row.jobsRunning.every(text)))) return null;
   }
   return raw as unknown as NodesPool;

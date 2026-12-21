@@ -81,7 +81,7 @@ describe('model inventory', () => {
       prefillTokensPerSecond: 256, decodeTokensPerSecond: 32, servableTiers: ['work', 'frontier'] });
     expect(deps.admit).toHaveBeenCalledTimes(3);
     expect(calls.filter(call => call.path === '/api/generate').map(call => call.body.keep_alive))
-      .toEqual(['5m', 0, '5m', 0, '5m', 0]);
+      .toEqual(['2m', 0, '2m', 0, '2m', 0]);
     expect(calls.filter(call => call.body.raw).every(call => call.body.prompt === ' hello'.repeat(512))).toBe(true);
   });
   it('calibrates tokenizer overhead then measures the same exact 512-token prompt three times', async () => {

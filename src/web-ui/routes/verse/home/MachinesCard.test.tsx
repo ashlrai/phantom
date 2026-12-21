@@ -66,6 +66,13 @@ it('opens a running job\'s messages from its name when Home passes a way to, and
   expect(jobs.getByText('no').tagName).toBe('SPAN');
 });
 
+it('shows running apps with Phantom ownership and measured idle time', () => {
+  show(pool([row('alpha', { apps: [{ id: 'slack', launchedByPhantom: false, idleSeconds: null },
+    { id: 'ollama', launchedByPhantom: true, idleSeconds: 125 }] })]));
+  expect(within(macs()[0]!).getByText('Apps running')).toBeTruthy();
+  expect(within(macs()[0]!).getByText('slack, ollama (Phantom-launched) idle 125s')).toBeTruthy();
+});
+
 it(`names at most ${JOB_CHIPS} jobs on a tile and counts the rest`, () => {
   const jobs = Array.from({ length: JOB_CHIPS + 2 }, (_, n) => `RQ-JOB-${n}`);
   show(pool([row('alpha', { isSelf: true, jobsRunning: jobs })]), 1440, 'success', vi.fn());

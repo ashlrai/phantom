@@ -12061,6 +12061,12 @@ async function runDaemonInEnrollmentScope(
   // Stopped in the shutdown block below (see startResidentCapacityPublisher).
   const residentPublisherRun = { dryRun: opts.dryRun, once: opts.once, standing: standing !== null };
   await startResidentCapacityPublisher(activationCfg, residentPublisherRun);
+  const appSweep = process.platform === 'darwin' && !opts.dryRun && !opts.once
+    ? setInterval(() => {
+      void import('../drive/nodes/app-lifecycle.js').then(({ sweepNodeApps }) => {
+        if (!shutdown.signal.aborted && !killSwitchOn() && ownsDaemonLock()) sweepNodeApps();
+      }).catch(() => undefined);
+    }, 30_000).unref() : undefined;
   if (!opts.dryRun && !opts.once) {
     try { (await import('../devin/autoland-timer.js')).ensureDevinAutolandTimer(); } catch { /* Optional resident maintenance. */ }
   }
@@ -12950,6 +12956,7 @@ async function runDaemonInEnrollmentScope(
   process.removeListener('SIGINT', requestSigint);
   process.removeListener('SIGTERM', requestSigterm);
   stopLockHeartbeat();
+  clearInterval(appSweep);
 
   // -------------------------------------------------------------------------
   // Clear running state on exit.

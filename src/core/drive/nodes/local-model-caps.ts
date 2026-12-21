@@ -13,6 +13,7 @@ import { ashlrHome, ashlrHomePath } from '../../cloud/store.js';
 import { endpointPermitted } from '../../policy/local-only.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import { binaryCandidates, executableFile, type ProviderBinaryDeps } from './provider-binary.js';
+import { restrictedModelMac } from './pool-config.js';
 import {
   isLocalModelCap, LANE_MAX_SLOTS, OMLX_MODEL_CATALOG, planOmlxLocalLanes,
   type OmlxLaneConfig, type OmlxLanePlan,
@@ -118,10 +119,11 @@ export interface LocalLaneProbeDeps {
 /** The node's lane plan as it stands right now: config, RAM class and live headroom. */
 export function localLanePlan(deps: LocalLaneProbeDeps = {}): LocalLaneProbe {
   const { config, error } = readLocalLaneConfig(deps.configPath ?? localLaneConfigPath());
+  const heldByPool = config?.enabled === true && restrictedModelMac();
   const plan = planOmlxLocalLanes({
     totalBytes: (deps.totalBytes ?? totalmem)(),
-    headroom: config?.enabled === true ? (deps.headroom ?? readMacHostHeadroom)() : null,
-    config,
+    headroom: config?.enabled === true && !heldByPool ? (deps.headroom ?? readMacHostHeadroom)() : null,
+    config: heldByPool ? { enabled: false } : config,
     // The disabled backoff names the file the probe reads: an $ASHLR_HOME
     // install gets its real path, not the default ~/.ashlr spelling. A file
     // that exists but failed the strict read rides configError so the reason
@@ -131,6 +133,8 @@ export function localLanePlan(deps: LocalLaneProbeDeps = {}): LocalLaneProbe {
     platform: deps.platform,
     arch: deps.arch,
   });
+  if (heldByPool) return { config, configError: error, plan: { ...plan, enabled: true, backoff: 'pool-model-policy',
+    backoffReason: 'oMLX inference is held on this pool Mac' } };
   return { config, configError: error, plan };
 }
 

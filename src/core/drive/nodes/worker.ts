@@ -18,7 +18,8 @@ import { probeLocalAuth } from './auth-probe.js';
 import { NODE_PROVIDERS, isNodeProvider, providerSessionEnv, resolveProviderBinary, type NodeProvider, type ProviderBinaries, type ProviderBinaryDeps } from './provider-binary.js';
 import { probeRunnerPacks } from './runner-packs.js';
 import type { JobView } from './index.js';
-import { sampleHostStats } from './capacity.js';
+import { sampleNodeHostStats } from './host-stats.js';
+import { sweepNodeApps } from './app-lifecycle.js';
 
 /** The per-provider verdict the bare join's reply names: `ok` the CLI's own
  * status command exited 0; `failed` it ran to a nonzero exit — a real signed-out
@@ -177,7 +178,8 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
   // Optional observation must never become a new heartbeat/admission gate.
   const telemetry = (): string[] => {
     try {
-      const sample = sampleHostStats(), json = JSON.stringify(sample);
+      sweepNodeApps();
+      const sample = sampleNodeHostStats(), json = JSON.stringify(sample);
       return isHostStats(sample) && json.length <= 64 * 1024 ? ['--host-stats', json] : [];
     } catch { return []; }
   };

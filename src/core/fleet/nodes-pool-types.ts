@@ -1,4 +1,6 @@
 /** Shared by the server reader and the Verse UI. */
+import type { NodeAppStatus } from '../drive/nodes/app-status.js';
+
 type Unknown = 'unknown';
 export const NODES_POOL_SCHEMA = 'phantom.nodes-pool.v1';
 export type PoolStatus = 'online' | 'offline' | 'unknown';
@@ -16,6 +18,7 @@ export interface PoolNode {
   freeMemoryBytes: number | Unknown;
   freeMemoryPercent: number | Unknown;
   freeDiskGb: number | Unknown;
+  apps?: NodeAppStatus[];
   offload: PoolOffload;
   /** ISO time the Mac was last seen; "unknown" when never. */
   lastSeen: string | Unknown;
