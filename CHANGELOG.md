@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.26 |
-| Latest dated changelog release (2026-12-19) | 4.0.26 |
+| Source package | 4.0.27 |
+| Latest dated changelog release (2026-12-21) | 4.0.27 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,13 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.27](https://github.com/ashlrai/phantom/compare/v4.0.26...v4.0.27) (2026-12-21)
-
-
-### Documentation
-
-* point Discord links to Ashlr Engineering Lab ([#14722](https://github.com/ashlrai/phantom/issues/14722)) ([51d6b7c](https://github.com/ashlrai/phantom/commit/51d6b7c4a8ba62f59e1dc9449e08ae3110716b2a))
 
 ## [Unreleased]
 
@@ -236,6 +229,13 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.27] - 2026-12-21
+
+
+### Documentation
+
+* point Discord links to Ashlr Engineering Lab ([#14722](https://github.com/ashlrai/phantom/issues/14722)) ([51d6b7c](https://github.com/ashlrai/phantom/commit/51d6b7c4a8ba62f59e1dc9449e08ae3110716b2a))
 
 ## [4.0.26] - 2026-12-19
 
