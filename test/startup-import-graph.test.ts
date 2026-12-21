@@ -306,4 +306,14 @@ describe('startup import graph', { timeout: 120_000 }, () => {
       expect(files.size).toBeLessThan(max);
     }
   });
+
+  it('keeps the leader-inbox and job-detail graphs off the unified bus readers', () => {
+    // bus-unified only needs the 'leaders' constant and isFleetJobId, both
+    // import-free in bus-envelope. 137 source modules before, about 46 after;
+    // every bus-reading verb (sessions, comms, work-mine) inherits the saving.
+    const { files } = startupClosure(['src/core/agents/bus-unified.ts']);
+    expect(files, 'bus-unified loads the leader inbox graph again').not.toContain('src/core/fleet/bus-leader-inbox.ts');
+    expect(files, 'bus-unified loads the job-detail graph again').not.toContain('src/core/fleet/runs-job-detail.ts');
+    expect(files.size).toBeLessThan(70);
+  });
 });

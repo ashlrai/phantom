@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameJobLogTail } from '../core/agents/bus-cli-adapters.js';
-import { isFleetJobId } from '../core/fleet/runs-job-detail.js';
+import { isFleetJobId } from '../core/fleet/bus-envelope.js';
 import { jobWindowLive, jobWindowText, type FleetJobWindowV1 } from '../core/fleet/job-window.js';
 import { getFleetJobWindow } from '../core/fleet/runs-job-window.js';
 import { cliErrorMessage, writeDebugStack } from './errors.js';

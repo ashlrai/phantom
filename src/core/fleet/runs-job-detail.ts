@@ -42,6 +42,7 @@ import { parsePublishResult } from './job-state.js';
 import { parseReadyRows } from './ready-row-edit.js';
 import { parseClaimedTsv, parseDispatchEvents } from './runs-dir-state.js';
 import { readSource } from './runs-parked-queue.js';
+import { isFleetJobId } from './bus-envelope.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.job.v1 wire shape.
@@ -97,7 +98,6 @@ export interface FleetJobDetailOptions {
 // Constants and small guards
 // ---------------------------------------------------------------------------
 
-const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
 const DEFAULT_TAIL_LINES = 120;
 const DEFAULT_TAIL_BYTES = 32 * 1024;
 const SMALL_READ_BYTES = 16 * 1024;
@@ -112,10 +112,7 @@ const REDACTED_LINE = '[redacted line]';
 /** `launched J <lane> pid <pid> base <sha>` — lane charset mirrors lane-console LANE_ID. */
 const LAUNCHED = /\blaunched\s+([A-Za-z0-9][A-Za-z0-9._-]{1,79})\s+([A-Za-z0-9][A-Za-z0-9._@-]{0,63})\s+pid\s+(\d+)\s+base\s+([0-9a-fA-F]{4,64})\b/g;
 
-export function isFleetJobId(job: string): boolean {
-  if (/[\r\n]+$/.test(job)) return false;
-  return JOB_ID.test(job);
-}
+export { isFleetJobId };
 
 /** Control bytes cannot survive into the projection; cap length per value. */
 function cleanField(value: string): string {

@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameJobLogTail } from '../core/agents/bus-cli-adapters.js';
 import { classifyJobLine } from '../core/fleet/job-tail-words.js';
-import { isFleetJobId } from '../core/fleet/runs-job-detail.js';
+import { isFleetJobId } from '../core/fleet/bus-envelope.js';
 import { getFleetJobCost, type FleetJobCostV1 } from '../core/fleet/runs-job-cost.js';
 import { followFleetJobTail, getFleetJobTail, type FleetJobTailEvent } from '../core/fleet/runs-job-tail.js';
 import { isJobControlAction, jobControlText, type JobControlAction } from '../core/fleet/job-control-types.js';

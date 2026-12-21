@@ -105,7 +105,7 @@ import {
   CI_BOUNDARY_SYNC_SCHEMA,
   type CiBoundaryJobState,
 } from '../fleet/ci-boundary-sync.js';
-import { isFleetJobId } from '../fleet/runs-job-detail.js';
+import { isFleetJobId } from '../fleet/bus-envelope.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 

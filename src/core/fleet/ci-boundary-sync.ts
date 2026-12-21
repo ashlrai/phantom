@@ -53,7 +53,7 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 import { ledgerEventName } from './empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 import { isRecord } from '../util/is-record.js';
 
 export const CI_BOUNDARY_SYNC_SCHEMA = 'fleet.ci-boundary-sync.v1';

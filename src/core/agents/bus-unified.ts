@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { appendBusInbox, scanBusInbox, BUS_INBOX_MAX_READ,
   type BusInboxOptions, type BusInboxPost, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
-import { BUS_PRIORITIES, isClaimableWork, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
+import { BUS_PRIORITIES, LEADERS_ADDRESS, isClaimableWork, isFleetJobId, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
 import { GROUP_PRESENCE_TTL_MS, groupAddress, groupAddressTopicOf, groupChannelPresence, isGroupPresenceBody,
   type GroupChannelPresenceMember, type GroupChannelPresenceTopic } from '../fleet/bus-group.js';
 import { BUS_HOPLOG_TAIL_MAX_ROWS, busHopsFilter, busHopsFiltersNeedRegistry, readBusHoplogTail } from '../fleet/bus-hoplog.js';
@@ -29,8 +29,6 @@ import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { createBusWakeHook, type BusWakeResult } from '../fleet/bus-wake.js';
 import { busWakeQueueEnqueue, readBusWakes, type BusWakeRow } from '../fleet/bus-wake-queue.js';
-import { isFleetJobId } from '../fleet/runs-job-detail.js';
-import { LEADERS_ADDRESS } from '../fleet/bus-leader-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';

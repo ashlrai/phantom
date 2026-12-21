@@ -35,7 +35,7 @@ import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 import { scrubPrivateText } from '../util/scrub.js';
 
 // ---------------------------------------------------------------------------

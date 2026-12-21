@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { validateBusEnvelope } from '../core/fleet/bus-envelope.js';
 import { appendBusInbox, type BusInboxOptions } from '../core/fleet/bus-inbox.js';
-import { isFleetJobId } from '../core/fleet/runs-job-detail.js';
+import { isFleetJobId } from '../core/fleet/bus-envelope.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { estimateHandoffTokens, renderHandoff, validateHandoff, type WorkerHandoff } from '../core/verse/handoff.js';
