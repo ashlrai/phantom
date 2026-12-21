@@ -10,7 +10,14 @@ export function DiskForecastCard({ visible }: { visible: boolean }) {
   const read = useQuery(diskForecastQuery, { enabled: visible && sectionVisible && documentVisible, freshMs: 0 });
   const refetch = useRefetch(diskForecastQuery);
   usePollWhileVisible(refetch, 60_000, { enabled: visible, refreshOnShow: false });
-  if (!read.data) return null;
+  if (!read.data) {
+    // A 404 or malformed report reads as null data with no error: that stays hidden.
+    if (read.status !== 'error') return null;
+    return <section className={styles.section} aria-label="Disk forecast">
+      <h3 className={styles.title}>Disk forecast</h3>
+      <p className={styles.muted} role="status">Disk forecast is unknown: the first reading failed. Retrying.</p>
+    </section>;
+  }
   const card = diskForecastCard(read.data);
   return <section className={styles.section} aria-label="Disk forecast">
     <h3 className={styles.title}>Disk forecast</h3>
