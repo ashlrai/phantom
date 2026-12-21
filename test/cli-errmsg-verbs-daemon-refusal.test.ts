@@ -7,7 +7,8 @@ import { TOP_LEVEL_COMMANDS } from '../src/cli/completions.js';
 import { explainDaemonRefusal, unknownCommandRedirect } from '../src/cli/errors.js';
 import { wireEditor } from '../src/core/integrations/editors.js';
 
-const VERBS = ['stop', 'kill', 'pause', 'resume', 'start', 'retry', 'rerun', 'history', 'logs', 'tail', 'cost', 'costs', 'model', 'chat'];
+const VERBS = ['stop', 'kill', 'pause', 'resume', 'start', 'retry', 'rerun', 'history', 'logs', 'tail', 'cost', 'costs', 'model', 'chat',
+  'approve', 'reject', 'show', 'inspect', 'view', 'list', 'diff', 'review', 'login', 'signin', 'logout', 'whoami', 'restart', 'cancel', 'abort', 'remove', 'delete', 'rm'];
 
 describe('unknown verbs people type from other CLIs', () => {
   it.each(VERBS)('%s points at a real phm command', (verb) => {
