@@ -57,7 +57,8 @@ async function loadReadAudit(): Promise<ReadAuditFn | null> {
 
 function moduleNotBuilt(): void {
   console.error(
-    red('error: ') + 'audit requires src/core/sandbox/ (M21 module not yet built).',
+    red('error: ') + '`phm audit` could not load the audit log reader, so this Phantom install looks incomplete or out of date. ' +
+    'Run `phm update` (from a source checkout: `npm ci && npm run build`).',
   );
 }
 
@@ -95,7 +96,7 @@ function parseArgs(args: string[]): AuditViewOptions | { error: string } {
         opts.limit = n;
         i++;
       } else {
-        return { error: `invalid --limit value: ${args[i + 1]}` };
+        return { error: `invalid --limit value: ${args[i + 1]} (pass a whole number above 0, e.g. \`phm audit --limit 20\`)` };
       }
     } else if (a === '--team' && args[i + 1] !== undefined) {
       opts.team = args[++i];
@@ -115,7 +116,7 @@ function parseArgs(args: string[]): AuditViewOptions | { error: string } {
       const v = args[i + 1]!;
       const ms = Date.parse(v);
       if (isNaN(ms)) {
-        return { error: `invalid --since value: ${v} (expected ISO timestamp or YYYY-MM-DD)` };
+        return { error: `invalid --since value: ${v} (expected ISO timestamp or YYYY-MM-DD, e.g. \`phm audit --since 2026-12-01\`)` };
       }
       opts.sinceMs = ms;
       i++;
@@ -123,7 +124,7 @@ function parseArgs(args: string[]): AuditViewOptions | { error: string } {
       // Positional numeric shorthand: `ashlr audit 20`
       opts.limit = parseInt(a!, 10);
     } else {
-      return { error: `unknown argument: ${a}` };
+      return { error: `unknown argument: ${a} (see \`phm audit --help\` for the accepted flags)` };
     }
   }
 

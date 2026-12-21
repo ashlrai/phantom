@@ -228,7 +228,7 @@ export async function cmdInvent(args: string[]): Promise<number> {
   }
 
   if (!existsSync(repo)) {
-    console.error(`error: repo not found: ${repo}`);
+    console.error(`error: repo not found: ${repo}\n       Pass an existing folder or an enrolled repo name (\`phm enroll list\` shows them).`);
     return 1;
   }
 
