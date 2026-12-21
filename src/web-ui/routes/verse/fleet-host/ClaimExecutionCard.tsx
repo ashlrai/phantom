@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
+import { teamPaneReadState } from '../fleet-team/team-pane-read.js';
 import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../shell/section-visibility.js';
 import { claimExecutionHeadline, parseClaimExecution, type ParsedClaimExecution } from './claim-execution-model.js';
 import { claimExecutionQuery } from './claim-execution-query.js';
@@ -59,11 +60,16 @@ export function ClaimExecutionCard({ visible }: { visible: boolean }) {
   usePollWhileVisible(refetch, 30_000, { enabled: visible, refreshOnShow: false });
   // Best-effort join: a failed or missing orders read leaves the rows exactly as before.
   const orders = useQuery(orderStateQuery, { enabled: visible && sectionVisible && documentVisible, freshMs: 30_000 });
+  const held = read.data !== undefined && read.data !== null;
+  const readState = teamPaneReadState({ status: read.status, hasData: held, error: read.error, updatedAt: read.updatedAt, nowMs: Date.now() });
   return <section className={styles.section} aria-label="Claim execution">
-    {read.status === 'error' ? <p className={styles.muted}>Claim execution unknown: read failed</p>
+    {held ? <>
+      {readState.failureNote ? <p className={styles.muted} role="status">{readState.failureNote}</p> : null}
+      <ClaimExecutionBody parsed={parseClaimExecution(read.data)} orderLinks={orderLinksFor(read.data, orders)} />
+    </>
+      : read.status === 'error' ? <p className={styles.muted}>Claim execution unknown: read failed</p>
       : read.data === null ? <p className={styles.muted}>The claim execution API has not landed in this build yet.</p>
-      : read.data === undefined ? <p className={styles.muted} role="status">Reading claim execution…</p>
-      : <ClaimExecutionBody parsed={parseClaimExecution(read.data)} orderLinks={orderLinksFor(read.data, orders)} />}
+      : <p className={styles.muted} role="status">Reading claim execution…</p>}
   </section>;
 }
 
