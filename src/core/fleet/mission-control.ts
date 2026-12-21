@@ -16,6 +16,7 @@ import { readingIsFresh } from '../usage/sensor-reading.js';
 import { parseJobsJsonl, parseUsageJournals } from './lane-console.js';
 import { memoryView } from './memory-view.js';
 import { readFleetRunsDirState, type FleetRunsClaim, type FleetRunsLane } from './runs-dir-state.js';
+import { isEnoent } from '../util/errors.js';
 import { scrubSecrets } from '../util/scrub-secrets.js';
 import type {
   MissionAttention,
@@ -67,7 +68,6 @@ const LABELS: Readonly<Record<string, string>> = {
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-const enoent = (error: unknown): boolean => record(error)?.code === 'ENOENT';
 
 function resourceLabel(id: string): string {
   return LABELS[id] ?? id.replace(/[-_]+/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
@@ -436,7 +436,7 @@ async function readText(path: string, limit: number, tail: boolean): Promise<{ s
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    return { state: enoent(error) ? 'missing' : 'degraded', text: '' };
+    return { state: isEnoent(error) ? 'missing' : 'degraded', text: '' };
   }
   try {
     const info = await file.stat();
@@ -468,7 +468,7 @@ async function readText(path: string, limit: number, tail: boolean): Promise<{ s
 async function readMains(root: string): Promise<{ state: MissionSourceState; mains: MissionMain[] }> {
   let entries;
   try { entries = await readdir(join(root, 'supervisor'), { withFileTypes: true }); }
-  catch (error) { return { state: enoent(error) ? 'missing' : 'degraded', mains: [] }; }
+  catch (error) { return { state: isEnoent(error) ? 'missing' : 'degraded', mains: [] }; }
   const names = entries.filter((entry) => entry.isFile() && STATUS_FILE.test(entry.name)).map((entry) => entry.name).sort().slice(0, 24);
   if (!names.length) return { state: 'missing', mains: [] };
   let degraded = false;

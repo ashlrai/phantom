@@ -24,7 +24,7 @@
  * every consumer keeps the gate unmodelled, exactly like readReadyAdmission.
  */
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../util/sha256.js';
 import { open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -64,9 +64,6 @@ const BASE_SHA = /^[0-9a-f]{40,64}$/;
 
 /** Per-job lane -> failure reason maps for ready rows with live retry evidence. */
 export type ReadyRetryBlocks = ReadonlyMap<string, ReadonlyMap<string, string>>;
-
-const sha256Hex = (text: string): string =>
-  createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** Python str.splitlines() boundaries (\n \r \r\n \x0b \x0c \x1c-\x1e \x85 \u2028 \u2029). */
 // eslint-disable-next-line no-control-regex -- Python's splitlines break set is the point

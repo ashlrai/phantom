@@ -26,7 +26,8 @@
  * families, verdict, enumerated codes, rule ids): no diff text, no model
  * output, no env, no file paths.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { sha256Hex } from '../util/sha256.js';
 import { basename } from 'node:path';
 
 import { diffAddedLinesByPath, globMatches, normalizeRepoPath, protectedPathHits } from '../authority/protected-paths.js';
@@ -646,7 +647,7 @@ export function parseReviewVerdict(output: string): ReviewVerdict | null {
 }
 
 export function diffSha256(diff: string): string {
-  return createHash('sha256').update(diff, 'utf8').digest('hex');
+  return sha256Hex(diff);
 }
 
 // ---------------------------------------------------------------------------

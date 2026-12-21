@@ -1,3 +1,4 @@
+import { escapeRegExp } from '../util/escape-regexp.js';
 import type { RestockCandidate } from './restock-lint.js';
 
 export const RESTOCK_PRECHECK_CLASSIFICATIONS = [
@@ -33,10 +34,6 @@ export interface RestockPrecheckResult {
 const SAFE_REASON = /^[A-Za-z0-9_.-]{1,80}$/;
 const RECEIPT_REASON = '([A-Za-z0-9_.-]+)';
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function receiptReason(output: string, pattern: RegExp): string | null {
   const match = pattern.exec(output);
   if (!match) return null;
@@ -65,7 +62,7 @@ export function classifyRestockPrecheckReceipt(
   code: number | null,
   output: string,
 ): RestockPrecheckResult {
-  const job = escapeRegex(item.jobId);
+  const job = escapeRegExp(item.jobId);
   if (code === 0 && new RegExp(`^GO ${job}\\n?$`).test(output)) {
     return decision({
       code: 0,

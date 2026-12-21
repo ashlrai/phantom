@@ -25,7 +25,7 @@
  * `deferred_after_selection`.
  */
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../util/sha256.js';
 import { activeLaunchJobs } from './active-attempts.js';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
@@ -33,9 +33,6 @@ import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a duplicate-request deferral. */
 export const DUPLICATE_REQUEST = 'duplicate_request';
-
-const sha256Hex = (text: string): string =>
-  createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** Python str.splitlines() boundaries (\n \r \r\n \x0b \x0c \x1c-\x1e \x85 \u2028 \u2029). */
 // eslint-disable-next-line no-control-regex -- Python's splitlines break set is the point
