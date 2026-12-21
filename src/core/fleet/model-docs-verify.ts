@@ -1,37 +1,7 @@
-/** Check registry IDs against the provider pages already recorded in the registry. */
-import { loadVerifiedRegistry } from './model-verify.js';
+/** Does a provider docs page name a registry model id? */
 import { escapeRegExp } from '../util/escape-regexp.js';
 
 export type ModelDocsStatus = 'confirmed' | 'not-found' | 'unknown';
-export interface ModelDocsResult {
-  id: string;
-  provider: string;
-  status: ModelDocsStatus;
-  sourceUrl: string | null;
-  checkedAt: string;
-}
-
-export async function verifyModelDocs(options: {
-  registryPath?: string | URL;
-  fetch?: typeof fetch;
-  now?: () => Date;
-  timeoutMs?: number;
-} = {}): Promise<ModelDocsResult[]> {
-  const entries = await loadVerifiedRegistry({ registryPath: options.registryPath, now: () => (options.now ?? (() => new Date()))().getTime() });
-  const checkedAt = (options.now ?? (() => new Date()))().toISOString();
-  const fetcher = options.fetch ?? fetch;
-  const pages = new Map<string, Promise<string | null>>();
-  for (const entry of entries) {
-    const source = entry.verified_source;
-    if (source === null) continue;
-    if (!pages.has(source)) pages.set(source, fetchDocPage(source, fetcher, options.timeoutMs));
-  }
-  return Promise.all(entries.map(async entry => {
-    const page = entry.verified_source === null ? null : await pages.get(entry.verified_source)!;
-    return { id: entry.id, provider: entry.provider, status: docStatus(page, entry.id), sourceUrl: entry.verified_source, checkedAt };
-  }));
-}
-
 /** Bounded, no redirects, no credentials. Null when the page cannot be read. */
 async function fetchDocPage(source: string, fetcher: typeof fetch, timeoutMs = 10_000): Promise<string | null> {
   try {

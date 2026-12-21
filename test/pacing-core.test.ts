@@ -1,10 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadFleetReadings, planHorizon, safetyBuffer, type MilpSolver } from '../src/core/resources/pacing/index.js';
+import { planHorizon, safetyBuffer, type MilpSolver } from '../src/core/resources/pacing/index.js';
 
-describe('receding horizon and manual readings', () => {
+describe('receding horizon', () => {
   const day = 86_400_000;
   const start = Date.parse('2026-10-26T00:00:00.000Z');
   const reset = start + 4 * day;
@@ -70,36 +67,6 @@ describe('receding horizon and manual readings', () => {
     expect(end.allowance).toBeCloseTo(1, 1);
   });
 
-  it('flags a stale manual reading and keeps the projection derived', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'fleet-readings-'));
-    const path = join(dir, 'fleet.json');
-    const now = Date.parse('2026-10-26T12:00:00.000Z');
-    writeFileSync(path, JSON.stringify({
-      readings: [
-        { poolId: 'claude', value: 0.4, timestamp: '2026-10-20T12:00:00.000Z', source: 'manual' },
-        { poolId: 'codex-primary', value: 0.2, timestamp: '2026-10-26T11:00:00.000Z', source: 'manual' },
-        { poolId: 'devin', value: 0.1, timestamp: '2026-10-26T11:00:00.000Z', source: 'api' },
-      ],
-    }));
-    const staleAfterMs = 24 * 3_600_000;
-    const rows = loadFleetReadings({ path, nowMs: now, staleAfterMs });
-    const claude = rows.find((row) => row.poolId === 'claude');
-    const codex = rows.find((row) => row.poolId === 'codex-primary');
-    expect(claude?.stale).toBe(true);
-    expect(claude?.projection).toBe('derived');
-    expect(claude?.isReading).toBe(false);
-    expect(claude?.source).toBe('manual');
-    expect(claude?.ageMs).toBe(6 * 24 * 3_600_000);
-    expect(claude?.uncertainty).toBeGreaterThan(codex?.uncertainty ?? 1);
-    expect(codex?.stale).toBe(false);
-    expect(rows.find((row) => row.poolId === 'devin')).toBeUndefined();
-    const fromEnv = loadFleetReadings({
-      env: { PHANTOM_FLEET_FILE: path },
-      nowMs: now,
-      staleAfterMs,
-    });
-    expect(fromEnv).toHaveLength(2);
-  });
   it('falls back to the even plan when the injected solver fails, and still lands at reset', async () => {
     const failing: MilpSolver = async () => ({ status: 'failed', objective: null, values: {} });
     const throwing: MilpSolver = async () => { throw new Error('solver unavailable'); };

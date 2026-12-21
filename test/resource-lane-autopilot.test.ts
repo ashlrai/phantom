@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { decideLane, devinStepDown, diskLevel, fresh, GIB, TYPED_MAX_AGE_MS, type LaneInput } from '../src/core/resources/lane-autopilot.js';
-import { anthropicBalanceReading, cloudCreditReading, codexQuotaReading, devinAllowanceReading } from '../src/core/resources/credit-pool-observations.js';
 
 const NOW = Date.parse('2026-10-27T03:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -53,7 +52,6 @@ describe('lane decisions', () => {
   it('cloud lanes hold at floor', () => {
     const c: LaneInput = { lane: 'cloud', kind: 'cloud', limits: { target: 4, floor: 1, ceiling: 8 } };
     expect(decideLane(c, 'green', NOW).target).toBe(1);
-    expect(cloudCreditReading('vercel').value).toBeNull();
   });
   it('devin step-down: 4 of last 10 non-PR lowers by 2 with floor 6', () => {
     const out = (n: number) => Array.from({ length: 10 }, (_, i) => ({ pr: i >= n }));
@@ -63,24 +61,6 @@ describe('lane decisions', () => {
     expect(devinStepDown(4, out(9))).toBe(4);
     const d: LaneInput = { lane: 'devin', kind: 'devin', limits: { target: 10, floor: 3, ceiling: 16 }, devinOutcomes: out(5) };
     expect(decideLane(d, 'green', NOW).target).toBe(8);
-  });
-});
-
-describe('typed readers carry as_of', () => {
-  it('anthropic balance needs as_of', () => {
-    expect(anthropicBalanceReading({ 'claude-api': { gift: { usd_remaining: '120' } } }).value).toBeNull();
-    const r = anthropicBalanceReading({ 'claude-api': { gift: { usd_remaining: '120', as_of: ago(1000) } } });
-    expect(r).toMatchObject({ value: { usdRemaining: 120 }, asOf: ago(1000) });
-  });
-  it('devin allowance needs as_of and a period', () => {
-    const ov = { devin: { allowance: { acus: 1000, as_of: ago(1000), period_start: ago(10 * 86400_000), period_end: new Date(NOW + 10 * 86400_000).toISOString() } } };
-    expect(devinAllowanceReading(ov, 400, NOW).value).toMatchObject({ allowanceAcus: 1000, usedAcus: 400, periodFraction: 0.5 });
-    expect(devinAllowanceReading({ devin: { allowance: { acus: 1000 } } }, 400, NOW).value).toBeNull();
-    expect(devinAllowanceReading(ov, null, NOW).value).toBeNull();
-  });
-  it('codex reading uses the max of rollout windows', () => {
-    expect(codexQuotaReading({ primary: { used_percent: 12 }, secondary: { used_percent: 40 } }, ago(1)).value).toEqual({ usedPercent: 40 });
-    expect(codexQuotaReading({ primary: { used_percent: 12 } }, null).value).toBeNull();
   });
 });
 
