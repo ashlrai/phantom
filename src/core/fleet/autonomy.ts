@@ -1,8 +1,7 @@
 /** Local observations only: jobs establish the denominator; optional PR metadata explains it. */
 import { join } from 'node:path';
 import { readGrowthJsonl, readMetricsJson } from '../growth/read.js';
-import { runsRoot } from '../metrics/loop-collect.js';
-import { readLedgerLines } from './ledger-lines.js';
+import { readLedgerLines, runsRoot } from './ledger-lines.js';
 import { readFleetMainHealth, type FleetMainHealthV1 } from './main-health.js';
 
 export const SELF_IMPROVEMENT_PATH_RULES: readonly { area: string; pattern: string }[] = [

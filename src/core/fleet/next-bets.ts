@@ -15,7 +15,7 @@
  * (BET_WEIGHTS). Order is score descending, then id, so equal inputs give equal output.
  */
 import { join } from 'node:path';
-import { runsRoot } from '../metrics/loop-collect.js';
+import { readLedgerLines, runsRoot } from './ledger-lines.js';
 import { listEnrolled } from '../sandbox/policy.js';
 import { readUsagePace, type PaceRow } from '../usage/pace.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -23,7 +23,6 @@ import { opsRunner, probeReleases } from '../verse/ops-releases.js';
 import type { OpsRepoReleaseV1 } from '../verse/ops-types.js';
 import { readAutonomy, type AutonomyReport } from './autonomy.js';
 import { DROP_JOB_TIERS } from './drop-job-writer.js';
-import { readLedgerLines } from './ledger-lines.js';
 import { readFleetMainHealth, type FleetMainHealthRepo } from './main-health.js';
 import { readFleetRunsDirState, type FleetRunsLane } from './runs-dir-state.js';
 import { jobFamily, yieldTally, YIELD_MIN_LAUNCHES, type YieldReport } from './slot-yield.js';

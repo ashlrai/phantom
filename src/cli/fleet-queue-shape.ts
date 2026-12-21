@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { parseReadyTsv } from '../core/fleet/lane-console.js';
 import { queueShape } from '../core/fleet/queue-shape.js';
 import { readLaneTargets } from '../core/fleet/runs-lane-targets.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 export { queueShape };
 export type { QueueShapeLane, QueueShapeReport, QueueShapeRepo } from '../core/fleet/queue-shape.js';
 

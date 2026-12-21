@@ -4,7 +4,7 @@ import {
   isTestPath, leverageMergeStandingKey, parseLeverageSources, readBreakageKeys, readLeverageInputs,
   type LeverageJobsText, type LeverageSourceOptions,
 } from './leverage-class.js';
-import { runsRoot } from './loop-collect.js';
+import { runsRoot } from '../fleet/ledger-lines.js';
 
 const LEVERAGE_CLASSES = ['test-only', 'docs', 'feature', 'fleet/self-improvement', 'fix', 'unknown'] as const;
 export type LeverageClass = (typeof LEVERAGE_CLASSES)[number];

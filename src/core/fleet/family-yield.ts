@@ -9,10 +9,9 @@
  * recurring generator that spreads its launches over many areas (RECUTAPI, RECUTCLI, ...) is judged as one.
  */
 
-import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from './ledger-lines.js';
 import { FILLER_ID, jobKind, yieldTally, type YieldReport, type YieldRow, type YieldRun } from './slot-yield.js';
 import { dirname, join } from 'node:path';
-import { runsRoot } from '../metrics/loop-collect.js';
 import { readText } from './empty-cause.js';
 import { classifyYieldEmpty, YIELD_EMPTY_LABELS, type YieldEmptyReason } from './empty-why-classify.js';
 import { escapeRegExp } from '../util/escape-regexp.js';

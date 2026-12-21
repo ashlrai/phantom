@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { readTail } from '../metrics/loop-collect.js';
+import { readTail } from './ledger-lines.js';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import type { ProcessRow } from './host-load.js';
 

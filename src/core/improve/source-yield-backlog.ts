@@ -73,7 +73,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { queueProducers } from '../fleet/job-producers.js';
-import { readTail } from '../metrics/loop-collect.js';
+import { readTail } from '../fleet/ledger-lines.js';
 import {
   readLedgerTail,
   ROUTER_OUTCOME_LEDGER_RELATIVE,

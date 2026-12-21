@@ -2,8 +2,7 @@
 import { join, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { jobProducerLines, jobProducers, PRODUCER_WINDOW_HOURS, queueProducers, unknownJobProducers } from '../core/fleet/job-producers.js';
-import { readLedgerLines, type YieldLineReader } from '../core/fleet/ledger-lines.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from '../core/fleet/ledger-lines.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = 'Usage: phm jobs producers [--since 6h] [--metrics <jobs.jsonl>] [--queue <router-queue.md>] [--json]';

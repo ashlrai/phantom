@@ -1,4 +1,4 @@
-import { readTail } from '../core/metrics/loop-collect.js';
+import { readTail } from '../core/fleet/ledger-lines.js';
 import { observedAdmission } from '../core/fleet/tick-cost.js';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';

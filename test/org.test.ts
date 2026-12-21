@@ -527,7 +527,7 @@ describe('cmdOrg', () => {
     await Promise.all([
       import('../src/core/fabric/resource-view-store.js'),
       import('../src/core/usage/resource-live/fleet-plan.js'),
-      import('../src/core/metrics/loop-collect.js'),
+      import('../src/core/fleet/ledger-lines.js'),
       // The not-configured guidance lazy-imports the contributor constants —
       // pre-warm that graph too so the first not-configured call does not pay
       // the node router's cold transform inside a test timeout.

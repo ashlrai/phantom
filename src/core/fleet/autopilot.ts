@@ -32,7 +32,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
-import { readTail } from '../metrics/loop-collect.js';
+import { readTail } from './ledger-lines.js';
 import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';

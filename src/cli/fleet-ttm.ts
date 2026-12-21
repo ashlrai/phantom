@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 
 const usage = 'Usage: ashlr fleet ttm [--hours 24] [--json]';
 type Row = Record<string, unknown>;

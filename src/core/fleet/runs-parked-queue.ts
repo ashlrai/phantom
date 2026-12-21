@@ -3,8 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import { KNOWN_STATUSES, parseReadyTsv } from './lane-console.js';
-import { MARKET_LANE_ID, readyEnvelopeSpec, resolveReadyMarketRow } from './unfed-market.js';
+import { KNOWN_STATUSES, MARKET_LANE_ID, readyEnvelopeSpec, resolveReadyMarketRow } from './unfed-market.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 export const VERSE_FLEET_LIVE_QUEUE_PATH = '/api/verse/fleet/live/queue';
@@ -320,6 +319,9 @@ export async function readSourceEnds(path: string, max: number): Promise<SourceE
 export async function readFleetQueue(opts: { runsDir?: string; now?: () => number; limit?: number; depDetail?: boolean; onWaitingJob?: (lane: string, id: string) => void } = {}): Promise<FleetQueueV1> {
   const now = (opts.now ?? Date.now)();
   const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  // Loaded here, not at the top: lane-console brings about 55 modules, and most
+  // importers of this file want only readSource or the small parsers above.
+  const { parseReadyTsv } = await import('./lane-console.js');
   const [readySource, skipsSource] = await Promise.all([
     readSource(join(root, 'queue', 'ready.tsv'), MAX_READY, false),
     readSource(join(root, 'queue', 'precheck-skips.tsv'), MAX_SKIPS, true),

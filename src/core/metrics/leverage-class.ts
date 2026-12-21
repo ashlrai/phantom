@@ -5,7 +5,7 @@ import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELA
 import { prKey } from '../improve/lesson-trial.js';
 import { standingRevertedPrKeys } from '../improve/reverted.js';
 import { readLedgerTail } from '../router/outcomes.js';
-import { runsRoot } from './loop-collect.js';
+import { runsRoot } from '../fleet/ledger-lines.js';
 import type { MergeClass } from './leverage-class-types.js';
 
 export { MERGE_CLASSES, type MergeClass } from './leverage-class-types.js';

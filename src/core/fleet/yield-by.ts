@@ -11,9 +11,8 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from './ledger-lines.js';
 import { queueProducers } from './job-producers.js';
-import { runsRoot } from '../metrics/loop-collect.js';
 import { FILLER_ID, JOB_STOP_RATE, YIELD_MIN_LAUNCHES, yieldTally, type YieldRun } from './slot-yield.js';
 
 export type YieldBy = 'source' | 'lane';

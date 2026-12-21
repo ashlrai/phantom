@@ -75,7 +75,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { foldBets, type Bet } from '../metrics/bets.js';
-import { readTail } from '../metrics/loop-collect.js';
+import { readTail } from '../fleet/ledger-lines.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; metric cells are bounded by metric diversity. */
