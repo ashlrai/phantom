@@ -1,5 +1,5 @@
 import type { NodeContextPackInput, NodeContextRecord } from './node-context-pack.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 import { getFleetJobText, type FleetJobTextV1 } from './runs-job-texts.js';
 
 export interface LiveOutputSource {

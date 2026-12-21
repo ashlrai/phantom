@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { defaultGitRunner, parseNumstatZ, parsePorcelainV2, type GitRunner } from '../verse/git-ops.js';
 import { fleetEditRefusals } from './collision-free-edits.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 
 export interface FleetJobChangesV1 {
   schema: 'fleet.job.changes.v1';

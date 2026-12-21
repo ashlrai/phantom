@@ -11,7 +11,7 @@ import { readInboxEntries } from './mason-inbox.js';
 import { readLeaderReplies, type LeaderRepliesV1 } from './mason-outbox.js';
 import { readOrderTrace, type OrderTraceV1 } from './order-trace.js';
 import { getFleetJobActivity, type FleetJobActivityV1 } from './runs-job-activity.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 import type { LeaderSessionFacts } from './session-tree.js';
 import { buildSessionFind, findSessions, findWords, type SessionFindV1 } from './session-find.js';
 import { THREAD_LIMITS, THREAD_OWNER_WINDOW, THREAD_REPLIES_SHOWN, type SessionThreadOutputRead, type SessionThreadOwnerRead } from './session-thread.js';

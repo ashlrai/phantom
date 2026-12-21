@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubPrivateText } from '../util/scrub.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 import { runContextWorker, type ContextWorkerIO } from './context-worker-run.js';
 import type { NodeContextPackInput } from './node-context-pack.js';
 import { renderHandoff, validateHandoff, type WorkerHandoff } from '../verse/handoff.js';

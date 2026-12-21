@@ -4,6 +4,17 @@
  */
 import { isProxy } from 'node:util/types';
 
+/** Default work address. Lives here so reading the bus does not load the leader-inbox graph. */
+export const LEADERS_ADDRESS = 'leaders';
+
+const FLEET_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
+
+/** True for a well-formed fleet job id. Import-free so bus readers skip the job-detail graph. */
+export function isFleetJobId(job: string): boolean {
+  if (/[\r\n]+$/.test(job)) return false;
+  return FLEET_JOB_ID.test(job);
+}
+
 export const BUS_PRIORITIES = ['P0', 'P1', 'P2', 'P3'] as const;
 export type BusPriority = typeof BUS_PRIORITIES[number];
 

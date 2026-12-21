@@ -5,7 +5,7 @@ import {
   HANDOFF_RUN_MAX_UPSTREAM,
   runHandoffWorker,
 } from '../core/fleet/handoff-worker-run.js';
-import { isFleetJobId } from '../core/fleet/runs-job-detail.js';
+import { isFleetJobId } from '../core/fleet/bus-envelope.js';
 import type { ContextWorkerIO } from '../core/fleet/context-worker-run.js';
 
 const usage = 'Usage: ashlr fleet handoff-run --file <absolute handoff JSON> [--upstream <job-id> ...] '

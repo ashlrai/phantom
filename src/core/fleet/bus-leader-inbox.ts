@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { BusEnvelope } from './bus-envelope.js';
+import { LEADERS_ADDRESS, type BusEnvelope } from './bus-envelope.js';
 import { CHANNEL_RECEIPT_LIMIT, createLocalChannelDedupeStore, type ChannelDedupeStore } from './channel-dedupe-store.js';
 import { createChannelReceiver, type ChannelReceiveResult } from './channel-envelope.js';
 import { INBOX_MAX_CHARS, type InboxAppendOptions } from './mason-inbox.js';
 
-export const LEADERS_ADDRESS = 'leaders';
+export { LEADERS_ADDRESS };
 const CONSOLE_SENDER = 'mason';
 
 export function isLeaderAddressedFromConsole(envelope: BusEnvelope): boolean {

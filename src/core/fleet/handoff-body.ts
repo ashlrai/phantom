@@ -8,7 +8,7 @@
  * disagree about what is receivable.
  */
 import { findAgentChannel, resolveAgent, type AgentIdentity, type AgentRegistry } from '../agents/bus-identity.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 
 export interface WorkerHandoffBody { taskId: string; prompt: string }
 

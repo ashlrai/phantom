@@ -28,7 +28,7 @@ import { credentialExecFile as execFile } from '../integrations/secrets.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { getFleetJobChanges, type FleetJobChangesV1 } from './runs-job-changes.js';
 import { readFleetRunsDirState } from './runs-dir-state.js';
-import { isFleetJobId } from './runs-job-detail.js';
+import { isFleetJobId } from './bus-envelope.js';
 import { repoIdentityOfPath } from './repo-identity.js';
 import { isRecord } from '../util/is-record.js';
 
