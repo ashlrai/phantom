@@ -1,7 +1,7 @@
 # Quickstart — end-to-end walk-through
 
 <!-- fresh:begin example-version-pin -->
-Source tree targets `4.0.28` (latest dated changelog entry: `4.0.28`, 2026-12-21). Run the latest promoted release, or pin a published version from `npm view @ashlr/phantom version`:
+Source tree targets `4.0.29` (latest dated changelog entry: `4.0.29`, 2026-12-21). Run the latest promoted release, or pin a published version from `npm view @ashlr/phantom version`:
 
 ```sh
 npx --package=@ashlr/phantom@latest phm --version
