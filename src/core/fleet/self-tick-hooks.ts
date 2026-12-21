@@ -5,7 +5,31 @@
  *
  * A hook that did not run is 'skipped' with its reason, a hook that threw is 'failed' with the error,
  * and one whose numbers are missing is 'not-recorded'. None of them reads as a zero.
+ *
+ * The step names and their fixed order live here too (self-tick.ts re-exports them): this file
+ * imports nothing, so the last-run reader stays off the runner's step graph.
  */
+export type SelfTickStepName = 'reset-release' | 'lane-autohold' | 'planner-tick' | 'inbox-acks' | 'owner-live' | 'order-notices' | 'board-notify' | 'recheck-record' | 'needs-triage' | 'teammate-overdue' | 'landed-sweep' | 'stray-stop' | 'meter-incident' | 'waste-incident' | 'cos-work';
+/** Fixed execution order — release first so the planner sees freed slots; cos-work last. */
+export const SELF_TICK_STEP_ORDER: readonly SelfTickStepName[] = [
+  'reset-release',
+  'lane-autohold',
+  'stray-stop',
+  'meter-incident',
+  'planner-tick',
+  'inbox-acks',
+  'owner-live',
+  'order-notices',
+  'board-notify',
+  'recheck-record',
+  'needs-triage',
+  'waste-incident',
+  'teammate-overdue',
+  'landed-sweep',
+  // A model turn must never delay release, planner, acks, notices or the sweep.
+  'cos-work',
+];
+
 export type SelfTickHookName = 'autofill' | 'gaps' | 'reap' | 'stranded-requeue';
 
 /** items = what the hook produced (jobs applied, gap jobs queued, worktrees removed); null unless it ran. */

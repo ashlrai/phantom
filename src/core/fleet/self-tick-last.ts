@@ -15,8 +15,8 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { sanitizePublicJson } from '../util/public-json.js';
-import { hooksFromPlannerReport } from './self-tick-hooks.js';
-import { SELF_TICK_STEP_ORDER, type SelfTickReport, type SelfTickStepName, type SelfTickStepResult } from './self-tick.js';
+import { hooksFromPlannerReport, SELF_TICK_STEP_ORDER, type SelfTickStepName } from './self-tick-hooks.js';
+import type { SelfTickReport, SelfTickStepResult } from './self-tick.js';
 
 /** Last-report path relative to the runs dir, under the queue/ directory. */
 export const SELF_TICK_LAST = 'queue/self-tick-last.json';

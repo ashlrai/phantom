@@ -6,41 +6,27 @@
  * and folds their parsed reports into one run report. Only one self-tick runs
  * per runs dir; a step that fails or throws never stops the later ones.
  */
-import { takeLoadSnapshot } from '../core/fleet/load-history.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { cmdFleetResetRelease } from './fleet-reset-release.js';
-import { cmdFleetLaneAutohold } from './fleet-lane-autohold.js';
-import { cmdFleetPlannerTick } from './fleet-planner-tick.js';
-import { cmdFleetInboxAcks, type FleetInboxAcksDeps } from './fleet-inbox-acks.js';
-import { cmdFleetOrderNotices, type FleetOrderNoticesDeps } from './fleet-order-notices.js';
-import { cmdFleetBoardNotify } from './fleet-board-notify.js';
-import { cmdFleetRecheckRecord } from './fleet-recheck-record.js';
-import { cmdFleetOwnerLive } from './fleet-owner-live.js';
+// Static imports are only what parsing, --help, --status and --last need. The
+// fifteen step verbs and the run-only helpers load once a pass starts, so the
+// read-only modes stay off the step graph (about 800 source modules).
+import type { FleetInboxAcksDeps } from './fleet-inbox-acks.js';
+import type { FleetOrderNoticesDeps } from './fleet-order-notices.js';
+import type { cmdFleetNeedsTriage } from './fleet-needs-triage.js';
 import type { OwnerThreadOptions } from '../core/comms/owner-thread.js';
-import { cmdFleetNeedsTriage } from './fleet-needs-triage.js';
-import { cmdFleetWasteIncident } from './fleet-waste-incident.js';
 import type { readWasteRiskInputs } from '../core/resources/waste-risk-read.js';
-import { cmdFleetLandedSweep } from './fleet-landed-sweep.js';
-import { cmdFleetCosWork } from './fleet-cos-work.js';
-import { QueueStore } from '../core/queue/store.js';
 import type { SpawnLike } from '../core/fleet/planner-run.js';
-import { runSelfTick, type RunSelfTickOptions, type SelfTickStep, type SelfTickSteps } from '../core/fleet/self-tick.js';
-import { claudeQuotaFromLedger, refreshClaudeQuotaPeriodically, refreshHeldClaudeQuota, type PeriodicClaudeQuotaReport, type Probe } from '../core/fleet/claude-quota-refresh.js';
+import type { RunSelfTickOptions, SelfTickStep, SelfTickSteps } from '../core/fleet/self-tick.js';
+import type { PeriodicClaudeQuotaReport, Probe } from '../core/fleet/claude-quota-refresh.js';
 import { readSelfTickLast } from '../core/fleet/self-tick-last.js';
 import { gapsHookLine, hooksFromPlannerReport, readSelfTickStatus, selfTickStatusLines } from '../core/fleet/self-tick-status.js';
-import { capSelfTickLog, selfTickLogPath } from '../core/fleet/self-tick-log-cap.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
-import { cmdFleetStrayStop, type StuckStepDeps } from './fleet-stray-stop.js';
+import type { StuckStepDeps } from './fleet-stray-stop.js';
 import type { StrayStopDeps } from '../core/fleet/stray-stop.js';
-import { defaultMeterDropReaders } from '../core/fleet/meter-drop-readers.js';
 import type { LaneTruthReaders } from '../core/fleet/lane-truth.js';
-import { readMeterDrop } from './fleet-meter-drop.js';
-import { postMeterIncidents } from '../core/fleet/meter-incident.js';
-import { awakeEnabled, holdKeepAwake, type AwakeDeps } from '../core/fleet/keep-awake.js';
-import { recordClockSample } from '../core/fleet/sleep-gaps.js';
-import { orderReadyFile } from '../core/fleet/ready-yield.js';
-import { recordDiskSample } from '../core/fleet/host-disk.js';
+import type { AwakeDeps } from '../core/fleet/keep-awake.js';
+import type { orderReadyFile } from '../core/fleet/ready-yield.js';
 
 const usage = `Usage: ashlr fleet self-tick [--json] [--runs-dir <abs>] [--apply] [--last] [--status]
 Default: a dry run that changes nothing and says what it would do. Switch to a real run with --apply,
@@ -214,6 +200,25 @@ function summary(step: string, report: unknown): string {
   return typeof reason === 'string' ? reason : '';
 }
 
+/**
+ * The step verbs and run-only helpers, loaded once a pass starts rather than
+ * at import, so --help, --status and --last stay off the step graph. Exported
+ * so a suite can warm the graph in beforeAll instead of inside its first test.
+ */
+export function loadSelfTickPass() {
+  return Promise.all([
+    import('../core/fleet/load-history.js'), import('./fleet-reset-release.js'), import('./fleet-lane-autohold.js'),
+    import('./fleet-planner-tick.js'), import('./fleet-inbox-acks.js'), import('./fleet-order-notices.js'),
+    import('./fleet-board-notify.js'), import('./fleet-recheck-record.js'), import('./fleet-owner-live.js'),
+    import('./fleet-needs-triage.js'), import('./fleet-waste-incident.js'), import('./fleet-landed-sweep.js'),
+    import('./fleet-cos-work.js'), import('../core/queue/store.js'), import('../core/fleet/self-tick.js'),
+    import('../core/fleet/claude-quota-refresh.js'), import('../core/fleet/self-tick-log-cap.js'),
+    import('./fleet-stray-stop.js'), import('../core/fleet/meter-drop-readers.js'), import('./fleet-meter-drop.js'),
+    import('../core/fleet/meter-incident.js'), import('../core/fleet/keep-awake.js'), import('../core/fleet/sleep-gaps.js'),
+    import('../core/fleet/ready-yield.js'), import('../core/fleet/host-disk.js'),
+  ]);
+}
+
 export async function cmdFleetSelfTick(args: string[], deps: Dependencies = {}): Promise<number> {
   const output = deps.output ?? ((text: string) => console.log(text));
   const error = deps.error ?? ((text: string) => console.error(text));
@@ -266,6 +271,16 @@ export async function cmdFleetSelfTick(args: string[], deps: Dependencies = {}):
     }
     return 0;
   }
+  const [
+    { takeLoadSnapshot }, { cmdFleetResetRelease }, { cmdFleetLaneAutohold }, { cmdFleetPlannerTick },
+    { cmdFleetInboxAcks }, { cmdFleetOrderNotices }, { cmdFleetBoardNotify }, { cmdFleetRecheckRecord },
+    { cmdFleetOwnerLive }, { cmdFleetNeedsTriage }, { cmdFleetWasteIncident }, { cmdFleetLandedSweep },
+    { cmdFleetCosWork }, { QueueStore }, { runSelfTick },
+    { claudeQuotaFromLedger, refreshClaudeQuotaPeriodically, refreshHeldClaudeQuota },
+    { capSelfTickLog, selfTickLogPath }, { cmdFleetStrayStop }, { defaultMeterDropReaders },
+    { readMeterDrop }, { postMeterIncidents }, { awakeEnabled, holdKeepAwake }, { recordClockSample },
+    { orderReadyFile }, { recordDiskSample },
+  ] = await loadSelfTickPass();
   // The scheduled log grows without bound (every tick appends each step's
   // full JSON report); cap it in place before this run adds to it. Runs
   // once per real run — never on --last — and never throws.

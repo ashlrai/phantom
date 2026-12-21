@@ -1,8 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdFleetSelfTick } from '../src/cli/fleet-self-tick.js';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cmdFleetSelfTick, loadSelfTickPass } from '../src/cli/fleet-self-tick.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import type { InboxAck } from '../src/core/fleet/inbox-ack.js';
 import type { LaneTruthReaders } from '../src/core/fleet/lane-truth.js';
@@ -16,6 +16,8 @@ let ashlrRoot: string;
 const put = (path: string, data: string) => writeFileSync(join(root, path), data, { mode: 0o600 });
 const json = (path: string) => JSON.parse(readFileSync(join(root, path), 'utf8'));
 const lines = (path: string) => readFileSync(join(root, path), 'utf8').trim().split('\n').filter(Boolean);
+// The step verbs load lazily on the first pass; load them here, not inside the first test.
+beforeAll(() => loadSelfTickPass(), 60_000);
 // Synthetic ordinary bus: ASHLR_HOME is relocated per test, never an operator root.
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'full-selftick-'));

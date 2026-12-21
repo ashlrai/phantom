@@ -212,6 +212,27 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(30);
   });
 
+  it('keeps the self-tick step graph off fleet self-tick --status, --last and --help', () => {
+    // The fifteen step verbs load only once a pass starts. Before, the
+    // read-only modes loaded 799 source modules (1.5 s for --help).
+    const { files } = startupClosure(['src/cli/fleet-self-tick.ts']);
+    for (const lazy of [
+      'src/core/fleet/self-tick.ts', 'src/cli/fleet-planner-tick.ts', 'src/cli/fleet-reset-release.ts',
+      'src/cli/fleet-cos-work.ts', 'src/cli/fleet-recheck-record.ts',
+    ]) {
+      expect(files, `phm fleet self-tick loads ${lazy} up front again`).not.toContain(lazy);
+    }
+    expect(files.size).toBeLessThan(20);
+    // The last-run reader (also behind the Verse GET route and the MCP fleet
+    // server) needs only the step order, which lives in the hooks leaf:
+    // 257 source modules through self-tick.ts, 6 after.
+    for (const reader of ['src/core/fleet/self-tick-last.ts', 'src/core/fleet/self-tick-status.ts']) {
+      const closure = startupClosure([reader]).files;
+      expect(closure, `${reader} loads the self-tick runner again`).not.toContain('src/core/fleet/self-tick.ts');
+      expect(closure.size).toBeLessThan(15);
+    }
+  });
+
   it('keeps the world reader off the inbox and work-mine verbs that read leader-office assignments', () => {
     // unified-inbox.ts imports readLeaderOfficePending from leader-office.ts,
     // which used to import the world reader statically for one async call.

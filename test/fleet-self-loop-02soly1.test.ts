@@ -7,7 +7,8 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { loadSelfTickPass } from '../src/cli/fleet-self-tick.js';
 import { cmdFleetSelfLoop } from '../src/cli/fleet-self-loop.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import type { SelfLoopTickOutcome } from '../src/core/fleet/self-loop.js';
@@ -78,6 +79,8 @@ const recordingSteps = () => {
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 describe('fleet self-loop', () => {
+  // The self-tick step verbs load lazily on the first pass; load them here, not inside the first test.
+  beforeAll(() => loadSelfTickPass(), 60_000);
   it('resolves through the fleet convention resolver to the real module export', async () => {
     expect(resolveFleetSubcommand('self-loop'))
       .toEqual({ module: './fleet-self-loop.js', exportName: 'cmdFleetSelfLoop' });
