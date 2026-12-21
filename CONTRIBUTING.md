@@ -23,7 +23,7 @@ are the starter queue — `npx tsx src/cli/index.ts fleet supply --contributor`
 from the clone root (`phm fleet supply --contributor` once Phantom is
 installed) lists them, plus unchecked `ROADMAP.md`/`docs/ROADMAP*.md` items and `TODO`
 comments, as pickable items — and
-[The Dev Shack](https://discord.gg/jBQrSU6XeD) on
+[Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG) on
 Discord is where the community gathers.
 
 ---

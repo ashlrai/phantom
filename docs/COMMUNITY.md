@@ -14,7 +14,7 @@ local coding agent.
 - [GitHub Discussions](https://github.com/ashlrai/phantom/discussions):
   ask questions, share projects, or discuss an idea before turning it into
   an issue.
-- [The Dev Shack](https://discord.gg/jBQrSU6XeD): talk with the community.
+- [Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG): talk with the community.
   File a GitHub issue when you want something tracked.
 - [Security policy](https://github.com/ashlrai/phantom/blob/master/SECURITY.md):
   report vulnerabilities privately. Do not post secrets, tokens, or private

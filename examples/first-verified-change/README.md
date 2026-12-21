@@ -45,7 +45,7 @@ trust it: a passing test is evidence, not proof.
 
 ## 4. Share what happened
 
-Post `EVIDENCE.md` on [The Dev Shack](https://discord.gg/jBQrSU6XeD) Discord. Tell us where you got stuck,
+Post `EVIDENCE.md` on [Ashlr Engineering Lab](https://discord.gg/rtBcPuDJxG) Discord. Tell us where you got stuck,
 even if you finished. Failed runs help us as much as wins. If you found a bug in the sample or these steps,
 [open a GitHub issue](https://github.com/ashlrai/phantom/issues/new).
 
