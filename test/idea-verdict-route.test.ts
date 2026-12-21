@@ -65,7 +65,6 @@ vi.mock('../src/core/portfolio/backlog.js', () => {
   return {
     loadBacklog: vi.fn(() => ({ generatedAt: '2026-11-09T00:00:00.000Z', repos: ['/repos/alpha'], items: items.map(i => ({ ...i })) })),
     buildBacklog: vi.fn(async () => ({ generatedAt: '', repos: [], items: [] })),
-    enqueueBacklogItems: vi.fn(() => 0),
   };
 });
 
@@ -127,7 +126,7 @@ function makeFakeReqRes(opts: { method?: string; url?: string; headers?: Record<
   const res = {
     headersSent: false,
     writeHead(status: number, headers?: Record<string, string>) {
-      captured.statusCode = status; if (headers) Object.assign(captured.headers, headers); this.headersSent = true;
+      captured.statusCode = status; if (headers) Object.assign(captured.headers, headers); (this as { headersSent: boolean }).headersSent = true;
     },
     end(data?: string) { if (data) captured.body += data; captured.ended = true; },
     write() { return true; },

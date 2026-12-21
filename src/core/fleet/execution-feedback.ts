@@ -6,7 +6,7 @@ import {
 } from './dispatch-production-ledger.js';
 import { isSafeExecutionIdentity } from './attempt-identity.js';
 import { listProposalsDetailed } from '../inbox/store.js';
-import type { ExecutionFeedbackCase, ExecutionFeedbackView, ExecutionOutcomeCounts, LeaderExecutionFeedback } from './execution-feedback-types.js';
+import type { ExecutionFeedbackCase, ExecutionFeedbackView, ExecutionOutcomeCounts } from './execution-feedback-types.js';
 
 export interface ExecutionProposalJoin {
   id: string;
@@ -124,11 +124,6 @@ export function buildExecutionFeedback(
 /** Authorized callers can join only real known attempts; no fabricated run links. */
 export function lookupExecutionFeedback(snapshot: ExecutionFeedbackSnapshot, caseId: string): ExecutionFeedbackCorrelation | null {
   return snapshot.correlations.get(caseId) ?? null;
-}
-
-export function leaderExecutionFeedback(snapshot: ExecutionFeedbackSnapshot): LeaderExecutionFeedback {
-  const { sourceState, complete, observedThrough, counts, observedCounts, coverage, digest } = snapshot.view;
-  return { sourceState, complete, observedThrough, counts, observedCounts, coverage: { ...coverage, duplicateRows: 0 }, digest };
 }
 
 /** Inspection-only bounded existing readers; never launches, probes, creates directories, or models. */

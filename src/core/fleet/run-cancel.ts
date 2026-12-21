@@ -22,7 +22,7 @@
  * is a single lstat on the miss path and never throws.
  */
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, unlinkSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -103,30 +103,4 @@ export function runCancelRequested(runId: string, opts: { nowMs?: number; home?:
   } catch {
     return null;
   }
-}
-
-/** Remove requests past their TTL. Returns how many were removed; never throws. */
-export function sweepRunCancelRequests(opts: { nowMs?: number; home?: string } = {}): number {
-  const nowMs = opts.nowMs ?? Date.now();
-  const dir = runCancelDir(opts.home);
-  let removed = 0;
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return 0;
-  }
-  for (const name of names) {
-    if (!/^[a-f0-9]{32}\.json$/u.test(name)) continue;
-    try {
-      const stat = lstatSync(join(dir, name));
-      if (stat.isFile() && nowMs - stat.mtimeMs > RUN_CANCEL_TTL_MS) {
-        unlinkSync(join(dir, name));
-        removed += 1;
-      }
-    } catch {
-      // raced with another sweep
-    }
-  }
-  return removed;
 }

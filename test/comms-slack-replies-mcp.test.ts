@@ -39,7 +39,7 @@ import {
   parseCommsSlackRepliesArgs, projectCommsSlackReplies, readCommsSlackReplies,
 } from '../src/core/comms/slack-replies-mcp.js';
 import {
-  FLEET_SLACK_REPLIES_TIMEOUT_MS, projectFleetSlackReplies, readFleetSlackReplies,
+  FLEET_SLACK_REPLIES_TIMEOUT_MS, readFleetSlackReplies,
 } from '../src/mcp/fleet-slack-replies.js';
 import { fakeRequestId, replyKey, storeRow } from './helpers/slack-causal.js';
 import type { SlackBridgeStatus } from '../src/core/agents/slack-status.js';
@@ -191,7 +191,6 @@ describe('replies projection', () => {
       busFailed: 2, busFailedSample: status.replies.busFailedSample,
       journalProjectionOmitted: true, journalSkipped: 2, sendsSkipped: 4,
     });
-    expect(projectFleetSlackReplies(status)).toEqual(projected);
   });
 
   it('omits the coverage flags the bounded reads did not earn', () => {

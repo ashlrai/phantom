@@ -11,21 +11,11 @@
  * the fleet tests import.
  */
 import {
-  COMMS_SLACK_REPLIES_TIMEOUT_MS, projectCommsSlackReplies, readCommsSlackReplies,
+  COMMS_SLACK_REPLIES_TIMEOUT_MS, readCommsSlackReplies,
 } from '../core/comms/slack-replies-mcp.js';
 import type { CommsSlackRepliesDeps } from '../core/comms/slack-replies-mcp.js';
-import type { SlackBridgeStatus } from '../core/agents/slack-status.js';
 
 export const FLEET_SLACK_REPLIES_TIMEOUT_MS = COMMS_SLACK_REPLIES_TIMEOUT_MS;
-
-/**
- * The `replies` section of one bridge-status report as the standalone
- * evidence document — field-for-field the projection the fleet server
- * has always run, coverage flags hoisted beside `asOf`.
- */
-export function projectFleetSlackReplies(status: SlackBridgeStatus) {
-  return projectCommsSlackReplies(status);
-}
 
 export type FleetSlackRepliesDeps = CommsSlackRepliesDeps;
 

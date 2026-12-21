@@ -638,14 +638,6 @@ export function pairedDifferenceConfidence95(counts: PairedOutcomeCounts): Paire
   };
 }
 
-/** Wilson 95% interval for one proportion (rounded to 6 dp); null when `total` is not a positive count. */
-export function wilsonInterval95(successes: number, total: number): { lower: number; upper: number } | null {
-  if (!Number.isSafeInteger(successes) || !Number.isSafeInteger(total) || total <= 0 || successes < 0 || successes > total) {
-    return null;
-  }
-  return wilson95(successes, total);
-}
-
 function receiptFingerprint(receipt: ExternalSkillTrialOutcomeReceipt): string {
   return receipt.attestation;
 }
