@@ -10,6 +10,14 @@ export function MemoryGuardCard({ visible }: { visible: boolean }) {
   const read = useQuery(memoryGuardQuery, { enabled: visible && sectionVisible && documentVisible, freshMs: 0 });
   const refetch = useRefetch(memoryGuardQuery);
   usePollWhileVisible(refetch, 5_000, { enabled: visible, refreshOnShow: false });
+  if (!read.data) {
+    // A 404 or malformed report reads as null data with no error: that stays hidden.
+    if (read.status !== 'error') return null;
+    return <section className={styles.section} aria-label="Memory guard">
+      <h3 className={styles.title}>Memory guard</h3>
+      <p className={styles.muted} role="status">Memory guard is unknown: the first reading failed. Retrying.</p>
+    </section>;
+  }
   const card = memoryGuardCard(read.data?.memory);
   if (!card) return null;
   return <section className={styles.section} aria-label="Memory guard">
