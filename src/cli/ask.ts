@@ -74,7 +74,7 @@ function parseAskArgs(args: string[]): ParsedAskArgs {
     } else if (a === '--repo') {
       const next = args[++i];
       if (!next || next.startsWith('--')) {
-        error = '--repo requires a path argument';
+        error = '--repo requires a path argument, e.g. `phm ask --repo . "<question>"`';
         break;
       }
       repo = next;
@@ -87,13 +87,13 @@ function parseAskArgs(args: string[]): ParsedAskArgs {
         question = question + ' ' + a;
       }
     } else {
-      error = `Unknown flag: ${a}`;
+      error = `Unknown flag: ${a} (ask accepts --repo <path>, --allow-cloud and --json; quote the question if it starts with --)`;
       break;
     }
   }
 
   if (!error && !help && !question) {
-    error = 'A question is required. Usage: ashlr ask "<question>"';
+    error = 'A question is required. Run `phm ask "<question>"`, e.g. `phm ask "where is the config loaded?"`';
   }
 
   return { question: question ?? '', repo, allowCloud, json, help, error };
@@ -314,7 +314,7 @@ export async function cmdAsk(args: string[]): Promise<number> {
 
   if (parsed.error) {
     process.stderr.write('error: ' + parsed.error + '\n');
-    process.stderr.write('Run `ashlr ask --help` for usage.\n');
+    process.stderr.write('Run `phm ask --help` for usage.\n');
     return 2;
   }
 

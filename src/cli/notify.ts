@@ -474,7 +474,7 @@ export async function cmdNotify(args: string[]): Promise<number> {
     return cmdNotifySession(rest);
   }
 
-  process.stderr.write(red('error: ') + `unknown notify subcommand: ${bold(sub)}\n`);
-  process.stderr.write(dim('Run `ashlr notify help` for usage.\n'));
+  process.stderr.write(red('error: ') + `unknown notify subcommand: ${bold(sub)} (expected test, session, route or rules)\n`);
+  process.stderr.write(dim('Check your webhook with `phm notify test`, or run `phm notify help` for usage.\n'));
   return 2;
 }

@@ -93,6 +93,8 @@ it('reports an empty queue and rejects bad options', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'issues-')); directories.push(dir);
   expect((await run(['--dir', dir])).text).toBe('No failed jobs.');
   expect((await run(['--retry', '--dir', dir])).text).toBe('Nothing to retry.');
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect((await run(['--bogus'])).code).toBe(1);
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Exit 2 is the CLI-wide bad-usage code; the message names the --help that lists flags.
+  expect((await run(['--bogus'])).code).toBe(2);
+  expect(String(errors.mock.calls.at(-1)?.[0])).toMatch(/--bogus.*Run `phm issues --help` to see supported options\./);
 });

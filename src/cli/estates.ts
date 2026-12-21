@@ -81,7 +81,7 @@ export async function cmdEstates(args: string[]): Promise<number> {
     if (repoId) {
       const card = buildEstateCardReport(repoId);
       if (!card) {
-        const message = 'Estate card not found for repo: ' + repoId;
+        const message = 'Estate card not found for repo: ' + repoId + '. The id must be an enrolled repo id (the name in brackets). Run `phm estates` to list them, then `phm estates --repo <repo-id>`.';
         console.error(json ? JSON.stringify({ error: message }) : message);
         return 1;
       }

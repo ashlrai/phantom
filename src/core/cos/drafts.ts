@@ -29,6 +29,8 @@ import {
 } from '../verse/workbench-types.js';
 
 export class DraftError extends Error {}
+/** Shared by show/approve/reject so every path names the command that lists real ids. */
+export const NO_SUCH_DRAFT = 'No such draft. Run `phm drafts list` to see draft ids, then retry with the exact id.';
 const fail = (message: string): never => { throw new DraftError(message); };
 
 const DRAFT_STATUSES = ['pending', 'approved', 'rejected'] as const;
@@ -151,12 +153,12 @@ async function decide(
   id: string, status: 'approved' | 'rejected', runsDir: string | undefined, digest: string | undefined, now: () => Date,
 ): Promise<Draft> {
   const draft = await getDraft(id, runsDir);
-  if (!draft) return fail('No such draft.');
-  if (draft.status !== 'pending') return fail(`Draft is already ${draft.status}.`);
+  if (!draft) return fail(NO_SUCH_DRAFT);
+  if (draft.status !== 'pending') return fail(`Draft is already ${draft.status}, so it cannot be decided again. See pending drafts with \`phm drafts list --status pending\`.`);
   if (digest !== undefined) {
     const given = digest.toLowerCase();
     if (given.length < MIN_DIGEST_PREFIX || !draft.digest.startsWith(given)) {
-      return fail('Digest does not match the draft. Run phm drafts show to read the current text.');
+      return fail(`Digest does not match the draft (it changed, or the prefix is shorter than ${MIN_DIGEST_PREFIX} characters). Run \`phm drafts show ${id}\` to read the current text and digest, then retry.`);
     }
   }
   const next: Draft = { ...draft, status, decidedAt: now().toISOString() };

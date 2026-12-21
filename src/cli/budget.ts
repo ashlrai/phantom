@@ -102,9 +102,11 @@ async function cmdSpendBudget(args: string[]): Promise<number> {
   const period = flag(args, '--period');
   const usdText = flag(args, '--usd');
   if (!provider || !period || usdText === undefined || !SPEND_BUDGET_PERIODS.includes(period as SpendBudgetPeriod)) {
-    return fail('phm budget set requires --provider, --period day|week|month, and --usd');
+    const missing = [!provider && '--provider <id>', !period && '--period day|week|month', usdText === undefined && '--usd <amount>'].filter(Boolean);
+    const why = missing.length ? `is missing ${missing.join(', ')}` : 'has an invalid --period (use day, week or month)';
+    return fail(`phm budget set ${why}. Example: \`phm budget set --provider claude-api --period month --usd 0\`.`);
   }
-  if (!/^\d+(?:\.\d+)?$/.test(usdText)) return fail('usd must be a non-negative number');
+  if (!/^\d+(?:\.\d+)?$/.test(usdText)) return fail('--usd must be a non-negative number of dollars, e.g. `--usd 0` or `--usd 25.50`.');
   try {
     const policy = await setSpendBudget(
       { provider, period: period as SpendBudgetPeriod, usd: Number(usdText) },

@@ -50,6 +50,16 @@ export const PAGE_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/;
 
 /** Largest report source publish will read (512 KiB). */
 export const MAX_SOURCE_BYTES = 512 * 1024;
+
+/** What failed, why, and the command that recovers, for a source that cannot be read. */
+function unreadableSourceMessage(filePath: string): string {
+  return `cannot read source file: ${filePath} (it does not exist or is not readable). ` +
+    `Check it with \`ls -l ${filePath}\`, then retry with the path to an existing .md or .json report.`;
+}
+
+const SOURCE_TOO_LARGE_MESSAGE = `source exceeds ${MAX_SOURCE_BYTES} bytes (pages are capped at 512 KiB). ` +
+  'Split it into smaller .md files and run `phm pages publish <part.md>` for each.';
+
 /** Largest stored page record list/read will trust (1 MiB). */
 const MAX_PAGE_FILE_BYTES = 1024 * 1024;
 /** Physical directory entries inspected per list call, noise included. */
@@ -258,14 +268,14 @@ export function publishPage(opts: PublishOptions): PublishResult {
   try {
     const stat = statSync(filePath);
     if (!stat.isFile()) {
-      return { ok: false, reason: 'source-not-found', message: `not a regular file: ${opts.filePath}` };
+      return { ok: false, reason: 'source-not-found', message: `not a regular file: ${opts.filePath} (a folder or device, not a report). List its reports with \`ls ${opts.filePath}\`, then run \`phm pages publish <file.md>\`.` };
     }
     size = stat.size;
   } catch {
-    return { ok: false, reason: 'source-not-found', message: `cannot read source file: ${opts.filePath}` };
+    return { ok: false, reason: 'source-not-found', message: unreadableSourceMessage(opts.filePath) };
   }
   if (size > MAX_SOURCE_BYTES) {
-    return { ok: false, reason: 'source-too-large', message: `source exceeds ${MAX_SOURCE_BYTES} bytes` };
+    return { ok: false, reason: 'source-too-large', message: SOURCE_TOO_LARGE_MESSAGE };
   }
   // Publishing a store file back into itself is legal but useless; still allow
   // it - the record lands as a normal page.
@@ -273,11 +283,11 @@ export function publishPage(opts: PublishOptions): PublishResult {
   try {
     text = readFileSync(filePath, 'utf8');
   } catch {
-    return { ok: false, reason: 'source-not-found', message: `cannot read source file: ${opts.filePath}` };
+    return { ok: false, reason: 'source-not-found', message: unreadableSourceMessage(opts.filePath) };
   }
   // Re-check after the read: the file may have grown between stat and read.
   if (Buffer.byteLength(text, 'utf8') > MAX_SOURCE_BYTES) {
-    return { ok: false, reason: 'source-too-large', message: `source exceeds ${MAX_SOURCE_BYTES} bytes` };
+    return { ok: false, reason: 'source-too-large', message: SOURCE_TOO_LARGE_MESSAGE };
   }
 
   const ext = extname(filePath).toLowerCase();
@@ -290,7 +300,7 @@ export function publishPage(opts: PublishOptions): PublishResult {
     sourceFormat = 'json';
     parsed = parseJsonSource(text, filePath);
   } else {
-    return { ok: false, reason: 'unsupported-format', message: `unsupported extension "${ext || '(none)'}" - publish a .md or .json file` };
+    return { ok: false, reason: 'unsupported-format', message: `unsupported extension "${ext || '(none)'}": pages render only Markdown or JSON reports. Rename or convert it to .md (e.g. \`cp ${opts.filePath} report.md && phm pages publish report.md\`).` };
   }
   if ('reason' in parsed) {
     return { ok: false, reason: parsed.reason, message: 'JSON source must be an object (optionally {title, slug, description, markdown|body})' };
@@ -298,7 +308,7 @@ export function publishPage(opts: PublishOptions): PublishResult {
 
   const markdown = parsed.markdown.trim();
   if (markdown === '') {
-    return { ok: false, reason: 'empty-content', message: 'report produced no page content' };
+    return { ok: false, reason: 'empty-content', message: 'report produced no page content (the file is blank after trimming). Add a heading and some text (e.g. `# Weekly report`), then rerun `phm pages publish`.' };
   }
 
   const slug = slugify(opts.slug ?? parsed.slug ?? basename(filePath).replace(/\.[^.]+$/, ''));
