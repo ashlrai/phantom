@@ -32,7 +32,7 @@
  * `seen` dedup), undefined without ready text.
  */
 import { readFile, stat } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../util/sha256.js';
 import { join } from 'node:path';
 import { parseReadyMarketRows } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
@@ -44,9 +44,6 @@ export const LAUNCH_GAVE_UP = 'launch_gave_up';
 
 /** queue/launch-retries.json is one small entry per failed launch. */
 const LAUNCH_RETRIES_MAX_BYTES = 1024 * 1024;
-
-const sha256Hex = (text: string): string =>
-  createHash('sha256').update(text, 'utf8').digest('hex');
 
 /**
  * Port of launch_precheck.park_key as dispatchd's launch_retry_key calls

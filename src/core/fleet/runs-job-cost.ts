@@ -36,6 +36,7 @@ import { lstat, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isFleetJobId } from './bus-envelope.js';
+import { isEnoent } from '../util/errors.js';
 import { scrubPrivateText } from '../util/scrub.js';
 
 // ---------------------------------------------------------------------------
@@ -109,8 +110,6 @@ const timestamp = (v: unknown): string | null =>
   typeof v === 'string' && TIMESTAMP.test(v) && Number.isFinite(Date.parse(v)) ? v : null;
 const name = (v: unknown): string | null =>
   typeof v === 'string' && SAFE_NAME.test(v) && scrubPrivateText(v) === v ? v : null;
-const missing = (e: unknown): boolean =>
-  object(e) && e['code'] === 'ENOENT';
 const jobRef = (row: Record<string, unknown>): string | null =>
   name(row['job']) ?? name(row['job_id']) ?? name(row['id']);
 
@@ -224,7 +223,7 @@ export async function getFleetJobCost(job: string, options: FleetJobCostOptions 
         }
         result.sources.apiSpend = corrupt ? 'degraded' : 'healthy';
       } catch (e) {
-        result.sources.apiSpend = missing(e) ? 'missing' : 'degraded';
+        result.sources.apiSpend = isEnoent(e) ? 'missing' : 'degraded';
       }
     })(),
     (async () => {
@@ -240,7 +239,7 @@ export async function getFleetJobCost(job: string, options: FleetJobCostOptions 
         }
         result.sources.jobs = corrupt ? 'degraded' : 'healthy';
       } catch (e) {
-        result.sources.jobs = missing(e) ? 'missing' : 'degraded';
+        result.sources.jobs = isEnoent(e) ? 'missing' : 'degraded';
       }
     })(),
   ]);

@@ -46,7 +46,7 @@
  * text.
  */
 import { readFile, stat } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../util/sha256.js';
 import { join } from 'node:path';
 import { parseReadyMarketRows, readyEnvelopeSpec } from './unfed-market.js';
 import { isRecord } from '../util/is-record.js';
@@ -59,9 +59,6 @@ export const PRECHECK_PARKED = 'precheck_parked';
 const PRECHECK_PARKED_MAX_BYTES = 1024 * 1024;
 /** queue/slots.json advertises the executor lanes a chosen_lane can name. */
 const SLOTS_MAX_BYTES = 1024 * 1024;
-
-const sha256Hex = (text: string): string =>
-  createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** dispatchd's LANES literals — the builtins every slots.json also carries. */
 const PARK_LANES = ['codex-personal', 'claude', 'devin', 'claude-api', 'codex-local', 'omlx'] as const;
