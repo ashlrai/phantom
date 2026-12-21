@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { plainQueueText } from '../core/fleet/queue-status-read.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 
 export const FLEET_ABORTS_SCHEMA = 'fleet.aborts.v1';
 export const FLEET_ABORTS_TAIL_LINES = 3000;

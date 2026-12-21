@@ -8,9 +8,9 @@
  */
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { runsRoot } from './ledger-lines.js';
 import { detectPoolCap } from './empty-why-classify.js';
 
 export const MODEL_CAPS_SCHEMA = 'model-caps.v1';
@@ -130,17 +130,11 @@ export async function recordModelSuccess(runsDir: string, lane: string, model: s
 
 /** Marks that still hold, from the fleet runs dir. Empty when the file is missing or unreadable (nothing is skipped on unknown). */
 export async function readLiveCaps(now: number, runsDir?: string): Promise<ModelCap[]> {
-  const dir = runsDir ?? (await import('../metrics/loop-collect.js')).runsRoot();
+  const dir = runsDir ?? runsRoot();
   return activeCaps(await readModelCaps(dir) ?? [], now);
 }
 
 const NO_CAP_NAMES: ReadonlySet<string> = new Set();
-
-/** Same runs-dir convention as runsRoot() (metrics/loop-collect.ts), inlined so this module stays out of the Tier-1 authority import closure. */
-function defaultRunsDir(): string {
-  const override = process.env.ASHLR_RUNS_DIR;
-  return override && isAbsolute(override) ? override : join(homedir(), '.ashlr-runs');
-}
 
 /**
  * Synchronous active-cap model names for one lane, for routing paths that
@@ -150,7 +144,7 @@ function defaultRunsDir(): string {
  */
 export function liveCappedModelNames(lane: string, now: number = Date.now(), runsDir?: string): ReadonlySet<string> {
   try {
-    const caps = capsList(JSON.parse(readFileSync(modelCapsPath(runsDir ?? defaultRunsDir()), 'utf8')));
+    const caps = capsList(JSON.parse(readFileSync(modelCapsPath(runsDir ?? runsRoot()), 'utf8')));
     if (caps === null) return NO_CAP_NAMES;
     return new Set(activeCaps(caps.filter((c) => c.lane === lane), now).map((c) => c.model));
   } catch {

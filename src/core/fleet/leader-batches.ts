@@ -12,7 +12,7 @@
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runsRoot } from '../metrics/loop-collect.js';
+import { runsRoot } from './ledger-lines.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { readHostLoadJobRoots } from './host-load.js';
 import { queueProducers } from './job-producers.js';

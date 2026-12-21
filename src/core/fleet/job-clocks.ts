@@ -25,7 +25,7 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { readTail } from '../metrics/loop-collect.js';
+import { readTail } from './ledger-lines.js';
 import { ledgerEventName } from './empty-cause.js';
 import { ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
 import { isRecord } from '../util/is-record.js';

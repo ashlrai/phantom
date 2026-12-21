@@ -86,7 +86,7 @@ import { join } from 'node:path';
 
 import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { readTail } from '../metrics/loop-collect.js';
+import { readTail } from '../fleet/ledger-lines.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is open-ended, so the cap bounds it. */

@@ -1,10 +1,9 @@
 /** `phm jobs yield`: which job kinds are worth a launch slot. Read-only, except `--stop-file`, which writes the stop file. */
 import { dirname, join, resolve } from 'node:path';
-import type { YieldLineReader } from '../core/fleet/ledger-lines.js';
+import { runsRoot, type YieldLineReader } from '../core/fleet/ledger-lines.js';
 import { readJobYieldParts } from '../core/fleet/metrics-series.js';
 import { JOB_KEEP_RATE, JOB_RECENT_LAUNCHES, JOB_STOP_MIN_LAUNCHES, JOB_STOP_RATE, type JobYieldReport } from '../core/fleet/slot-yield.js';
 import { planStopFile, readStopFileText, STOP_FILE_ENV, STOP_FILE_SCHEMA, STOP_TTL_HOURS, STOP_TTL_MAX_HOURS, stopFilePath, stopRows, writeStopFile } from '../core/fleet/stop-file.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readYieldBy, yieldByLines, type YieldBy } from '../core/fleet/yield-by.js';
 import { emptyWhyLines, readJobsEmptyWhy } from '../core/fleet/jobs-empty-why.js';

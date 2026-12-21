@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 import { OPEN_PRS_FILE, OPEN_PRS_REPO, refreshOpenPrs } from '../core/fleet/open-prs.js';
 
 const mergeWords: Record<string, string> = { CLEAN: 'ready', DIRTY: 'conflicts', BEHIND: 'needs update', BLOCKED: 'blocked', UNSTABLE: 'checks need attention', DRAFT: 'draft', HAS_HOOKS: 'waiting for hooks' };

@@ -521,7 +521,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     let view = null;
     try { view = await (await import('../core/fabric/resource-view-store.js')).readResourceView(); } catch { /* unknown usage is planned conservatively */ }
     const [{ readFleetResourcePlan }, { runsRoot }] = await Promise.all([
-      import('../core/usage/resource-live/fleet-plan.js'), import('../core/metrics/loop-collect.js'),
+      import('../core/usage/resource-live/fleet-plan.js'), import('../core/fleet/ledger-lines.js'),
     ]);
     const now = new Date();
     const capacity = await readFleetResourcePlan(runsRoot(), now.getTime()).catch(() => null);

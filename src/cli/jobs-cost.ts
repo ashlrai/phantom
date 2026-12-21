@@ -1,8 +1,7 @@
 /** `phm jobs cost`: what finished jobs cost in tokens, per merged PR. Read-only. */
 import { join } from 'node:path';
-import { readLedgerLines, type YieldLineReader } from '../core/fleet/ledger-lines.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from '../core/fleet/ledger-lines.js';
 import { buildJobsCost, JOB_COST_SCHEMA, jobsCostLines } from '../core/fleet/job-tokens.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = 'Usage: phm jobs cost [--since 24h] [--by lane|model] [--metrics <jobs.jsonl>] [--json]';

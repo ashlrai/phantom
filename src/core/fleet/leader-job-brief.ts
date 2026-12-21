@@ -11,7 +11,7 @@
  */
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
-import { runsRoot } from '../metrics/loop-collect.js';
+import { runsRoot } from './ledger-lines.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ledgerFinishes } from './empties.js';
 import { EMPTY_CAUSE_TAIL_LINES, readText } from './empty-cause.js';

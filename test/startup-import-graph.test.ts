@@ -337,4 +337,53 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files, 'bus-unified loads the job-detail graph again').not.toContain('src/core/fleet/runs-job-detail.ts');
     expect(files.size).toBeLessThan(70);
   });
+
+  it('keeps the loop collector off the readers that only need the runs path or a file tail', () => {
+    // runsRoot and readTail lived in metrics/loop-collect.ts, so 44 readers
+    // loaded the whole collector (node profiles, queue admission, zod: 56
+    // source modules and 95 package files) for a path join or a bounded read.
+    // Both now sit in fleet/ledger-lines.ts, which imports node builtins only.
+    const host = startupClosure(['src/core/fleet/ledger-lines.ts']);
+    expect([...host.files]).toEqual(['src/core/fleet/ledger-lines.ts']);
+    expect([...host.packages]).toEqual([]);
+    // Source modules before -> after: fleet-ttm 57 -> 2, fleet-aborts 58 -> 3,
+    // jobs-cost 94 -> 20, host-leftovers 90 -> 12, job-clocks 90 -> 16. model-caps
+    // drops its private copy of runsRoot and stays at 3.
+    for (const [root, max] of [
+      ['src/cli/fleet-ttm.ts', 8], ['src/cli/fleet-aborts.ts', 8], ['src/cli/jobs-cost.ts', 30],
+      ['src/core/fleet/host-leftovers.ts', 20], ['src/core/fleet/job-clocks.ts', 24], ['src/core/fleet/model-caps.ts', 8],
+    ] as const) {
+      const { files, packages } = startupClosure([root]);
+      expect(files, `${root} loads the loop collector again; import runsRoot and readTail from fleet/ledger-lines.js`)
+        .not.toContain('src/core/metrics/loop-collect.ts');
+      expect([...packages], `${root} loads zod again`).not.toContain('zod');
+      expect(files.size).toBeLessThan(max);
+    }
+  });
+
+  it('keeps the lane console off importers of the parked-queue reader', () => {
+    // runs-parked-queue needs parseReadyTsv only inside readFleetQueue, and
+    // 344 CLI handlers reach this file for readSource or the ledger field
+    // readers in empty-cause. 58 source modules before, 6 after.
+    for (const [root, max] of [
+      ['src/core/fleet/runs-parked-queue.ts', 12], ['src/core/fleet/empty-cause.ts', 14], ['src/core/fleet/fleet-held.ts', 16],
+    ] as const) {
+      const { files } = startupClosure([root]);
+      expect(files, `${root} loads the lane console up front again`).not.toContain('src/core/fleet/lane-console.ts');
+      expect(files.size).toBeLessThan(max);
+    }
+    // `phm fleet` itself: 70 source modules before, 26 after.
+    expect(startupClosure(['src/cli/fleet.ts']).files.size).toBeLessThan(40);
+  });
+
+  it('keeps the forum service off importers of the channel envelope', () => {
+    // Only an accepted message is handed to the forum. 133 source modules
+    // before, 48 after; `phm today` 231 -> 150 and `phm asks` 174 -> 102 with
+    // the two changes above.
+    const { files } = startupClosure(['src/core/fleet/channel-envelope.ts']);
+    expect(files, 'channel-envelope loads the forum service up front again').not.toContain('src/core/fleet/forum/service.ts');
+    expect(files.size).toBeLessThan(60);
+    expect(startupClosure(['src/cli/today.ts']).files.size).toBeLessThan(180);
+    expect(startupClosure(['src/cli/asks.ts']).files.size).toBeLessThan(125);
+  });
 });

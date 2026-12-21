@@ -9,14 +9,15 @@
  * merge into <runs>/reports/morning-YYYYMMDD.json.
  */
 import { execFile } from 'node:child_process';
-import { constants, existsSync } from 'node:fs';
-import { lstat, open, readFile, stat } from 'node:fs/promises';
-import { availableParallelism, homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { readConfiguredNodeProfiles } from '../drive/nodes/profiles.js';
 import { buildNodesSnapshot, type NodesSnapshot } from '../nodes/view.js';
+import { readTail, runsRoot, type TailRead } from '../fleet/ledger-lines.js';
 import { parseReadyRowsReport } from '../fleet/ready-row-edit.js';
 import { globalCap } from '../queue/admission.js';
 import { betsCounts, betsShare, foldBets, isBetRow, type BetsShare, type BetsShareConfig } from './bets.js';
@@ -33,35 +34,10 @@ const JOBS_TAIL_BYTES = 16 * 1024 * 1024;
 const SMALL_BYTES = 2 * 1024 * 1024;
 const INFO_PLIST = '/Applications/Phantom.app/Contents/Info.plist';
 
-export function runsRoot(env: NodeJS.ProcessEnv = process.env): string {
-  const override = env.ASHLR_RUNS_DIR;
-  return override && isAbsolute(override) ? override : join(homedir(), '.ashlr-runs');
-}
-
-/** A bounded tail read: the retained text and whether older bytes were cut at the cap. */
-export interface TailRead { text: string; truncated: boolean }
-
-/** Bounded tail read of a regular file (no symlink follow). Drops a leading partial line. Null when unreadable. */
-export async function readTail(path: string, maxBytes: number): Promise<TailRead | null> {
-  try {
-    const info = await lstat(path);
-    if (!info.isFile()) return null;
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const size = (await handle.stat()).size;
-      const start = Math.max(0, size - maxBytes);
-      // Inspect the preceding byte so a cutoff on a line boundary keeps that line.
-      const offset = Math.max(0, start - 1);
-      const buf = Buffer.alloc(size - offset);
-      const { bytesRead } = await handle.read(buf, 0, buf.length, offset);
-      if (bytesRead !== buf.length) return null;
-      if (start === 0) return { text: buf.toString('utf8'), truncated: false };
-      const newline = buf.indexOf(0x0a);
-      const text = newline === -1 ? '' : buf.toString('utf8', newline + 1);
-      return { text, truncated: true };
-    } finally { await handle.close(); }
-  } catch { return null; }
-}
+// Compatibility re-export. New code imports these from fleet/ledger-lines.js:
+// importing them from here loads the whole collector (node profiles, queue
+// admission, zod) into a reader that only wants a path or a file tail.
+export { readTail, runsRoot, type TailRead };
 
 export interface PeerTask { peer: string; state: string; result?: { status: string } }
 

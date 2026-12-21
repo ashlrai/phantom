@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { readChiefOfStaffSnapshot } from '../../cli/fleet-chief-of-staff.js';
-import { runsRoot, readTail } from '../metrics/loop-collect.js';
+import { runsRoot, readTail } from './ledger-lines.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { ledgerRows, ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerStateTokens } from './empty-cause.js';

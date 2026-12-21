@@ -5,7 +5,7 @@ import { suggestOutcomePolicy } from '../core/fleet/policy-suggest.js';
 import { renderOutcomeReport } from '../core/fleet/weekly-self-report.js';
 import { readMetricsSeries } from '../core/fleet/metrics-series.js';
 import { readLedgerTail } from '../core/router/outcomes.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 
 const usage = 'Usage: phm fleet metrics [series|report|suggest|weekly] [--hours <1..2160>] [--jobs <file>] [--json]\nDefault: series (last 24h, merged PRs by repo and merges per launch, not human autonomy). Read-only; weekly defaults to 168 hours, report/suggest to 24. Missing evidence is unknown.';
 /** What a ledger read may return: raw text, or the newest bounded tail plus its cut flag. */

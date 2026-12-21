@@ -1,8 +1,7 @@
 /** `phm jobs tokens`: token use and coverage for one lane. Read-only. */
 import { join } from 'node:path';
-import { readLedgerLines, type YieldLineReader } from '../core/fleet/ledger-lines.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from '../core/fleet/ledger-lines.js';
 import { buildJobsCoverage, buildJobsTokens, JOB_COVERAGE_SCHEMA, JOB_TOKENS_SCHEMA, jobsCoverageLines, jobsTokensLines } from '../core/fleet/job-tokens.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = 'Usage: phm jobs tokens (--lane <lane> | --coverage) [--since 24h] [--metrics <jobs.jsonl>] [--json]';

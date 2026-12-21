@@ -16,7 +16,7 @@ import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js'
 import { readReadyInflight } from '../core/fleet/ready-inflight.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import type { FleetStopCode } from '../core/fleet/fleet-stop.js';
-import { readTail } from '../core/metrics/loop-collect.js';
+import { readTail } from '../core/fleet/ledger-lines.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { readReadyWorktrees } from '../core/fleet/ready-worktree.js';

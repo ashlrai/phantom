@@ -14,7 +14,7 @@ import { readReadyParks } from '../core/fleet/ready-precheck-park.js';
 import { readReadyRecuts } from '../core/fleet/ready-recut.js';
 import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js';
 import { readReadyInflight } from '../core/fleet/ready-inflight.js';
-import { readTail } from '../core/metrics/loop-collect.js';
+import { readTail } from '../core/fleet/ledger-lines.js';
 import { jobsTailNote } from '../core/fleet/report-ledger.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';

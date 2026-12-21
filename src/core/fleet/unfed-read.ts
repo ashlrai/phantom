@@ -12,7 +12,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { desktopUpdateInterlockPresent } from '../desktop/update-interlock.js';
-import { readTail, runsRoot } from '../metrics/loop-collect.js';
+import { readTail, runsRoot } from './ledger-lines.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';

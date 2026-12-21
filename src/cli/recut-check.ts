@@ -8,7 +8,7 @@ import type { CloudGh } from '../core/cloud/pr-actions.js';
 import { RECUT_AREAS, RECUT_CHECK_SCHEMA, readRecutGateFacts, recutTarget, runGit, shouldEmitRecut, type GitRun, type RecutGateDecision } from '../core/fleet/recut-gate.js';
 import { RECUT_PLAN_SCHEMA, planRecutArea, promptTask, recutTaskLine, withTaskLine, type RecutPrList } from '../core/fleet/recut-plan.js';
 import { readLiveStops, stopFilePath } from '../core/fleet/stop-file.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { cmdFleetDirtyLanded, type DirtyLandedReport } from './fleet-dirty-landed.js';
 

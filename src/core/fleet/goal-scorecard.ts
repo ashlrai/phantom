@@ -14,8 +14,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readGrowthJsonl } from '../growth/read.js';
-import { runsRoot } from '../metrics/loop-collect.js';
-import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from './ledger-lines.js';
 import { readFleetMainHealth, type FleetMainHealthV1 } from './main-health.js';
 import { isIncludedLane } from '../usage/sensor-reading.js';
 import { metricsSeriesTally, type FleetMetricsSeries } from './metrics-series.js';

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { renderUnfed, unfedExitCode, FLEET_UNFED_SCHEMA, type UnfedReport } from '../core/fleet/unfed-capacity.js';
 import { UNFED_MAX_WINDOW_HOURS, readUnfedReport } from '../core/fleet/unfed-read.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 
 const USAGE = `Usage: phm fleet unfed [--window <hours>] [--json]
 Per-resource utilization of the shared work queue, unfed capacity: lanes with free slots while ready rows wait under another lane's hint, with reason codes and a feedable count (the waiting rows each unfed lane does not reject and the dispatcher's disk reuse-only gate does not hold — queue/run/*.diskguard marks report as disk_guarded, never feedable), the same per-row verdict for each lane's own hinted rows (hintedBlocked — why hinted work itself did not run there), and lane-override accounting over the window — once over market decisions and once over recorded claim launches. When the dispatcher does not publish its own verdict, codes are recomputed from queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, queue/router-queue.md and HOLD under ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Also folds the last <hours> (default 24, max 168) of unfed ticks and route decisions from metrics/work-market.jsonl — overrides, per-lane rejections and decision outcomes — and claim launches from the tail of metrics/jobs.jsonl.

@@ -4,12 +4,11 @@ import {
   FAMILY_STOP_HOURS, FAMILY_STOP_MIN_FINISHED, FAMILY_STOP_RATE, FAMILY_WATCH_RATE, FAMILY_YIELD_SCHEMA,
   readFamilyYield, type FamilyYieldReport, type FamilyYieldRow,
 } from '../core/fleet/family-yield.js';
-import { readLedgerLines, type YieldLineReader } from '../core/fleet/ledger-lines.js';
+import { readLedgerLines, runsRoot, type YieldLineReader } from '../core/fleet/ledger-lines.js';
 import { laneYieldLines, LANE_YIELD_SCHEMA, readLaneYield } from '../core/fleet/lane-yield-board.js';
 import { STOP_FILE_ENV } from '../core/fleet/stop-file.js';
 import type { YieldRow } from '../core/fleet/slot-yield.js';
 export { readLedgerLines, type YieldLineReader };
-import { runsRoot } from '../core/metrics/loop-collect.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = 'Usage: phm fleet yield [--by lane] [--hours 24 | --since 24h] [--metrics <jobs.jsonl>] [--json]';

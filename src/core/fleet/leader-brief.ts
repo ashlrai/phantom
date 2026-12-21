@@ -12,7 +12,7 @@ import { formatProductDisplayText } from '../vision/leader-display-text.js';
 import { readFleetRunsDirState } from './runs-dir-state.js';
 import { readMergedPrFeed, type MergedPrFeed } from './merged-pr-feed.js';
 import { join } from 'node:path';
-import { runsRoot, readTail } from '../metrics/loop-collect.js';
+import { runsRoot, readTail } from './ledger-lines.js';
 import { readSource } from './runs-parked-queue.js';
 import { compactMergeLatency } from './compact-brief-evidence.js';
 import { openPrCount } from './open-prs.js';

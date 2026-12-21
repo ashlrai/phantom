@@ -19,7 +19,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runsRoot } from '../metrics/loop-collect.js';
+import { runsRoot } from './ledger-lines.js';
 
 const DISPATCH_EVENTS_TAIL = 8 * 1024 * 1024;
 

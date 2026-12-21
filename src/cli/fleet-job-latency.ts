@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { jobLatency, mergeQueueLatency, mergeQueueLatencyText } from '../core/fleet/job-latency.js';
-import { runsRoot } from '../core/metrics/loop-collect.js';
+import { runsRoot } from '../core/fleet/ledger-lines.js';
 export { jobLatency } from '../core/fleet/job-latency.js';
 
 const USAGE = `Usage: phm fleet job-latency [--git] [--jobs <jobs.jsonl>] [--json]
