@@ -123,7 +123,3 @@ export async function readHandoffFiles(
   return { handoffs, state: failure ? (handoffs.length ? 'partial' : 'unavailable') : 'complete',
     matched, omitted: matched === null ? null : matched - handoffs.length };
 }
-
-export async function listHandoffFiles(root?: string): Promise<HandoffFile[]> {
-  return (await readHandoffFiles(root)).handoffs;
-}

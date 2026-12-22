@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatReleases, formatReleaseStatus, readReleaseRows, releaseTagLines, getLocalReleaseStatus, getReleases, getReleaseStatus, releaseCadence, releaseRoots, releasesLeaderLine, RELEASES_SCHEMA } from '../src/core/release/status.js';
+import { formatReleases, formatReleaseStatus, readReleaseRows, getLocalReleaseStatus, getReleases, getReleaseStatus, releaseCadence, releaseRoots, releasesLeaderLine, RELEASES_SCHEMA } from '../src/core/release/status.js';
 import { cmdRelease, cmdReleases } from '../src/cli/release.js';
 import { cadenceMinutesFromEnv, TRAIN_SCHEMA } from '../src/core/release/train.js';
 
@@ -279,7 +279,7 @@ describe('release discovery roots and unreadable repos', () => {
   });
 });
 
-describe('release tag lines in plain words', () => {
+describe('release rows from local clones', () => {
   const made: string[] = [];
   afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
   function repo(root: string, name: string, tag: string | null, after: number) {
@@ -295,24 +295,22 @@ describe('release tag lines in plain words', () => {
     return git;
   }
 
-  it('says tag, age and commits since; never released; and not checked out here', () => {
+  it('reads tag, age and commits since; never released; and not checked out here', () => {
     const root = mkdtempSync(join(tmpdir(), 'release-lines-')); made.push(root);
     repo(root, 'phantom', 'v0.42.1', 3);
     repo(root, 'locus', null, 1);
-    const lines = releaseTagLines(readReleaseRows({ root, repos: ['phantom', 'locus', 'lexicon'] }));
-    expect(lines).toEqual([
-      'phantom: v0.42.1, today, 3 commits since',
-      'locus: never released',
-      'lexicon: not checked out here',
-    ]);
+    const rows = readReleaseRows({ root, repos: ['phantom', 'locus', 'lexicon'] });
+    expect(rows[0]).toMatchObject({ latestTag: 'v0.42.1', ageDays: 0, unreleasedCommits: 3, readable: true });
+    expect(rows[1]).toMatchObject({ latestTag: null, reason: 'no tags in this clone' });
+    expect(rows[2]).toMatchObject({ path: null, latestTag: null });
   });
 
   it('ignores a tag that is not on the default branch and reports unknown when the clone has no default-branch ref', () => {
     const root = mkdtempSync(join(tmpdir(), 'release-lines-')); made.push(root);
     const git = repo(root, 'phantom', 'v1.0.0', 2);
     git('checkout', '-q', '-b', 'side'); git('commit', '--allow-empty', '-qm', 'side work'); git('tag', 'v9.9.9'); git('checkout', '-q', 'main');
-    expect(releaseTagLines(readReleaseRows({ root, repos: ['phantom'] }))).toEqual(['phantom: v1.0.0, today, 2 commits since']);
+    expect(readReleaseRows({ root, repos: ['phantom'] })[0]).toMatchObject({ latestTag: 'v1.0.0', ageDays: 0, unreleasedCommits: 2 });
     git('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
-    expect(releaseTagLines(readReleaseRows({ root, repos: ['phantom'] }))[0]).toMatch(/^phantom: v\d+\.\d+\.\d+, today, unknown since$/);
+    expect(readReleaseRows({ root, repos: ['phantom'] })[0]).toMatchObject({ ageDays: 0, unreleasedCommits: null });
   });
 });

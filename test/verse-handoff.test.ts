@@ -9,7 +9,6 @@ import {
   validateHandoff,
   renderHandoff,
   appendFinding,
-  isAppendOnly,
   estimateHandoffTokens,
   HANDOFF_MAX_CHARS,
   type WorkerHandoff,
@@ -101,20 +100,12 @@ describe('renderHandoff', () => {
   });
 });
 
-describe('appendFinding and isAppendOnly', () => {
+describe('appendFinding', () => {
   it('grows the rendered prompt by appending only', () => {
     const a = appendFinding(good, 'first');
     const b = appendFinding(a, 'second');
-    expect(isAppendOnly(good, a)).toBe(true);
-    expect(isAppendOnly(a, b)).toBe(true);
+    expect(renderHandoff(a).startsWith(renderHandoff(good))).toBe(true);
     expect(renderHandoff(b).startsWith(renderHandoff(good))).toBe(true);
-  });
-
-  it('catches a mutation that is NOT append-only', () => {
-    // Editing the task rewrites the very top of the prompt. This is the shape
-    // of change that cost 23,301 reprocessed tokens per turn.
-    const edited = { ...good, task: 'Something else entirely' };
-    expect(isAppendOnly(good, edited)).toBe(false);
   });
 
   it('ignores a blank finding instead of appending an empty bullet', () => {

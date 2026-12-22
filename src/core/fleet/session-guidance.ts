@@ -31,10 +31,6 @@ import { isRecord } from '../util/is-record.js';
 // Wire constants
 // ---------------------------------------------------------------------------
 
-/** api.ts route prefix: /api/fleet/sessions/<job>/guidance. */
-export const FLEET_SESSION_GUIDANCE_PREFIX = '/api/fleet/sessions/';
-export const FLEET_SESSION_GUIDANCE_SUFFIX = '/guidance';
-
 /** Directory under the runs dir holding one <job>.jsonl per session. */
 export const GUIDANCE_DIR = 'queue/guidance';
 /** One message is capped at 4 KiB of UTF-8 after scrubbing. */
@@ -55,19 +51,6 @@ const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
 /** The filename is `<job>.jsonl`; '..', '/' and control bytes never pass. */
 export function isGuidanceJobId(job: unknown): job is string {
   return typeof job === 'string' && JOB_ID.test(job) && !job.includes('..');
-}
-
-/** Route segments arrive percent-encoded; a bad decode is a bad id. */
-export function guidanceJobFromPath(path: string): string | null {
-  if (!path.startsWith(FLEET_SESSION_GUIDANCE_PREFIX) || !path.endsWith(FLEET_SESSION_GUIDANCE_SUFFIX)) return null;
-  const segment = path.slice(FLEET_SESSION_GUIDANCE_PREFIX.length, -FLEET_SESSION_GUIDANCE_SUFFIX.length);
-  let job: string;
-  try {
-    job = decodeURIComponent(segment);
-  } catch {
-    return null;
-  }
-  return isGuidanceJobId(job) ? job : null;
 }
 
 // ---------------------------------------------------------------------------

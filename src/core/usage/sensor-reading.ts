@@ -256,16 +256,6 @@ function viewLane(samples: readonly UsageSensorReading[], nowMs: number): UsageS
   };
 }
 
-/**
- * Included waste across lanes. A lane with no burn or no reset contributes
- * nothing and does not become zero. The total is null when every lane is unknown.
- */
-export function includedWastePerWeek(report: UsageSensorReport): number | null {
-  const values = report.lanes.flatMap((lane) => lane.idleIncludedWastedPerWeek === null ? [] : [lane.idleIncludedWastedPerWeek]);
-  if (values.length === 0) return null;
-  return values.reduce((sum, value) => sum + value, 0);
-}
-
 /** One row per lane. Invalid rows are dropped. Missing lanes are unmeasured. */
 export function presentUsageSensors(readings: readonly unknown[], nowMs: number): UsageSensorReport {
   const groups = new Map<UsageSensorLane, UsageSensorReading[]>();

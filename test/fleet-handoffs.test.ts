@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listHandoffFiles, readHandoffFiles } from '../src/core/fleet/handoff-files.js';
+import { readHandoffFiles } from '../src/core/fleet/handoff-files.js';
 import { createFleetHandoffsApi, VERSE_FLEET_HANDOFFS_PATH as PATH } from '../src/core/verse/fleet-handoffs-api.js';
 import type { ApiModule } from '../src/core/verse/api-modules.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
+
+const listHandoffFiles = async (root?: string) => (await readHandoffFiles(root)).handoffs;
 
 const NOW = new Date('2026-11-10T12:00:00.000Z');
 const roots: string[] = [];
