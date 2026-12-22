@@ -17,7 +17,7 @@ export function TeammateTasksCard({ visible, nowMs }: { visible: boolean; nowMs:
   if (read.data === undefined) {
     return <p className={styles.message} role="status">{read.status === 'error' ? 'Teammate tasks are unavailable.' : 'Reading teammate tasks…'}</p>;
   }
-  return <TeammateTasksBody view={read.data} nowMs={nowMs} onWithdraw={async (jobId) => { try { return await withdrawTeammateTask(jobId); } finally { refetch(); } }} />;
+  return <TeammateTasksBody view={read.data} nowMs={nowMs} stale={read.status === 'error'} onWithdraw={async (jobId) => { try { return await withdrawTeammateTask(jobId); } finally { refetch(); } }} />;
 }
 
 type WithdrawResult = { state: string; reason?: string };
@@ -68,7 +68,7 @@ function WithdrawCell({ jobId, onWithdraw }: { jobId: string; onWithdraw: (jobId
   </>;
 }
 
-export function TeammateTasksBody({ view, nowMs, onWithdraw }: { view: TeammateTasksView; nowMs: number; onWithdraw?: (jobId: string) => Promise<WithdrawResult> }) {
+export function TeammateTasksBody({ view, nowMs, onWithdraw, stale = false }: { view: TeammateTasksView; nowMs: number; onWithdraw?: (jobId: string) => Promise<WithdrawResult>; stale?: boolean }) {
   const when = (iso: string) => Number.isFinite(Date.parse(iso)) ? formatRelative(iso, nowMs) : 'unknown';
   const c = view.counts;
   return <section className={styles.root} aria-label="Teammate tasks" data-testid="teammate-tasks">
@@ -77,6 +77,9 @@ export function TeammateTasksBody({ view, nowMs, onWithdraw }: { view: TeammateT
       {`${c.queued} queued · ${c.sending} sending · ${c.pending} pending · ${c.replied} replied · ${c.expired} expired · ${c.cancelled} cancelled`}
       {view.asOf && <> · as of {when(view.asOf)}</>}
     </p>
+    {stale && <p className={styles.notice} role="status">
+      {Number.isFinite(Date.parse(view.asOf)) ? `Teammate tasks could not be refreshed. Showing the reading from ${when(view.asOf)}.` : 'Teammate tasks could not be refreshed. Showing the last reading.'}
+    </p>}
     {!view.complete && <p className={styles.notice} role="status">Some tasks could not be read.</p>}
     {view.truncated && <p className={styles.message}>Showing the newest {view.rows.length} tasks.</p>}
     {view.rows.length === 0 ? <p className={styles.message}>No tasks handed to teammates.</p> : <table aria-label="Teammate task rows">
@@ -87,7 +90,7 @@ export function TeammateTasksBody({ view, nowMs, onWithdraw }: { view: TeammateT
         <td><span className={styles.healthBadge}>{LABELS[row.workState]}</span></td>
         <td><time dateTime={row.createdAt}>{when(row.createdAt)}</time></td>
         <td>{deadlineText(row, nowMs)}</td>
-        <td>{row.workState === 'ASSIGNED' && onWithdraw ? <WithdrawCell jobId={row.jobId} onWithdraw={onWithdraw} /> : '—'}</td>
+        <td>{row.workState === 'ASSIGNED' && onWithdraw && !stale ? <WithdrawCell jobId={row.jobId} onWithdraw={onWithdraw} /> : '—'}</td>
       </tr>)}</tbody>
     </table>}
   </section>;
