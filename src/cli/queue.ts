@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { queueReportFromText } from '../core/queue-metrics.js';
 import { readQueueVisits } from '../core/queue/journal.js';
 import { estimateQueueStats } from '../core/queue/stats.js';
+import { unknownSubcommandMessage } from './errors.js';
 import { queueFail } from './queue-envelope.js';
 
 const HELP = `Usage: phm queue [--json]
@@ -176,5 +177,12 @@ export async function cmdQueue(args: string[]): Promise<number> {
   if (args[0] === 'stats') return cmdQueueStats(args);
   if (args[0] === 'report') return cmdQueueReport(args);
   if (args[0] === 'visits-sync') return (await import('./queue-visits-sync.js')).cmdQueueVisitsSync(args.slice(1));
-  return queueFail(args.includes('--json'), { command: 'queue', code: 'usage', message: HELP });
+  // Name the token that missed and the command that was probably meant; the
+  // full usage follows in text mode, --json carries the reason alone.
+  const json = args.includes('--json');
+  const badFlag = args.find(arg => arg.startsWith('-') && arg !== '--json');
+  const reason = command !== undefined ? unknownSubcommandMessage('queue', command)
+    : badFlag !== undefined ? `Unknown option for \`phm queue\`: ${badFlag}. Run \`phm queue --help\` to see every subcommand and option.`
+    : undefined;
+  return queueFail(json, { command: 'queue', code: 'usage', message: reason === undefined ? HELP : json ? reason : `error: ${reason}\n${HELP}` });
 }

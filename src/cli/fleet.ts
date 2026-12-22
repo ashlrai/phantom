@@ -57,6 +57,8 @@ import type { ResourceStrategyReport } from '../core/autonomy/resource-strategy.
 import { makeColors, isTty } from './ui.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
 import { resolveFleetSubcommand, isModuleNotFound } from './fleet-subcommand-resolve.js';
+import { didYouMeanSubcommand } from './errors.js';
+import { subcommandsOf } from './completions.js';
 
 const { bold, dim, green, red, yellow, cyan } = makeColors(isTty());
 
@@ -2850,9 +2852,12 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
       // (`phm fleet --json` used to answer "unknown fleet subcommand:
       // --json"). No readOnly marker: an unknown verb's contract is
       // unprovable, the same rule org's parent-level usage error follows.
+      // A near-miss verb (`lanez`) also names the corrected command, drawn
+      // from the built-in, completion and convention-loaded verbs.
       const message = sub.startsWith('-')
         ? `fleet needs a subcommand; '${sub}' is a flag, not a verb`
-        : `unknown fleet subcommand: ${sub}`;
+        : `unknown fleet subcommand: ${sub}${didYouMeanSubcommand('fleet', sub,
+          [...subcommandsOf('fleet'), ...Object.keys(FLEET_VERB_OPTIONS), ...Object.keys(loaders)]).replace(/^ /, '. ')}`;
       if (args.includes('--json')) {
         console.log(JSON.stringify({ schemaVersion: 1, command: 'fleet',
           error: { code: 'usage', message, fix: 'Run: phm fleet --help' } }));

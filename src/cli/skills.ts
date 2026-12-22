@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { extname, isAbsolute, resolve } from 'node:path';
 import type { ExternalSkillAuditReport } from '../core/fleet/external-skill-audit.js';
 import type { SkillLifecycleStatus } from '../core/fleet/skill-lifecycle.js';
+import { unknownSubcommandMessage } from './errors.js';
 
 // Each verb loads only the core graph it needs: usage and bad-argument paths
 // load none of it, and `list` never pays for the audit, lifecycle, panel or
@@ -110,14 +111,20 @@ function help(): void {
   ].join('\n'));
 }
 
-function invalidUsage(json: boolean): number {
+/**
+ * Exit 2 for bad usage. `reason` names what was wrong and the command to run
+ * instead; text mode prints it on stderr before the usage, --json carries it
+ * as error.message.
+ */
+function invalidUsage(json: boolean, reason?: string): number {
   if (json) {
     process.stdout.write(`${JSON.stringify({
       schemaVersion: 1,
-      error: { code: 'invalid-usage' },
+      error: { code: 'invalid-usage', ...(reason ? { message: reason } : {}) },
       usage: 'ashlr skills list [--status <s>] [--limit N] [--outcomes] [--jobs] [--runs-dir <dir>] [--json] | ashlr skills list --all [--json] | ashlr skills audit <pack-path> [--json] | ashlr skills deprecate <skill-id> [--json] | ashlr skills revoke <skill-id> [--json]',
     })}\n`);
   } else {
+    if (reason) console.error(`error: ${reason}`);
     help();
   }
   return 2;
@@ -153,7 +160,9 @@ async function cmdSkillsList(args: string[]): Promise<number> {
       if (!isAbsolute(runsDir)) return invalidUsage(args.includes('--json'));
     } else return invalidUsage(args.includes('--json'));
   }
-  if (status !== undefined && !isSkillCardStatus(status)) return invalidUsage(json);
+  if (status !== undefined && !isSkillCardStatus(status)) {
+    return invalidUsage(json, `Unknown --status "${status}". Use candidate, verified, deprecated or revoked, e.g. \`phm skills list --status verified\`.`);
+  }
   const skillOutcomes = outcomes ? (await import('../core/fleet/skill-outcomes.js')).readSkillTrajectoryOutcomes() : undefined;
   const readJobs = jobs ? (await import('../core/fleet/skill-jobs-evidence.js')).readSkillJobsEvidence : undefined;
   const report = listSkills({
@@ -182,7 +191,13 @@ async function cmdSkillsTransition(verb: 'deprecate' | 'revoke', args: string[])
   const jsonCount = args.filter((arg) => arg === '--json').length;
   const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--json');
   const positional = args.filter((arg) => !arg.startsWith('-'));
-  if (unknownFlags.length > 0 || jsonCount > 1 || positional.length !== 1) return invalidUsage(json);
+  if (unknownFlags.length > 0 || jsonCount > 1 || positional.length !== 1) {
+    return invalidUsage(json, unknownFlags.length > 0
+      ? `Unknown option for \`phm skills ${verb}\`: ${unknownFlags[0]}. It takes one skill id and --json.`
+      : positional.length === 0
+        ? `\`phm skills ${verb}\` needs a skill id. List ids with \`phm skills list\`, then run \`phm skills ${verb} <skill-id>\`.`
+        : positional.length > 1 ? `\`phm skills ${verb}\` takes one skill id, got ${positional.length}. Run it once per skill.` : undefined);
+  }
   const { formatSkillLifecycleReport, transitionSkillCard } = await import('../core/fleet/skill-lifecycle.js');
   const report = transitionSkillCard(positional[0]!, status);
   process.stdout.write(json
@@ -204,7 +219,19 @@ export async function cmdSkills(args: string[]): Promise<number> {
     || positional[0] !== 'audit'
     || positional.length !== 2
   ) {
-    return invalidUsage(json);
+    // `phm skills --help` keeps its strict-grammar exit 2 but is a help
+    // request, not a mistake, so it prints the usage alone.
+    const reason = args.includes('--help') || args.includes('-h') || positional[0] === 'help' ? undefined
+      : positional[0] === undefined
+      ? 'Give `phm skills` a subcommand: list, audit, deprecate or revoke. Start with `phm skills list`.'
+      : positional[0] !== 'audit'
+        ? unknownSubcommandMessage('skills', positional[0])
+        : unknownFlags.length > 0
+          ? `Unknown option for \`phm skills audit\`: ${unknownFlags[0]}. It takes one pack path and --json.`
+          : positional.length === 1
+            ? '`phm skills audit` needs the path of a skills pack. Run `phm skills audit <pack-path>`.'
+            : positional.length > 2 ? `\`phm skills audit\` takes one pack path, got ${positional.length - 1}. Audit one pack at a time.` : undefined;
+    return invalidUsage(json, reason);
   }
 
   const { formatExternalSkillAudit } = await import('../core/fleet/external-skill-audit.js');

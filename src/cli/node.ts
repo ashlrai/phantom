@@ -1,6 +1,7 @@
 import { NODE_FLEET_USAGE, NODE_FLEET_VERBS, nodeFleetVerbUsage, nodeReplicaUsage } from './node-fleet-usage.js';
 import type { NodeFleetDeps } from './node-fleet.js';
 import { hasNodeWatchFlag } from './node-watch.js';
+import { didYouMeanSubcommand } from './errors.js';
 
 /** `bootstrap` is planning only: no provisioning, host inspection, credentials, or registry I/O.
  * The other verbs (see node-fleet.ts) are the local node registry, router and job leases.
@@ -324,7 +325,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   // flags and unknown verbs get the command list, never bootstrap's contract.
   const error = bootstrap ? `Node bootstrap is dry-run only. ${USAGE}`
     : args.length === 0 || args[0]!.startsWith('-') ? 'Usage: phm node <command> [arguments] [--json]. Run: phm node --help for the command list.'
-    : `Unknown node command '${args[0]}'. Run: phm node --help`;
+    : `Unknown node command '${args[0]}'.${didYouMeanSubcommand('node', args[0]!)} Run: phm node --help`;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'node',
     error: { code: 'usage', message: error, fix: 'Run: phm node --help' },
     ...(bootstrap ? { executable: false } : {}) }));

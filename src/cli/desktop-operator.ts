@@ -4,6 +4,8 @@
 import type { OperatorDeps, OperatorRequest, OperatorResult } from '../core/desktop/operator.js';
 import { runDesktopOperator, scrubOperatorJson } from '../core/desktop/operator.js';
 import { deliverScreenshot } from '../core/desktop/operator-screenshot.js';
+import { didYouMean } from './completions.js';
+import { shownToken, unknownSubcommandMessage } from './errors.js';
 
 export const OPERATOR_USAGE = `Usage: phm desktop list-apps [--json]
        phm desktop windows [--app <name>] [--json]
@@ -51,10 +53,21 @@ function integer(map: Map<string, string>, flag: string): number | undefined | '
   return Number.isSafeInteger(parsed) ? parsed : 'bad';
 }
 
-export function parseDesktopOperatorArgs(args: readonly string[]): { help: true } | { error: string } | { json: boolean; includeImage: boolean; request: OperatorRequest } {
+/** `--app` is the flag people forget; the fix names the read that lists app names. */
+function needsApp(verb: Verb): { error: string } {
+  return { error: `\`phm desktop ${verb}\` needs --app <name>. List running apps with \`phm desktop list-apps\`, then run e.g. \`phm desktop ${verb} --app Safari\`.` };
+}
+
+/**
+ * `brief` marks a refusal whose message already names the help command, so
+ * the operator usage (which omits install and update) is not printed after it.
+ */
+export function parseDesktopOperatorArgs(args: readonly string[]): { help: true } | { error: string; brief?: true } | { json: boolean; includeImage: boolean; request: OperatorRequest } {
   if (args.length === 0 || args.some((arg) => arg === '--help' || arg === '-h' || arg === 'help')) return { help: true };
   const verb = args[0] ?? '';
-  if (!isVerb(verb)) return { error: 'unknown desktop verb' };
+  // install, update and self are dispatched by desktop.ts; they are listed so
+  // `phm desktop instal` suggests the installer, not an operator verb.
+  if (!isVerb(verb)) return { error: unknownSubcommandMessage('desktop', verb, [...VERBS, 'install', 'update', 'self']), brief: true };
   const map = new Map<string, string>();
   let json = false;
   let includeImage = false;
@@ -69,7 +82,7 @@ export function parseDesktopOperatorArgs(args: readonly string[]): { help: true 
       includeImage = true;
       continue;
     }
-    if (!token.startsWith('--')) return { error: 'unknown desktop argument' };
+    if (!token.startsWith('--')) return { error: `unexpected argument "${shownToken(token)}" for \`phm desktop ${verb}\`; values follow a flag, e.g. --app "${shownToken(token)}". Quote values that contain spaces.` };
     const value = args[i + 1];
     if (value === undefined || value.startsWith('--')) return { error: `${token} needs a value` };
     if (map.has(token)) return { error: `duplicate ${token}` };
@@ -77,7 +90,11 @@ export function parseDesktopOperatorArgs(args: readonly string[]): { help: true 
     i += 1;
   }
   const known = new Set(['--app', '--window', '--text', '--x', '--y', '--dx', '--dy', '--ref']);
-  for (const flag of map.keys()) if (!known.has(flag)) return { error: `unknown flag ${flag}` };
+  for (const flag of map.keys()) {
+    if (known.has(flag)) continue;
+    const near = didYouMean(flag, [...known, '--json', '--include-image']);
+    return { error: `unknown flag ${shownToken(flag)}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm desktop ${verb} --help\` for its flags.` };
+  }
   const app = take(map, '--app');
   const window = take(map, '--window');
   const withWindow = window ? { window } : {};
@@ -92,24 +109,24 @@ export function parseDesktopOperatorArgs(args: readonly string[]): { help: true 
     case 'focus':
     case 'read':
     case 'screenshot':
-      if (!app) return { error: '--app is required' };
+      if (!app) return needsApp(verb);
       if ([...map.keys()].some((flag) => flag !== '--app' && flag !== '--window')) return { error: `${verb} accepts --app and --window` };
       return { json, includeImage, request: { verb, app, ...withWindow } };
     case 'scroll': {
-      if (!app) return { error: '--app is required' };
+      if (!app) return needsApp(verb);
       const dx = integer(map, '--dx');
       const dy = integer(map, '--dy');
       if (dx === 'bad' || dy === 'bad') return { error: '--dx and --dy must be integers' };
       return { json, includeImage, request: { verb, app, dx: dx ?? 0, dy: dy ?? -3, ...withWindow } };
     }
     case 'type': {
-      if (!app) return { error: '--app is required' };
+      if (!app) return needsApp(verb);
       const text = take(map, '--text');
       if (text === undefined) return { error: '--text is required' };
       return { json, includeImage, request: { verb, app, text, ...withWindow } };
     }
     case 'click': {
-      if (!app) return { error: '--app is required' };
+      if (!app) return needsApp(verb);
       const x = integer(map, '--x');
       const y = integer(map, '--y');
       if (x === 'bad' || y === 'bad') return { error: '--x and --y must be integers' };
@@ -150,7 +167,7 @@ export async function cmdDesktopOperator(args: readonly string[], deps: DesktopO
   }
   if ('error' in parsed) {
     error(parsed.error);
-    error(OPERATOR_USAGE);
+    if (!parsed.brief) error(OPERATOR_USAGE);
     return 2;
   }
   const raw = await runDesktopOperator(parsed.request, deps);

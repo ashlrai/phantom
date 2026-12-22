@@ -18,6 +18,7 @@
  */
 import type { RoleLease } from '../core/routing/role-lease.js';
 import type { RoleSlot } from '../core/routing/role-slots.js';
+import { unknownSubcommandMessage } from './errors.js';
 
 export const ROLE_USAGE =
   'Usage: phm role <status|decide|claim|heartbeat|release> [args] [--json]\n' +
@@ -106,8 +107,8 @@ function emit(json: boolean, payload: Record<string, unknown>, text: string): vo
   else console.log(text);
 }
 
-function usageError(): number {
-  console.error(`error: invalid role arguments\n${ROLE_USAGE}`);
+function usageError(reason?: string): number {
+  console.error(`error: ${reason ?? 'invalid role arguments'}\n${ROLE_USAGE}`);
   return 2;
 }
 
@@ -247,11 +248,13 @@ export async function cmdRole(args: string[]): Promise<number> {
   const verb = parsed.positional[0];
   const rest = { ...parsed, positional: parsed.positional.slice(1) };
   switch (verb) {
-    case 'status': return parsed.positional.length === 1 ? cmdRoleStatus(rest) : usageError();
+    case 'status': return parsed.positional.length === 1 ? cmdRoleStatus(rest) : usageError('`phm role status` takes no arguments; it lists every slot. Run `phm role status`.');
     case 'decide': return cmdRoleDecide(rest);
     case 'claim': return cmdRoleClaim(rest);
     case 'heartbeat': return cmdRoleHeartbeat(rest);
     case 'release': return cmdRoleRelease(rest);
-    default: return usageError();
+    default: return usageError(verb === undefined
+      ? 'Give `phm role` a subcommand. Start with `phm role status`.'
+      : unknownSubcommandMessage('role', verb, ['status', 'decide', 'claim', 'heartbeat', 'release']));
   }
 }

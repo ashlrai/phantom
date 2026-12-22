@@ -14,6 +14,7 @@ import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFi
 import { probeGhAuth, probeGhAuthScopes, probeGhScopes, type GhAuthScopesReport, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import type { LocalLaneProbeDeps, LocalLaneReply, OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 import { shellWord } from '../core/util/shell-quote.js';
+import { didYouMeanSubcommand } from './errors.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -2754,7 +2755,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       : first !== undefined && !first.startsWith('-') && !VERB_SET.has(first) ? `unknown verb '${first}'`
       : first !== undefined && VERB_SET.has(first) ? `'${first}' takes no arguments — only --json is accepted`
       : 'unexpected arguments — only a verb and --json are accepted';
-    return usageError(json, `Invalid contributor arguments: ${detail}.`, usageReadOnly(rest));
+    // A near-miss verb (`stat`) also gets the corrected command.
+    const suggest = first !== undefined && !first.startsWith('-') && !VERB_SET.has(first)
+      ? didYouMeanSubcommand('node contributor', first, CONTRIBUTOR_VERBS) : '';
+    return usageError(json, `Invalid contributor arguments: ${detail}.${suggest}`, usageReadOnly(rest));
   }
   if (verb === undefined) {
     // The bare plan is a read-only report like status: it prints the not-yet-

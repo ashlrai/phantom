@@ -38,7 +38,7 @@ import {
 import { channelsOverviewLines, readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
-import { cliErrorMessage, reportCliError } from './errors.js';
+import { cliErrorMessage, reportCliError, unknownSubcommandMessage } from './errors.js';
 
 const USAGE = `usage: phm channels [--json]
        phm channels status [--json]
@@ -172,5 +172,5 @@ export async function cmdChannels(args: string[]): Promise<number> {
     const { cmdChannelsSlack } = await import('./channels-slack.js');
     return cmdChannelsSlack(sub === 'slack' ? args.slice(1) : args);
   }
-  return badUsage(`unknown subcommand: ${sub}`);
+  return badUsage(`error: ${unknownSubcommandMessage('channels', sub)}`);
 }

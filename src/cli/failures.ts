@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { FAILURE_LIBRARY_PATH, loadFailureLibrary, verifyFailureLibrary, type FailureLibrary } from '../core/failures/library.js';
 import { fetchCiTraces, mineTraces, proposePatterns, readCiDirTraces, readJobLogTraces, readLaneHealth, type FailureReport, type GhRunner, type MaskedExhaustion, type Trace } from '../core/failures/mine.js';
 import { defaultGitRunner } from '../core/verse/git-ops.js';
+import { unknownSubcommandMessage } from './errors.js';
 
 const USAGE = [
   'usage: phm failures scan [--runs-dir DIR] [--ci-dir DIR] [--ci-runs N] [--repo OWNER/REPO] [--days N] [--min-traces N] [--json]',
@@ -114,6 +115,9 @@ function printReport(report: FailureReport, errors: string[]): void {
 export async function cmdFailures(args: string[], deps: FailuresDeps = {}): Promise<number> {
   const [sub, ...rest] = args;
   if (!sub || sub === '--help' || sub === '-h' || sub === 'help' || rest.includes('--help') || rest.includes('-h')) { console.log(USAGE); return sub ? 0 : 2; }
+  // A typo is refused before the library lookup, so outside a checkout it is
+  // not misreported as a missing library.
+  if (!['scan', 'propose', 'library', 'verify'].includes(sub)) { process.stderr.write(`error: ${unknownSubcommandMessage('failures', sub)}\n${USAGE}\n`); return 2; }
   // The checkout's library wins; otherwise the one next to this module (src/ or dist/).
   const moduleRoot = fileURLToPath(new URL('../../', import.meta.url));
   const root = deps.root ?? [process.cwd(), moduleRoot].find(r => existsSync(join(r, FAILURE_LIBRARY_PATH))) ?? process.cwd();
@@ -141,7 +145,6 @@ export async function cmdFailures(args: string[], deps: FailuresDeps = {}): Prom
     return problems.length === 0 ? 0 : 1;
   }
 
-  if (sub !== 'scan' && sub !== 'propose') { process.stderr.write('error: unknown subcommand ' + sub + '\n' + USAGE + '\n'); return 2; }
   const o = parse(rest);
   if (typeof o === 'string') { process.stderr.write('error: ' + o + '\n' + USAGE + '\n'); return 2; }
   if (o.write && sub !== 'propose') { process.stderr.write('error: --write applies to propose only\n'); return 2; }

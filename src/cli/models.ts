@@ -38,6 +38,7 @@ import {
   cliErrorMessage,
   configLoadErrorMessage,
   moduleUnavailableMessage,
+  unknownSubcommandMessage,
   writeCliError,
 } from './errors.js';
 import { BUILTIN_ENGINE_REGISTRY } from '../core/run/engine-registry.js';
@@ -227,7 +228,7 @@ function parseModelsArgs(args: string[]): ParsedModelsArgs {
   } else if (sub === 'start') {
     result.subcommand = 'start';
   } else {
-    result.usageError = `unknown subcommand: ${sub}. Use list, check, radar, routing, pools, inventory, verify, pull <name>, or start.`;
+    result.usageError = unknownSubcommandMessage('models', sub, ['list', 'check', 'radar', 'routing', 'pools', 'inventory', 'verify', 'pull', 'start']);
   }
 
   if ((result.provider || result.lanes.length) && !result.verifyId) result.usageError = '--provider and --lane are only for models verify <id> --source <url>.';
@@ -759,7 +760,7 @@ export async function cmdModels(args: string[], verifyOptions: ModelVerifyOption
 
   if (parsed.usageError) {
     writeCliError(parsed.usageError);
-    process.stderr.write(`Run ${cyan('phm models --help')} for usage.\n`);
+    if (!parsed.usageError.includes('phm models --help')) process.stderr.write(`Run ${cyan('phm models --help')} for usage.\n`);
     return 2;
   }
 

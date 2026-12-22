@@ -3,6 +3,8 @@ import { readTaskCheckJobs, skipKindOf, taskBatch, type TaskCheckReader } from '
 import { ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerRows } from '../core/fleet/empty-cause.js';
 import { ledgerRowOutcome } from '../core/fleet/jobs-ledger-dialect.js';
 import { FLEET_SUPPLY_DESCRIPTION } from '../core/fleet/supply-help.js';
+import { didYouMean } from './completions.js';
+import { shownToken } from './errors.js';
 
 const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--skip <n>] [--good-first] [--json]';
 const HOUR_MS = 3_600_000;
@@ -136,6 +138,17 @@ export function formatSupply(report: SupplyReport): string {
   return report.batches.map(b => `${b.batch}: ${COUNTS.map(key => `${b.total[key]} ${LABELS[key]}`).join(', ')}`).join('\n');
 }
 
+/** What is wrong with a batch-report argv, naming the token and the fix. */
+function supplyArgumentProblem(args: readonly string[]): string {
+  if (args.filter(arg => arg === '--json').length > 1) return 'give --json once.';
+  const bad = args.find(arg => arg !== '--json')!;
+  if (!bad.startsWith('-')) return `unexpected argument "${shownToken(bad)}"; the report takes no positional arguments. Run \`phm fleet supply\`.`;
+  const near = didYouMean(bad.replace(/=.*$/, ''), SUPPLY_FLAGS);
+  return `unknown option ${shownToken(bad)}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm fleet supply --help\` for the options.`;
+}
+
+const SUPPLY_FLAGS = ['--json', '--lane', '--n', '--contributor', '--skip', '--good-first', '--help'];
+
 export async function cmdFleetSupply(args: string[], read: SupplyReader = readTaskCheckJobs, now = Date.now()): Promise<number> {
   // --lane=<v>, --n=<v>, --contributor=<v>, --skip=<v> and --good-first=<v> spell the same
   // flags as their space forms — the form the node, org, nodes, pool and
@@ -166,7 +179,7 @@ export async function cmdFleetSupply(args: string[], read: SupplyReader = readTa
     // does; text mode and the exit code are unchanged.
     if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'supply', readOnly: true,
       error: { code: 'usage', message: usage, fix: 'Run: phm fleet supply --help' } }));
-    else console.error(`error: invalid fleet supply arguments\n${usage}`);
+    else console.error(`error: invalid fleet supply arguments: ${supplyArgumentProblem(args)}\n${usage}`);
     return 2;
   }
   const report = await fleetSupply(read, now);
