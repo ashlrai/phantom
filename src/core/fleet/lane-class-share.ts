@@ -1,4 +1,6 @@
 /** Pure, read-only projection of supervisor metrics/jobs.jsonl. */
+import { isRecord } from '../util/is-record.js';
+
 export type LaneJobClass = 'phx' | 'fixup' | 'filler' | 'other';
 interface LaneClassShare {
   lane: string;
@@ -21,7 +23,6 @@ export function classifyLaneJob(id: string): LaneJobClass {
   return 'other';
 }
 
-const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const identifier = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(v);
 
 /** Each event contributes inside [now-hours, now]. Missing finishes contribute zero known tokens.
@@ -37,7 +38,7 @@ export function laneClassShare(input: string | readonly unknown[], hours = 3, no
     if (typeof value === 'string') {
       try { row = JSON.parse(value); } catch { malformed++; continue; }
     }
-    if (!object(row) || !identifier(row.job ?? row.job_id ?? row.id) || typeof row.ts !== 'string' || !Number.isFinite(Date.parse(row.ts)) || typeof row.event !== 'string' || (row.lane !== undefined && !identifier(row.lane))) {
+    if (!isRecord(row) || !identifier(row.job ?? row.job_id ?? row.id) || typeof row.ts !== 'string' || !Number.isFinite(Date.parse(row.ts)) || typeof row.event !== 'string' || (row.lane !== undefined && !identifier(row.lane))) {
       malformed++; continue;
     }
     rows.push(row);

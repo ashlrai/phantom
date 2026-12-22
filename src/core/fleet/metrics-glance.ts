@@ -13,6 +13,7 @@ import { projectUsageSpend } from '../usage/spend.js';
 import { readText } from './empty-cause.js';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { buildThroughput, durationText, type ThroughputReport } from './throughput.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface MetricsLane {
   name: string;
@@ -55,7 +56,6 @@ export interface MetricsReport {
 /** Injectable sources: the parsed dispatcher status (null when unreadable) and the raw jobs file (null when unreadable). */
 export interface MetricsReader { status(): Promise<unknown>; jobs(): Promise<string | null> }
 
-const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const count = (v: unknown): number | null => typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null;
 const share = (v: unknown): number | null => typeof v === 'number' && v >= 0 && v <= 1 ? v : null;
 const shown = (value: number | string | null): string => value === null ? 'unknown' : String(value);
@@ -64,8 +64,8 @@ export const percent = (value: number | null): string => value === null ? 'unkno
 const round = (n: number, places = 2): number => Math.round(n * 10 ** places) / 10 ** places;
 
 function rollupRows(raw: unknown): MetricsLane[] | null {
-  if (!object(raw)) return null;
-  return Object.entries(raw).filter(([, row]) => object(row)).map(([key, value]) => {
+  if (!isRecord(raw)) return null;
+  return Object.entries(raw).filter(([, row]) => isRecord(row)).map(([key, value]) => {
     const row = value as Record<string, unknown>;
     const empty = share(row.empty_rate);
     // A job with no lane or tier is recorded under the key "null".
@@ -77,7 +77,7 @@ function rollupRows(raw: unknown): MetricsLane[] | null {
 /** Pure: build the report from the two sources. `ledger` null means the jobs file was unreadable. */
 export function buildMetrics(input: { status: unknown; ledger: string | null; now: number; hours: number }): MetricsReport {
   const { now, hours } = input;
-  const status = object(input.status) ? input.status : null;
+  const status = isRecord(input.status) ? input.status : null;
   const tick = typeof status?.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
   // Same freshness rule as the spend projection: a dispatcher tick in the last two minutes.
   const fresh = status?.schema === 'dispatchd.status.v1' && Number.isFinite(tick) && now >= tick && now - tick <= 120_000;
@@ -86,9 +86,9 @@ export function buildMetrics(input: { status: unknown; ledger: string | null; no
   const window = hours === day.hours ? day : throughput(hours);
   const pace = (span: number): number | null => day.metrics !== 'ok' ? null
     : round(day.buckets.slice(-span).reduce((sum, hour) => sum + (hour.merged ?? 0), 0) / span);
-  const budget = object(status?.budget) ? status.budget : {};
+  const budget = isRecord(status?.budget) ? status.budget : {};
   const pools = projectUsageSpend(input.status, now).pools.map((row): MetricsPool => {
-    const lane = budget[row.pool]; const raw = object(lane) && object(lane.use_it_all) ? lane.use_it_all.waste_risk : null;
+    const lane = budget[row.pool]; const raw = isRecord(lane) && isRecord(lane.use_it_all) ? lane.use_it_all.waste_risk : null;
     const known = row.verdict !== 'unknown' && row.verdict !== 'expired';
     const label = known && typeof raw === 'string' && /^[a-z]{1,12}$/.test(raw) ? raw : null;
     return { pool: row.pool, used_pct: row.usedPercent === null ? null : round(row.usedPercent, 1),
@@ -98,7 +98,7 @@ export function buildMetrics(input: { status: unknown; ledger: string | null; no
       reason: row.reason ?? (row.verdict === 'expired' ? 'expired' : null) };
   });
   const measured = pools.filter(pool => pool.at_risk !== null);
-  const rollup = fresh && object(status.rollup_24h) ? status.rollup_24h : {};
+  const rollup = fresh && isRecord(status.rollup_24h) ? status.rollup_24h : {};
   const totals = window.totals;
   const report: Omit<MetricsReport, 'headline'> = {
     schema: 'metrics.glance.v1', version: 1, as_of: new Date(now).toISOString(), hours,

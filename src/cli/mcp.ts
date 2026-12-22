@@ -33,6 +33,7 @@ import { companionExecutableCandidates, companionExecutableKind } from '../core/
 
 import { pad, makeColors, isTty } from './ui.js';
 import { redactArgs } from '../core/mcp-argv-safety.js';
+import { isRecord } from '../core/util/is-record.js';
 export { redactArgs } from '../core/mcp-argv-safety.js';
 
 const { bold, dim, red, green, yellow, cyan, gray, magenta } = makeColors(isTty());
@@ -671,10 +672,6 @@ function ashlrSettingsPath(): string {
   return join(homedir(), '.ashlr', 'settings.json');
 }
 
-function settingsObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 const SETTINGS_REFUSAL = 'Cannot read existing MCP settings in ~/.ashlr/settings.json safely: the file must be a JSON object whose mcpServers entries are objects. '
   + 'No settings were changed. Fix the file, or move it aside with '
   + '`mv ~/.ashlr/settings.json ~/.ashlr/settings.json.bad`, then re-run `phm mcp ecosystem`.';
@@ -690,14 +687,14 @@ function loadAshlrSettings(settingsPath?: string): AshlrSettingsShape {
   }
   try {
     const parsed: unknown = JSON.parse(readFileSync(p, 'utf8'));
-    if (!settingsObject(parsed)) throw new Error(SETTINGS_REFUSAL);
+    if (!isRecord(parsed)) throw new Error(SETTINGS_REFUSAL);
     const servers = parsed['mcpServers'];
     if (servers !== undefined) {
-      if (!settingsObject(servers)) throw new Error(SETTINGS_REFUSAL);
+      if (!isRecord(servers)) throw new Error(SETTINGS_REFUSAL);
       for (const entry of Object.values(servers)) {
-        if (!settingsObject(entry)) throw new Error(SETTINGS_REFUSAL);
+        if (!isRecord(entry)) throw new Error(SETTINGS_REFUSAL);
         const env = entry['env'];
-        if (env !== undefined && (!settingsObject(env) || Object.values(env).some(value => typeof value !== 'string'))) {
+        if (env !== undefined && (!isRecord(env) || Object.values(env).some(value => typeof value !== 'string'))) {
           throw new Error(SETTINGS_REFUSAL);
         }
       }

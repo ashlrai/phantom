@@ -6,6 +6,7 @@ import { scrubSecrets } from '../util/scrub-secrets.js';
 import { defaultGitRunner } from '../verse/git-ops.js';
 import { validateBusEnvelope, type BusEnvelope } from './bus-envelope.js';
 import { appendBusInbox, listBusInboxAfter, type BusInboxOptions } from './bus-inbox.js';
+import { isRecord } from '../util/is-record.js';
 
 // Seven days from receipt, long enough for an offline agent to catch up.
 export const CI_INCIDENT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -15,7 +16,6 @@ const SHOWN_JOBS = 10;
 const SHOWN_STEPS = 10;
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 // eslint-disable-next-line no-control-regex -- reject control bytes in untrusted text.
 const safeText = (value: string): string => scrubSecrets(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 100);
 
@@ -49,7 +49,7 @@ export async function publishCiIncident(input: { repo: string; run: string; to: 
   let source: unknown;
   try { source = await read(gh, `repos/${repo}/actions/runs/${run}`); }
   catch { return { status: 'error', reason: 'GitHub run read failed' }; }
-  if (!record(source) || source.id !== Number(run) || !record(source.repository) ||
+  if (!isRecord(source) || source.id !== Number(run) || !isRecord(source.repository) ||
       typeof source.repository.full_name !== 'string' || source.repository.full_name.toLowerCase() !== repo ||
       typeof source.event !== 'string' || typeof source.status !== 'string' ||
       !(typeof source.conclusion === 'string' || source.conclusion === null)) {
@@ -65,13 +65,13 @@ export async function publishCiIncident(input: { repo: string; run: string; to: 
   let response: unknown;
   try { response = await read(gh, `repos/${repo}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`); }
   catch { return { status: 'error', reason: 'GitHub jobs read failed' }; }
-  if (!record(response) || !Number.isSafeInteger(response.total_count) || typeof response.total_count !== 'number' ||
+  if (!isRecord(response) || !Number.isSafeInteger(response.total_count) || typeof response.total_count !== 'number' ||
       response.total_count < 0 || response.total_count > MAX_JOBS || !Array.isArray(response.jobs) ||
       response.jobs.length !== response.total_count) return { status: 'error', reason: 'incomplete or invalid GitHub jobs response' };
   const jobs: { id: number; name: string; failedSteps: string[]; failedStepCount: number }[] = [];
   const ids = new Set<number>();
   for (const job of response.jobs as unknown[]) {
-    if (!record(job) || !positive(job.id) || ids.has(job.id) || job.run_id !== Number(run) ||
+    if (!isRecord(job) || !positive(job.id) || ids.has(job.id) || job.run_id !== Number(run) ||
         typeof job.conclusion !== 'string' || typeof job.name !== 'string' || !job.name) {
       return { status: 'error', reason: 'invalid GitHub job metadata' };
     }
@@ -81,7 +81,7 @@ export async function publishCiIncident(input: { repo: string; run: string; to: 
     const steps: { number: number; name: string }[] = [];
     const numbers = new Set<number>();
     for (const step of job.steps as unknown[]) {
-      if (!record(step) || !positive(step.number) || numbers.has(step.number) || typeof step.name !== 'string' ||
+      if (!isRecord(step) || !positive(step.number) || numbers.has(step.number) || typeof step.name !== 'string' ||
           !step.name || !(typeof step.conclusion === 'string' || step.conclusion === null)) {
         return { status: 'error', reason: 'invalid GitHub step metadata' };
       }
@@ -114,7 +114,7 @@ export async function publishCiIncident(input: { repo: string; run: string; to: 
       if (existing) {
         const old = existing.envelope, body = old.body;
         if (old.from !== 'system:ci' || old.to !== to || old.priority !== 'P1' || old.ttl !== CI_INCIDENT_TTL_MS ||
-            !record(body) || body.kind !== 'ci.failed-scheduled-run' || body.repo !== repo ||
+            !isRecord(body) || body.kind !== 'ci.failed-scheduled-run' || body.repo !== repo ||
             body.runId !== Number(run) || body.attempt !== attempt) return { status: 'error', reason: 'bus storage conflict' };
         posted = appendBusInbox(old, deps.bus);
         break;

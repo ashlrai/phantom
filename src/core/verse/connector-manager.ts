@@ -3,8 +3,8 @@ import { lstat, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { isRecord } from '../util/is-record.js';
 
-const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 // A 160-bit content version, not an authority credential. The public JSON
 // sanitizer preserves 40-character content identifiers while scrubbing raw keys.
 const revision = (raw: string) => createHash('sha256').update(raw).digest('hex').slice(0, 40);
@@ -19,10 +19,10 @@ async function readRegistry(path: string) {
   try { raw = await readFile(path, 'utf8'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; raw = '{}'; }
   const config: unknown = JSON.parse(raw);
-  if (!record(config)) throw new Error('unavailable');
+  if (!isRecord(config)) throw new Error('unavailable');
   const active = config.mcpServers ?? {};
   const inactive = config.phantomDisabledMcpServers ?? {};
-  if (!record(active) || !record(inactive)) throw new Error('unavailable');
+  if (!isRecord(active) || !isRecord(inactive)) throw new Error('unavailable');
   if (Object.keys(active).some((name) => Object.hasOwn(inactive, name))) throw new Error('unavailable');
   return { raw, config, active, inactive };
 }
@@ -48,7 +48,7 @@ export function setConnectorEnabled(name: string, enabled: boolean, expectedRevi
     if (revision(registry.raw) !== expectedRevision) throw new Error('conflict');
     const source = enabled ? registry.inactive : registry.active;
     const destination = enabled ? registry.active : registry.inactive;
-    if (!Object.hasOwn(source, name) || !record(source[name])) throw new Error('conflict');
+    if (!Object.hasOwn(source, name) || !isRecord(source[name])) throw new Error('conflict');
     Object.defineProperty(destination, name, { value: source[name], enumerable: true, configurable: true, writable: true });
     delete source[name];
     registry.config.mcpServers = registry.active;

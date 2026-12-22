@@ -1,14 +1,11 @@
 /** Artifact-owned text for the native structural diagnostic, never an authority grant. */
 import { createHash } from 'node:crypto';
+import { isRecord } from '../core/util/is-record.js';
 
 export const VERIFY_SAFETY_SOURCE_SYMBOL = Symbol.for('ashlr.verify-safety-sources.v1');
 export const VERIFY_SAFETY_SOURCE_KEYS = [
   'sandbox/policy', 'daemon/loop', 'knowledge/index', 'knowledge/graph', 'run/provider-client',
 ] as const;
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
@@ -20,15 +17,15 @@ export function embeddedSafetySourceReader(raw: unknown, buildIdentityJson: unkn
     throw new Error('Native safety source snapshot or build identity is missing');
   }
   const value: unknown = JSON.parse(raw);
-  if (!object(value) || !exactKeys(value, ['schemaVersion', 'buildIdentityJson', 'sources']) ||
+  if (!isRecord(value) || !exactKeys(value, ['schemaVersion', 'buildIdentityJson', 'sources']) ||
     value.schemaVersion !== 1 || value.buildIdentityJson !== buildIdentityJson ||
-    !object(value.sources) || !exactKeys(value.sources, VERIFY_SAFETY_SOURCE_KEYS)) {
+    !isRecord(value.sources) || !exactKeys(value.sources, VERIFY_SAFETY_SOURCE_KEYS)) {
     throw new Error('Native safety source snapshot does not match this build');
   }
   const sources = new Map<string, string>();
   for (const key of VERIFY_SAFETY_SOURCE_KEYS) {
     const entry = value.sources[key];
-    if (!object(entry) || !exactKeys(entry, ['text', 'sha256']) || typeof entry.text !== 'string' ||
+    if (!isRecord(entry) || !exactKeys(entry, ['text', 'sha256']) || typeof entry.text !== 'string' ||
       entry.text.length === 0 || typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(entry.sha256) ||
       createHash('sha256').update(entry.text, 'utf8').digest('hex') !== entry.sha256) {
       throw new Error('Native safety source snapshot is incomplete or changed');

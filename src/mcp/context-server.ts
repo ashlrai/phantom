@@ -15,6 +15,7 @@ import { scrubPrivateText } from '../core/util/scrub.js';
 import { buildNodeContextPack, type NodeContextNotice, type NodeContextPackInput } from '../core/fleet/node-context-pack.js';
 import { listNodeBusNotices, type NodeBusNoticesDependencies } from '../core/fleet/node-bus-notices.js';
 import { MAX_BUS_ADDRESS_LENGTH } from '../core/fleet/bus-envelope.js';
+import { isRecord } from '../core/util/is-record.js';
 
 export const MAX_CONTEXT_PACK_BUDGET = 32 * 1024;
 const MAX_CONTEXT_RECORDS = 256;
@@ -24,10 +25,6 @@ const MAX_CONTEXT_TEXT_BYTES = 256 * 1024;
 
 function invalid(): never {
   throw new McpError(ErrorCode.InvalidParams, 'Invalid node_context_pack arguments.');
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -44,7 +41,7 @@ function readString(value: unknown, maxChars: number): string {
 function readRecords(value: unknown): { jobId: string; text: string }[] {
   if (!Array.isArray(value) || value.length > MAX_CONTEXT_RECORDS) invalid();
   return value.map(entry => {
-    if (!isObject(entry) || !onlyKeys(entry, ['jobId', 'text'])) invalid();
+    if (!isRecord(entry) || !onlyKeys(entry, ['jobId', 'text'])) invalid();
     const text = entry['text'];
     if (typeof text !== 'string') invalid();
     return { jobId: readString(entry['jobId'], MAX_CONTEXT_ID_CHARS), text };
@@ -68,14 +65,14 @@ function readAddress(value: unknown): string {
  * account only for text the response may actually contain.
  */
 export function parseContextPackArguments(args: unknown): NodeContextPackInput {
-  if (!isObject(args) || !onlyKeys(args, ['node', 'tasks', 'outputs', 'byteBudget'])) invalid();
+  if (!isRecord(args) || !onlyKeys(args, ['node', 'tasks', 'outputs', 'byteBudget'])) invalid();
 
   const byteBudget = args['byteBudget'];
   if (typeof byteBudget !== 'number' || !Number.isInteger(byteBudget) ||
       byteBudget < 1 || byteBudget > MAX_CONTEXT_PACK_BUDGET) invalid();
 
   const node = args['node'];
-  if (!isObject(node) || !onlyKeys(node, ['jobId', 'upstreamJobIds', 'query', 'busAddress', 'busAfter'])) invalid();
+  if (!isRecord(node) || !onlyKeys(node, ['jobId', 'upstreamJobIds', 'query', 'busAddress', 'busAfter'])) invalid();
   const upstreamJobIds = node['upstreamJobIds'];
   if (!Array.isArray(upstreamJobIds) || upstreamJobIds.length > MAX_CONTEXT_RECORDS) invalid();
   const upstreamIds = upstreamJobIds.map(id => readString(id, MAX_CONTEXT_ID_CHARS));

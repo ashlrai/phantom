@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute, parse, resolve } from 'node:path';
 import { abortableSleep } from '../core/util/await-support.js';
+import { isRecord } from '../core/util/is-record.js';
 
 // Read-only: waits for a record written by `fleet self-loop-record`. It never
 // launches, retries or signals a loop; it only polls one regular file.
@@ -80,15 +81,13 @@ function pickSummary(m: Record<string, unknown>): Record<string, unknown> | unde
   return summary;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-
 // Live snapshot from `self-loop-record --live`: running (keep polling) or completed.
 // latest.report is never read, and latest.lastReport is dropped by pickSummary.
 function evaluateLive(r: Record<string, unknown>, after: number): Outcome | undefined {
   const started = parseIso(r['startedAt']), updated = parseIso(r['updatedAt']);
   const latest = r['latest'];
   if (r['v'] !== 1 || started === undefined || updated === undefined || updated < started
-    || r['summary'] !== undefined || r['finishedAt'] !== undefined || !isObject(latest)) return undefined;
+    || r['summary'] !== undefined || r['finishedAt'] !== undefined || !isRecord(latest)) return undefined;
   if (r['status'] === 'running') {
     const pass = latest['pass'], exit = latest['exitCode'];
     if (latest['v'] !== 1 || latest['record'] !== 'pass' || typeof pass !== 'number' || !Number.isSafeInteger(pass)
@@ -105,11 +104,11 @@ function evaluateLive(r: Record<string, unknown>, after: number): Outcome | unde
 function evaluate(text: string, after: number): Outcome | undefined {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return undefined; }
-  if (!isObject(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const r = value;
   if (Object.hasOwn(r, 'status')) return evaluateLive(r, after);
   const s = r['summary'];
-  if (r['v'] !== 1 || !isObject(s)) return undefined;
+  if (r['v'] !== 1 || !isRecord(s)) return undefined;
   const started = parseIso(r['startedAt']), finished = parseIso(r['finishedAt']);
   if (started === undefined || finished === undefined || finished < started) return undefined;
   const summary = pickSummary(s);

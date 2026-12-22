@@ -15,14 +15,12 @@ import { rankCompanionCandidates } from '../proactive/planning.js';
 import { companionDigestToReference } from '../proactive/coordination-wire.js';
 import { companionDigest } from '../proactive/coordination-types.js';
 import { taskContextTimestamp } from '../context/task-temporal-context.js';
+import { isRecord } from '../util/is-record.js';
 
 export const PROACTIVE_COORDINATION_PATH = `${VERSE_PROACTIVE_AGENTS_PATH}/coordination`;
 interface Dependencies {
   coordinator?: () => CompanionCoordinator; profiles?: () => ProactiveProfilesStore;
   packetRoot?: () => string; now?: () => Date;
-}
-function object(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 export function createProactiveCoordinationApi(deps: Dependencies = {}): ApiModule {
   const profiles = deps.profiles ?? getProactiveProfilesStore;
@@ -57,7 +55,7 @@ export function createProactiveCoordinationApi(deps: Dependencies = {}): ApiModu
       let value: unknown;
       try { value = decodeCompanionWire(JSON.parse(raw)); }
       catch { reply(400, { error: 'Use a JSON object.' }); return true; }
-      if (!object(value)) { reply(400, { error: 'Use a JSON object.' }); return true; }
+      if (!isRecord(value)) { reply(400, { error: 'Use a JSON object.' }); return true; }
       if (path.endsWith('/packet')) {
         const keys = ['tenantId', 'projectBindingId', 'taskKey', 'goal', 'acceptance', 'capabilityIds', 'profileId', 'deadline', 'maxCostUsd', 'maxAttempts'];
         if (Object.keys(value).some(key => !keys.includes(key)) || typeof value.profileId !== 'string'
@@ -98,7 +96,7 @@ export function createProactiveCoordinationApi(deps: Dependencies = {}): ApiModu
         return true;
       }
       if (command.kind === 'create') {
-        if (!object(command.task)) { reply(400, { error: 'A scoped task is required.' }); return true; }
+        if (!isRecord(command.task)) { reply(400, { error: 'A scoped task is required.' }); return true; }
         const packet = readPreparedCompanionPacket(root(), command.task.packetDigest);
         if (!packet || packet.taskId !== companionTaskId(command.task) || packet.tenantId !== command.task.tenantId
           || packet.projectBindingId !== command.task.projectBindingId || packet.goal !== command.task.goal

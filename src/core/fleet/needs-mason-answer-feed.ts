@@ -7,6 +7,7 @@ import {
   type NeedsAnswerFollowDeps, type NeedsAnswerFollowOptions, type NeedsAnswerFollowRecord,
   type NeedsAnswerFollowResult,
 } from './needs-mason-answer-follow.js';
+import { isRecord } from '../util/is-record.js';
 
 /** A checkpoint is at most 16 KiB and contains no reply text or filesystem path. */
 export const NEEDS_ANSWER_CHECKPOINT_MAX_BYTES = 16 * 1024;
@@ -18,17 +19,16 @@ export interface AnswerFeedDeps extends Omit<NeedsAnswerFollowDeps, 'emit'> {
   emit?: (record: AnswerFeedRecord) => void | Promise<void>;
 }
 const keys = (value: object, expected: string): boolean => Object.keys(value).sort().join(',') === expected;
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const scope = (root?: string): string => createHash('sha256').update(resolve(root ?? join(ashlrHome(), 'fleet'))).digest('hex').match(/.{1,16}/g)!.join(':');
 
 function checkpoint(value: unknown, ids: string[], root: string): value is AnswerCheckpoint {
-  if (!object(value) || !keys(value, 'delivered,ids,root,v') || value.v !== 1 || value.root !== root ||
+  if (!isRecord(value) || !keys(value, 'delivered,ids,root,v') || value.v !== 1 || value.root !== root ||
       !Array.isArray(value.ids) || value.ids.length !== ids.length ||
       new Set(value.ids).size !== ids.length || !ids.every(id => (value.ids as unknown[]).includes(id)) ||
       !Array.isArray(value.delivered) || value.delivered.length > ids.length) return false;
   const seen = new Set<string>(), cursors = new Set<number>();
   for (const row of value.delivered) {
-    if (!object(row) || !keys(row, 'cursor,id,itemId,receivedAt') || typeof row.itemId !== 'string' ||
+    if (!isRecord(row) || !keys(row, 'cursor,id,itemId,receivedAt') || typeof row.itemId !== 'string' ||
         !ids.includes(row.itemId) || seen.has(row.itemId) || row.id !== `needs-mason-resolved-${row.itemId}` ||
         !Number.isSafeInteger(row.cursor) || (row.cursor as number) < 1 || cursors.has(row.cursor as number) ||
         !Number.isSafeInteger(row.receivedAt) || (row.receivedAt as number) < 0) return false;

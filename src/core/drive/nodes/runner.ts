@@ -17,6 +17,7 @@ import { validCap, validId } from './state.js';
 import { isNodeProvider, providerBinaryCandidates, resolveProviderBinary, type ProviderBinaries } from './provider-binary.js';
 import { nodeStopped } from './worker.js';
 import type { JobClaim, JobView } from './index.js';
+import { isRecord } from '../../util/is-record.js';
 
 const exec = promisify(execFile);
 export const NODE_RUNNER_PROTOCOL = 'phm-node-worker/v1';
@@ -29,9 +30,6 @@ export const NODE_RUNNER_PACKS = ['shell-check', 'omlx-chat'] as const;
 type Pack = typeof NODE_RUNNER_PACKS[number];
 export interface NodeRunnerRequest { protocol: typeof PROTOCOL; job: JobView & { pack: Pack }; claim: JobClaim; providerBinaries?: ProviderBinaries }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 function keys(value: Record<string, unknown>, expected: string): boolean {
   return Object.keys(value).sort().join(',') === expected;
 }
@@ -44,8 +42,8 @@ export function parseNodeRunnerRequest(text: string): NodeRunnerRequest {
   if (Buffer.byteLength(text) > MAX_INPUT) return fail();
   let value: unknown;
   try { value = JSON.parse(text); } catch { return fail(); }
-  if (!object(value) || !(keys(value, 'claim,job,protocol') || keys(value, 'claim,job,protocol,providerBinaries')) || value.protocol !== PROTOCOL ||
-      !object(value.job) || !object(value.claim)) return fail();
+  if (!isRecord(value) || !(keys(value, 'claim,job,protocol') || keys(value, 'claim,job,protocol,providerBinaries')) || value.protocol !== PROTOCOL ||
+      !isRecord(value.job) || !isRecord(value.claim)) return fail();
   const j = value.job, c = value.claim;
   // validId allows paths; result filenames deliberately accept only one bounded component.
   if (!keys(j, 'id,owner,pack,requires,secrets,state') || !reference(j.id) ||
@@ -58,7 +56,7 @@ export function parseNodeRunnerRequest(text: string): NodeRunnerRequest {
   // Optional lane receipt: one allowlisted absolute binary per required provider lane, never a command.
   if ('providerBinaries' in value) {
     const receipt = value.providerBinaries;
-    if (!object(receipt) || !Object.keys(receipt).length || !Object.entries(receipt).every(([provider, path]) =>
+    if (!isRecord(receipt) || !Object.keys(receipt).length || !Object.entries(receipt).every(([provider, path]) =>
       isNodeProvider(provider) && (j.requires as unknown[]).includes(provider) && typeof path === 'string' &&
       providerBinaryCandidates(provider).includes(path))) return fail();
   }

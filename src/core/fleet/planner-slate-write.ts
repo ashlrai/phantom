@@ -3,11 +3,11 @@ import { isAbsolute, join } from 'node:path';
 import { privateDirectory, inspectPrivateDirectory } from '../universe/artifacts.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { PLANNER_CANDIDATES_FILE } from './planner-candidates.js';
+import { isRecord } from '../util/is-record.js';
 
 export const MAX_SLATE_BYTES = 64 * 1024;
 export type Candidate = { provider: string; argv: string[] };
 export type Slate = { v: 1; candidates: Candidate[]; lastProvider?: string; promptPath?: string };
-const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const keys = (x: Record<string, unknown>, allowed: string[]): boolean => Object.keys(x).every(k => allowed.includes(k));
 const bounded = (x: unknown, max: number): x is string => typeof x === 'string' && x.length <= max && !x.includes('\0');
 
@@ -16,11 +16,11 @@ export function parsePlannerSlate(bytes: Buffer): Slate | null {
   if (bytes.length > MAX_SLATE_BYTES) return null;
   try {
     const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!record(value) || !keys(value, ['v', 'candidates', 'lastProvider', 'promptPath']) || value['v'] !== 1 ||
+    if (!isRecord(value) || !keys(value, ['v', 'candidates', 'lastProvider', 'promptPath']) || value['v'] !== 1 ||
         !Array.isArray(value['candidates']) || value['candidates'].length < 1 || value['candidates'].length > 64) return null;
     const candidates: Candidate[] = [], seen = new Set<string>();
     for (const row of value['candidates']) {
-      if (!record(row) || !keys(row, ['provider', 'argv']) || !bounded(row['provider'], 128) ||
+      if (!isRecord(row) || !keys(row, ['provider', 'argv']) || !bounded(row['provider'], 128) ||
           !row['provider'].trim() || seen.has(row['provider']) || !Array.isArray(row['argv']) ||
           row['argv'].length < 1 || row['argv'].length > 64 ||
           !row['argv'].every((arg: unknown) => bounded(arg, 1024)) || !row['argv'][0].trim()) return null;

@@ -1,6 +1,7 @@
 /** Read-only release-please PR projection. Command failures remain unknown. */
 import type { OpsRunner } from './ops-releases.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface ReleasePrCheckV1 {
   name: string;
@@ -26,9 +27,6 @@ const text = (value: unknown, max = 200): string | null =>
   typeof value === 'string' ? scrubSecrets(value).slice(0, max) : null;
 const githubUrl = (value: unknown): string | null =>
   typeof value === 'string' && value.startsWith('https://github.com/') ? text(value, 2048) : null;
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
 function check(row: Record<string, unknown>): ReleasePrCheckV1 {
   const conclusion = String(row.conclusion ?? row.state ?? '').toUpperCase();
   const legacyState = String(row.state ?? '').toUpperCase();
@@ -57,7 +55,7 @@ async function mergeCommitSha(repo: string, number: number, run: OpsRunner): Pro
     const raw = await run('gh', ['pr', 'view', String(number), '--repo', repo, '--json', 'mergeCommit']);
     if (raw === null) return null;
     const parsed: unknown = JSON.parse(raw);
-    const oid = record(parsed) && record(parsed.mergeCommit) ? text(parsed.mergeCommit.oid, 64) : null;
+    const oid = isRecord(parsed) && isRecord(parsed.mergeCommit) ? text(parsed.mergeCommit.oid, 64) : null;
     return oid !== null && /^[0-9a-f]{7,64}$/i.test(oid) ? oid : null;
   } catch { return null; }
 }
@@ -92,13 +90,13 @@ export async function probeReleasePr(repo: string, run: OpsRunner): Promise<Rele
     if (raw === null) return null;
     const rows: unknown = JSON.parse(raw);
     if (!Array.isArray(rows)) return null;
-    const row = rows.find((r: unknown) => record(r) && typeof r.title === 'string'
+    const row = rows.find((r: unknown) => isRecord(r) && typeof r.title === 'string'
       && /^chore\(.+\): release \d+\.\d+\.\d+/.test(r.title)
       && typeof r.headRefName === 'string' && r.headRefName.startsWith('release-please--')) as Record<string, unknown> | undefined;
     if (!row || !Number.isSafeInteger(row.number) || (row.number as number) <= 0) return null;
     const title = text(row.title, 300)!;
     const version = /^chore\(.+\): release (\d+\.\d+\.\d+)/.exec(title)?.[1]?.slice(0, 64) ?? null;
-    const checks = Array.isArray(row.statusCheckRollup) ? row.statusCheckRollup.filter(record).map(check) : [];
+    const checks = Array.isArray(row.statusCheckRollup) ? row.statusCheckRollup.filter(isRecord).map(check) : [];
     const failing = checks.filter((c) => c.state === 'fail').map((c) => c.name);
     const pending = checks.filter((c) => c.state === 'pending').length;
     const label = version ?? 'Release';

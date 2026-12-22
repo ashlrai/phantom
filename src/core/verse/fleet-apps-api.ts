@@ -11,6 +11,7 @@ import { awaitAppState, FLEET_APPS, type AppAwaitTarget } from '../fleet/app-awa
 import { findAppControlScript, findInstalledAppControlScript, type FleetAppExec } from '../../cli/fleet-app.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
+import { isRecord } from '../util/is-record.js';
 
 export { FLEET_APPS };
 const PATH = '/api/verse/fleet/apps';
@@ -44,9 +45,6 @@ const REFUSALS: Record<string, string> = {
   unknown_action: 'unknown app action',
   unknown_app: 'unknown app',
 };
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 type Report = Record<string, unknown>;
 /** Hard bound on one pending child call, so a hung dependency cannot outlive the budget. */
 function bounded(work: Promise<Report | undefined>, ms: number): Promise<Report | undefined> {
@@ -81,7 +79,7 @@ export function createFleetAppsApi(deps: FleetAppsApiDeps = {}): ApiModule {
       stdout = e.stdout;
     }
     const parsed: unknown = JSON.parse(stdout);
-    if (!record(parsed)) throw new Error('app control unavailable');
+    if (!isRecord(parsed)) throw new Error('app control unavailable');
     return parsed;
   }
   /**
@@ -254,7 +252,7 @@ export function createFleetAppsApi(deps: FleetAppsApiDeps = {}): ApiModule {
     }
     let body: unknown;
     try { body = JSON.parse(await readBody(req)); } catch { body = null; }
-    if (!record(body) || Object.keys(body).some(k => k !== 'app' && k !== 'action' && k !== 'waitRunningMs') ||
+    if (!isRecord(body) || Object.keys(body).some(k => k !== 'app' && k !== 'action' && k !== 'waitRunningMs') ||
       !FLEET_APPS.some(app => app === body.app) || (typeof body.action !== 'string' || !['launch', 'focus', 'restart', 'ensure', 'quit'].includes(body.action))) {
       sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid app action' }); return true;
     }

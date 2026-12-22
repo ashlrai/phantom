@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { parseModelsJson, resolveLaneModel } from './lane-models.js';
 import { LANE_ID_RE } from './runs-lane-targets.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Tiers a change resolves for its lane — the launcher's worker-pool tiers. */
 const RESOLVED_TIERS = ['frontier', 'work', 'mid', 'fast'] as const;
@@ -68,12 +69,10 @@ export function parseLaneModelKey(raw: string): { lane: string; tier: string | n
   return TIER_KEY_RE.test(tier) ? { lane, tier } : null;
 }
 
-const object = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
 const errno = (error: unknown): LaneModelWriteError =>
   error instanceof LaneModelWriteError ? error
-    : new LaneModelWriteError(object(error) && error.code === 'ENOENT' ? 'models-missing' : 'models-invalid');
+    : new LaneModelWriteError(isRecord(error) && error.code === 'ENOENT' ? 'models-missing' : 'models-invalid');
 /** Log-field hygiene: control characters stripped, field capped. */
 // eslint-disable-next-line no-control-regex -- reject control bytes in untrusted text.
 const field = (value: string, max: number): string => value.replace(/[\x00-\x1F\x7F]/g, '').slice(0, max);
@@ -100,7 +99,7 @@ async function readModels(path: string): Promise<{ raw: Record<string, unknown>;
     let parsed: unknown;
     try { parsed = JSON.parse(bytes.subarray(0, length).toString('utf8')); }
     catch { throw new LaneModelWriteError('models-invalid'); }
-    if (!object(parsed)) throw new LaneModelWriteError('models-invalid');
+    if (!isRecord(parsed)) throw new LaneModelWriteError('models-invalid');
     const { map } = parseModelsJson(bytes.subarray(0, length).toString('utf8'));
     return { raw: parsed, map, mode: stat.mode & 0o777 };
   } finally { await handle.close(); }

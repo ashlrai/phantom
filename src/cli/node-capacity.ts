@@ -8,6 +8,7 @@ import { measureNode } from '../core/drive/nodes/node-measure.js';
 import { fleetRunnable, planAutoscaleRoutes, type HarnessModelCost, type RouteJob, type RouteNode } from '../core/drive/nodes/autoscale-router.js';
 import { nodeFleetListItems } from '../core/drive/nodes/commands.js';
 import { readRouteLaneOutcomes, type RouteLaneOutcomes } from '../core/drive/nodes/route-outcomes.js';
+import { isRecord } from '../core/util/is-record.js';
 
 export const NODE_CAPACITY_USAGE = `Usage: phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json]
        phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json]
@@ -324,7 +325,6 @@ export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof m
   return 0;
 }
 
-const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(s => typeof s === 'string');
 
 export async function cmdNodeRoute(args: string[]): Promise<number> {
@@ -356,18 +356,18 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
       for (const doc of dirDocs) docs.push(doc);
     }
     const costs = await readRouteFile('--costs', costsPath), jobs = await readRouteFile('--jobs', jobsPath);
-    if (!Array.isArray(costs) || !costs.every(c => record(c) && typeof c.provider === 'string' && typeof c.model === 'string' &&
+    if (!Array.isArray(costs) || !costs.every(c => isRecord(c) && typeof c.provider === 'string' && typeof c.model === 'string' &&
         typeof c.harness === 'string' && Number.isFinite(c.tokensPerJob) && Number.isFinite(c.minutesPerJob))) {
       throw new Error('--costs must be an array of {provider, model, harness, tokensPerJob, minutesPerJob, local?}');
     }
-    if (!Array.isArray(jobs) || !jobs.every(j => record(j) && typeof j.id === 'string' &&
+    if (!Array.isArray(jobs) || !jobs.every(j => isRecord(j) && typeof j.id === 'string' &&
         (j.providers === undefined || strings(j.providers)) && (j.models === undefined || strings(j.models)) &&
         (j.tokenWeight === undefined || Number.isFinite(j.tokenWeight)))) {
       throw new Error('--jobs must be an array of {id, providers?, models?, tokenWeight?}');
     }
     const outcomesPath = flagValues(args, '--outcomes')[0];
     const outcomesRaw = outcomesPath === undefined ? {} : await readRouteFile('--outcomes', outcomesPath);
-    if (!record(outcomesRaw)) throw new Error('--outcomes must be an object of {provider: {attempts, merged}}');
+    if (!isRecord(outcomesRaw)) throw new Error('--outcomes must be an object of {provider: {attempts, merged}}');
     let ledger: RouteLaneOutcomes | null = null;
     if (args.includes('--outcomes-ledger')) {
       ledger = await readRouteLaneOutcomes(runsDir === undefined ? {} : { runsDir });
@@ -377,9 +377,9 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     }
     const nodesPath = flagValues(args, '--nodes')[0];
     const meta = nodesPath === undefined ? {} : await readRouteFile('--nodes', nodesPath);
-    if (!record(meta)) throw new Error('--nodes must be an object of {node: {providers?, localModels?, overheadMinutes?}}');
+    if (!isRecord(meta)) throw new Error('--nodes must be an object of {node: {providers?, localModels?, overheadMinutes?}}');
     const nodes: RouteNode[] = docs.map(doc => {
-      const m = record(meta[doc.node]) ? meta[doc.node] as Record<string, unknown> : {};
+      const m = isRecord(meta[doc.node]) ? meta[doc.node] as Record<string, unknown> : {};
       return { doc, ...(strings(m.providers) ? { providers: m.providers } : {}), ...(strings(m.localModels) ? { localModels: m.localModels } : {}),
         ...(typeof m.overheadMinutes === 'number' ? { overheadMinutes: m.overheadMinutes } : {}) };
     });

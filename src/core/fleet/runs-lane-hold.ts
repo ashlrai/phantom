@@ -24,6 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { LANE_ID_RE, laneRowProblem, readLaneTargets, slotsFileUnsafe, type LaneTargetsOptions, type LaneTargetsV1 } from './runs-lane-targets.js';
+import { isRecord } from '../util/is-record.js';
 
 export const VERSE_FLEET_CONTROL_HOLDS_PATH = '/api/verse/fleet/control/holds';
 export interface LaneHoldOptions extends LaneTargetsOptions { reason?: string }
@@ -38,14 +39,13 @@ export class LaneHoldError extends Error {
 const MAX = 64 * 1024;
 /** Printable ASCII only — the reason lands inside the unheld_by attribution. */
 const REASON_RE = /^[\x20-\x7E]{0,120}$/;
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
 const MAX_HOLD_MINUTES = 24 * 60;
 export type LaneHoldAction =
   | { lane: string; action: 'release'; reason?: string }
   | { lane: string; action: 'hold'; minutes: number; reason: string };
 export function parseLaneHoldAction(body: unknown): LaneHoldAction | null {
-  if (!object(body)) return null;
+  if (!isRecord(body)) return null;
   const keys = Object.keys(body);
   if (keys.length < 2 || keys.length > 4 || keys.some((key) => key !== 'lane' && key !== 'action' && key !== 'reason' && key !== 'minutes')) return null;
   if (typeof body.lane !== 'string' || !LANE_ID_RE.test(body.lane)) return null;
@@ -89,10 +89,10 @@ async function source(opts: LaneHoldOptions) {
     if (length > MAX) throw new LaneHoldError('unavailable');
     raw = JSON.parse(bytes.subarray(0, length).toString('utf8'));
   } finally { await handle.close(); }
-  if (!object(raw)) throw new LaneHoldError('unavailable');
+  if (!isRecord(raw)) throw new LaneHoldError('unavailable');
   // Accept both the dispatcher's direct lane map and a wrapped lanes map.
   const lanes = Object.hasOwn(raw, 'lanes') ? raw.lanes : raw;
-  if (!object(lanes)) throw new LaneHoldError('unavailable');
+  if (!isRecord(lanes)) throw new LaneHoldError('unavailable');
   return { queue, path, raw, lanes: lanes as Record<string, unknown> };
 }
 export async function releaseLaneHold(lane: string, opts: LaneHoldOptions = {}): Promise<LaneTargetsV1> {

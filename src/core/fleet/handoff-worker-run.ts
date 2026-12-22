@@ -8,6 +8,7 @@ import { isFleetJobId } from './bus-envelope.js';
 import { runContextWorker, type ContextWorkerIO } from './context-worker-run.js';
 import type { NodeContextPackInput } from './node-context-pack.js';
 import { renderHandoff, validateHandoff, type WorkerHandoff } from '../verse/handoff.js';
+import { isRecord } from '../util/is-record.js';
 
 export const HANDOFF_RUN_FILE_MAX_BYTES = 64 * 1024;
 export const HANDOFF_RUN_DEFAULT_BYTE_BUDGET = 16384;
@@ -15,8 +16,6 @@ export const HANDOFF_RUN_MAX_BYTE_BUDGET = 65536;
 export const HANDOFF_RUN_MAX_UPSTREAM = 32;
 export const HANDOFF_RUN_MAX_TIMEOUT_MS = 3600000;
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, allowed: string[]): boolean =>
   Object.keys(value).every(key => allowed.includes(key));
 const address = (value: unknown): value is string =>
@@ -26,16 +25,16 @@ const cursor = (value: unknown): value is number =>
 
 /** Check all shapes before calling the typed handoff helpers. */
 function isHandoff(value: unknown): value is WorkerHandoff {
-  if (!record(value) || !keys(value, ['id', 'task', 'files', 'constraints', 'check', 'findings']) ||
+  if (!isRecord(value) || !keys(value, ['id', 'task', 'files', 'constraints', 'check', 'findings']) ||
       typeof value.id !== 'string' || typeof value.task !== 'string' || typeof value.check !== 'string' ||
       !Array.isArray(value.files) || !Array.isArray(value.constraints)) return false;
   if (!value.files.every((file: unknown) => {
-    if (!record(file) || !keys(file, ['path', 'lines', 'why']) || typeof file.path !== 'string' ||
+    if (!isRecord(file) || !keys(file, ['path', 'lines', 'why']) || typeof file.path !== 'string' ||
         (file.why !== undefined && typeof file.why !== 'string')) return false;
-    return file.lines === undefined || (record(file.lines) && keys(file.lines, ['from', 'to']) &&
+    return file.lines === undefined || (isRecord(file.lines) && keys(file.lines, ['from', 'to']) &&
       typeof file.lines.from === 'number' && typeof file.lines.to === 'number');
   })) return false;
-  if (!value.constraints.every((item: unknown) => record(item) && keys(item, ['rule', 'reason']) &&
+  if (!value.constraints.every((item: unknown) => isRecord(item) && keys(item, ['rule', 'reason']) &&
       typeof item.rule === 'string' && typeof item.reason === 'string')) return false;
   return value.findings === undefined || (Array.isArray(value.findings) &&
     value.findings.every((finding: unknown) => typeof finding === 'string'));

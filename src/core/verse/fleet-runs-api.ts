@@ -59,6 +59,7 @@ import {
 } from './desktop-error-report.js';
 import { emptyMission, readMissionControl, VERSE_FLEET_MISSION_PATH } from '../fleet/mission-control.js';
 import type { MissionControlV1 } from '../fleet/mission-control-types.js';
+import { isRecord } from '../util/is-record.js';
 
 // passesMutationGate authenticates a single local operator (the x-ashlr-token
 // holder); there is no per-request user identity. The shared channel receiver's
@@ -171,9 +172,7 @@ export interface FleetRunsApiDeps {
   ownerThread?: import('./owner-thread-api.js').OwnerThreadApiDeps;
 }
 
-/** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention. */
-const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const unavailable = (e: unknown) => record(e) && ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'].includes(String(e.code));
+const unavailable = (e: unknown) => isRecord(e) && ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'].includes(String(e.code));
 // Project only declared fields. Never forward reader objects, paths or diagnostic errors.
 type Shape = string | { [key: string]: Shape } | readonly [Shape];
 function project(value: unknown, shape: Shape): unknown {
@@ -191,7 +190,7 @@ function project(value: unknown, shape: Shape): unknown {
     if (!Array.isArray(value) || value.length > 1000) throw new Error('array');
     return value.map(v => project(v, shape[0]!));
   }
-  if (!record(value)) throw new Error('object');
+  if (!isRecord(value)) throw new Error('object');
   return Object.fromEntries(Object.entries(shape).map(([k, s]) => [k, project(value[k], s)]));
 }
 const inboxShape: Shape = [{ at: 'string', source: 'string', text: 'string' }];
@@ -229,11 +228,11 @@ export function mergeSpeedFacts(items: ReadonlyArray<{ openToMergeMs: number | n
 // Older injected readers predate the speed fields; retain the strict projection
 // for present values while treating absent additions as unknown.
 function normalizeMergeFields(value: unknown): unknown {
-  if (!record(value)) return value;
+  if (!isRecord(value)) return value;
   return {
     ...value, perHour: value.perHour === undefined ? null : value.perHour,
     medianOpenToMergeMs: value.medianOpenToMergeMs === undefined ? null : value.medianOpenToMergeMs,
-    items: Array.isArray(value.items) ? value.items.map((item: unknown) => record(item) ? {
+    items: Array.isArray(value.items) ? value.items.map((item: unknown) => isRecord(item) ? {
       ...item, openedAt: item.openedAt === undefined ? null : item.openedAt,
       mergedAt: item.mergedAt === undefined ? null : item.mergedAt,
       openToMergeMs: item.openToMergeMs === undefined ? null : item.openToMergeMs,
@@ -332,7 +331,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
     if (!Array.isArray(rows) || rows.length > INTERJECT_ACK_LIMIT) throw new Error('invalid interject request ledger');
     for (const row of rows) {
       if (!Array.isArray(row) || row.length !== 3 || typeof row[0] !== 'string' || !CHANNEL_REQUEST_ID_PATTERN.test(row[0]) ||
-          (row[1] !== 200 && row[1] !== 201) || !record(row[2])) throw new Error('invalid interject request ledger');
+          (row[1] !== 200 && row[1] !== 201) || !isRecord(row[2])) throw new Error('invalid interject request ledger');
       requestAcks.set(row[0], { status: row[1], body: row[2] });
     }
   };
@@ -356,7 +355,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
   };
   // Optional metadata uses the same string guards as the existing projection.
   function withAck(entry: unknown, states: ReturnType<typeof readInboxAckStates>): { id?: string; channel?: string; ack?: InboxAckState } {
-    if (!record(entry)) return {};
+    if (!isRecord(entry)) return {};
     const channel = entry.channel === undefined ? {} : { channel: project(entry.channel, 'string') as string };
     if (entry.id === undefined) return channel;
     const id = project(entry.id, 'string') as string;
@@ -365,7 +364,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
   }
   function projectInboxWithAcks(raw: unknown, query: Parameters<typeof projectInboxRead>[1]) {
     const result = projectInboxRead(raw, query);
-    if (!result || !record(raw) || !Array.isArray(raw.entries)) return result;
+    if (!result || !isRecord(raw) || !Array.isArray(raw.entries)) return result;
     const states = readInboxAckStates(deps.runsDir ?? defaultRunsDir());
     const entries = raw.entries.flatMap(item => {
       const safe = projectInboxRead({ ...raw, entries: [item] }, query)?.entries[0];
@@ -394,22 +393,22 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
         // The canonical inbox reader returns an envelope; older injected
         // readers may still supply the snapshot array directly.
         if (key === 'inbox' && !Array.isArray(raw) &&
-          (!record(raw) || !['healthy', 'missing', 'degraded'].includes(String(raw.sourceState)))) throw new Error('inbox state');
-        let value = project(key === 'inbox' && record(raw) ? raw.entries : key === 'merges' ? normalizeMergeFields(raw) : raw, shape);
-        if (key === 'merges' && !deps.mergedLastHour && record(raw) && raw.complete !== undefined) {
+          (!isRecord(raw) || !['healthy', 'missing', 'degraded'].includes(String(raw.sourceState)))) throw new Error('inbox state');
+        let value = project(key === 'inbox' && isRecord(raw) ? raw.entries : key === 'merges' ? normalizeMergeFields(raw) : raw, shape);
+        if (key === 'merges' && !deps.mergedLastHour && isRecord(raw) && raw.complete !== undefined) {
           value = { ...(value as object), complete: project(raw.complete, 'boolean') };
         }
         // Validate the optional drop projection before applying any runs fields.
-        const drop = key === 'runsDir' && record(raw) && raw.drop != null ? project(raw.drop, dropShape) : null;
-        const claimed = key === 'runsDir' && record(raw) && raw.claimed != null ? project(raw.claimed, claimsShape) : [];
+        const drop = key === 'runsDir' && isRecord(raw) && raw.drop != null ? project(raw.drop, dropShape) : null;
+        const claimed = key === 'runsDir' && isRecord(raw) && raw.claimed != null ? project(raw.claimed, claimsShape) : [];
         // Older injected readers predate this list; absent means none reported.
-        const notRunning = key === 'runsDir' && record(raw) && raw.notRunning != null ? project(raw.notRunning, notRunningShape) : [];
+        const notRunning = key === 'runsDir' && isRecord(raw) && raw.notRunning != null ? project(raw.notRunning, notRunningShape) : [];
         if (key === 'runsDir' || key === 'workers') Object.assign(result, value);
         if (key === 'runsDir') result.notRunning = notRunning as FleetRunsV1['notRunning'];
         if (key === 'runsDir') result.claimed = claimed as FleetRunsV1['claimed'];
         if (key === 'runsDir') result.drop = drop as FleetRunsV1['drop'];
         if (key === 'inbox') {
-          const entries = record(raw) ? raw.entries : raw;
+          const entries = isRecord(raw) ? raw.entries : raw;
           const states = readInboxAckStates(deps.runsDir ?? defaultRunsDir());
           result.inbox = (value as FleetRunsV1['inbox']).map((entry, i) => ({ ...entry, ...withAck((entries as unknown[])[i], states) }));
           chatSource.inbox = entries as InboxEntry[];
@@ -418,7 +417,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
         if (key === 'codex') result.codexPersonal = value as FleetRunsV1['codexPersonal'];
         if (key === 'merges') result.mergesLastHour = value as FleetRunsV1['mergesLastHour'];
         // The live-worker reader reports an unreadable process table as 'unavailable'; that is degraded, never healthy.
-        const reported = record(raw) ? String(raw.sourceState) : '';
+        const reported = isRecord(raw) ? String(raw.sourceState) : '';
         result.sources[key] = reported === 'unavailable' ? 'degraded'
           : reported === 'missing' || reported === 'degraded' ? reported : 'healthy';
       } catch (error) { result.sources[key] = unavailable(error) ? 'not-landed' : 'degraded'; }
@@ -427,7 +426,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
     // sources flag: any failure leaves an empty list and every other field as is.
     try {
       const raw: unknown = await outbox(30);
-      const entries = record(raw) && Array.isArray(raw.entries) ? raw.entries : raw;
+      const entries = isRecord(raw) && Array.isArray(raw.entries) ? raw.entries : raw;
       result.outbox = project(entries, outboxShape) as FleetRunsV1['outbox'];
       chatSource.replies = entries as OutboxEntry[];
     } catch { result.outbox = []; }
@@ -728,7 +727,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       if (!passesMutationGate(req, res, ctx.token)) return true;
       let body: unknown;
       try { body = JSON.parse(await readBody(req, 4096)); } catch { body = null; }
-      if (!record(body) || Object.keys(body).some(k => !['id', 'status', 'note'].includes(k)) ||
+      if (!isRecord(body) || Object.keys(body).some(k => !['id', 'status', 'note'].includes(k)) ||
         typeof body.id !== 'string' || typeof body.status !== 'string' ||
         ('note' in body && typeof body.note !== 'string')) {
         sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid order status body' }); return true;
@@ -830,7 +829,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       if (!passesMutationGate(req, res, ctx.token)) return true;
       let body: unknown;
       try { body = JSON.parse(await readBody(req, 4096)); } catch { body = null; }
-      if (!record(body) || Object.keys(body).some(k => !['id', 'action', 'lane', 'dryRun'].includes(k)) ||
+      if (!isRecord(body) || Object.keys(body).some(k => !['id', 'action', 'lane', 'dryRun'].includes(k)) ||
         typeof body.id !== 'string' || !STRAY_ID_PATTERN.test(body.id) || !QUEUE_ORDER_ACTIONS.includes(body.action as QueueOrderAction) ||
         (body.action === 'lane' ? typeof body.lane !== 'string' || !/^[a-z][a-z0-9-]{1,30}$/.test(body.lane) : body.lane !== undefined) ||
         (body.dryRun !== undefined && typeof body.dryRun !== 'boolean')) {
@@ -852,7 +851,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       let body: unknown;
       try { body = JSON.parse(await readBody(req)); } catch { body = null; }
       const lanePattern = /^[a-z0-9-]{1,40}$/;
-      if (!record(body) || Object.keys(body).some(k => !['job', 'fromLane', 'lane', 'tier'].includes(k)) ||
+      if (!isRecord(body) || Object.keys(body).some(k => !['job', 'fromLane', 'lane', 'tier'].includes(k)) ||
         (('job' in body) === ('fromLane' in body)) ||
         ('job' in body && (typeof body.job !== 'string' || !STRAY_ID_PATTERN.test(body.job))) ||
         ('fromLane' in body && (typeof body.fromLane !== 'string' || !lanePattern.test(body.fromLane))) ||
@@ -885,7 +884,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       if (!passesMutationGate(req, res, ctx.token)) return true;
       let body: unknown;
       try { body = JSON.parse(await readBody(req)); } catch { body = null; }
-      if (!record(body) || Object.keys(body).some(k => !['id', 'action', 'lane', 'dryRun'].includes(k)) ||
+      if (!isRecord(body) || Object.keys(body).some(k => !['id', 'action', 'lane', 'dryRun'].includes(k)) ||
         typeof body.id !== 'string' || !STRAY_ID_PATTERN.test(body.id) || !isJobControlAction(body.action) ||
         (body.action === 'move' ? typeof body.lane !== 'string' || !/^[a-z][a-z0-9-]{1,30}$/.test(body.lane) : body.lane !== undefined) ||
         (body.dryRun !== undefined && typeof body.dryRun !== 'boolean')) {
@@ -915,7 +914,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       if (!passesMutationGate(req, res, ctx.token)) return true;
       let body: unknown;
       try { body = JSON.parse(await readBody(req)); } catch { body = null; }
-      if (!record(body) || Object.keys(body).some(k => !['id', 'text', 'dryRun'].includes(k)) ||
+      if (!isRecord(body) || Object.keys(body).some(k => !['id', 'text', 'dryRun'].includes(k)) ||
         typeof body.id !== 'string' || !STRAY_ID_PATTERN.test(body.id) || typeof body.text !== 'string' ||
         (body.dryRun !== undefined && typeof body.dryRun !== 'boolean')) {
         sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid job note body' }); return true;
@@ -937,7 +936,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       if (!passesMutationGate(req, res, ctx.token)) return true;
       let body: unknown;
       try { body = JSON.parse(await readBody(req)); } catch { body = null; }
-      if (!record(body) || Object.keys(body).some(k => k !== 'id') ||
+      if (!isRecord(body) || Object.keys(body).some(k => k !== 'id') ||
         typeof body.id !== 'string' || !STRAY_ID_PATTERN.test(body.id)) {
         sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid job id' }); return true;
       }
@@ -953,7 +952,7 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
     if (!passesMutationGate(req, res, ctx.token)) return true;
     let body: unknown;
     try { body = JSON.parse(await readBody(req, INTERJECT_POST_MAX_BODY_BYTES)); } catch { body = null; }
-    if (!record(body) || Object.keys(body).some(k => k !== 'text' && k !== 'source' && k !== 'requestId' && k !== 'image') ||
+    if (!isRecord(body) || Object.keys(body).some(k => k !== 'text' && k !== 'source' && k !== 'requestId' && k !== 'image') ||
       typeof body.text !== 'string' || !body.text.trim() || body.text.trim().length > FLEET_RUNS_INBOX_MAX_CHARS ||
       (body.source !== undefined && (typeof body.source !== 'string' || !/^[A-Za-z0-9 ._-]{1,40}$/.test(body.source))) ||
       (body.requestId !== undefined && (typeof body.requestId !== 'string' || !CHANNEL_REQUEST_ID_PATTERN.test(body.requestId)))) {

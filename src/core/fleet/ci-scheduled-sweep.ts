@@ -4,11 +4,11 @@ import type { CloudGh } from '../cloud/pr-actions.js';
 import { defaultGitRunner } from '../verse/git-ops.js';
 import type { BusInboxOptions } from './bus-inbox.js';
 import { publishCiIncident, validCiPublishInput } from './ci-bus-incident.js';
+import { isRecord } from '../util/is-record.js';
 
 const MAX_BYTES = 1024 * 1024, PAGE_SIZE = 25, MAX_PAGES = 2, MAX_SELECTED = 10;
 const STATUSES = new Set(['completed', 'in_progress', 'queued', 'requested', 'waiting', 'pending']);
 const CONCLUSIONS = new Set(['action_required', 'cancelled', 'failure', 'neutral', 'skipped', 'stale', 'startup_failure', 'success', 'timed_out']);
-const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 const defaultGh: CloudGh = async args => {
   const result = await defaultGitRunner('gh', args, { cwd: tmpdir(), timeoutMs: 30_000, maxStdoutBytes: MAX_BYTES });
@@ -36,7 +36,7 @@ export async function sweepScheduledCi(input: { repo: string; to: string; dryRun
       if (!result.ok || Buffer.byteLength(result.stdout, 'utf8') > MAX_BYTES) throw new Error('read');
       data = JSON.parse(result.stdout) as unknown;
     } catch { report.listing.reason = 'GitHub listing read failed'; break; }
-    if (!record(data) || typeof data.total_count !== 'number' || !Number.isSafeInteger(data.total_count) ||
+    if (!isRecord(data) || typeof data.total_count !== 'number' || !Number.isSafeInteger(data.total_count) ||
         data.total_count < 0 || !Array.isArray(data.workflow_runs) || data.workflow_runs.length > PAGE_SIZE ||
         (report.listing.total !== null && data.total_count !== report.listing.total)) {
       report.listing.reason = 'invalid or inconsistent GitHub listing'; break;
@@ -46,9 +46,9 @@ export async function sweepScheduledCi(input: { repo: string; to: string; dryRun
     const rows = data.workflow_runs as unknown[];
     report.discovered += rows.length;
     for (const row of rows) {
-      const timestamp = record(row) && typeof row.created_at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(row.created_at)
+      const timestamp = isRecord(row) && typeof row.created_at === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(row.created_at)
         ? Date.parse(row.created_at) : NaN;
-      if (!record(row) || !positive(row.id) || ids.has(row.id) || !record(row.repository) ||
+      if (!isRecord(row) || !positive(row.id) || ids.has(row.id) || !isRecord(row.repository) ||
           typeof row.repository.full_name !== 'string' || row.repository.full_name.toLowerCase() !== repo ||
           typeof row.event !== 'string' || !/^[a-z][a-z0-9_]{0,99}$/.test(row.event) ||
           typeof row.status !== 'string' || !STATUSES.has(row.status) ||

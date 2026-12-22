@@ -5,26 +5,25 @@ import { isFleetJobId } from '../core/fleet/bus-envelope.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { estimateHandoffTokens, renderHandoff, validateHandoff, type WorkerHandoff } from '../core/verse/handoff.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const usage = 'Usage: ashlr fleet handoff-send --file <json> --id <stable-message-id> --from <agent> --to <agent> [--apply] [--json]';
 const maxBytes = 64 * 1024;
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const keys = (value: Record<string, unknown>, allowed: string[]): boolean =>
   Object.keys(value).every(key => allowed.includes(key));
 
 /** Check all shapes before calling the typed handoff helpers. */
 function isHandoff(value: unknown): value is WorkerHandoff {
-  if (!record(value) || !keys(value, ['id', 'task', 'files', 'constraints', 'check', 'findings']) ||
+  if (!isRecord(value) || !keys(value, ['id', 'task', 'files', 'constraints', 'check', 'findings']) ||
       typeof value.id !== 'string' || typeof value.task !== 'string' || typeof value.check !== 'string' ||
       !Array.isArray(value.files) || !Array.isArray(value.constraints)) return false;
   if (!value.files.every((file: unknown) => {
-    if (!record(file) || !keys(file, ['path', 'lines', 'why']) || typeof file.path !== 'string' ||
+    if (!isRecord(file) || !keys(file, ['path', 'lines', 'why']) || typeof file.path !== 'string' ||
         (file.why !== undefined && typeof file.why !== 'string')) return false;
-    return file.lines === undefined || (record(file.lines) && keys(file.lines, ['from', 'to']) &&
+    return file.lines === undefined || (isRecord(file.lines) && keys(file.lines, ['from', 'to']) &&
       typeof file.lines.from === 'number' && typeof file.lines.to === 'number');
   })) return false;
-  if (!value.constraints.every((item: unknown) => record(item) && keys(item, ['rule', 'reason']) &&
+  if (!value.constraints.every((item: unknown) => isRecord(item) && keys(item, ['rule', 'reason']) &&
       typeof item.rule === 'string' && typeof item.reason === 'string')) return false;
   return value.findings === undefined || (Array.isArray(value.findings) &&
     value.findings.every((finding: unknown) => typeof finding === 'string'));

@@ -8,6 +8,7 @@ import { isAbsolute } from 'node:path';
 import { appendBusInbox, type BusInboxPost, type BusInboxOptions } from '../fleet/bus-inbox.js';
 import { validateBusEnvelope, type BusEnvelope } from '../fleet/bus-envelope.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 const MAX_AGE_MS = 300_000;
 const FUTURE_SKEW_MS = 5_000;
@@ -72,7 +73,6 @@ export interface SlackBusIngressResult {
 }
 const result = (status: SlackBusIngressResult['status'], reason: string, posted = 0, duplicates = 0): SlackBusIngressResult =>
   ({ status, reason, posted, duplicates, sendAuthorized: false });
-const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const token = (v: unknown): v is string => typeof v === 'string' && TOKEN.test(v) && scrubSecrets(v) === v;
 const slackId = (v: unknown): v is string => typeof v === 'string' && SLACK_ID.test(v);
 const unique = (items: readonly string[]) => new Set(items).size === items.length;
@@ -80,17 +80,17 @@ const at = (v: unknown): v is number => typeof v === 'number' && Number.isSafeIn
 const ageValid = (then: number, now: number) => now - then <= MAX_AGE_MS && then - now <= FUTURE_SKEW_MS;
 
 function validPolicy(p: SlackBusIngressPolicy): boolean {
-  if (!record(p) || p.enabled !== true || ![p.workspaceId, p.receiverAppId, p.selfBotId, p.selfUserId].every(slackId) ||
+  if (!isRecord(p) || p.enabled !== true || ![p.workspaceId, p.receiverAppId, p.selfBotId, p.selfUserId].every(slackId) ||
       !token(p.bridgeId) || !Array.isArray(p.peers) || p.peers.length < 1 || p.peers.length > 32 ||
       !Array.isArray(p.routes) || p.routes.length < 1 || p.routes.length > 32) return false;
-  if (p.peers.some(peer => !record(peer) || ![peer.botId, peer.appId, peer.userId].every(slackId) ||
+  if (p.peers.some(peer => !isRecord(peer) || ![peer.botId, peer.appId, peer.userId].every(slackId) ||
       !token(peer.agentId) || !token(peer.vendor) || !token(peer.bridgeId) ||
       peer.agentId.toLowerCase() === 'mason' || peer.botId === p.selfBotId || peer.userId === p.selfUserId ||
       peer.appId === p.receiverAppId || peer.bridgeId === p.bridgeId) ||
       !unique(p.peers.map(peer => peer.botId)) || !unique(p.peers.map(peer => peer.userId)) ||
       !unique(p.peers.map(peer => peer.agentId))) return false;
   return unique(p.routes.map(route => route.channelId)) && p.routes.every(route =>
-    record(route) && slackId(route.channelId) && route.audience === 'fleet-coordination' &&
+    isRecord(route) && slackId(route.channelId) && route.audience === 'fleet-coordination' &&
     (route.mode === 'peer' || route.mode === 'group') && Array.isArray(route.recipients) &&
     route.recipients.length >= 1 && route.recipients.length <= (route.mode === 'peer' ? 1 : 16) &&
     route.recipients.every(token) && unique(route.recipients) &&
@@ -116,7 +116,7 @@ function contextReferences(value: unknown): SlackContextReference[] | null {
   if (!Array.isArray(value) || value.length > 8) return null;
   const refs: SlackContextReference[] = [];
   for (const ref of value) {
-    if (!record(ref) || Object.keys(ref).sort().join() !== 'expiresAt,id,observedAt,revision' ||
+    if (!isRecord(ref) || Object.keys(ref).sort().join() !== 'expiresAt,id,observedAt,revision' ||
         !token(ref.id) || !token(ref.revision) || !at(ref.observedAt) || !at(ref.expiresAt) ||
         ref.expiresAt <= ref.observedAt || refs.some(prior => prior.id === ref.id)) return null;
     refs.push({ id: ref.id, revision: ref.revision, observedAt: ref.observedAt, expiresAt: ref.expiresAt });
@@ -146,9 +146,9 @@ export function createSlackBusIngress(options: SlackBusIngressOptions): (request
       const secret = options.readSigningSecret();
       if (!secret || !verifySlackEventSignature(request, secret, now)) return result('refused', 'unverified-transport');
       const payload: unknown = JSON.parse(request.rawBody);
-      if (!record(payload) || payload.type !== 'event_callback' || payload.team_id !== policy.workspaceId ||
+      if (!isRecord(payload) || payload.type !== 'event_callback' || payload.team_id !== policy.workspaceId ||
           payload.api_app_id !== policy.receiverAppId || payload.is_ext_shared_channel !== false ||
-          !token(payload.event_id) || !record(payload.event)) return result('refused', 'invalid-event');
+          !token(payload.event_id) || !isRecord(payload.event)) return result('refused', 'invalid-event');
       const event = payload.event;
       if (!['message', 'app_mention'].includes(String(event.type)) ||
           (event.subtype !== undefined && event.subtype !== 'bot_message')) return result('ignored', 'unsupported-event');
@@ -165,8 +165,8 @@ export function createSlackBusIngress(options: SlackBusIngressOptions): (request
           event.text.length > MAX_TEXT_BYTES || Buffer.byteLength(event.text, 'utf8') > MAX_TEXT_BYTES ||
           scrubSecrets(event.text) !== event.text) return result('refused', 'invalid-content');
       const metadata = event.metadata;
-      const protocol = record(metadata) ? metadata.event_payload : undefined;
-      if (!record(metadata) || metadata.event_type !== 'phantom_agent_message' || !record(protocol) || protocol.version !== 1 ||
+      const protocol = isRecord(metadata) ? metadata.event_payload : undefined;
+      if (!isRecord(metadata) || metadata.event_type !== 'phantom_agent_message' || !isRecord(protocol) || protocol.version !== 1 ||
           !KINDS.includes(protocol.kind as typeof KINDS[number]) || !token(protocol.message_id) ||
           !token(protocol.origin_bridge) || !Array.isArray(protocol.visited_bridges) ||
           protocol.visited_bridges.length < 1 || protocol.visited_bridges.length >= MAX_HOPS ||
