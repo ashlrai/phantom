@@ -1,4 +1,5 @@
 import { probeMergePath } from '../core/merge-path.js';
+import { commandFailureMessage } from './errors.js';
 
 const usage = 'Usage: phm doctor merge-path --repo owner/name [--repo owner/name ...] [--branch branch] [--json]';
 export async function cmdDoctorMergePath(args: string[]): Promise<number> {
@@ -21,7 +22,7 @@ export async function cmdDoctorMergePath(args: string[]): Promise<number> {
     else for (const result of results) console.log(`${result.repo} ${result.branch}: ${result.signal}${result.missingContexts.length ? ` (${result.missingContexts.join(', ')})` : ''}`);
     return results.some(result => result.signal !== 'MERGE_PATH_OK') ? 1 : 0;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Merge path probe failed');
+    console.error(commandFailureMessage('Merge path probe failed', error, 'Check GitHub access with `gh auth status` (sign in with `gh auth login`) and that each --repo is owner/name, then retry.', 'doctor merge-path'));
     return 1;
   }
 }

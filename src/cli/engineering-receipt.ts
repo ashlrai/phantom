@@ -28,7 +28,7 @@ export async function cmdReceipt(args: string[]): Promise<number> {
     console.log(json ? JSON.stringify(receipt) : renderReceipt(receipt));
     return 0;
   } catch {
-    console.error('Cannot read events or claims file.');
+    console.error('Cannot read the events or claims file. Fix: check both --events and --claims paths exist and are readable (`ls -l <path>`), then retry.');
     return 1;
   }
 }

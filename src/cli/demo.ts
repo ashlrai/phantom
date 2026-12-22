@@ -43,6 +43,7 @@ import { buildBacklog } from '../core/portfolio/backlog.js';
 import { probeEndpoint } from '../core/providers.js';
 import { listProposals, createProposal } from '../core/inbox/store.js';
 import { cmdInbox } from './inbox.js';
+import { cliErrorMessage } from './errors.js';
 
 const { bold, dim, red, green, yellow, cyan } = makeColors(isTty());
 
@@ -199,7 +200,7 @@ export async function cmdDemo(
   } catch (err) {
     // Isolation failed BEFORE any state was touched — report + bail (exit 1).
     if (!asJson) {
-      console.error(red('demo: could not establish an isolated tmp context: ' + String(err)));
+      console.error(red('demo: could not create its isolated temp folder: ' + cliErrorMessage(err) + '\nFix: free space or point TMPDIR at a writable folder (`export TMPDIR=$HOME/tmp`), then rerun `phm demo`. No Phantom state was touched.'));
     } else {
       console.log(JSON.stringify({ ok: false, error: String(err) }));
     }

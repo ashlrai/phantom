@@ -10,12 +10,12 @@ export async function cmdFleetGhosts(args: string[], read: () => Promise<GhostRe
   try {
     const report = await read();
     if (values.json) console.log(JSON.stringify(report));
-    else if (!report.known) console.error('Cannot read queue/run; ghosts are unknown.');
+    else if (!report.known) console.error('Cannot read the queue or run folders, so ghost jobs are unknown. Fix: check `ASHLR_RUNS_DIR` (default ~/.ashlr-runs) exists and is readable, then retry.');
     else {
       const ghosts = report.jobs.filter(j => j.state === 'ghost');
       for (const j of ghosts) console.log(`${j.id} ${j.lane} age ${j.ageHours === null ? 'unknown' : Math.floor(j.ageHours) + 'h'} ${j.reason}`);
       if (!ghosts.length) console.log('No ghosts.');
     }
     return report.known ? 0 : 1;
-  } catch { console.error('Could not inspect ghosts.'); return 1; }
+  } catch { console.error('Could not inspect ghosts. Fix: check `ASHLR_RUNS_DIR` (default ~/.ashlr-runs) is readable, then retry.'); return 1; }
 }

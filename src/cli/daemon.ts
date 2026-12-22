@@ -35,6 +35,7 @@ import type { ServiceInstallOptions, ServiceStatusResult } from '../core/daemon/
 import { serviceActivity } from '../core/daemon/service-activity.js';
 import { assertResidentServiceInstallAuthorized } from '../core/daemon/service-install-authority.js';
 import type { PolicyMutationResult } from '../core/sandbox/policy.js';
+import { cliErrorMessage } from './errors.js';
 // V3.10 (U5): pure run-window arithmetic (no I/O, no module side effects), so
 // `daemon start --until/--iterations` can refuse a bad stop rule at parse time.
 import {
@@ -1588,7 +1589,7 @@ async function cmdDaemonInstall(autostart: boolean): Promise<number> {
     if (perUser) await svcMod.registerPerUserDaemon(opts);
     else await svcMod.install(opts);
   } catch (e) {
-    console.error(col.red('error: ') + 'Service installation failed: ' + (e instanceof Error ? e.message : String(e)));
+    console.error(col.red('error: ') + 'Service installation failed: ' + cliErrorMessage(e));
     console.error(col.dim('Check what the OS registered with `phm daemon service-status`, then retry `phm daemon install`.'));
     return 1;
   }
@@ -1635,7 +1636,7 @@ async function cmdDaemonUninstall(): Promise<number> {
   try {
     await svcMod.uninstall({});
   } catch (e) {
-    console.error(col.red('error: ') + 'Service uninstall failed: ' + (e instanceof Error ? e.message : String(e)));
+    console.error(col.red('error: ') + 'Service uninstall failed: ' + cliErrorMessage(e));
     console.error(col.dim('Check what is still registered with `phm daemon service-status`, then retry `phm daemon uninstall`.'));
     return 1;
   }

@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { cliErrorMessage } from './errors.js';
 import { buildContextPack, type ContextPackOptions } from '../core/fleet/context-pack.js';
 
 const usage = 'Usage: ashlr fleet context-pack build --job <id> --lane <lane> [--max-tokens 256..2000] [--merges 0..100] [--json] (output is always JSON)';
@@ -22,5 +23,5 @@ export async function cmdFleetContextPack(args: string[], options: Partial<Conte
       merges: values.has('--merges') ? Number(values.get('--merges')) : undefined });
     console.log(pack);
     return 0;
-  } catch (error) { console.error(error instanceof Error ? error.message : 'Build failed. Check fleet and bus storage, then retry.'); return 1; }
+  } catch (error) { console.error('Context pack build failed: ' + cliErrorMessage(error) + '\nFix: check the job id and lane exist (`phm jobs`) and that ASHLR_RUNS_DIR is readable, then retry.'); return 1; }
 }
