@@ -384,16 +384,6 @@ export function unknownOptionError(command: string, args: readonly string[], all
   return `${bad.message}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm ${command} --help\` to see supported options.`;
 }
 
-/**
- * One usage line for a token a verb does not recognise: names the token,
- * suggests the closest of `choices` when it looks like a typo, and points at
- * the `help` command that lists them. Used for subcommands and bare arguments.
- */
-export function unknownChoiceMessage(what: string, token: string, choices: readonly string[], help: string): string {
-  const near = didYouMean(token, choices);
-  return `Unknown ${what}: ${token}${near ? ` (did you mean ${near}?)` : ''}. Run \`${help}\` to see what is supported.`;
-}
-
 export function cliErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const lines = message.split(/\r?\n/);

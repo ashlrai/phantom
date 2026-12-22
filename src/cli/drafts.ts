@@ -4,7 +4,6 @@
  * the decision only and never sends. See docs/DRAFTS.md.
  */
 import { approveDraft, DraftError, getDraft, isDraftStatus, listDrafts, NO_SUCH_DRAFT, rejectDraft, type Draft } from '../core/cos/drafts.js';
-import { unknownChoiceMessage } from './errors.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameOutboundDraft, frameOutboundDraftList } from '../core/agents/bus-cli-adapters.js';
 
@@ -30,8 +29,8 @@ export async function cmdDrafts(args: string[], deps: { runsDir?: string } = {})
   const valueIdx = new Set(['--status', '--digest', '--frame'].map((f) => args.indexOf(f) + 1).filter((i) => i > 0));
   const rest = args.filter((a, i) => !['--json', '--status', '--digest', '--frame'].includes(a) && !valueIdx.has(i));
   const [verb, id, ...extra] = rest;
-  const usage = (reason = 'Use phm drafts list|show|approve|reject.'): number => {
-    if (json) emit({ ok: false, error: reason }); else console.error(`error: ${reason}\n${USAGE}`);
+  const usage = (): number => {
+    if (json) emit({ ok: false, error: 'Use phm drafts list|show|approve|reject --json' }); else console.error(USAGE);
     return 2;
   };
   if (!verb || ['help', '--help', '-h'].includes(verb)) {
@@ -51,9 +50,7 @@ export async function cmdDrafts(args: string[], deps: { runsDir?: string } = {})
     // enforces, so a write verb or an unknown CLI is an argument error.
     || (args.includes('--frame') && (!(BUS_CLIS as readonly string[]).includes(frame ?? '') || (verb !== 'list' && verb !== 'show')))
     || rest.some((a, i) => i > 0 && a.startsWith('-'));
-  if (!known) return usage(unknownChoiceMessage('drafts subcommand', verb, ['list', 'show', 'approve', 'reject'], 'phm drafts --help'));
-  if (needsId && !id) return usage(`\`phm drafts ${verb}\` needs a draft id. List ids with \`phm drafts list\`, then run \`phm drafts ${verb} <id>\`.`);
-  if (badShape) return usage(`Those arguments do not fit \`phm drafts ${verb}\`. Run \`phm drafts --help\` for the accepted flags (--status and --digest apply to list and approve only).`);
+  if (!known || badShape) return usage();
   const frameCli = frame as BusCli | undefined;
 
   try {

@@ -1,4 +1,3 @@
-import { unknownChoiceMessage } from './errors.js';
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -121,25 +120,18 @@ export async function inspectTriage(dir: string, remote: string, row: TriageHead
 export async function cmdPrs(args: string[]): Promise<number> {
   if (args[0] === 'arm-sweep') return (await import('./prs-arm-sweep.js')).cmdPrsArmSweep(args.slice(1));
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
-  const verb = args.shift();
-  if (verb !== 'triage') {
-    console.error(`error: ${verb === undefined ? 'Give `phm prs` a subcommand.' : unknownChoiceMessage('prs subcommand', verb, ['triage', 'arm-sweep'], 'phm prs --help')}\n${usage}`);
-    return 2;
-  }
+  if (args.shift() !== 'triage') { console.error(usage); return 2; }
   let repo = 'ashlrai/phantom', limit = 100, json = false;
   while (args.length) {
     const arg = args.shift();
     if (arg === '--json' && !json) json = true;
     else if (arg === '--repo') repo = args.shift() ?? '';
     else if (arg === '--limit') { const value = args.shift() ?? ''; limit = /^\d+$/.test(value) ? Number(value) : 0; }
-    else { console.error(`error: ${unknownChoiceMessage('option', arg ?? '', ['--json', '--repo', '--limit'], 'phm prs --help')}\n${usage}`); return 2; }
+    else { console.error(usage); return 2; }
   }
-  const bad = !/^ashlrai\/[A-Za-z0-9_.-]+$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..') ? '--repo must look like ashlrai/<name>, e.g. `phm prs triage --repo ashlrai/phantom --json`.'
-    : !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 ? '--limit must be a whole number from 1 to 10000.'
-    : !json ? '`phm prs triage` only prints JSON: add --json.' : null;
-  if (bad) { console.error(`error: ${bad}\n${usage}`); return 2; }
+  if (!/^ashlrai\/[A-Za-z0-9_.-]+$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..') || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 || !json) { console.error(usage); return 2; }
   const list = await run(tmpdir(), 'gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', 'number,headRefName,headRefOid,baseRefName,mergeable,statusCheckRollup,createdAt']);
-  if (!ok(list)) { console.error(`error: prs triage: could not list open PRs for ${repo} with gh. Check that gh is installed and signed in (\`gh auth status\`, then \`gh auth login\`) and that you can read ${repo}.`); return 1; }
+  if (!ok(list)) { console.error('prs triage: GitHub read failed'); return 1; }
   try {
     const rows: Array<{ number: number; headRefName: string; headRefOid: string; baseRefName: string; mergeable: string; createdAt: string; statusCheckRollup: Array<{ status?: string; conclusion?: string; state?: string }> | null }> = JSON.parse(list.stdout);
     if (!Array.isArray(rows)) throw new Error('invalid');
