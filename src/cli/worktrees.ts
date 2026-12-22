@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { rejectUnknownOptions } from './args.js';
+import { unknownChoiceMessage } from './errors.js';
 import { formatWorktreeReapStatus, readWorktreeReapStatus } from '../core/fleet/worktree-reap-tick.js';
 import { defaultRunsRoot, defaultWtRoot, formatWorktrees, readWorktrees, worktreeRemoveCommands, type WorktreesDeps, type WorktreesPlan, type WorktreesReport } from '../core/fleet/worktrees.js';
 
@@ -88,7 +89,9 @@ export async function cmdWorktrees(args: string[], deps: WorktreesDeps & { outpu
   const bad = args.find(arg => !allowed.includes(arg));
   if (bad !== undefined || new Set(args).size !== args.length || modes.filter(flag => args.includes(flag)).length > 1
     || (modes.some(flag => args.includes(flag)) && !args.includes('--reap'))) {
-    out.error(bad !== undefined ? `Unknown argument: ${bad}\n${USAGE}` : USAGE);
+    out.error(bad !== undefined
+      ? `${unknownChoiceMessage('argument', bad, allowed, 'phm worktrees --help')}\n${USAGE}`
+      : `Give each flag once, use at most one of ${modes.join(', ')}, and pair them with --reap, e.g. \`phm worktrees --reap --dry-run\`.\n${USAGE}`);
     return 2;
   }
   if (args.includes('--status')) {

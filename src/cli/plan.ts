@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkDup, fromBetsItems, readRecentChanges, type DupReport } from '../core/plan/dup.js';
 import { goalTerms, helpItems, readDocHeadings } from '../core/fleet/bets-check.js';
+import { unknownChoiceMessage } from './errors.js';
 import { checkPlan, DEFAULT_MIN_BETS, planProblemLine } from '../core/plan/check.js';
 
 export const PLAN_USAGE = `Usage: phm plan check <file> [--min-bets ${DEFAULT_MIN_BETS}] [--drained <lane,...>] [--no-dup] [--json]
@@ -44,27 +45,35 @@ const dupLines = (r: DupReport): string[] => [
   ...(r.unknown.length ? [`unknown (not checked): ${r.unknown.join(', ')}`] : []),
 ];
 
+function planReadFailure(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOENT') return 'no such file';
+  if (code === 'EISDIR') return 'it is a folder, not a plan file';
+  if (code === 'EACCES' || code === 'EPERM') return 'permission denied';
+  return code ?? 'read failed';
+}
+
 export async function cmdPlan(argv: string[], deps: PlanCliDeps = {}): Promise<number> {
   const out = deps.out ?? console.log, err = deps.err ?? console.error;
   if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') { out(PLAN_USAGE); return 0; }
   const [verb, ...rest] = argv;
-  const usage = (): number => { err(PLAN_USAGE); return 2; };
+  const usage = (reason?: string): number => { err(reason ? `error: ${reason}\n${PLAN_USAGE}` : PLAN_USAGE); return 2; };
   if (verb === 'dup') {
     let repo = '', json = false; const words: string[] = [];
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i]!;
       if (a === '--json') json = true;
-      else if (a === '--repo') { const v = rest[++i]; if (!v || v.startsWith('--')) return usage(); repo = v; }
-      else if (a.startsWith('--')) return usage();
+      else if (a === '--repo') { const v = rest[++i]; if (!v || v.startsWith('--')) return usage('--repo needs a repo name, e.g. `phm plan dup "<bet text>" --repo phantom`.'); repo = v; }
+      else if (a.startsWith('--')) return usage(unknownChoiceMessage('option', a, ['--repo', '--json'], 'phm plan --help'));
       else words.push(a);
     }
     const bet = words.join(' ').trim();
-    if (!bet) return usage();
+    if (!bet) return usage('`phm plan dup` needs the bet text. Run `phm plan dup "<bet text>"`.');
     const report = (deps.dup ?? await dupFor(deps.root ?? process.cwd()))(bet, repo);
     out(json ? JSON.stringify(report, null, 2) : dupLines(report).join('\n'));
     return DUP_EXIT[report.verdict];
   }
-  if (verb !== 'check') return usage();
+  if (verb !== 'check') return usage(verb === undefined ? undefined : unknownChoiceMessage('plan subcommand', verb, ['check', 'dup'], 'phm plan --help'));
   let noDup = false;
   let file: string | undefined, json = false, minBets = DEFAULT_MIN_BETS, drained: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -73,18 +82,19 @@ export async function cmdPlan(argv: string[], deps: PlanCliDeps = {}): Promise<n
     else if (a === '--no-dup') noDup = true;
     else if (a === '--min-bets') {
       const v = rest[++i];
-      if (v === undefined || !/^\d+$/.test(v)) return usage();
+      if (v === undefined || !/^\d+$/.test(v)) return usage('--min-bets needs a whole number, e.g. `phm plan check <file> --min-bets 3`.');
       minBets = Number(v);
     } else if (a === '--drained') {
       const v = rest[++i];
-      if (v === undefined || v.startsWith('--')) return usage();
+      if (v === undefined || v.startsWith('--')) return usage('--drained needs a comma-separated lane list, e.g. `--drained codex-personal,devin`.');
       drained = v.split(',');
-    } else if (a.startsWith('--') || file !== undefined) return usage();
+    } else if (a.startsWith('--')) return usage(unknownChoiceMessage('option', a, ['--json', '--no-dup', '--min-bets', '--drained'], 'phm plan --help'));
+    else if (file !== undefined) return usage(`\`phm plan check\` takes one plan file, got "${file}" and "${a}". Check one file at a time.`);
     else file = a;
   }
-  if (!file) return usage();
+  if (!file) return usage('`phm plan check` needs a plan file. Run `phm plan check <file>`.');
   let text: string;
-  try { text = readFileSync(file, 'utf8'); } catch { err(`Cannot read the plan file ${JSON.stringify(file)}.`); return 1; }
+  try { text = readFileSync(file, 'utf8'); } catch (error) { err(`error: Cannot read the plan file ${JSON.stringify(file)}: ${planReadFailure(error)}.\nCheck the path (relative paths resolve from ${process.cwd()}), then rerun \`phm plan check <file>\`.`); return 1; }
   const dup = noDup || deps.dup === null ? undefined : (deps.dup ?? await dupFor(deps.root ?? process.cwd()));
   const report = checkPlan(text, { minBets, drained, dup });
   out(json ? JSON.stringify(report, null, 2) : report.ok ? `Plan ok: ${report.bets.length} bets.` : report.problems.map(planProblemLine).join('\n'));

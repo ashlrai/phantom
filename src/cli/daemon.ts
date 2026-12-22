@@ -35,6 +35,7 @@ import type { ServiceInstallOptions, ServiceStatusResult } from '../core/daemon/
 import { serviceActivity } from '../core/daemon/service-activity.js';
 import { assertResidentServiceInstallAuthorized } from '../core/daemon/service-install-authority.js';
 import type { PolicyMutationResult } from '../core/sandbox/policy.js';
+import { unknownChoiceMessage } from './errors.js';
 // V3.10 (U5): pure run-window arithmetic (no I/O, no module side effects), so
 // `daemon start --until/--iterations` can refuse a bad stop rule at parse time.
 import {
@@ -1741,8 +1742,8 @@ export async function cmdDaemon(args: string[]): Promise<number> {
   }
   if (requestedSub !== undefined && !isDaemonSubcommand(requestedSub)) {
     const message = requestedSub.startsWith('-')
-      ? `Unknown flag: ${requestedSub}`
-      : `Unknown daemon subcommand: ${requestedSub}`;
+      ? `Unknown flag: ${requestedSub}. Run \`phm daemon --help\` to see what is supported.`
+      : unknownChoiceMessage('daemon subcommand', requestedSub, [...DAEMON_SUBCOMMANDS], 'phm daemon --help');
     return printDaemonUsageError(message);
   }
 
