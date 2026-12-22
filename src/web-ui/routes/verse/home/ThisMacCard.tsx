@@ -50,7 +50,12 @@ export function ThisMacCard({ visible = true, className = '' }: { visible?: bool
   const refresh = useRefetch(hostTopQuery);
   usePollWhileVisible(refresh, 30_000, { enabled: visible });
   const report = narrowHostTop(read.data);
-  // Before the first read, or on an older server, the card stays hidden.
+  const failed = Boolean(read.error) || read.status === 'error';
+  // A first read that failed says so; a 404 or other payload (older server), or no read yet, keeps the card hidden.
+  if (!report && failed) return <section className={`${styles.card} ${className}`} aria-label="This Mac">
+    <h3 className={styles.title}>This Mac</h3>
+    <p className={styles.muted} role="status">This Mac could not be read right now. It will try again.</p>
+  </section>;
   if (!report) return null;
   const top = report.buckets.filter(bucket => bucket.processes > 0).slice(0, 3);
   return <section className={`${styles.card} ${className}`} aria-label="This Mac">
