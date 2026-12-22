@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { findBridgeSource } from '../core/fleet/bridge-install.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -74,7 +75,7 @@ export const STANDBY_REQUIRED = REQUIRED;
 export function readStandbyConfig(runsDir?: string): Map<string, string> | null {
   try {
     const raw: unknown = JSON.parse(readFileSync(join(standbyRunsDir(runsDir), 'standby.json'), 'utf8'));
-    if (!record(raw) || raw.v !== 1) return null;
+    if (!isRecord(raw) || raw.v !== 1) return null;
     const map = new Map<string, string>();
     for (const [flag, key] of [['--db', 'db'], ['--snapshot-store', 'snapshotStore'],
       ['--primary', 'primary'], ['--role', 'role'], ['--host', 'host']] as const) {
@@ -118,10 +119,6 @@ export async function findStandbyReadinessScript(runsDir?: string): Promise<stri
   } catch {
     return null;
   }
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function describeSeconds(seconds: number): string {
@@ -211,7 +208,7 @@ export async function cmdFleetStandby(args: string[], deps: FleetStandbyDeps = {
   }
   let parsed: unknown;
   try { parsed = JSON.parse(stdout); } catch { parsed = undefined; }
-  if (!record(parsed)) {
+  if (!isRecord(parsed)) {
     // The contract is one JSON object; child stderr may carry host detail and
     // is never echoed.
     console.error('error: fleet standby: readiness check failed without a readable result');

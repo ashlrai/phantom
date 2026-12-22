@@ -8,10 +8,10 @@
  * verify; 0 on a clean scan. */
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInboxPage } from './bus-inbox.js';
 import { FLEET_APPS } from './app-await.js';
+import { isRecord } from '../util/is-record.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const app = (v: unknown): v is string => typeof v === 'string' && (FLEET_APPS as readonly string[]).includes(v);
-const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const outcomes = ['running', 'launched', 'unavailable', 'launch-failed', 'timeout', 'cancelled', 'unattempted', 'unknown'];
 
@@ -21,7 +21,7 @@ function state(value: unknown): unknown {
   const seen = new Set<string>();
   const rows: { app: string; observedRunning: boolean | null }[] = [];
   for (const row of value) {
-    if (!object(row) || !app(row.app) || seen.has(row.app) || (row.observedRunning !== null && typeof row.observedRunning !== 'boolean')) return undefined;
+    if (!isRecord(row) || !app(row.app) || seen.has(row.app) || (row.observedRunning !== null && typeof row.observedRunning !== 'boolean')) return undefined;
     seen.add(row.app);
     rows.push({ app: row.app, observedRunning: row.observedRunning });
   }
@@ -33,7 +33,7 @@ function diagnostics(value: unknown): unknown {
   const seen = new Set<string>();
   const rows: Record<string, unknown>[] = [];
   for (const row of value) {
-    if (!object(row) || !app(row.app) || seen.has(row.app) || typeof row.outcome !== 'string' || !outcomes.includes(row.outcome) ||
+    if (!isRecord(row) || !app(row.app) || seen.has(row.app) || typeof row.outcome !== 'string' || !outcomes.includes(row.outcome) ||
       (row.attempted !== undefined && typeof row.attempted !== 'boolean') || (row.launched !== undefined && typeof row.launched !== 'boolean') ||
       (row.reason !== undefined && row.reason !== 'deadline' && row.reason !== 'cancelled')) return undefined;
     seen.add(row.app);
@@ -43,7 +43,7 @@ function diagnostics(value: unknown): unknown {
   return rows;
 }
 function project(body: unknown): Record<string, unknown> | undefined {
-  if (!object(body) || typeof body.invocationId !== 'string' || !uuid.test(body.invocationId) ||
+  if (!isRecord(body) || typeof body.invocationId !== 'string' || !uuid.test(body.invocationId) ||
     !count(body.recoveries) || !count(body.consecutiveFailures) || !count(body.totalFailedCycles)) return undefined;
   const common = { kind: body.kind, recoveries: body.recoveries, consecutiveFailures: body.consecutiveFailures, totalFailedCycles: body.totalFailedCycles };
   if (body.kind === 'apps-watch.observation.v1') {
@@ -80,7 +80,7 @@ export function readAppsRecoveryHistory(root: string, after: number, limit: numb
       scanned++;
       cursor = row.cursor;
       const body = row.envelope.body;
-      if (row.envelope.from !== 'apps-watch' || row.envelope.to !== 'leaders' || !object(body) ||
+      if (row.envelope.from !== 'apps-watch' || row.envelope.to !== 'leaders' || !isRecord(body) ||
         (invocationId !== undefined && (typeof body.invocationId !== 'string' || body.invocationId.toLowerCase() !== invocationId.toLowerCase()))) continue;
       const data = project(body);
       if (data) events.push({ cursor: row.cursor, receivedAt: row.receivedAt, invocationId: body.invocationId, ...data });

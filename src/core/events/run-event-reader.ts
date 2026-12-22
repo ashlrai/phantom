@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { isRecord } from '../util/is-record.js';
 
 export const RUN_EVENT_SCHEMA = 'run.event.v1' as const;
 export const RUN_STATE_SCHEMA = 'run.state.v1' as const;
@@ -82,9 +83,6 @@ export function runEventLogPath(job: string, runsDir?: string): string {
   return join(dir, `${job}.events.jsonl`);
 }
 
-const record = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
 function validAt(at: unknown): at is string {
   return typeof at === 'string' && ISO_AT.test(at) && Number.isFinite(Date.parse(at));
 }
@@ -105,7 +103,7 @@ function checkData(value: unknown, depth = 0): void {
     for (const item of value) checkData(item, depth + 1);
     return;
   }
-  if (record(value)) {
+  if (isRecord(value)) {
     const keys = Object.keys(value);
     if (keys.length > MAX_DATA_KEYS || keys.some(k => !k || k.length > MAX_DATA_KEYS)) {
       throw new RunEventLogError('invalid-data', 'Event data keys out of bounds');
@@ -121,14 +119,14 @@ function isKind(kind: unknown): kind is RunEventKind {
 }
 
 function validateEvent(value: unknown, seq: number, line: number): RunEvent {
-  if (!record(value) || value.schema !== RUN_EVENT_SCHEMA) {
+  if (!isRecord(value) || value.schema !== RUN_EVENT_SCHEMA) {
     throw new RunEventLogError('invalid-log', `Invalid event at line ${line}`);
   }
   const e = value as Record<string, unknown>;
   if (e.seq !== seq || e.id !== `e${seq}` || !isRunEventJobId(e.job as string) ||
     !validAt(e.at) || typeof e.branch !== 'string' || !BRANCH_ID.test(e.branch) ||
     !(e.parent === null || (typeof e.parent === 'string' && EVENT_ID.test(e.parent))) ||
-    !isKind(e.kind) || !record(e.data)) {
+    !isKind(e.kind) || !isRecord(e.data)) {
     throw new RunEventLogError('invalid-log', `Invalid event at line ${line}`);
   }
   try { checkData(e.data); } catch {

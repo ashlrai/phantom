@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readFleetLeaderHealth } from './fleet-leader-health.js';
 import { readLoginHealth } from './fleet-login-health.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const usage = `Usage: ashlr fleet verdict [--json]
 Read leader, login, admission and held lanes. Missing evidence is unknown. Overall: ok, warn or down. Exit 0 for ok, 1 otherwise.`;
@@ -22,8 +23,6 @@ export interface FleetVerdict {
   admission: { admit: boolean; reason: string | null; load1: number | null; worktrees: number | null } | null;
   heldLanes: string[] | null;
 }
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const measurement = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 
@@ -39,12 +38,12 @@ export async function readFleetVerdict(opts: FleetVerdictOptions = {}): Promise<
   ]);
   let admission: FleetVerdict['admission'] = null;
   let heldLanes: string[] | null = null;
-  if (record(status)) {
+  if (isRecord(status)) {
     const a = status.admission;
-    if (record(a) && typeof a.admit === 'boolean' && (a.reason === null || typeof a.reason === 'string')) {
+    if (isRecord(a) && typeof a.admit === 'boolean' && (a.reason === null || typeof a.reason === 'string')) {
       admission = { admit: a.admit, reason: a.reason, load1: measurement(a.load1), worktrees: measurement(a.worktrees) };
     }
-    if (record(status.lanes) && Object.values(status.lanes).every(lane => record(lane) && typeof lane.held === 'boolean')) {
+    if (isRecord(status.lanes) && Object.values(status.lanes).every(lane => isRecord(lane) && typeof lane.held === 'boolean')) {
       heldLanes = Object.entries(status.lanes).filter(([, lane]) => (lane as Record<string, unknown>).held).map(([name]) => name).sort();
     }
   }

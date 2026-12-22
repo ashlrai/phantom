@@ -4,6 +4,7 @@
  * hand and got it wrong in both directions; this module computes it once,
  * pure, so the brief and `ashlr fleet write-budget` give the same answer.
  */
+import { isRecord } from '../util/is-record.js';
 
 export interface WriteBudgetLaneInput {
   lane: string;
@@ -43,7 +44,6 @@ const CLAUDE_OK = /^(ok|ready)\b/i;
 // eslint-disable-next-line no-control-regex -- brief lines must stay a single printable line each.
 const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
 
-const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** Non-finite or negative counts become 0; everything else passes through. */
 const count = (n: number): number => Number.isFinite(n) && n > 0 ? n : 0;
 
@@ -112,9 +112,9 @@ export function writeBudgetBriefLines(
  * absent or non-finite read as 0.
  */
 export function writeBudgetLanesFromStatus(parsed: unknown): WriteBudgetLaneInput[] {
-  if (!record(parsed) || !record(parsed.lanes)) throw new Error('invalid lanes');
+  if (!isRecord(parsed) || !isRecord(parsed.lanes)) throw new Error('invalid lanes');
   return Object.entries(parsed.lanes).map(([lane, row]): WriteBudgetLaneInput => {
-    if (!record(row)) throw new Error('invalid lane');
+    if (!isRecord(row)) throw new Error('invalid lane');
     const field = (key: string): number => typeof row[key] === 'number' && Number.isFinite(row[key]) ? row[key] : 0;
     return { lane, running: field('running'), target: field('target'), queued: field('queued'), held: Boolean(row.held) };
   });

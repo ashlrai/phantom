@@ -52,6 +52,7 @@ import { dirname, join } from 'node:path';
 import { isHubRepositoryLabel } from '../authority/repository-binding.js';
 import { gateTimeRow } from '../fleet/merge-bisect.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 export const GATE_TIMES_SYNC_SCHEMA = 'drive.gate-times-sync.v1' as const;
 /** Bounded tail per journal; ~4 MiB matches the sibling fleet-evidence bound (merge-bisect-backlog). */
@@ -81,9 +82,6 @@ const MERGE_BLOCKER_REASONS: ReadonlySet<string> = new Set([
 ]);
 const REPO_SHAPE = /^[\w.-]+\/[\w.-]+$/;
 
-const object = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
-
 interface MergeEventRow {
   repo: string;
   pr: number;
@@ -101,7 +99,7 @@ function parseMergeEventLine(line: string): MergeEventRow | 'invalid' | 'empty' 
   if (line.trim() === '') return 'empty';
   let raw: unknown;
   try { raw = JSON.parse(line); } catch { return 'invalid'; }
-  if (!object(raw)) return 'invalid';
+  if (!isRecord(raw)) return 'invalid';
   const repo = raw['repo'];
   const pr = raw['pr'];
   const type = raw['type'];
@@ -191,7 +189,7 @@ export function recordedGatePrs(gateTimesText: string): Set<number> {
     if (line.trim() === '') continue;
     try {
       const raw: unknown = JSON.parse(line);
-      if (object(raw) && typeof raw['pr'] === 'number'
+      if (isRecord(raw) && typeof raw['pr'] === 'number'
         && Number.isSafeInteger(raw['pr']) && (raw['pr'] as number) >= 0) {
         prs.add(raw['pr'] as number);
       }

@@ -28,12 +28,11 @@ import {
   type ContextDeliveryOutcome,
 } from './context-reply-spool.js';
 import type { ContextWorkerIO } from './context-worker-run.js';
+import { isRecord } from '../util/is-record.js';
 
 const SNAPSHOT_MAX_BYTES = 1024 * 1024;
 const TIMEOUT_MAX_MS = 3600000;
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 /** Same printable-ASCII token rule the envelope applies to id/from/to. */
 const token = (value: unknown): value is string =>
   typeof value === 'string' && /^[\x21-\x7e]{1,128}$/.test(value);
@@ -48,7 +47,7 @@ function matchingSnapshot(path: string, taskId: string): string | null {
   if (!read.ok) return null;
   try {
     const parsed: unknown = JSON.parse(read.text);
-    if (!record(parsed) || !record(parsed.node) || parsed.node.jobId !== taskId) return null;
+    if (!isRecord(parsed) || !isRecord(parsed.node) || parsed.node.jobId !== taskId) return null;
     return read.text;
   } catch {
     return null;

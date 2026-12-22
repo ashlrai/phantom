@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import type { ResourceLaneRow } from '../core/fleet/runs-resource-ledger.js';
 import { QUOTA_EVIDENCE_MAX_AGE_MS } from '../core/fleet/resource-reset-evidence.js';
+import { isRecord } from '../core/util/is-record.js';
 
 const MAX_BYTES = 1024 * 1024;
 type SourceHealth = 'healthy' | 'missing' | 'degraded';
@@ -29,7 +30,6 @@ export interface ResourceLedgerBaseline {
   lanes: ResourceBaselineLaneRow[];
 }
 
-const object = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
 const timestamp = (x: unknown): number => typeof x === 'string' && /^\d{4}-\d\d-\d\dT/.test(x) ? Date.parse(x) : NaN;
 const isIsoTimestamp = (x: unknown): x is string => Number.isFinite(timestamp(x));
 const isNullableNumber = (x: unknown): x is number | null => x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0);
@@ -55,16 +55,16 @@ export async function readLedgerBaseline(path: string): Promise<ResourceLedgerBa
       s.dev !== before.dev || s.ino !== before.ino || s.size !== before.size ||
       s.mtimeNs !== before.mtimeNs || s.ctimeNs !== before.ctimeNs)) throw new Error('baseline changed');
     const data: unknown = JSON.parse(bytes.subarray(0, length).toString('utf8'));
-    if (!object(data) || data.v !== 1 || !isIsoTimestamp(data.generatedAt) ||
-      !(data.asOf === null || isIsoTimestamp(data.asOf)) || !object(data.sources) ||
+    if (!isRecord(data) || data.v !== 1 || !isIsoTimestamp(data.generatedAt) ||
+      !(data.asOf === null || isIsoTimestamp(data.asOf)) || !isRecord(data.sources) ||
       !isSourceHealth(data.sources.status) || !isSourceHealth(data.sources.apiSpend) || !isSourceHealth(data.sources.jobs) ||
-      !('apiSpend' in data) || !(data.apiSpend === null || object(data.apiSpend)) ||
+      !('apiSpend' in data) || !(data.apiSpend === null || isRecord(data.apiSpend)) ||
       !isNullableNumber(data.jobsMalformedRows) || !Array.isArray(data.lanes) || data.lanes.length > 10000 ||
       'laneFilter' in data || 'modelFilter' in data || 'resetFilter' in data) throw new Error('baseline schema');
     const ids = new Set<string>();
     const lanes: ResourceBaselineLaneRow[] = [];
     for (const row of data.lanes) {
-      if (!object(row) || typeof row.lane !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}$/.test(row.lane) || ids.has(row.lane) ||
+      if (!isRecord(row) || typeof row.lane !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}$/.test(row.lane) || ids.has(row.lane) ||
         !isLaneWindow(row.window) ||
         !isNullableNumber(row.usedPct) || !isNullableNumber(row.creditsRemaining) ||
         !isNullableNumber(row.running) || !isNullableNumber(row.target) ||
@@ -73,7 +73,7 @@ export async function readLedgerBaseline(path: string): Promise<ResourceLedgerBa
         !(row.source === null || (typeof row.source === 'string' && row.source.length <= 160))) throw new Error('baseline lane');
       let rowObservation: { asOf: string } | undefined;
       if (row.observation !== undefined) {
-        if (!object(row.observation) || !isIsoTimestamp(row.observation.asOf)) throw new Error('baseline lane');
+        if (!isRecord(row.observation) || !isIsoTimestamp(row.observation.asOf)) throw new Error('baseline lane');
         rowObservation = { asOf: row.observation.asOf };
       }
       ids.add(row.lane);

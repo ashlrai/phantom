@@ -27,13 +27,13 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { LaneHoldError, type LaneHoldOptions } from './runs-lane-hold.js';
 import { LANE_ID_RE, laneRowProblem, readLaneTargets, slotsFileUnsafe, type LaneTargetsOptions, type LaneTargetsV1 } from './runs-lane-targets.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface PlaceLaneHoldOptions extends LaneTargetsOptions { minutes: number; reason: string }
 const MAX = 64 * 1024;
 const MAX_MINUTES = 24 * 60;
 /** Printable ASCII only — the reason lands inside held_by attribution and two log lines. */
 const REASON_RE = /^[\x20-\x7E]{0,120}$/;
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
 async function directory(path: string): Promise<void> {
   const stat = await lstat(path);
@@ -66,10 +66,10 @@ async function source(opts: LaneHoldOptions) {
     if (length > MAX) throw new LaneHoldError('unavailable');
     raw = JSON.parse(bytes.subarray(0, length).toString('utf8'));
   } finally { await handle.close(); }
-  if (!object(raw)) throw new LaneHoldError('unavailable');
+  if (!isRecord(raw)) throw new LaneHoldError('unavailable');
   // Accept both the dispatcher's direct lane map and a wrapped lanes map.
   const lanes = Object.hasOwn(raw, 'lanes') ? raw.lanes : raw;
-  if (!object(lanes)) throw new LaneHoldError('unavailable');
+  if (!isRecord(lanes)) throw new LaneHoldError('unavailable');
   return { root, queue, path, raw, lanes: lanes as Record<string, unknown> };
 }
 export async function placeLaneHold(lane: string, opts: PlaceLaneHoldOptions): Promise<LaneTargetsV1> {

@@ -3,11 +3,10 @@ import { validateBusEnvelope, type BusEnvelope } from './bus-envelope.js';
 import { MAX_BUS_BATCH_BYTES, MAX_BUS_BATCH_MESSAGES, postBusBatch } from './bus-batch-post.js';
 import type { BusInboxOptions } from './bus-inbox.js';
 import { taskReadyFrontier } from './task-ready-frontier.js';
+import { isRecord } from '../util/is-record.js';
 
 export const MAX_GRAPH_POST_BYTES = MAX_BUS_BATCH_BYTES;
 interface Task { id: string; dependsOn?: string[]; envelope: BusEnvelope }
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const token = (value: unknown): value is string =>
   typeof value === 'string' && /^[\x21-\x7e]{1,128}(?![\s\S])/.test(value);
 const keys = (value: Record<string, unknown>, allowed: string[]) =>
@@ -18,13 +17,13 @@ export function graphReadyPost(text: string, apply = false, options: BusInboxOpt
   if (Buffer.byteLength(text, 'utf8') > MAX_GRAPH_POST_BYTES) return invalid;
   let input: unknown;
   try { input = JSON.parse(text); } catch { return invalid; }
-  if (!record(input) || !keys(input, ['batchId', 'completed', 'tasks']) || !token(input.batchId) ||
+  if (!isRecord(input) || !keys(input, ['batchId', 'completed', 'tasks']) || !token(input.batchId) ||
     !Array.isArray(input.completed) || input.completed.length > 256 || !input.completed.every(token) ||
     !Array.isArray(input.tasks) || input.tasks.length > 256) return invalid;
   const completed = input.completed;
   const tasks: Task[] = [], ids = new Set<string>(), messageIds = new Set<string>();
   for (const row of input.tasks) {
-    if (!record(row) || !keys(row, ['id', 'dependsOn', 'envelope']) || !token(row.id) || ids.has(row.id) ||
+    if (!isRecord(row) || !keys(row, ['id', 'dependsOn', 'envelope']) || !token(row.id) || ids.has(row.id) ||
       (row.dependsOn !== undefined && (!Array.isArray(row.dependsOn) || row.dependsOn.length > 256 ||
         !row.dependsOn.every(token)))) return invalid;
     const checked = validateBusEnvelope(row.envelope);

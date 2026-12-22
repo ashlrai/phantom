@@ -5,6 +5,7 @@ import {
   ADOPTION_TARGET, type AdoptionRepository, type AdoptionNpm, type AdoptionTraffic,
   type AdoptionRelease, type AdoptionReleaseAsset, type AdoptionSourceId, type AdoptionValues, type AdoptionReason,
 } from './adoption-types.js';
+import { isRecord } from '../util/is-record.js';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const DEADLINE_MS = 20_000;
@@ -16,7 +17,6 @@ export interface AdoptionTransport {
 }
 export type AdoptionResult<T> = { ok: true; value: T } | { ok: false; reason: AdoptionReason; retryAt: number | null };
 const invalid = (): AdoptionResult<never> => ({ ok: false, reason: 'invalid-response', retryAt: null });
-const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const positiveId = (v: unknown): v is number => count(v) && v > 0;
 const boundedText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 512 && [...v].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127);
@@ -27,17 +27,17 @@ export function isAdoptionDay(v: unknown): v is string {
 }
 function timestamp(v: unknown): v is string { return typeof v === 'string' && Number.isFinite(Date.parse(v)) && /Z$/.test(v); }
 export function parseAdoptionRepository(v: unknown): AdoptionRepository | null {
-  if (!record(v) || v['full_name'] !== ADOPTION_TARGET.repo || v['private'] !== false || !count(v['stargazers_count']) || !count(v['forks_count'])) return null;
+  if (!isRecord(v) || v['full_name'] !== ADOPTION_TARGET.repo || v['private'] !== false || !count(v['stargazers_count']) || !count(v['forks_count'])) return null;
   return { repo: ADOPTION_TARGET.repo, stars: v['stargazers_count'], forks: v['forks_count'] };
 }
 export function parseAdoptionNpm(v: unknown): AdoptionNpm | null {
-  if (!record(v) || v['package'] !== ADOPTION_TARGET.packageName || !isAdoptionDay(v['start']) || !isAdoptionDay(v['end']) || !Array.isArray(v['downloads'])) return null;
+  if (!isRecord(v) || v['package'] !== ADOPTION_TARGET.packageName || !isAdoptionDay(v['start']) || !isAdoptionDay(v['end']) || !Array.isArray(v['downloads'])) return null;
   const start = v['start'], end = v['end'];
   const span = (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1;
   if (span !== 30) return null; // last-month is the source's last 30 available days, not the local clock's yesterday.
   const byDay = new Map<string, number>();
   for (const row of v['downloads']) {
-    if (!record(row) || !isAdoptionDay(row['day']) || row['day'] < start || row['day'] > end || !count(row['downloads']) || byDay.has(row['day'])) return null;
+    if (!isRecord(row) || !isAdoptionDay(row['day']) || row['day'] < start || row['day'] > end || !count(row['downloads']) || byDay.has(row['day'])) return null;
     byDay.set(row['day'], row['downloads']);
   }
   const days = Array.from({ length: span }, (_, i) => {
@@ -50,10 +50,10 @@ export function parseAdoptionNpm(v: unknown): AdoptionNpm | null {
   return { packageName: ADOPTION_TARGET.packageName, start, end, days, complete, total: sum };
 }
 export function parseAdoptionTraffic(v: unknown, kind: 'views' | 'clones'): AdoptionTraffic | null {
-  if (!record(v) || !count(v['count']) || !count(v['uniques']) || v['uniques'] > v['count'] || !Array.isArray(v[kind])) return null;
+  if (!isRecord(v) || !count(v['count']) || !count(v['uniques']) || v['uniques'] > v['count'] || !Array.isArray(v[kind])) return null;
   const days: AdoptionTraffic['days'] = [], seen = new Set<string>();
   for (const row of v[kind]) {
-    if (!record(row) || typeof row['timestamp'] !== 'string' || !/^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(row['timestamp'])) return null;
+    if (!isRecord(row) || typeof row['timestamp'] !== 'string' || !/^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(row['timestamp'])) return null;
     const day = row['timestamp'].slice(0, 10);
     if (!isAdoptionDay(day) || seen.has(day) || !count(row['count']) || !count(row['uniques']) || row['uniques'] > row['count']) return null;
     days.push({ day, count: row['count'], uniques: row['uniques'] }); seen.add(day);
@@ -65,14 +65,14 @@ export function parseAdoptionTraffic(v: unknown, kind: 'views' | 'clones'): Adop
   return { count: v['count'], uniques: v['uniques'], days, window: 'provider-last-14-days-utc' };
 }
 function parseRelease(v: unknown): Omit<AdoptionRelease, 'assets'> | null {
-  if (!record(v) || !positiveId(v['id']) || !boundedText(v['tag_name']) || !timestamp(v['published_at']) || v['draft'] !== false || v['prerelease'] !== false || v['url'] !== `https://api.github.com${GH_REPO}/releases/${v['id']}`) return null;
+  if (!isRecord(v) || !positiveId(v['id']) || !boundedText(v['tag_name']) || !timestamp(v['published_at']) || v['draft'] !== false || v['prerelease'] !== false || v['url'] !== `https://api.github.com${GH_REPO}/releases/${v['id']}`) return null;
   return { id: v['id'], tag: v['tag_name'], publishedAt: v['published_at'], coverage: 'latest-published-release-only' };
 }
 export function parseAdoptionAssets(v: unknown, releaseId: number): AdoptionReleaseAsset[] | null {
   if (!Array.isArray(v) || v.length > 100) return null;
   const assets: AdoptionReleaseAsset[] = [], seen = new Set<number>();
   for (const row of v) {
-    if (!record(row) || !positiveId(row['id']) || !boundedText(row['name']) || !count(row['download_count']) || row['state'] !== 'uploaded' || row['url'] !== `https://api.github.com${GH_REPO}/releases/assets/${row['id']}` || !row['browser_download_url'] || typeof row['browser_download_url'] !== 'string') return null;
+    if (!isRecord(row) || !positiveId(row['id']) || !boundedText(row['name']) || !count(row['download_count']) || row['state'] !== 'uploaded' || row['url'] !== `https://api.github.com${GH_REPO}/releases/assets/${row['id']}` || !row['browser_download_url'] || typeof row['browser_download_url'] !== 'string') return null;
     // Asset identity comes from a release-scoped listing; never return uploader objects or download URLs.
     if (!positiveId(releaseId) || seen.has(row['id'])) return null;
     seen.add(row['id']); assets.push({ id: row['id'], name: row['name'], count: row['download_count'] });
@@ -98,7 +98,7 @@ function failure(response: AdoptionHttp, now: number): AdoptionResult<never> | n
   if (response.status === 200) return null;
   const retryAt = retryDeadline(response.headers, now);
   const payload = response.status === 403 ? json(response.body) : null;
-  const rateMessage = record(payload) && typeof payload['message'] === 'string' && payload['message'].length <= 1024 && /rate limit/i.test(payload['message']);
+  const rateMessage = isRecord(payload) && typeof payload['message'] === 'string' && payload['message'].length <= 1024 && /rate limit/i.test(payload['message']);
   return { ok: false, reason: response.status === 429 || (response.status === 403 && (retryAt !== null || rateMessage)) ? 'rate-limited' : response.status === 403 ? 'permission' : response.status === 401 ? 'authentication' : response.status === 404 ? 'not-found' : 'unavailable', retryAt };
 }
 function json(body: string): unknown { try { return JSON.parse(body); } catch { return null; } }

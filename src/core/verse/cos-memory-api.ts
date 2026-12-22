@@ -3,6 +3,7 @@ import type { ApiModule } from './api-modules.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { MemoryError, addMemory, forgetMemory, isMemoryKind, listMemory, type MemoryEntry } from '../cos/memory.js';
+import { isRecord } from '../util/is-record.js';
 
 const VERSE_COS_MEMORY_PATH = '/api/verse/cos/memory';
 const VERSE_COS_MEMORY_FORGET_PATH = '/api/verse/cos/memory/forget';
@@ -13,7 +14,6 @@ export interface CosMemoryApiDeps {
   now?: () => Date;
 }
 
-const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const wire = (e: MemoryEntry): MemoryEntry => ({ ...e, text: scrubSecrets(e.text) });
 const hasExactKeys = (body: Record<string, unknown>, keys: string[]): boolean =>
   Object.keys(body).length === keys.length && keys.every(k => typeof body[k] === 'string');
@@ -40,7 +40,7 @@ export function createCosMemoryApi(deps: CosMemoryApiDeps = {}): ApiModule {
 
   async function add(req: Parameters<ApiModule>[1], res: Parameters<ApiModule>[2]): Promise<void> {
     const body = await jsonBody(req);
-    if (!record(body) || !hasExactKeys(body, ['kind', 'text'])) {
+    if (!isRecord(body) || !hasExactKeys(body, ['kind', 'text'])) {
       sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid memory body' }); return;
     }
     try {
@@ -55,7 +55,7 @@ export function createCosMemoryApi(deps: CosMemoryApiDeps = {}): ApiModule {
 
   async function forget(req: Parameters<ApiModule>[1], res: Parameters<ApiModule>[2]): Promise<void> {
     const body = await jsonBody(req);
-    if (!record(body) || !hasExactKeys(body, ['id'])) {
+    if (!isRecord(body) || !hasExactKeys(body, ['id'])) {
       sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid forget body' }); return;
     }
     try {

@@ -6,12 +6,12 @@ import { promisify } from 'node:util';
 import { findStandbyReadinessScript, standbyRunsDir, type FleetStandbyDeps, type FleetStandbyExec } from '../../cli/fleet-standby.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface FleetStandbyApiDeps extends FleetStandbyDeps { runsDir?: string; now?: () => number }
 const execAsync = promisify(execFile);
 // Matches the former exec cap; now the ceiling for config read, discovery and child combined.
 const PROBE_BUDGET_MS = 30_000;
-const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 // Same identity rule as fleet-standby.ts, which does not export its validator.
 const identity = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(v);
 const nullableIdentity = (v: unknown) => v === null || identity(v);
@@ -36,7 +36,7 @@ export function createFleetStandbyApi(deps: FleetStandbyApiDeps = {}): ApiModule
       try {
         let config: unknown;
         try { config = JSON.parse(await readFile(join(root, 'standby.json'), 'utf8')); } catch { /* Not configured. */ }
-        if (expired || !record(config) || config.v !== 1 ||
+        if (expired || !isRecord(config) || config.v !== 1 ||
           !['db', 'snapshotStore'].every(k => typeof config[k] === 'string' && (config[k] as string).trim().length > 0) ||
           !identity(config.primary) || !identity(config.role) || !identity(config.host) ||
           (config.maxAgeSec !== undefined && (typeof config.maxAgeSec !== 'number' || !Number.isInteger(config.maxAgeSec) || config.maxAgeSec < 60 || config.maxAgeSec > 86400))) {
@@ -54,7 +54,7 @@ export function createFleetStandbyApi(deps: FleetStandbyApiDeps = {}): ApiModule
         const timeout = Math.max(1, PROBE_BUDGET_MS - (now() - started));
         const { stdout } = await exec('python3', argv, { encoding: 'utf8', timeout, maxBuffer: 1024 * 1024, windowsHide: true });
         const report: unknown = JSON.parse(stdout);
-        if (!record(report) || typeof report.ready !== 'boolean' || !Array.isArray(report.blockers) ||
+        if (!isRecord(report) || typeof report.ready !== 'boolean' || !Array.isArray(report.blockers) ||
           !report.blockers.every(identity) || !nullableIdentity(report.leaseHolder) ||
           !(report.snapshotAgeSec === null || (typeof report.snapshotAgeSec === 'number' && Number.isFinite(report.snapshotAgeSec) && report.snapshotAgeSec >= 0))) return known;
         return { ...base, configured: true, available: true, ready: report.ready,

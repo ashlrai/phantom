@@ -38,6 +38,7 @@ import type { appendBusInbox } from './bus-inbox.js';
 import { postResetReleaseNotice, type ResetReleaseBusPost } from './reset-release-bus-notice.js';
 import { errorMessage } from '../util/errors.js';
 import { appendLine } from './job-stop.js';
+import { isRecord } from '../util/is-record.js';
 
 export const RESET_RELEASES_FILE = 'queue/reset-releases.jsonl';
 const DISPATCH_EVENTS_FILE = 'dispatch-events.log';
@@ -81,7 +82,6 @@ export interface StartResetReleaseOptions {
   schedule?: ResetReleaseScheduler;
 }
 
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): string | null => typeof value === 'string' ? value : null;
 
 /** The only lanes Phantom may release on its own. A manual hold is never a candidate. */
@@ -215,7 +215,7 @@ export async function readResetReleases(runsDir?: string, limit = 20): Promise<R
     if (!line.trim()) continue;
     let row: unknown;
     try { row = JSON.parse(line); } catch { continue; }
-    if (!object(row) || typeof row.lane !== 'string' || typeof row.at !== 'string') continue;
+    if (!isRecord(row) || typeof row.lane !== 'string' || typeof row.at !== 'string') continue;
     records.push({
       v: 1, at: row.at, lane: row.lane,
       state: row.state === 'hold-expired' || row.state === 'reset-time-passed' ? row.state : 'reset-detected',

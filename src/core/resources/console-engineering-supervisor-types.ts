@@ -1,4 +1,6 @@
 /** Browser-safe finite-queue supervision metadata. Never effect or account authority. */
+import { isRecord } from '../util/is-record.js';
+
 export interface ResourceConsoleEngineeringSupervisionConfig {
   schemaVersion: 1;
   id: string;
@@ -45,13 +47,12 @@ export interface ResourceConsoleEngineeringSupervisionSnapshot {
 
 /** Shared pure snapshot decoder; browser mutation adapters retain their own controls. */
 type Snapshot = ResourceConsoleEngineeringSupervisionSnapshot;
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const id = (value: unknown) => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
 const hash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const invalid = () => new Error('Supervision evidence could not be verified. Refresh before changing automatic launches.');
 export function decodeEngineeringSupervision(value: unknown): Snapshot {
-  if (!object(value) || !exact(value, ['schemaVersion', 'configId', 'configDigest', 'sourceState', 'state', 'deadlineAt', 'paused', 'revision', 'entries',
+  if (!isRecord(value) || !exact(value, ['schemaVersion', 'configId', 'configDigest', 'sourceState', 'state', 'deadlineAt', 'paused', 'revision', 'entries',
     ...(Object.hasOwn(value, 'admission') ? ['admission'] : [])]) ||
     value.schemaVersion !== 1 || !id(value.configId) || !hash(value.configDigest) ||
     typeof value.sourceState !== 'string' || !['healthy', 'degraded'].includes(value.sourceState) ||
@@ -61,14 +62,14 @@ export function decodeEngineeringSupervision(value: unknown): Snapshot {
     !Array.isArray(value.entries) || value.entries.length > 32) throw invalid();
   if (Object.hasOwn(value, 'admission')) {
     const admission = value.admission;
-    if (!object(admission) || !exact(admission, ['maxEnrollments', 'remainingEnrollments', 'autoAdmitPrepared']) || typeof admission.autoAdmitPrepared !== 'boolean' ||
+    if (!isRecord(admission) || !exact(admission, ['maxEnrollments', 'remainingEnrollments', 'autoAdmitPrepared']) || typeof admission.autoAdmitPrepared !== 'boolean' ||
       !Number.isSafeInteger(admission.maxEnrollments) || Number(admission.maxEnrollments) < 1 || Number(admission.maxEnrollments) > 32 ||
       !Number.isSafeInteger(admission.remainingEnrollments) || Number(admission.remainingEnrollments) < 0 ||
       Number(admission.remainingEnrollments) !== Number(admission.maxEnrollments) - value.entries.length) throw invalid();
   } else if (!value.entries.length) throw invalid();
   const known = new Set<string>();
   for (const row of value.entries) {
-    if (!object(row) || !exact(row, ['enrollmentId', 'enrollmentDigest', 'state', 'reasons', 'attempts']) ||
+    if (!isRecord(row) || !exact(row, ['enrollmentId', 'enrollmentDigest', 'state', 'reasons', 'attempts']) ||
       !id(row.enrollmentId) || known.has(String(row.enrollmentId)) || !hash(row.enrollmentDigest) ||
       typeof row.state !== 'string' || !['waiting', 'running', 'completed', 'held', 'stopped', 'unavailable'].includes(row.state) ||
       !Number.isSafeInteger(row.attempts) || Number(row.attempts) < 0 || Number(row.attempts) > 16 ||

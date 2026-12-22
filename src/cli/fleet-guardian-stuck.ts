@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { buildMainRedAge, defaultStatePath } from '../core/fleet/main-red-age.js';
+import { isRecord } from '../core/util/is-record.js';
 
 export interface GuardianStuckRow {
   repo: string;
@@ -18,18 +19,16 @@ export interface GuardianStuckReport {
 type Output = { log: (message: string) => void; error: (message: string) => void };
 export interface GuardianStuckDeps { now?: () => Date; output?: Output; readFile?: (path: string) => string }
 const usage = 'Usage: ashlr fleet guardian-stuck [--json]';
-const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
-
 /** Returns null for an invalid state instead of treating incomplete input as healthy. */
 export function buildGuardianStuck(raw: string, now: Date, path: string): GuardianStuckReport | null {
   let root: unknown;
   try { root = JSON.parse(raw); } catch { return null; }
-  if (!record(root)) return null;
+  if (!isRecord(root)) return null;
   const table = 'repos' in root ? root.repos : root;
-  if (!record(table)) return null;
+  if (!isRecord(table)) return null;
   const entries: Record<string, Record<string, unknown>> = Object.create(null) as Record<string, Record<string, unknown>>;
   for (const [repo, entry] of Object.entries(table)) {
-    if (!/^[\w./@-]{1,200}$/.test(repo) || !record(entry)) return null;
+    if (!/^[\w./@-]{1,200}$/.test(repo) || !isRecord(entry)) return null;
     entries[repo] = entry;
   }
   const rows = buildMainRedAge(entries, now).repos;

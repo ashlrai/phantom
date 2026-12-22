@@ -9,6 +9,7 @@ import { isOpenHandoff, teamState, type TeamState } from '../teams/state.js';
 import { DEFAULT_TEAM } from '../teams/tools.js';
 import { describeAccessAction } from '../teams/workspace.js';
 import { addTeamPerson, DirectoryInputError, DirectoryRefusedError, OWNER_ONLY, teamDirectory } from '../teams/directory.js';
+import { isRecord } from '../util/is-record.js';
 
 export const VERSE_TEAM_PATH = '/api/verse/team';
 export const VERSE_TEAM_INVITE_PATH = '/api/verse/team/invite';
@@ -31,7 +32,6 @@ const PRIVATE_PATH = /(?:\/Users\/|\/home\/|~\/|[A-Z]:\\)/;
 // The workspace's refusal texts (assertLocalHuman + the role check), all "not an owner/admin".
 const REFUSED = /owner\/admin|only humans|agent process|not accepted|team owner/i;
 
-const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasExactKeys = (body: Record<string, unknown>, keys: string[]): boolean =>
   Object.keys(body).length === keys.length && keys.every(k => typeof body[k] === 'string');
 // Free text on the wire: secret-scrubbed and bounded; a private path shape becomes ''.
@@ -89,7 +89,7 @@ export function createTeamApi(deps: TeamApiDeps = {}): ApiModule {
 
   async function inviteMemberRoute(req: Parameters<ApiModule>[1], res: Parameters<ApiModule>[2], token: string): Promise<void> {
     const body = await jsonBody(req);
-    if (!record(body) || !hasExactKeys(body, ['team', 'githubUser'])) {
+    if (!isRecord(body) || !hasExactKeys(body, ['team', 'githubUser'])) {
       sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid invite body' }); return;
     }
     const team = body.team as string;
@@ -122,7 +122,7 @@ export function createTeamApi(deps: TeamApiDeps = {}): ApiModule {
           sendJson(res, 200, teamDirectory(team));
         } else {
           const body = await jsonBody(req);
-          if (!record(body) || Object.keys(body).length !== 2 || !validTeamId(body.team) || !('person' in body)) throw new DirectoryInputError('Invalid teammate request.');
+          if (!isRecord(body) || Object.keys(body).length !== 2 || !validTeamId(body.team) || !('person' in body)) throw new DirectoryInputError('Invalid teammate request.');
           let who: TeamActor;
           try { who = actorFor(ctx.token); } catch { throw new DirectoryRefusedError(OWNER_ONLY); }
           sendJson(res, 201, addTeamPerson(body.team, who, body.person));

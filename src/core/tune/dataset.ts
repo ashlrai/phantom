@@ -1,6 +1,7 @@
 /** Offline, proposal-only training data. Inputs are untrusted, never commands. */
 import { createHash } from 'node:crypto';
 import { scrubPrivateText } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 export const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 export interface TuneSample {
@@ -20,18 +21,17 @@ export interface TuneDataset {
   preferences: unknown[];
   manifest: { accepted: number; dropped: number; trainIds: string[]; validIds: string[]; testIds: string[] };
 }
-const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= 200_000;
 /** Review must bind all training content; a subsequent edit invalidates approval. */
 export function sampleHash(s: Pick<TuneSample, 'jobId' | 'task' | 'mergedDiff' | 'mergeSha' | 'mergedAt' | 'rejectedLocalDiff'>): string {
   return digest(JSON.stringify([s.jobId, s.task, s.mergedDiff, s.mergeSha, s.mergedAt, s.rejectedLocalDiff ?? null]));
 }
 function sample(value: unknown): value is TuneSample {
-  if (!record(value) || !['jobId', 'task', 'mergedDiff', 'mergeSha', 'mergedAt'].every(k => text(value[k]))) return false;
+  if (!isRecord(value) || !['jobId', 'task', 'mergedDiff', 'mergeSha', 'mergedAt'].every(k => text(value[k]))) return false;
   if (!/^[a-f0-9]{40}$/.test(String(value['mergeSha'])) || !Number.isFinite(Date.parse(String(value['mergedAt'])))) return false;
   if (value['rejectedLocalDiff'] !== undefined && !text(value['rejectedLocalDiff'])) return false;
   const r = value['review'];
-  return record(r) && ['codex', 'claude'].includes(String(r['model'])) && r['verdict'] === 'approve' && text(r['critique']) &&
+  return isRecord(r) && ['codex', 'claude'].includes(String(r['model'])) && r['verdict'] === 'approve' && text(r['critique']) &&
     r['contentHash'] === sampleHash(value as unknown as TuneSample);
 }
 /** check must invoke the operator's scrub.pl --check, returning true only on exit 0. */

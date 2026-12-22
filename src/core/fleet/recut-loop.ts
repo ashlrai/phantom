@@ -96,6 +96,7 @@ import { collapseJobOutcomes, parseJobOutcomeRows, type JobOutcome } from '../qu
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { findSupersededPrs, type MergedFleetPr } from './superseded-prs.js';
 import { errorMessage, isEnoent } from '../util/errors.js';
+import { isRecord } from '../util/is-record.js';
 
 export const RECUT_LOOP_LANE = 'codex-personal';
 export const RECUT_LOOP_TIER = 'mid';
@@ -129,8 +130,6 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const DROP_JOB_DIRS = ['claude', 'codex-personal', 'devin', 'codex-local'] as const;
 
 const owned = (stat: Stats): boolean => typeof process.getuid !== 'function' || stat.uid === process.getuid();
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
-
 export interface RecutLoopDeps {
   /** Fleet runs root; the ledger, off switch and drop folders live under it. */
   runsDir: string;
@@ -220,7 +219,7 @@ const defaultGh: CloudGh = async (args) => {
 };
 
 const isMergedPr = (value: unknown): value is MergedFleetPr =>
-  object(value) && Number.isSafeInteger(value['number']) && (value['number'] as number) > 0 && typeof value['title'] === 'string';
+  isRecord(value) && Number.isSafeInteger(value['number']) && (value['number'] as number) > 0 && typeof value['title'] === 'string';
 
 async function readMergedDefault(repo: string): Promise<MergedFleetPr[]> {
   const result = await defaultGh([
@@ -247,7 +246,7 @@ function defaultReadHeadSha(repo: string, states: ReadonlyMap<number, FleetMerge
     if (!result.ok) return null;
     try {
       const raw: unknown = JSON.parse(result.stdout);
-      const sha = object(raw) ? raw['headRefOid'] : null;
+      const sha = isRecord(raw) ? raw['headRefOid'] : null;
       return typeof sha === 'string' && SHA_RE.test(sha) ? sha : null;
     } catch {
       return null;
@@ -274,8 +273,8 @@ function defaultReadUnionSafe(repo: string): (pr: { number: number; headSha: str
       const view = await defaultGh(['pr', 'view', String(number), '--repo', repo, '--json', 'headRefOid,baseRefName,state']);
       if (!view.ok) return false;
       const row: unknown = JSON.parse(view.stdout);
-      const baseRef = object(row) ? row['baseRefName'] : null;
-      if (!object(row) || row['headRefOid'] !== headSha || row['state'] !== 'OPEN' ||
+      const baseRef = isRecord(row) ? row['baseRefName'] : null;
+      if (!isRecord(row) || row['headRefOid'] !== headSha || row['state'] !== 'OPEN' ||
           typeof baseRef !== 'string' || baseRef === '') return false;
       const dir = await mkdtemp(join(tmpdir(), 'recut-union-'));
       try {
@@ -327,7 +326,7 @@ const parseLedgerLine = (line: string): RecutLoopLedgerEntry | null => {
   if (!line.trim()) return null;
   let row: unknown;
   try { row = JSON.parse(line); } catch { return null; }
-  if (!object(row) || !Number.isSafeInteger(row['pr']) || (row['pr'] as number) < 1) return null;
+  if (!isRecord(row) || !Number.isSafeInteger(row['pr']) || (row['pr'] as number) < 1) return null;
   const at = row['at'];
   if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) return null;
   return {
@@ -467,7 +466,7 @@ async function readInflightPrs(runsDir: string, dropDir: string): Promise<{ prs:
   for (const line of metrics.text.split('\n')) {
     try {
       const row: unknown = JSON.parse(line);
-      if (!object(row)) continue;
+      if (!isRecord(row)) continue;
       const job = ledgerJobId(row);
       if (job === null) continue;
       const event = ledgerEventName(row);

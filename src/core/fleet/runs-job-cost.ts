@@ -38,6 +38,7 @@ import { isAbsolute, join } from 'node:path';
 import { isFleetJobId } from './bus-envelope.js';
 import { isEnoent } from '../util/errors.js';
 import { scrubPrivateText } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.job.cost.v1 wire shape.
@@ -102,8 +103,6 @@ const CALLS_MAX = 500;
 const TIMESTAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 
-const object = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
 const count = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 const timestamp = (v: unknown): string | null =>
@@ -153,7 +152,7 @@ function parseRows(text: string): { rows: Record<string, unknown>[]; corrupt: bo
     if (!line.trim()) continue;
     try {
       const row: unknown = JSON.parse(line);
-      if (!object(row)) { corrupt = true; continue; }
+      if (!isRecord(row)) { corrupt = true; continue; }
       rows.push(row);
     } catch { corrupt = true; }
   }

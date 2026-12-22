@@ -30,6 +30,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { CloudGh } from '../cloud/pr-actions.js';
+import { isRecord } from '../util/is-record.js';
 /** Default targets for read-only companion reports, including before enrollment. */
 export const COMPANION_PROBE_REPOS = [
   'ashlrai/phantom', 'ashlrai/phantom-secrets', 'ashlrai/locus',
@@ -169,9 +170,6 @@ const KIND_ORDER: Record<RealSupplyKind, number> = {
  */
 const RED_RUN_CONCLUSIONS = new Set(['action_required', 'failure', 'startup_failure', 'timed_out']);
 
-const record = (x: unknown): x is Record<string, unknown> =>
-  typeof x === 'object' && x !== null && !Array.isArray(x);
-
 const errorText = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).slice(0, 200);
 
@@ -184,14 +182,14 @@ function parseAlerts(value: unknown): RealSupplyAlert[] | null {
   if (!Array.isArray(value)) return null;
   const out: RealSupplyAlert[] = [];
   for (const row of value) {
-    if (!record(row)) return null;
-    const dep = record(row['dependency']) ? row['dependency'] : {};
-    const vuln = record(row['security_vulnerability']) ? row['security_vulnerability'] : {};
-    const pkg = record(vuln['package']) ? vuln['package'] : (record(dep['package']) ? dep['package'] : {});
+    if (!isRecord(row)) return null;
+    const dep = isRecord(row['dependency']) ? row['dependency'] : {};
+    const vuln = isRecord(row['security_vulnerability']) ? row['security_vulnerability'] : {};
+    const pkg = isRecord(vuln['package']) ? vuln['package'] : (isRecord(dep['package']) ? dep['package'] : {});
     const name = clean(pkg['name'], 100);
     const manifest = clean(dep['manifest_path'], 160);
     const severity = clean(vuln['severity'], 16).toLowerCase();
-    const patched = record(vuln['first_patched_version']) ? clean(vuln['first_patched_version']['identifier'], 60) : '';
+    const patched = isRecord(vuln['first_patched_version']) ? clean(vuln['first_patched_version']['identifier'], 60) : '';
     if (name === '' || manifest === '' || !(SEVERITIES as readonly string[]).includes(severity)) return null;
     out.push({ package: name, manifest, severity: severity as RealSupplyAlert['severity'], patched: patched === '' ? null : patched });
   }
@@ -205,10 +203,10 @@ function parseAlerts(value: unknown): RealSupplyAlert[] | null {
  * marks the suite red.
  */
 function parseRedSuite(value: unknown, branch: string): { workflow: string; branch: string } | null | 'invalid' {
-  if (!record(value) || !Array.isArray(value['workflow_runs'])) return 'invalid';
+  if (!isRecord(value) || !Array.isArray(value['workflow_runs'])) return 'invalid';
   const latest = new Map<number, Record<string, unknown>>();
   for (const run of value['workflow_runs']) {
-    if (!record(run) || typeof run['workflow_id'] !== 'number') return 'invalid';
+    if (!isRecord(run) || typeof run['workflow_id'] !== 'number') return 'invalid';
     if (!latest.has(run['workflow_id'])) latest.set(run['workflow_id'], run);
   }
   for (const run of latest.values()) {
@@ -223,7 +221,7 @@ function parseIssues(value: unknown): { number: number; title: string }[] | null
   if (!Array.isArray(value)) return null;
   const out: { number: number; title: string }[] = [];
   for (const row of value) {
-    if (!record(row)) return null;
+    if (!isRecord(row)) return null;
     if (row['pull_request'] !== undefined) continue; // the issues endpoint lists PRs too
     if (typeof row['number'] !== 'number' || !Number.isSafeInteger(row['number'])) return null;
     out.push({ number: row['number'], title: clean(row['title'], 160) });

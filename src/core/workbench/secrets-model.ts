@@ -1,8 +1,8 @@
 import { scrubSecrets } from '../util/scrub-secrets.js';
+import { isRecord } from '../util/is-record.js';
 
 export interface SecretCustody { name: string; scope: string | null; ageMs: number | null; lastRotated: string | null }
 export interface SecretsReading { v: 1; state: 'ok' | 'unknown'; secrets: SecretCustody[] }
-const record = (raw: unknown): raw is Record<string, unknown> => !!raw && typeof raw === 'object' && !Array.isArray(raw);
 function label(raw: unknown): string | null {
   // Reject terminal control characters in metadata labels.
   // eslint-disable-next-line no-control-regex
@@ -16,11 +16,11 @@ function timestamp(raw: unknown): string | null {
 }
 /** Construct fresh rows, never spread source objects, including nested value fields. */
 export function projectSecrets(raw: unknown, now = Date.now()): SecretsReading {
-  const rows = Array.isArray(raw) ? raw : record(raw) && Array.isArray(raw.secrets) ? raw.secrets : null;
+  const rows = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.secrets) ? raw.secrets : null;
   if (!rows || rows.length > 10_000) return { v: 1, state: 'unknown', secrets: [] };
   const secrets: SecretCustody[] = [];
   for (const row of rows) {
-    if (!record(row)) continue;
+    if (!isRecord(row)) continue;
     const name = label(row.name);
     if (!name) continue;
     const created = timestamp(row.createdAt ?? row.created_at);
@@ -30,5 +30,5 @@ export function projectSecrets(raw: unknown, now = Date.now()): SecretsReading {
     secrets.push({ name, scope: label(row.scope), ageMs,
       lastRotated: timestamp(row.lastRotated ?? row.last_rotated ?? row.rotated_at) });
   }
-  return { v: 1, state: record(raw) && raw.state === 'unknown' ? 'unknown' : 'ok', secrets };
+  return { v: 1, state: isRecord(raw) && raw.state === 'unknown' ? 'unknown' : 'ok', secrets };
 }

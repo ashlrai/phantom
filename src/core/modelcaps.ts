@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assurePrivateStoragePath } from './util/private-storage.js';
 import { writePrivateFileAtomically } from './util/private-file-write.js';
+import { isRecord } from './util/is-record.js';
 
 export const MODELCAPS_MAX_BYTES = 2 * 1024 * 1024;
 export const MODELCAPS_TIMEOUT_MS = 10_000;
@@ -28,10 +29,6 @@ export interface ModelCapsCache {
   models: ModelCaps[];
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function positiveTokens(value: unknown): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
@@ -42,7 +39,7 @@ function positiveTokens(value: unknown): number | null {
 
 /** Parse OpenAI list envelopes and explicit optional metadata, never model-name guesses. */
 export function parseModelsResponse(body: unknown): ModelCaps[] {
-  if (!record(body) || !Array.isArray(body.data) || body.data.length > MAX_MODELS ||
+  if (!isRecord(body) || !Array.isArray(body.data) || body.data.length > MAX_MODELS ||
     body.object !== undefined && body.object !== 'list' ||
     body.has_more !== undefined && body.has_more !== false ||
     body.next_page != null || body.next != null || body.error !== undefined) {
@@ -51,7 +48,7 @@ export function parseModelsResponse(body: unknown): ModelCaps[] {
   const ids = new Set<string>();
   const models: ModelCaps[] = [];
   for (const row of body.data) {
-    if (!record(row) || typeof row.id !== 'string' ||
+    if (!isRecord(row) || typeof row.id !== 'string' ||
       !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,255}$/.test(row.id) || ids.has(row.id) ||
       row.object !== undefined && row.object !== 'model') {
       throw new Error('modelcaps: invalid or duplicate model');
@@ -66,7 +63,7 @@ export function parseModelsResponse(body: unknown): ModelCaps[] {
         }
         // Missing tags remain unknown: absence is not evidence of unsupported functionality.
         for (const key of CAPABILITIES) if (advertised.includes(key)) capabilities[key] = true;
-      } else if (record(advertised)) {
+      } else if (isRecord(advertised)) {
         for (const key of CAPABILITIES) {
           const value = advertised[key];
           if (value !== undefined && value !== null && typeof value !== 'boolean') {
