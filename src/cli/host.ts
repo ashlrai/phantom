@@ -7,6 +7,7 @@ import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { formatLoadHistory, readLoadHistory, summarizeLoadHistory } from '../core/fleet/load-history.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { refuseUsage } from './errors.js';
 
 const USAGE = `Usage: phm host top [--json] [--groups] [--floor GB]
        phm host load [--json] [--by-tree]
@@ -81,7 +82,7 @@ export async function cmdHost(args: string[], deps: HostOrphansDeps & HostTopDep
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) { write(`${USAGE}\n`); return 0; }
   const [verb, ...flags] = args;
   if (verb === 'orphans') {
-    if (new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json')) { console.error('Usage: phm host orphans [--json]'); return 2; }
+    if (new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json')) return refuseUsage('host', args, 'Usage: phm host orphans [--json]');
     const report = sanitizePublicJson(await readHostOrphans(deps)) as Awaited<ReturnType<typeof readHostOrphans>>;
     const lines = [`${report.processes ?? 'Unknown'} processes with parent 1; CPU ${report.cpuPercent ?? 'unknown'}%.`,
       'Command / Job / Processes / CPU% / Watchers (kqueue descriptors)',
@@ -98,22 +99,24 @@ export async function cmdHost(args: string[], deps: HostOrphansDeps & HostTopDep
       else if (flag === '--floor' && !floorGiven) {
         floorGiven = true;
         const value = Number(flags[++i]);
-        if (!Number.isFinite(value) || value < 0) { console.error(USAGE.split('\n')[0]); return 2; }
+        if (!Number.isFinite(value) || value < 0) {
+          return refuseUsage('host', args, USAGE.split('\n')[0]!, { reason: `--floor takes a number of GB of free disk, e.g. \`phm host top --floor ${HOST_DISK_FLOOR_GB}\`.` });
+        }
         floor = value;
-      } else { console.error(USAGE.split('\n')[0]); return 2; }
+      } else return refuseUsage('host', args, USAGE.split('\n')[0]!);
     }
     const top = sanitizePublicJson(await readHostTopReport({ ...deps, floorGb: floor })) as HostTopReport;
     write(`${json ? JSON.stringify(top) : formatHostTop(top, groups)}\n`);
     return top.state === 'unknown' ? 1 : 0;
   }
   if (verb === 'memory') {
-    if (new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json')) { console.error('Usage: phm host memory [--json]'); return 2; }
+    if (new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json')) return refuseUsage('host', args, 'Usage: phm host memory [--json]');
     const memory = sanitizePublicJson(await readHostMemory(deps)) as HostMemoryReport;
     write(`${flags.includes('--json') ? JSON.stringify(memory) : formatHostMemory(memory)}\n`);
     return memory.verdict === 'unknown' ? 1 : 0;
   }
   if (verb === 'disk') {
-    if (new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json' && flag !== '--history')) { console.error('Usage: phm host disk [--json] [--history]'); return 2; }
+    if (new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json' && flag !== '--history')) return refuseUsage('host', args, 'Usage: phm host disk [--json] [--history]');
     const disk = sanitizePublicJson(await readHostDisk(deps, flags.includes('--history'))) as HostDiskReport;
     write(`${flags.includes('--json') ? JSON.stringify(disk) : formatHostDisk(disk).join('\n')}\n`);
     return disk.freeGb === null ? 1 : 0;
@@ -125,7 +128,7 @@ export async function cmdHost(args: string[], deps: HostOrphansDeps & HostTopDep
       if (flag === '--history' && flags.indexOf(flag) === i) continue;
       if (flag === '--json' && !json) json = true;
       else if (flag === '--since' && !sinceGiven) { sinceGiven = true; since = flags[++i] ?? ''; }
-      else { console.error('Usage: phm host load --history [--since 6h] [--json]'); return 2; }
+      else return refuseUsage('host', args, 'Usage: phm host load --history [--since 6h] [--json]');
     }
     const now = (deps.now ?? Date.now)();
     const from = parseSince(since, now);
@@ -137,7 +140,9 @@ export async function cmdHost(args: string[], deps: HostOrphansDeps & HostTopDep
     write(`${json ? JSON.stringify(history) : formatLoadHistory(history)}\n`);
     return 0;
   }
-  if (verb !== 'load' || new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json' && flag !== '--by-tree')) { console.error(USAGE.split('\n')[1]); return 2; }
+  if (verb !== 'load' || new Set(flags).size !== flags.length || flags.some(flag => flag !== '--json' && flag !== '--by-tree')) {
+    return refuseUsage('host', args, verb === 'load' ? USAGE.split('\n')[1]! : USAGE);
+  }
   const report = sanitizePublicJson(await readHostLoadReport(deps, { byTree: flags.includes('--by-tree') })) as HostLoadReport;
   const human = report.trees ? `${formatHostTrees(report.trees)}\n\n${formatHostLoad(report)}` : formatHostLoad(report);
   write(`${flags.includes('--json') ? JSON.stringify(report) : human}\n`);

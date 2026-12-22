@@ -14,7 +14,7 @@ import {
 } from '../core/fleet/approvals.js';
 import { OPERATOR_SENDER_ID } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
-import { cliErrorMessage, reportCliError } from './errors.js';
+import { cliErrorMessage, refuseUsage, reportCliError, unknownOptionError } from './errors.js';
 
 const USAGE = `Usage: phm approvals [--team <id>] [--json]
        phm approvals ask --question <text> --options yes,no [--expires <iso>] [--by <name>] [--json]
@@ -78,7 +78,11 @@ function cmdAsk(args: string[], json: boolean, deps: ApprovalsCliDeps): number {
   const unknown = rejectUnknownOptions(args, { values: ['--question', '--options', '--expires', '--by'] });
   const question = flag(args, '--question');
   const options = flag(args, '--options');
-  if (unknown || !question || !options) { console.error(USAGE); return 2; }
+  if (unknown || !question || !options) {
+    return refuseUsage('approvals ask', args, USAGE, { reason: unknown
+      ? unknownOptionError('approvals ask', args, { values: ['--question', '--options', '--expires', '--by'] }) ?? unknown.message
+      : `\`phm approvals ask\` needs ${question ? '--options' : '--question'}. Run \`phm approvals ask --question "<text>" --options yes,no\`.` });
+  }
   const raised: RaiseApprovalResult = (deps.raise ?? raiseApproval)(
     { question, options, expires: flag(args, '--expires'), askedBy: flag(args, '--by') }, deps.options);
   console.log(json ? JSON.stringify({ schema: 'approvals.ask.v1', ...raised })
@@ -87,7 +91,9 @@ function cmdAsk(args: string[], json: boolean, deps: ApprovalsCliDeps): number {
 }
 
 async function cmdAnswer(rest: string[], json: boolean, deps: ApprovalsCliDeps): Promise<number> {
-  if (rest.length < 3) { console.error(USAGE); return 2; }
+  if (rest.length < 3) {
+    return refuseUsage('approvals answer', rest.slice(1), USAGE, { reason: '`phm approvals answer` needs the approval ref and the option you choose. List the open refs with `phm approvals`, then run `phm approvals answer <ref> <option>`.' });
+  }
   // The CLI's identity check is the same one `phm team approve` uses: the local human, never an agent process.
   let senderId: string | null = null;
   try { (deps.localHuman ?? localHumanActor)(); senderId = OPERATOR_SENDER_ID; } catch { senderId = null; }
@@ -116,7 +122,12 @@ export async function cmdDecisions(argv: string[], deps: ApprovalsCliDeps = {}):
     return report.ledger === 'unavailable' ? 1 : 0;
   }
   const reply = rest[0] === 'answer' && rest.length === 3 ? parseDecisionReply(rest[2]!) : null;
-  if (!reply || reply.code !== null) { console.error(DECISIONS_USAGE); return 2; }
+  if (!reply || reply.code !== null) {
+    return refuseUsage('decisions', rest, DECISIONS_USAGE, rest[0] !== 'answer' ? {}
+      : { reason: rest.length !== 3
+        ? '`phm decisions answer` takes a code and one word. List the codes with `phm decisions`, then run `phm decisions answer <code> yes` (or no, later).'
+        : `"${rest[2]!.slice(0, 40)}" is not an answer: use yes, no or later, e.g. \`phm decisions answer ${/^[\w-]{1,40}$/.test(rest[1]!) ? rest[1] : '<code>'} yes\`.` });
+  }
   return cmdAnswer(['answer', rest[1]!, reply.answer], json, deps);
 }
 
@@ -129,7 +140,7 @@ export async function cmdApprovals(argv: string[], deps: ApprovalsCliDeps = {}):
   if (rest[0] === 'answer') return cmdAnswer(rest, json, deps);
   const ti = rest.indexOf('--team');
   const team = ti >= 0 ? rest[ti + 1] : undefined;
-  if ((ti >= 0 && !team) || rest.length !== (ti >= 0 ? 2 : 0)) { console.error(USAGE); return 2; }
+  if ((ti >= 0 && !team) || rest.length !== (ti >= 0 ? 2 : 0)) return refuseUsage('approvals', rest, USAGE);
   try {
     const p = await buildApprovalsProjection(team ?? DEFAULT_TEAM, deps.options?.now?.(), deps.options?.runsDir);
     console.log(json ? JSON.stringify(p, null, 2) : renderApprovals(p));
