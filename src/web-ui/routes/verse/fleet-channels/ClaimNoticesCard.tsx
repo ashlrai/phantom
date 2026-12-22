@@ -17,16 +17,17 @@ export function ClaimNoticesCard({ visible, nowMs }: { visible: boolean; nowMs: 
   if (read.data === undefined) {
     return <p className={styles.message} role="status">{read.status === 'error' ? 'Slack thread notices are unavailable.' : 'Reading Slack thread notices…'}</p>;
   }
-  return <ClaimNoticesBody view={read.data} nowMs={nowMs} />;
+  return <ClaimNoticesBody view={read.data} nowMs={nowMs} stale={read.status === 'error'} />;
 }
 
-export function ClaimNoticesBody({ view, nowMs }: { view: ClaimNoticesView; nowMs: number }) {
+export function ClaimNoticesBody({ view, nowMs, stale = false }: { view: ClaimNoticesView; nowMs: number; stale?: boolean }) {
   const obs = view.pendingObservation;
   return <section className={styles.root} aria-label="Slack thread notices" data-testid="claim-notices">
     <strong>Slack thread notices</strong>
     <SlackItemLadder nowMs={nowMs} />
     <p className={styles.header}>{view.asOf === null ? 'as of unknown'
       : <>as of <time dateTime={view.asOf}>{formatRelative(view.asOf, nowMs)}</time></>}</p>
+    {stale && <p className={styles.notice} role="status">Slack thread notices could not be refreshed. Showing the last reading.</p>}
     {view.source === 'missing' && <p className={styles.notice} role="status">No claim-notice state found yet; nothing has been posted.</p>}
     {view.source === 'unreadable' && <p className={styles.notice} role="status">Claim-notice state is unreadable; counts are unknown.</p>}
     {view.source === 'ok' && <>
@@ -52,7 +53,7 @@ export function ClaimNoticesBody({ view, nowMs }: { view: ClaimNoticesView; nowM
             <div className={styles.meta}><strong>{row.claimId}</strong><span>{row.repo}</span><span>{row.agent}</span>
               <time dateTime={new Date(row.claimedAt).toISOString()}>{formatRelative(new Date(row.claimedAt).toISOString(), nowMs)}</time></div>
             <code>{`ashlr fleet claim-bind ${row.claimId} --repo ${row.repo} --thread <threadKey>`}</code>
-            <BindForm claimId={row.claimId} repo={row.repo} />
+            {!stale && <BindForm claimId={row.claimId} repo={row.repo} />}
           </li>)}
         </ul>
       </>}
