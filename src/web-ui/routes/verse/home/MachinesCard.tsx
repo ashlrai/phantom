@@ -80,8 +80,15 @@ export function MachinesCard({ visible = true, className = '', onOpenJob }: { vi
   const refresh = useRefetch(nodesPoolQuery);
   usePollWhileVisible(refresh, 30_000, { enabled: visible });
   const pool = narrowNodesPool(read.data);
-  // Before the first read, or on an older server, the card stays hidden.
-  if (!pool) return null;
+  // With no reading: stay hidden before the first read and on an older server (404 or malformed payload, no error),
+  // but when the first read itself failed say the Macs are unknown instead of vanishing.
+  if (!pool) {
+    if (!read.error && read.status !== 'error') return null;
+    return <section className={`${styles.card} ${className}`} aria-label="Machines">
+      <h3 className={styles.title}>Machines</h3>
+      <p className={styles.muted} role="status">Machines are unknown: the first reading failed. Retrying.</p>
+    </section>;
+  }
   const snapshotTime = Date.parse(pool.asOf);
   const snapshotIso = Number.isFinite(snapshotTime) ? new Date(snapshotTime).toISOString() : null;
   return <section className={`${styles.card} ${className}`} aria-label="Machines">
