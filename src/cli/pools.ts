@@ -1,6 +1,4 @@
 /** `phm pools`: thin argv layer over the fleet view and connector commands. */
-import { refuseUsage } from './errors.js';
-
 export const POOLS_USAGE = `Usage: phm pools [--text]
 One row per resource: used percent, reset time, hours left, burn per hour
 (slope of the last 6 h of readings, with its reading count), the burn target
@@ -47,7 +45,7 @@ export async function cmdPools(args: string[]): Promise<number> {
   const spenddown = args[0] === 'spenddown';
   if (args[0] === 'waste') {
     const flags = args.slice(1);
-    if (flags.some(a => a !== '--text' && a !== '--json')) return refuseUsage('pools waste', flags, POOLS_USAGE);
+    if (flags.some(a => a !== '--text' && a !== '--json')) { console.error(POOLS_USAGE); return 2; }
     const { readPoolsWaste, formatPoolsWasteText } = await import('../core/fleet/pools-waste.js');
     const waste = await readPoolsWaste();
     await (await import('../core/fleet/asks-sync.js')).syncAsks().catch(() => null);
@@ -56,10 +54,7 @@ export async function cmdPools(args: string[]): Promise<number> {
   }
   if (!spenddown && args.includes('--watch')) return watch(args);
   const flags = spenddown ? args.slice(1) : args;
-  if (flags.some(a => a !== '--text' && a !== '--json')) {
-    return refuseUsage(spenddown ? 'pools spenddown' : 'pools', flags, POOLS_USAGE, !spenddown && flags.includes('--interval')
-      ? { reason: '--interval only applies with --watch. Run `phm pools --watch --interval 30`.' } : {});
-  }
+  if (flags.some(a => a !== '--text' && a !== '--json')) { console.error(POOLS_USAGE); return 2; }
   const { formatPoolsText } = await import('../core/fleet/pools-view.js');
   const now = Date.now();
   const view = await readView(now);
@@ -82,7 +77,7 @@ async function readView(now: number) {
 }
 
 async function watch(args: string[]): Promise<number> {
-  const { parsePoolsWatchInterval, runPoolsWatch, POOLS_WATCH_DEFAULT_INTERVAL_S, POOLS_WATCH_MIN_INTERVAL_S, POOLS_WATCH_MAX_INTERVAL_S } = await import('../core/fleet/pools-watch.js');
+  const { parsePoolsWatchInterval, runPoolsWatch, POOLS_WATCH_DEFAULT_INTERVAL_S } = await import('../core/fleet/pools-watch.js');
   let intervalS = POOLS_WATCH_DEFAULT_INTERVAL_S;
   let json = false;
   for (let i = 0; i < args.length; i += 1) {
@@ -90,10 +85,7 @@ async function watch(args: string[]): Promise<number> {
     if (arg === '--watch' || arg === '--text') continue;
     if (arg === '--json') { json = true; continue; }
     const parsed = arg === '--interval' ? parsePoolsWatchInterval(args[++i]) : null;
-    if (parsed === null) {
-      return refuseUsage('pools', args, POOLS_USAGE, arg === '--interval'
-        ? { reason: `--interval takes whole seconds from ${POOLS_WATCH_MIN_INTERVAL_S} to ${POOLS_WATCH_MAX_INTERVAL_S}, e.g. \`phm pools --watch --interval ${POOLS_WATCH_DEFAULT_INTERVAL_S}\`.` } : {});
-    }
+    if (parsed === null) { console.error(POOLS_USAGE); return 2; }
     intervalS = parsed;
   }
   const stop = new AbortController();

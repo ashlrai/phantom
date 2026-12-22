@@ -1,7 +1,6 @@
 /** `phm org` - declarative co-founder org model. Thin: logic lives in src/core/org/org.ts. */
 import type { FleetOrgTree } from '../core/fleet/org-tree.js';
 import type { ResourceView } from '../core/fabric/resource-view.js';
-import { refuseUsage } from './errors.js';
 import {
   droppedJoinLanes,
   formatOrgJoinCommand,
@@ -126,12 +125,13 @@ const ORG_READ_ONLY: ReadonlySet<string> = new Set(['show', 'plan']);
 
 /** Argument-shape failures: exit 2. Under --json the caller gets the parseable
  * envelope on stdout; text mode keeps the full usage on stderr. */
-function orgUsage(json: boolean, command: string, args: readonly string[], message?: string): number {
+function orgUsage(json: boolean, command: string, message = 'Invalid org arguments'): number {
   if (json) {
-    console.log(JSON.stringify({ schema: 'org.error.v1', command, ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}), error: { code: 'usage', message: `${message ?? 'Invalid org arguments'}. Run: phm org --help` } }));
+    console.log(JSON.stringify({ schema: 'org.error.v1', command, ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}), error: { code: 'usage', message: `${message}. Run: phm org --help` } }));
     return 2;
   }
-  return refuseUsage('org', args, ORG_USAGE, message ? { reason: `${message}. Run \`phm org --help\` for the accepted forms.` } : {});
+  console.error(ORG_USAGE);
+  return 2;
 }
 
 /** The self-serve pointer set org's not-configured surfaces share. org.toml
@@ -289,14 +289,14 @@ async function liveOrg(args: string[]): Promise<number> {
     : args[at + 1];
   const rest = args.filter((arg, i) => arg !== '--text' && arg !== '--json' &&
     i !== at && (inlineMinutes || at < 0 || i !== at + 1));
-  if (rest.length || (at >= 0 && minutesArg === undefined)) return orgUsage(asJson, 'org', args);
+  if (rest.length || (at >= 0 && minutesArg === undefined)) return orgUsage(asJson, 'org');
   const [{ readFleetOrgMap }, { mapWindowMinutesOrNull }, { renderOrgTreeText }, { sanitizePublicJson }] = await Promise.all([
     import('../core/verse/fleet-org-map-api.js'), import('../core/fleet/org-map.js'), import('../core/fleet/org-tree.js'), import('../core/util/public-json.js')]);
   // A window that is not a whole number of minutes in range is bad usage (exit 2),
   // the same refusal --window and --minutes give on the fleet verbs — never the
   // operational 'error' a thrown mapWindowMinutes would surface as.
   const minutes = mapWindowMinutesOrNull(minutesArg);
-  if (minutes === null) return orgUsage(asJson, 'org', args, '--minutes must be a whole number from 1 to 1440, e.g. `phm org --minutes 60`');
+  if (minutes === null) return orgUsage(asJson, 'org', '--minutes must be a whole number from 1 to 1440');
   // `groups` is the tree the Map's "By org" view draws (fleet.org-groups.v1: leader, lanes, jobs, guardian, loops, unassigned).
   // It is a second projection over the same fleet sources through the live map,
   // so on the JSON path it starts alongside the org-map read — the two source
@@ -336,8 +336,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     file = one(args, '--file') ?? orgFile();
     const [sub, ...rest] = args;
     if (sub !== 'show' && sub !== 'join' && sub !== 'plan' && sub !== 'init' && sub !== 'leave') {
-      // Text mode derives the reason (with the nearest verb); --json keeps its envelope message.
-      return orgUsage(json, 'org', args, json && typeof sub === 'string' && !sub.startsWith('-') ? `Unknown org command '${sub}'` : undefined);
+      return orgUsage(json, 'org', typeof sub === 'string' && !sub.startsWith('-') ? `Unknown org command '${sub}'` : undefined);
     }
     command = sub;
     if (sub === 'init') {

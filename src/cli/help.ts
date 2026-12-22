@@ -18,8 +18,6 @@
 
 import { makeColors, isTty, pad } from './ui.js';
 import { BACKLOG_SOURCE_FILTER_HELP } from './backlog.js';
-import { didYouMean } from './completions.js';
-import { reportCliError } from './errors.js';
 
 export type AgentSafety = 'read' | 'append' | 'proposal' | 'human-gate';
 
@@ -1370,16 +1368,6 @@ function printDocsHelp(): void {
   console.log('');
 }
 
-/** Why bare or mistyped `phm docs` was refused, and the two commands that do answer. */
-export function docsSurfaceRefusal(args: readonly string[]): string {
-  const fix = 'Run `phm docs --agent` for the agent cheat sheet, or `phm docs cli --check` to check the CLI reference.';
-  const stray = args.find(arg => arg !== '--json');
-  if (stray === undefined) return `\`phm docs\` needs a surface. ${fix}`;
-  const near = didYouMean(stray.replace(/^-+/, ''), ['cli', 'agent']);
-  const shown = stray.length > 60 ? `${stray.slice(0, 57)}...` : stray;
-  return `${stray.startsWith('-') ? 'unknown option' : 'unknown surface'} "${shown}"${near ? ` (did you mean ${near === 'agent' ? '--agent' : 'cli'}?)` : ''}. ${fix}`;
-}
-
 export async function cmdDocs(args: string[]): Promise<number> {
   if (args[0] === 'cli') {
     const { cmdDocsCli, cliReferenceRows } = await import('./docs-cli.js');
@@ -1408,7 +1396,6 @@ export async function cmdDocs(args: string[]): Promise<number> {
       }, null, 2) + '\n');
       return 2;
     }
-    reportCliError(docsSurfaceRefusal(args));
     printDocsHelp();
     return 2;
   }

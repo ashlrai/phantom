@@ -161,10 +161,7 @@ describe('phm spend', () => {
     expect(JSON.parse(out[0]!)).toEqual({
       schema: 'usage.spend.v1', readOnly: true, error: 'Usage: phm spend [--json]',
     });
-    // Under --json the stderr still names the bad token, then prints the usage.
-    expect(err).toHaveLength(2);
-    expect(err[0]).toContain('unknown option "--bogus"');
-    expect(err[1]).toContain('Usage: phm spend [--json]');
+    expect(err).toHaveLength(1);
     const repeat = await run(['--json', '--json']);
     expect(repeat.code).toBe(2);
     expect(JSON.parse(repeat.out[0]!)).toMatchObject({ schema: 'usage.spend.v1', readOnly: true });
