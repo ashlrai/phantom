@@ -114,6 +114,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the axes are two singletons. */
 export const IDEATION_TICK_MAX_ITEMS = 4;
@@ -220,9 +221,6 @@ export type IdeationTickCell =
       session: string;
       quality: IdeationTickQuality;
     };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A non-negative safe integer, the shape every recorded count takes. */
 function nonNegativeInt(value: unknown): value is number {

@@ -1,3 +1,4 @@
+import { isRecord } from '../../util/is-record.js';
 /**
  * Offline per-job regret over caller-supplied evidence. For each recorded
  * outcome, reports when another (pool, consumer) arm has a higher posterior
@@ -214,9 +215,6 @@ export function computeRegret(evidence: RegretEvidence): RegretReport {
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,199}$/;
 const MAX_ARMS_AND_OUTCOMES = 10_000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function finite(value: unknown, path: string, opts: { min?: number; positive?: boolean } = {}): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new RegretEvidenceError(path, 'must be a finite number');

@@ -83,6 +83,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is one kind. */
 export const NEEDS_YOU_AUTO_BACKLOG_MAX_ITEMS = 2;
@@ -131,9 +132,6 @@ export interface NeedsYouAutoRow {
   /** The nm- ledger id of the item the attempt targeted — counted, never emitted. */
   itemId: string;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

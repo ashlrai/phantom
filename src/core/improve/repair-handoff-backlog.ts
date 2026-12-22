@@ -113,6 +113,7 @@ import { isSafeExecutionIdentity } from '../fleet/attempt-identity.js';
 import { canonicalDispatchRepoIdentity } from '../fleet/dispatch-production-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; (repo, outcome, backend) cells are bounded by vocabulary size. */
 export const REPAIR_HANDOFF_BACKLOG_MAX_ITEMS = 8;
@@ -184,9 +185,6 @@ export interface RepairHandoffRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** The writer's validIdentity: a safe execution identity, optionally 'run:'-prefixed. */
 function validIdentity(value: unknown): value is string {

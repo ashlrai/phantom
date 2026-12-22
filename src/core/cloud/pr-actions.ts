@@ -41,6 +41,7 @@ import {
   type CloudPrPolicy,
   type CloudPrPreview,
 } from './pr-preview.js';
+import { isRecord } from '../util/is-record.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { readCloudTask, writeCloudTask } from './store.js';
 import { defaultCloudGh } from './tracker.js';
@@ -164,9 +165,6 @@ function safePolicy(deps: Pick<CloudPrActionDeps<CloudDeliveryTask>, 'policy'>):
 const PR_VIEW_FIELDS = 'number,url,state,isDraft,headRefOid,headRefName,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,isCrossRepository';
 /** Base branch names we will splice into an API path (argv, never a shell). */
 const SAFE_REF_RE = /^[A-Za-z0-9._/-]{1,200}$/;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function parseJson(text: string): unknown {
   try {

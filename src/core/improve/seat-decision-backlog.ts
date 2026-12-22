@@ -88,6 +88,7 @@ import {
   DECISIONS_LOG_MAX_BYTES,
   decisionsLogPath,
 } from '../routing/budget-store.js';
+import { isRecord } from '../util/is-record.js';
 import { BUDGET_SEAT_ID_RE } from '../routing/policy.js';
 import { RUNTIME_JOURNAL_ADVERSE_KINDS } from './runtime-journal-backlog.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -135,9 +136,6 @@ export interface SeatDecisionItemsOptions {
   /** Clock anchoring the window in ms epoch (default: now). */
   now?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Journal-recorded text is unbounded; scrub secrets, flatten to one line and cap. */
 function fieldText(value: string, max: number = MAX_NAME_CHARS): string {

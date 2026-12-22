@@ -89,6 +89,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is two kinds plus oversize. */
 export const LEADER_REPLIES_BACKLOG_MAX_ITEMS = 4;
@@ -154,9 +155,6 @@ export interface LeaderReplyRow {
   hash: string;
   status: LedgerStatus;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

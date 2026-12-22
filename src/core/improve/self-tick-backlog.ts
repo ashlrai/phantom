@@ -98,6 +98,7 @@ import { SELF_TICK_HISTORY } from '../fleet/self-tick-last.js';
 import { SELF_TICK_STEP_ORDER } from '../fleet/self-tick.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended family cells. */
 export const SELF_TICK_BACKLOG_MAX_ITEMS = 12;
@@ -185,9 +186,6 @@ export interface SelfTickRecord {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const nullableString = (value: unknown): string | null | undefined =>
   value === null || typeof value === 'string' ? value : undefined;

@@ -96,6 +96,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { resolutionWitnessDigest } from '../fleet/resolution-witness-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is scanners × revisions plus corrupt-lines. */
 export const RESOLUTION_WITNESS_BACKLOG_MAX_ITEMS = 8;
@@ -152,9 +153,6 @@ export interface ResolutionWitnessRow {
   atMs: number;
   utcDay: string;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const noControlCharacters = (value: string): boolean =>
   ![...value].some((char) => {

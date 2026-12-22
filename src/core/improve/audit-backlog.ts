@@ -82,6 +82,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { auditDir } from '../sandbox/audit.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended action cells. */
 export const AUDIT_BACKLOG_MAX_ITEMS = 12;
@@ -137,9 +138,6 @@ export interface AuditRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one parsed journal line against the writer's entry

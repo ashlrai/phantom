@@ -79,6 +79,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { activityLogPath, isGatewaySessionId } from '../gateway-sessions.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended caller/tool cells. */
 export const GATEWAY_ACTIVITY_BACKLOG_MAX_ITEMS = 12;
@@ -140,9 +141,6 @@ export interface GatewayActivityRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate the writer's `args` contract — redactGatewayArgs emits a

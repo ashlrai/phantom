@@ -78,6 +78,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the failure classes are few but unbounded in principle. */
 export const AUTOLAND_BACKLOG_MAX_ITEMS = 8;
@@ -169,9 +170,6 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const optStr = (row: Record<string, unknown>, key: string): string | null => {
   const v = row[key];

@@ -123,6 +123,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { devinHome, REVIEW_SIGNAL_JOURNAL_MAX_BYTES } from '../devin/store.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is the refused kinds, findings-unknown, producer cells and oversize. */
 export const DEVIN_REVIEW_SIGNAL_BACKLOG_MAX_ITEMS = 8;
@@ -204,9 +205,6 @@ export interface DevinReviewSignalItemsOptions {
 const REPO_LABEL = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HEAD_SHA = /^[a-fA-F0-9]{40,64}$/;
 const STATES = new Set(['triggered', 'refused']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded no-control text: the writer's identity fields never carry control characters. */
 function boundedText(value: unknown, max: number): value is string {

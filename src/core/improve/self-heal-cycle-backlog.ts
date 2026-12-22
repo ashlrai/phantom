@@ -88,6 +88,7 @@ import { repoIdentityOfPath } from '../fleet/repo-identity.js';
 import { SELF_HEAL_CYCLE_SCHEMA } from '../fleet/self-heal.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the deferred cell plus the recurring broken repos. */
 export const SELF_HEAL_CYCLE_BACKLOG_MAX_ITEMS = 8;
@@ -144,9 +145,6 @@ export interface SelfHealCycleRecord {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const countField = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;

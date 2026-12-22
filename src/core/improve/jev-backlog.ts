@@ -82,6 +82,7 @@ import { isDecisionKind } from '../decide/registry.js';
 import { jevLedgerDir, localDay } from '../decide/ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; there are only fourteen decision kinds. */
 export const JEV_BACKLOG_MAX_ITEMS = 10;
@@ -162,9 +163,6 @@ function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const dayOf = (tsMs: number): string => new Date(tsMs).toISOString().slice(0, 10);
 

@@ -24,6 +24,7 @@ import {
   DROP_JOB_QUEUE_LIMIT, dropJobExists, DropJobExistsError, DropJobValidationError,
   resolveDropJobRoot, validateDropJob, writeDropJob, type DropJobInput,
 } from './drop-job-writer.js';
+import { isRecord } from '../util/is-record.js';
 import { parseIdleLanes, type IdleLane } from './idle-lanes.js';
 import { parseDupcheckEvents, summarizeDupcheck, type DupcheckStats } from '../queue/dupcheck-gate.js';
 import { defaultUsageLogPaths, parseUsageJournals, type UsageJournalRow } from './lane-console.js';
@@ -146,8 +147,6 @@ export const DUPCHECK_FALSE_SKIP_MIN = 2;
 /** Cleared jobs ending already_done need both a count and a share of let-through launches before they rank. */
 export const DUPCHECK_MISSED_MIN = 3;
 export const DUPCHECK_MISSED_RATE = 0.1;
-
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one metrics/selection-hints.json document into the slice the

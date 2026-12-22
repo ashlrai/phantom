@@ -73,6 +73,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { frictionFeedbackPath } from '../verse/feedback-queue.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended surface set. */
 export const FRICTION_FLAG_BACKLOG_MAX_ITEMS = 10;
@@ -118,9 +119,6 @@ export interface FrictionFlagRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one parsed journal line against the writer's entry

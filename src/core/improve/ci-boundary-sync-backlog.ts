@@ -105,6 +105,7 @@ import {
   CI_BOUNDARY_SYNC_SCHEMA,
   type CiBoundaryJobState,
 } from '../fleet/ci-boundary-sync.js';
+import { isRecord } from '../util/is-record.js';
 import { isFleetJobId } from '../fleet/bus-envelope.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -145,9 +146,6 @@ export interface CiBoundarySyncItemsOptions {
   /** Most items one call emits (default CI_BOUNDARY_SYNC_MAX_ITEMS). */
   limit?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Mirrors the writer's private isIso helpers: a short string Date.parse accepts. */
 function isIso(value: unknown): value is string {

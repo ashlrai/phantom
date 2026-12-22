@@ -93,6 +93,7 @@ import {
   readCutoffCaptureSchedulerState,
   type CutoffCaptureSchedulerReadResult,
 } from '../daemon/cutoff-checkpoint-scheduler.js';
+import { isRecord } from '../util/is-record.js';
 import {
   readCutoffObservationCheckpointsSnapshot,
   type CutoffObservationCheckpointReadResult,
@@ -135,9 +136,6 @@ export interface CutoffCaptureItemsOptions {
   /** Most items one call emits (default CUTOFF_CAPTURE_MAX_ITEMS). */
   limit?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Mirrors the writer's canonicalTimestamp: a short string Date.parse accepts. */
 function parseIsoMs(value: unknown): number | null {

@@ -87,6 +87,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readFreezeLine } from '../fleet/host-disk.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit: at most one per evidence axis. */
 export const DISK_SWEEP_MAX_ITEMS = 2;
@@ -215,9 +216,6 @@ export interface DiskSweepEvidence {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A non-negative finite number, the shape every recorded GB figure takes. */
 function nonNegative(value: unknown): value is number {

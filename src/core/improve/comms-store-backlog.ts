@@ -85,6 +85,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is four ledgers plus the orphan cross-check. */
 export const COMMS_STORE_MAX_ITEMS = 5;
@@ -130,9 +131,6 @@ export interface CommsStoreItemsOptions {
 // ---------------------------------------------------------------------------
 // Contract mirrors (comms-agent/store.ts readers + the notice producer)
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** isDraft in store.ts, field-for-field — the only digest gate is the scrubSecrets equality check, evaluated last like the original. */
 function isCommsDraftRow(value: unknown): value is Record<string, unknown> {

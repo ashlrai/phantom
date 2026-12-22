@@ -94,6 +94,7 @@ import {
   TYPED_DECISIONS_LEDGER_RELATIVE,
   TYPED_DECISIONS_ROW_SCHEMA,
 } from '../router/typed-decisions.js';
+import { isRecord } from '../util/is-record.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; one unavailable cell plus three degradation codes stay well under this. */
@@ -167,9 +168,6 @@ function fieldText(value: string, max: number = MAX_NAME_CHARS): string {
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const str = (r: Record<string, unknown>, ...keys: string[]): string | null => {
   for (const key of keys) {

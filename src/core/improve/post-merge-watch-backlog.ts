@@ -109,6 +109,7 @@ import {
   postMergeWatchPath,
   type PostMergeWatch,
 } from '../fleet/post-merge-watch.js';
+import { isRecord } from '../util/is-record.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -155,9 +156,6 @@ export interface PostMergeWatchItemsOptions {
   /** Most items one call emits (default POST_MERGE_WATCH_MAX_ITEMS). */
   limit?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Mirrors the writer's private isIso: a short string Date.parse accepts. */
 function isIso(value: unknown): value is string {

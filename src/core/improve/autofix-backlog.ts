@@ -95,6 +95,7 @@ import {
   incidentsLedgerPath,
   parseIncidentFilename,
 } from '../autofix/incidents.js';
+import { isRecord } from '../util/is-record.js';
 import { FIXER_IDS } from '../autofix/types.js';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
@@ -236,9 +237,6 @@ export interface AutofixIncidentCell {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded no-control text: the writer's identity fields never carry control characters. */
 function boundedText(value: unknown, max: number): value is string {

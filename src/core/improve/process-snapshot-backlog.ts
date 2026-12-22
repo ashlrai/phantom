@@ -91,6 +91,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /**
  * Freshness bound on observed_at. dispatchd ticks back-to-back under
@@ -137,9 +138,6 @@ export interface ProcessSnapshotVerdict {
   /** The recorded failure detail, flattened/scrubbed/capped; null when the writer recorded none. */
   reason: string | null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
 function flatText(value: string): string {
