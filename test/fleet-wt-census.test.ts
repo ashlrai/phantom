@@ -13,7 +13,8 @@ import type { WtAuditFs, WtAuditState } from '../src/core/fleet/wt-audit.js';
 import { cmdFleetWtCensus } from '../src/cli/fleet-wt-census.js';
 import type { MaintRoots } from '../src/core/disk-maint/protect.js';
 import type { KeptWorktrees } from '../src/core/worktree-retention.js';
-import { readFleetDiskAttribution, formatFleetDiskAttribution } from '../src/core/fleet/disk-attribution.js';
+import { readFleetDiskAttribution } from '../src/core/fleet/disk-attribution.js';
+import { formatFleetDiskAttribution } from '../src/core/fleet/disk-attribution-format.js';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const HOUR = 3_600_000;

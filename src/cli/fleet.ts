@@ -52,7 +52,7 @@ import type { UsageMotionAuditView, UsageMotionClassification, UsageMotionLaneVi
 import { formatFleetMetrics } from '../core/fleet/metrics-feed.js';
 import { pauseReleaseTrainForStop, resumeReleaseTrainAfterStop } from '../core/release/train.js';
 import type { FleetStatus } from '../core/fleet/status.js';
-import { formatFleetDiskAttribution } from '../core/fleet/disk-attribution.js';
+import { formatFleetDiskAttribution } from '../core/fleet/disk-attribution-format.js';
 import type { ResourceStrategyReport } from '../core/autonomy/resource-strategy.js';
 import { makeColors, isTty } from './ui.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
