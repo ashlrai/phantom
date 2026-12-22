@@ -17,9 +17,9 @@
  *
  * All IO here is async (scripts/check-verse-sync-io.mjs).
  */
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
 
-import { readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import {
   COMPUTER_POLL_MAX_WAIT_MS,
@@ -39,8 +39,7 @@ import {
   type VerseComputerCommandResult,
 } from './computer-types.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
-import { queryOf } from './api-http.js';
-import { isRecord } from '../util/is-record.js';
+import { queryOf, readJsonObject } from './api-http.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 /** A screenshot answer: an image of a few MB as base64 plus the envelope. */
@@ -55,28 +54,6 @@ function invalid(res: ServerResponse, error: string): true {
 function onlyKeys(body: Record<string, unknown>, allowed: readonly string[]): string | null {
   for (const key of Object.keys(body)) if (!allowed.includes(key)) return key;
   return null;
-}
-
-async function readJsonObject(req: IncomingMessage, res: ServerResponse, maxBytes: number): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req, maxBytes);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    invalid(res, 'body must be JSON');
-    return null;
-  }
-  if (!isRecord(parsed)) {
-    invalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed;
 }
 
 export function parseComputerResult(body: Record<string, unknown>): VerseComputerCommandResult | string {

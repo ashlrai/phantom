@@ -96,8 +96,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
-import { notifyVerseSessionsChanged, passesMutationGate, readBody, sendJson } from '../web/api.js';
-import { readMutationBody, sendInvalid } from './api-http.js';
+import { notifyVerseSessionsChanged, passesMutationGate, sendJson } from '../web/api.js';
+import { readJsonBody, readMutationBody, sendInvalid } from './api-http.js';
 import { isBrowserMcpPath } from './browser-types.js';
 import { forgetAgentToolsChat, revokeVerseMcpTurn, verseMcpMintSeq, verseMcpTurnActive } from './verse-mcp-grants.js';
 import { isVerseMcpEndpointPath } from './verse-mcp-types.js';
@@ -173,7 +173,6 @@ import {
   workbenchFamilyFor,
   type WorkbenchRouteFamilyId,
 } from './workbench-types.js';
-import { isRecord } from '../util/is-record.js';
 
 // ---------------------------------------------------------------------------
 // Route matching
@@ -1010,37 +1009,6 @@ function isSeatNotReadyError(err: unknown): boolean {
 // ---------------------------------------------------------------------------
 // Body helpers
 // ---------------------------------------------------------------------------
-
-/**
- * readBody() + JSON.parse with the contract's error shape. Returns null after
- * responding. `maxBytes` is omitted by every route but POST /memory, so each
- * of them keeps readBody's shared 64 KB cap.
- */
-async function readJsonBody(
-  req: IncomingMessage,
-  res: ServerResponse,
-  maxBytes?: number,
-): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req, maxBytes);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (!isRecord(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed;
-}
 
 const MAX_TITLE_CHARS = 200;
 const MAX_PATH_CHARS = 4096;

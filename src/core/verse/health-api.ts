@@ -32,7 +32,8 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AshlrConfig } from '../types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { passesMutationGate, sendJson } from '../web/api-http-helpers.js';
+import { readJsonBody } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import {
   buildSeatHealthReports,
@@ -198,39 +199,8 @@ async function healthBody(rt: HealthRuntime): Promise<VerseHealthResponse> {
   return { checkedAt: current.checkedAt, seats: current.reports };
 }
 
-async function readStrictBody(
-  req: IncomingMessage,
-  res: ServerResponse,
-  allowed: readonly string[],
-): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid JSON body' });
-    return null;
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    sendJson(res, 400, { code: 'VERSE_INVALID', error: 'body must be a JSON object' });
-    return null;
-  }
-  const unknown = Object.keys(parsed).filter((key) => !allowed.includes(key));
-  if (unknown.length > 0) {
-    sendJson(res, 400, { code: 'VERSE_INVALID', error: `unknown field: ${unknown[0]!.slice(0, 64)}` });
-    return null;
-  }
-  return parsed as Record<string, unknown>;
-}
-
 async function handleReconnect(rt: HealthRuntime, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const body = await readStrictBody(req, res, ['seatId']);
+  const body = await readJsonBody(req, res, { allowedKeys: ['seatId'], keyNoun: 'field' });
   if (!body) return;
   const seatId = body['seatId'];
   if (typeof seatId !== 'string' || seatId.length === 0 || seatId.length > 128) {
@@ -273,7 +243,7 @@ async function handleReconnect(rt: HealthRuntime, req: IncomingMessage, res: Ser
 }
 
 async function handleRefresh(rt: HealthRuntime, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const body = await readStrictBody(req, res, []);
+  const body = await readJsonBody(req, res, { allowedKeys: [], keyNoun: 'field' });
   if (!body) return;
   const swept = rt.sweep.snapshot().sweptAt;
   if (swept === null || Date.now() - Date.parse(swept) >= REFRESH_MIN_GAP_MS) {

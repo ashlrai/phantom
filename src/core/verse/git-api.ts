@@ -35,11 +35,12 @@
  *     repository: committing half of an edit the agent is still making would
  *     record a state nobody reviewed.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { passesMutationGate, sendJson } from '../web/api-http-helpers.js';
+import { InvalidRequest, invalidRequest as invalid, readStrictJsonBody, readStrictQuery } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import {
   GitOpError,
@@ -164,12 +165,6 @@ async function knownRootSet(): Promise<Set<string>> {
 // Validation
 // ---------------------------------------------------------------------------
 
-class InvalidRequest extends Error {}
-
-function invalid(message: string): never {
-  throw new InvalidRequest(message);
-}
-
 /**
  * The root the page asked about, checked against the two rules in the header.
  * Returns the EXPANDED spelling (so the response echoes what the page keys its
@@ -187,39 +182,6 @@ async function checkedRoot(raw: unknown): Promise<string> {
     throw new GitOpError('VERSE_GIT_REFUSED', 'That folder is not part of any chat or project in Phantom.');
   }
   return resolvePath(expanded);
-}
-
-function readQuery(req: IncomingMessage, allowed: readonly string[]): URLSearchParams {
-  let params: URLSearchParams;
-  try {
-    params = new URL(req.url ?? '/', 'http://localhost').searchParams;
-  } catch {
-    invalid('invalid query string');
-  }
-  for (const key of new Set(params.keys())) {
-    if (!allowed.includes(key)) invalid(`unknown query parameter: ${key}`);
-    if (params.getAll(key).length > 1) invalid(`${key} was given more than once`);
-  }
-  return params;
-}
-
-async function readJsonBody(req: IncomingMessage, allowed: readonly string[]): Promise<Record<string, unknown>> {
-  let text: string;
-  try {
-    text = await readBody(req);
-  } catch {
-    throw new GitOpError('VERSE_INVALID', 'request body is too large');
-  }
-  let parsed: unknown;
-  try {
-    parsed = text.trim() === '' ? {} : JSON.parse(text);
-  } catch {
-    invalid('body must be JSON');
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) invalid('body must be a JSON object');
-  const body = parsed as Record<string, unknown>;
-  for (const key of Object.keys(body)) if (!allowed.includes(key)) invalid(`unknown body key: ${key}`);
-  return body;
 }
 
 function text(value: unknown, field: string, max: number, required: boolean): string | undefined {
@@ -264,12 +226,12 @@ export const handleGitApi: ApiModule = async (ctx, req, res, path, method) => {
     if (isGet) {
       if (method !== 'GET') return false;
       if (path.endsWith('/status')) {
-        const q = readQuery(req, ['root']);
+        const q = readStrictQuery(req, ['root']);
         const root = await checkedRoot(q.get('root'));
         sendJson(res, 200, await readGitStatus(root, ops));
         return true;
       }
-      const q = readQuery(req, ['root', 'scope', 'file']);
+      const q = readStrictQuery(req, ['root', 'scope', 'file']);
       const root = await checkedRoot(q.get('root'));
       const scope = q.get('scope');
       if (scope !== 'working' && scope !== 'branch') invalid('scope must be working or branch');
@@ -290,7 +252,7 @@ export const handleGitApi: ApiModule = async (ctx, req, res, path, method) => {
 
     switch (path) {
       case VERSE_GIT_COMMIT_PATH: {
-        const body = await readJsonBody(req, ['root', 'message', 'paths']);
+        const body = await readStrictJsonBody(req, ['root', 'message', 'paths']);
         const root = await checkedRoot(body['root']);
         const message = text(body['message'], 'message', MAX_MESSAGE_CHARS, true)!;
         let paths: string[] | undefined;
@@ -307,14 +269,14 @@ export const handleGitApi: ApiModule = async (ctx, req, res, path, method) => {
         return true;
       }
       case VERSE_GIT_PUSH_PATH: {
-        const body = await readJsonBody(req, ['root']);
+        const body = await readStrictJsonBody(req, ['root']);
         const root = await checkedRoot(body['root']);
         const status = await pushBranch(root, ops);
         sendJson(res, 200, { ok: true, status, pr: status.pr } satisfies VerseGitActionResponse);
         return true;
       }
       case VERSE_GIT_PR_PATH: {
-        const body = await readJsonBody(req, ['root', 'title', 'body', 'draft', 'base']);
+        const body = await readStrictJsonBody(req, ['root', 'title', 'body', 'draft', 'base']);
         const root = await checkedRoot(body['root']);
         const title = text(body['title'], 'title', MAX_TITLE_CHARS, true)!;
         const prBody = text(body['body'], 'body', MAX_BODY_CHARS, false);
@@ -331,7 +293,7 @@ export const handleGitApi: ApiModule = async (ctx, req, res, path, method) => {
         return true;
       }
       case VERSE_GIT_MERGE_PATH: {
-        const body = await readJsonBody(req, ['root', 'number', 'headSha']);
+        const body = await readStrictJsonBody(req, ['root', 'number', 'headSha']);
         const root = await checkedRoot(body['root']);
         const number = body['number'];
         if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0 || number > 1e9) invalid('number must be a PR number');
@@ -342,7 +304,7 @@ export const handleGitApi: ApiModule = async (ctx, req, res, path, method) => {
         return true;
       }
       case VERSE_GIT_WORKTREE_PATH: {
-        const body = await readJsonBody(req, ['root', 'name']);
+        const body = await readStrictJsonBody(req, ['root', 'name']);
         const root = await checkedRoot(body['root']);
         const name = text(body['name'], 'name', 63, true)!;
         sendJson(res, 200, await createWorktree(root, name, deps.ops ?? {}));

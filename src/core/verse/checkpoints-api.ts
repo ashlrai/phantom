@@ -27,11 +27,12 @@
  *   - #523: no synchronous fs or child process in this file
  *     (scripts/check-verse-sync-io.mjs).
  */
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve as resolvePath } from 'node:path';
 
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { passesMutationGate, sendJson } from '../web/api-http-helpers.js';
+import { InvalidRequest, invalidRequest as invalid, readStrictJsonBody, readStrictQuery } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import { CheckpointError } from './checkpoints.js';
 import { getCheckpointService, type CheckpointChat, type CheckpointService } from './checkpoint-service.js';
@@ -133,51 +134,12 @@ const service = (): CheckpointService => deps.service ?? getCheckpointService();
 // Validation
 // ---------------------------------------------------------------------------
 
-class InvalidRequest extends Error {}
-
-function invalid(message: string): never {
-  throw new InvalidRequest(message);
-}
-
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const HEX = /^[0-9a-f]{8,64}$/;
 
 function id(value: unknown, field: string): string {
   if (typeof value !== 'string' || !ID.test(value)) invalid(`${field} is not valid`);
   return value;
-}
-
-function readQuery(req: IncomingMessage, allowed: readonly string[]): URLSearchParams {
-  let params: URLSearchParams;
-  try {
-    params = new URL(req.url ?? '/', 'http://localhost').searchParams;
-  } catch {
-    invalid('invalid query string');
-  }
-  for (const key of new Set(params.keys())) {
-    if (!allowed.includes(key)) invalid(`unknown query parameter: ${key}`);
-    if (params.getAll(key).length > 1) invalid(`${key} was given more than once`);
-  }
-  return params;
-}
-
-async function readJsonBody(req: IncomingMessage, allowed: readonly string[]): Promise<Record<string, unknown>> {
-  let text: string;
-  try {
-    text = await readBody(req);
-  } catch {
-    invalid('request body is too large');
-  }
-  let parsed: unknown;
-  try {
-    parsed = text.trim() === '' ? {} : JSON.parse(text);
-  } catch {
-    invalid('body must be JSON');
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) invalid('body must be a JSON object');
-  const body = parsed as Record<string, unknown>;
-  for (const key of Object.keys(body)) if (!allowed.includes(key)) invalid(`unknown body key: ${key}`);
-  return body;
 }
 
 function file(value: unknown): string {
@@ -248,12 +210,12 @@ export const handleCheckpointsApi: ApiModule = async (ctx, req, res, path, metho
     if (isGet) {
       if (method !== 'GET') return false;
       if (path === VERSE_CHECKPOINTS_PATH) {
-        const q = readQuery(req, ['chatId']);
+        const q = readStrictQuery(req, ['chatId']);
         const chat = await chatFor(id(q.get('chatId'), 'chatId'));
         sendJson(res, 200, await service().list(chat));
         return true;
       }
-      const q = readQuery(req, ['chatId', 'turnId', 'rootId', 'mode', 'file']);
+      const q = readStrictQuery(req, ['chatId', 'turnId', 'rootId', 'mode', 'file']);
       const chat = await chatFor(id(q.get('chatId'), 'chatId'));
       const turnId = id(q.get('turnId'), 'turnId');
       const rootId = q.get('rootId');
@@ -274,7 +236,7 @@ export const handleCheckpointsApi: ApiModule = async (ctx, req, res, path, metho
 
     switch (path) {
       case VERSE_CHECKPOINTS_REVIEW_PATH: {
-        const body = await readJsonBody(req, ['chatId', 'turnId', 'rootId', 'file', 'hunk', 'decision']);
+        const body = await readStrictJsonBody(req, ['chatId', 'turnId', 'rootId', 'file', 'hunk', 'decision']);
         const chat = await chatFor(id(body['chatId'], 'chatId'));
         const rootId = body['rootId'];
         if (typeof rootId !== 'string' || !HEX.test(rootId)) invalid('rootId is not valid');
@@ -292,19 +254,19 @@ export const handleCheckpointsApi: ApiModule = async (ctx, req, res, path, metho
         return true;
       }
       case VERSE_CHECKPOINTS_UNDO_PREVIEW_PATH: {
-        const body = await readJsonBody(req, ['chatId', 'turnId']);
+        const body = await readStrictJsonBody(req, ['chatId', 'turnId']);
         const chat = await chatFor(id(body['chatId'], 'chatId'));
         sendJson(res, 200, await service().previewUndo(chat, id(body['turnId'], 'turnId')));
         return true;
       }
       case VERSE_CHECKPOINTS_REDO_PREVIEW_PATH: {
-        const body = await readJsonBody(req, ['chatId']);
+        const body = await readStrictJsonBody(req, ['chatId']);
         const chat = await chatFor(id(body['chatId'], 'chatId'));
         sendJson(res, 200, await service().previewRedo(chat));
         return true;
       }
       case VERSE_CHECKPOINTS_APPLY_PATH: {
-        const body = await readJsonBody(req, ['chatId', 'previewId', 'resolutions']);
+        const body = await readStrictJsonBody(req, ['chatId', 'previewId', 'resolutions']);
         const chat = await chatFor(id(body['chatId'], 'chatId'));
         const previewId = body['previewId'];
         if (typeof previewId !== 'string' || !HEX.test(previewId)) invalid('previewId is not valid');
