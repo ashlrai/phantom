@@ -5,7 +5,8 @@
  * otherwise). Built only on the `phm approvals` API (approvals.asks.v1 /
  * approvals.answer.v1), the same ledger and answer path as `phm decisions`.
  * Says "Nothing needs you" when nothing is waiting, and unknown when the
- * ledger could not be read. A tap
+ * ledger could not be read or the read itself failed (a failed read never
+ * hides the card, which would look like "nothing to decide"). A tap
  * goes through the shared guard (the unlock prompt appears only if the hold
  * has lapsed), and the answer is only recorded: nothing is paid or sent.
  */
@@ -66,13 +67,19 @@ export function ApprovalsCard({ visible = true, from = 'desktop', canAnswer = tr
   const [done, setDone] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const list = listOf(read.data);
-  if (!list) return null;
+  const failed = Boolean(read.error) || read.status === 'error';
+  if (!list) {
+    // No read yet, an older server (404 or a non-approvals payload): stay hidden. Any other failure is unknown, not "nothing to decide".
+    if (!failed || (read.error instanceof ApiError && read.error.status === 404)) return null;
+    return <section className={styles.card} aria-label="Decisions"><h3>Decisions</h3><p data-unknown role="status">Decisions are unknown: the read failed. Retrying.</p></section>;
+  }
+  const stale = failed ? <p role="status" className={styles.meta}>Decisions could not refresh. Showing the last reading.</p> : null;
   if (list.ledger === 'unavailable') {
-    return <section className={styles.card} aria-label="Decisions"><h3>Decisions</h3><p data-unknown>Unknown: the needs-you ledger could not be read.</p></section>;
+    return <section className={styles.card} aria-label="Decisions"><h3>Decisions</h3>{stale}<p data-unknown>Unknown: the needs-you ledger could not be read.</p></section>;
   }
   const open = list.approvals.filter(approval => !done.includes(approval.id));
   if (open.length === 0 && !note) {
-    return <section className={styles.card} aria-label="Decisions"><h3>Decisions</h3><p className={styles.meta} role="status">{emptyNote}</p></section>;
+    return <section className={styles.card} aria-label="Decisions"><h3>Decisions</h3>{stale}<p className={styles.meta} role="status">{emptyNote}</p></section>;
   }
   const shown = limit === undefined ? open : open.slice(0, limit);
 
@@ -102,6 +109,7 @@ export function ApprovalsCard({ visible = true, from = 'desktop', canAnswer = tr
 
   return <section className={styles.card} aria-label="Decisions">
     <h3>Decisions <span className={styles.count} aria-label={`${open.length} waiting`}>{open.length}</span></h3>
+    {stale}
     {open.length > 0 && <ul className={styles.list}>
       {shown.map(approval => {
         const meta = [ageText(approval.ageSeconds), `by ${approval.askedBy ?? 'unknown'}`, expiryText(approval.expires, list.asOf),
