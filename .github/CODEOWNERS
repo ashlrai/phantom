@@ -337,6 +337,7 @@
 /test/claude-json-control-characters.test.ts @masonwyatt23
 /test/cleanup-lock-identity.test.ts @masonwyatt23
 /test/cli-actionable-errors-jobs-fleet-comms.test.ts @masonwyatt23
+/test/cli-actionable-errors-misc-verbs.test.ts @masonwyatt23
 /test/cli-devin-signals.test.ts @masonwyatt23
 /test/cli-json-first-run.test.ts @masonwyatt23
 /test/cli-manager.test.ts @masonwyatt23

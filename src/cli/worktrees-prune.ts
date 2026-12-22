@@ -80,5 +80,5 @@ export async function cmdWorktreesPrune(args: string[]): Promise<number> {
     if (args.includes('--json')) console.log(JSON.stringify(report));
     else { for (const row of report.worktrees) console.log(`${row.name}: ${row.reason}, ${row.sizeBytes} bytes${row.sizeComplete ? '' : ' (partial)'}, ${row.status}`); console.log(`${report.worktrees.length} worktrees ${report.dryRun ? 'can be removed' : 'checked'}; ${report.errors} errors.${report.dryRun ? ' Run phm worktrees prune --apply to remove them.' : ''}`); }
     return report.errors ? 1 : 0;
-  } catch { console.error('Cannot inspect worktrees.'); return 1; }
+  } catch { console.error('Cannot inspect worktrees. Why: git is missing, or this is not a Phantom checkout. Fix: run `phm doctor`, then rerun from the repository root with `phm worktrees prune --dry-run`.'); return 1; }
 }

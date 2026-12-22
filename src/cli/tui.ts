@@ -10,6 +10,7 @@
  */
 
 import { loadConfig } from '../core/config.js';
+import { configLoadErrorMessage, moduleUnavailableMessage } from './errors.js';
 
 // ---------------------------------------------------------------------------
 // Lazy loader — mirrors the pattern used for every other post-M4 command so
@@ -62,7 +63,7 @@ export async function cmdTui(args: string[]): Promise<number> {
 
   const runTui = await tryLoadRunTui();
   if (runTui === null) {
-    console.error('error: tui command requires src/tui/app.ts (M13 module not yet built).');
+    console.error('error: ' + moduleUnavailableMessage('tui', 'the terminal UI (src/tui/app.ts)'));
     return 1;
   }
 
@@ -70,8 +71,7 @@ export async function cmdTui(args: string[]): Promise<number> {
   try {
     cfg = loadConfig();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`error: failed to load config — ${msg}`);
+    console.error('error: ' + configLoadErrorMessage(err));
     return 1;
   }
 

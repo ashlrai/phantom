@@ -96,7 +96,7 @@ async function cmdMapEdges(args: string[]): Promise<number> {
       filters[key] = value; i++;
     }
   }
-  if (since !== undefined && minutes !== undefined) { console.error('--since and --minutes cannot be used together.'); return 2; }
+  if (since !== undefined && minutes !== undefined) { console.error('--since and --minutes both set the start of the window, so use only one. Fix: drop one, e.g. `phm map edges --minutes 30` or `phm map edges --since 2h`.'); return 2; }
   const parsed = parseAgentMessagesQuery(filters);
   if (!parsed.ok) { console.error(parsed.error); return 2; }
   const { formatMapEdgesText, readMapEdges } = await import('../core/fleet/map-edges.js');

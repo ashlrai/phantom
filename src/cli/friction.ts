@@ -39,12 +39,12 @@ export async function cmdFriction(args: string[]): Promise<number> {
     const owner = oi >= 0 ? rest[oi + 1] : undefined;
     const row = id && status && !(owner ?? '').startsWith('--')
       ? frictionNoteRow(id, status, owner, Date.now()) : null;
-    if (!row) { console.error('error: expected note <item-id> --status open|in-progress|fixed|wontfix [--owner <owner>]'); return 2; }
+    if (!row) { console.error(`error: ${!id ? 'a friction item id is missing' : !status ? '--status is missing' : 'the status or owner is not valid'}. Fix: \`phm friction note <item-id> --status open|in-progress|fixed|wontfix [--owner <owner>]\`.`); return 2; }
     try {
       await appendFrictionLedger(dir, [row]);
       if (json) emit({ ok: true, appended: JSON.parse(row) }); else console.log(`noted ${id}`);
       return 0;
-    } catch { console.error('error: could not append to the friction ledger'); return 1; }
+    } catch { console.error(`error: could not append to the friction ledger in ${dir}. Why: the folder is read-only or the disk is full. Fix: check it with \`ls -ld ${dir}\` and \`df -h\`, then retry.`); return 1; }
   }
   if (rest.some(a => a !== '--no-record')) { console.error(USAGE); return 2; }
   const input = await readFrictionInput(dir);
