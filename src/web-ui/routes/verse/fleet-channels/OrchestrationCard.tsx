@@ -14,13 +14,14 @@ export function OrchestrationCard({ visible, nowMs }: { visible: boolean; nowMs:
   if (read.data === undefined) {
     return <p className={styles.message} role="status">{read.status === 'error' ? 'Orchestration journal is unavailable.' : 'Reading orchestration journal…'}</p>;
   }
-  return <OrchestrationBody view={read.data} nowMs={nowMs} />;
+  return <OrchestrationBody view={read.data} nowMs={nowMs} stale={read.status === 'error'} />;
 }
 
-export function OrchestrationBody({ view, nowMs }: { view: OrchestrationView; nowMs: number }) {
+export function OrchestrationBody({ view, nowMs, stale = false }: { view: OrchestrationView; nowMs: number; stale?: boolean }) {
   const when = (iso: string) => formatRelative(iso, nowMs);
   return <section className={styles.root} aria-label="Leader orchestration journal" data-testid="orchestration-journal">
     <strong>Leader orchestration journal</strong>
+    {stale && <p className={styles.notice} role="status">Orchestration journal could not be refreshed. Showing the last reading.</p>}
     <p className={styles.header}>{view.header}</p>
     {view.unresolved.length > 0 && <>
       <strong>Unresolved reservations</strong>
