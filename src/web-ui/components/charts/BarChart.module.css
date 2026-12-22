@@ -17,11 +17,6 @@
   stroke-width: 1;
 }
 
-.gridline {
-  stroke: var(--chart-grid);
-  stroke-width: 1;
-}
-
 .axisLabel {
   font-size: var(--text-2xs-size);
   fill: var(--text-tertiary);

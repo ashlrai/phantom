@@ -171,13 +171,6 @@
    on every chat for a word that is usually absent. The seat name still
    ellipsises first; the chip is the part worth keeping. */
 .seatPill[data-seat-capacity] { max-width: 40ch; }
-.engineDot {
-  flex-shrink: 0;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  background: var(--verse-engine, var(--text-tertiary));
-}
 .seatText {
   overflow: hidden;
   text-overflow: ellipsis;

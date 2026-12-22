@@ -774,14 +774,6 @@ button.chip:hover {
   }
 }
 
-/* Held while the AutonomyStatus chunk loads (3.14), so the verdict does not jump. */
-.autonomyPlaceholder {
-  min-height: 132px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-}
-
 /* ---- 3.15 grant scope editor (GrantScopeEditor.tsx) --------------------- */
 .scopeEditToggle {
   display: flex;

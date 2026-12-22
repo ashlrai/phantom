@@ -668,8 +668,6 @@
 .usageDetails > summary { width: fit-content; cursor: pointer; padding: var(--space-1) 0; }
 .usageDetails > summary:focus-visible { outline: 2px solid var(--focus-ring, var(--accent-500)); outline-offset: 2px; border-radius: var(--radius-xs); }
 .usageDetailBody { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) 0; min-width: 0; overflow-wrap: anywhere; }
-.schedulingEvidence { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
-.schedulingEvidence p { margin: 0; }
 .card[data-usage-state="retained"] .meterFill, .card[data-usage-state="historical"] .meterFill,
 .card[data-usage-state="signed-out"] .meterFill { background: var(--text-tertiary); }
 .groupingControls { display: flex; gap: var(--space-2); margin-block: var(--space-3); font-size: var(--text-sm-size); }

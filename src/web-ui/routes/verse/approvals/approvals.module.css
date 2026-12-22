@@ -42,7 +42,6 @@
    default browser control (§7). Sidebar.module.css already resets it. */
 .filters input[type='search']::-webkit-search-cancel-button { appearance: none; }
 
-
 .count { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); font-size: var(--text-xs-size); color: var(--text-tertiary); border-bottom: 1px solid var(--border-subtle); }
 
 .rows { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
@@ -65,10 +64,6 @@
    outward ring is clipped at the left and right edges. The global ring is
    silenced so only one paints. */
 .row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; box-shadow: none; }
-.riskRule { grid-row: 1 / span 2; border-radius: var(--radius-full); background: var(--border-strong); }
-.riskRule[data-risk="high"] { background: var(--status-danger-solid); }
-.riskRule[data-risk="medium"] { background: var(--status-warning-solid); }
-.riskRule[data-risk="low"] { background: var(--status-success-solid); }
 .rowTitle { font-size: var(--text-sm-size); line-height: var(--text-sm-line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rowMeta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin-top: 2px; font-size: var(--text-xs-size); color: var(--text-tertiary); }
 /* --text-tertiary is a direct declaration on a CHILD, so the parent's
@@ -79,12 +74,6 @@
    token pair so the gap cannot reopen. */
 .row:hover .rowMeta,
 .rowActive .rowMeta { color: var(--text-secondary); }
-.rowMetaMono { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14ch; }
-.rowAge { font-family: var(--font-display); }
-.riskWord { font-family: var(--font-display); letter-spacing: var(--tracking-label, 0.06em); text-transform: uppercase; font-size: var(--text-2xs-size, 11px); }
-.riskWord[data-risk="high"] { color: var(--status-danger-fg); }
-.riskWord[data-risk="medium"] { color: var(--status-warning-fg); }
-.riskWord[data-risk="low"] { color: var(--status-success-fg); }
 
 /* --- detail ------------------------------------------------------------- */
 .detail { padding: var(--space-5) var(--space-6) var(--space-16); max-width: 1040px; }
