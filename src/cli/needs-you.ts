@@ -4,7 +4,6 @@
  */
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameNeedsYouList } from '../core/agents/bus-cli-adapters.js';
-import { refuseUsage } from './errors.js';
 import {
   batchNeedsYou, listNeedsYou, needsYouAuditFrameLines, needsYouAuditLines,
   needsYouBatchFrameLines, needsYouBatchLines, needsYouListFrameLines, needsYouListLines,
@@ -37,8 +36,6 @@ export async function cmdNeedsYou(args: string[], deps: NeedsYouCliDeps = {}): P
   const error = deps.error ?? ((text: string) => { process.stderr.write(`${text}\n`); });
   if (args.some(arg => arg === '--help' || arg === '-h')) { output(NEEDS_YOU_USAGE); return 0; }
   const verb = args[0] === 'resolve' || args[0] === 'log' || args[0] === 'batch' ? args[0] : 'list';
-  const command = verb === 'list' ? 'needs-you' : `needs-you ${verb}`;
-  const verbArgs = verb === 'list' ? args : args.slice(1);
   const flags = new Set<string>();
   let runsDir: string | undefined;
   let frameValue: string | undefined;
@@ -47,14 +44,12 @@ export async function cmdNeedsYou(args: string[], deps: NeedsYouCliDeps = {}): P
     if (arg === '--runs-dir' && runsDir === undefined && next && !next.startsWith('-')) { runsDir = next; i++; continue; }
     if (arg === '--frame' && verb !== 'resolve' && frameValue === undefined && next && !next.startsWith('-')) { frameValue = next; i++; continue; }
     const allowed = verb === 'resolve' ? ['--json', '--auto', '--dry-run'] : ['--json'];
-    if (!allowed.includes(arg) || flags.has(arg)) return refuseUsage(command, verbArgs, NEEDS_YOU_USAGE, { write: error });
+    if (!allowed.includes(arg) || flags.has(arg)) { error(NEEDS_YOU_USAGE); return 2; }
     flags.add(arg);
   }
   const frame = frameValue !== undefined && (BUS_CLIS as readonly string[]).includes(frameValue)
     ? frameValue as BusCli : undefined;
-  if (frameValue !== undefined && frame === undefined) {
-    return refuseUsage(command, verbArgs, NEEDS_YOU_USAGE, { write: error, reason: `--frame takes one of ${BUS_CLIS.join(', ')}, e.g. \`phm ${command} --frame ${BUS_CLIS[0]}\`.` });
-  }
+  if (frameValue !== undefined && frame === undefined) { error(NEEDS_YOU_USAGE); return 2; }
   const json = flags.has('--json');
   const options: NeedsYouOptions = { runsDir, now: deps.now, resolve: deps.resolve, bus: deps.bus };
 

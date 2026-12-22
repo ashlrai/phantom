@@ -1,6 +1,5 @@
 /** Same as phm spend [--json]: is every pool spent before it resets or expires. */
 import { sanitizePublicJson } from '../core/util/public-json.js';
-import { refuseUsage } from './errors.js';
 import { readUsageSpend, spendLabel, USAGE_SPEND_SCHEMA, type SpendRow, type SpendSnapshot } from '../core/usage/spend.js';
 
 const usage = `Usage: phm spend [--json]
@@ -33,7 +32,7 @@ export async function cmdFleetSpend(args: string[], read: () => Promise<SpendSna
   // `phm fleet spend`, so the envelope names no command spelling.
   if (args.length > 1 || (args[0] !== undefined && args[0] !== '--json')) {
     if (args.includes('--json')) console.log(JSON.stringify({ schema: USAGE_SPEND_SCHEMA, readOnly: true, error: usage.split('\n')[0] }));
-    return refuseUsage('spend', args, usage);
+    console.error(usage); return 2;
   }
   let spend: SpendSnapshot;
   try {

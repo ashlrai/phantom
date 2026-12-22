@@ -1,6 +1,5 @@
-import { escapeRegExp } from '../core/util/escape-regexp.js';
 import { scrubSecrets } from '../core/util/scrub-secrets.js';
-import { looksLikeOption, rejectUnknownOptions, type AllowedOptions } from './args.js';
+import { rejectUnknownOptions, type AllowedOptions } from './args.js';
 import { didYouMean } from './completions.js';
 import { isTty, makeColors } from './ui.js';
 
@@ -383,101 +382,6 @@ export function unknownOptionError(command: string, args: readonly string[], all
   if (!bad) return null;
   const near = bad.kind === 'unknown' ? didYouMean(bad.token, [...(allowed.flags ?? []), ...(allowed.values ?? [])]) : null;
   return `${bad.message}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm ${command} --help\` to see supported options.`;
-}
-
-/** `--flag` names in a usage text; a following `<x>`, `N`/`DIR`-style word or number marks it as taking a value. */
-const USAGE_OPTION = /(?<![\w-])(--[a-z][\w-]*)(?:[ =](<[^>]*>|[A-Z][A-Z0-9_]*\b|\d[\w.]*))?/g;
-const SHELL_SAFE = /^[\w./:@,=+-]+$/;
-
-function quoteToken(token: string): string {
-  return `"${token.length > 60 ? `${token.slice(0, 57)}...` : token}"`;
-}
-
-/**
- * Say what was wrong with a verb's arguments, read against the usage text the
- * verb prints anyway, so the reason cannot drift from the documented forms.
- * In order: an option the usage never names (with the nearest one it does
- * name), a value option at the end with no value, an option given twice, a
- * first word the usage never mentions (with the nearest subcommand), and
- * otherwise a plain "these arguments match no form". A word that appears
- * anywhere in the usage is never called unknown, so free positionals (ids,
- * goals) are not misreported. When a typo has one clear correction the line
- * ends with the corrected command; otherwise it points at `--help`.
- */
-export function usageRefusalReason(command: string, args: readonly string[], usage: string): string {
-  const named = new Set<string>(), takesValue = new Map<string, string>();
-  for (const m of usage.matchAll(USAGE_OPTION)) {
-    named.add(m[1]!);
-    if (m[2] && !takesValue.has(m[1]!)) takesValue.set(m[1]!, m[2]);
-  }
-  const help = `Run \`phm ${command} --help\` for the accepted forms.`;
-  const corrected = (index: number, replacement: string): string =>
-    args.every(arg => SHELL_SAFE.test(arg))
-      ? `Run \`phm ${command} ${args.map((arg, i) => (i === index ? replacement : arg)).join(' ')}\`.`
-      : help;
-  const seen = new Set<string>();
-  for (let i = 0; i < args.length; i++) {
-    const token = args[i]!;
-    if (token === '--') break;
-    if (!looksLikeOptionToken(token)) continue;
-    const name = token.includes('=') ? token.slice(0, token.indexOf('=')) : token;
-    if (!named.has(name) && name.startsWith('--')) {
-      const near = didYouMean(name, [...named]);
-      return `unknown option ${quoteToken(name)}${near ? ` (did you mean ${near}?)` : ''}. ${near ? corrected(i, token.replace(name, near)) : help}`;
-    }
-    if (takesValue.has(name) && !token.includes('=')) {
-      if (i + 1 >= args.length) return `option ${name} needs a value, as in \`${name} ${takesValue.get(name)}\`. ${help}`;
-      i++;
-    }
-    if (seen.has(name)) return `option ${name} was given more than once. ${help}`;
-    seen.add(name);
-  }
-  const first = args[0];
-  if (first !== undefined && !looksLikeOptionToken(first) && !new RegExp(`(?<![\\w-])${escapeRegExp(first)}(?![\\w-])`).test(usage)) {
-    const verbs = usageSubcommands(command, usage);
-    const near = verbs.length ? didYouMean(first, verbs) : null;
-    const lead = verbs.length ? `unknown subcommand ${quoteToken(first)}` : `unexpected argument ${quoteToken(first)}`;
-    return `${lead}${near ? ` (did you mean ${near}?)` : ''}. ${near ? corrected(0, near) : help}`;
-  }
-  if (args.length === 0) {
-    const verbs = usageSubcommands(command, usage);
-    if (verbs.length === 1) return `\`phm ${command}\` needs a subcommand. Run \`phm ${command} ${verbs[0]}\`.`;
-    if (verbs.length > 1) return `\`phm ${command}\` needs a subcommand: one of ${verbs.join(', ')}. ${help}`;
-    return `\`phm ${command}\` needs more arguments. ${help}`;
-  }
-  return `these arguments match none of the forms below: ${args.map(quoteToken).join(' ')}. ${help}`;
-}
-
-/** The subcommands a usage text shows after `phm <command>`, as `phm x verb` or `phm x <a|b|c>`. */
-function usageSubcommands(command: string, usage: string): string[] {
-  const verbs = new Set<string>();
-  for (const m of usage.matchAll(new RegExp(`(?:phm|ashlr) ${escapeRegExp(command)} (?:([a-z][\\w-]*)|<([a-z][\\w|-]*\\|[\\w|-]*)>)`, 'g'))) {
-    for (const verb of m[1] ? [m[1]] : m[2]!.split('|')) if (verb) verbs.add(verb);
-  }
-  return [...verbs];
-}
-
-/** An option token, but not a negative number such as `-5`. */
-function looksLikeOptionToken(token: string): boolean {
-  return looksLikeOption(token) && !/^-\d/.test(token);
-}
-
-/**
- * Refuse a verb's arguments on stderr: an `error:` line naming what was wrong
- * (from `usageRefusalReason`, or `reason` when the verb already knows it),
- * then the verb's usage. Returns the usage exit code, 2, so a call site reads
- * `return refuseUsage('pools', args, POOLS_USAGE);`. `write` replaces
- * stderr for verbs that take an injected error writer.
- */
-export function refuseUsage(
-  command: string, args: readonly string[], usage: string,
-  { reason, write }: { reason?: string; write?: (text: string) => void } = {},
-): 2 {
-  const line = scrubSecrets(reason ?? usageRefusalReason(command, args, usage));
-  if (write) { write(`error: ${line}`); write(usage); return 2; }
-  reportCliError(line);
-  console.error(usage);
-  return 2;
 }
 
 export function cliErrorMessage(error: unknown): string {

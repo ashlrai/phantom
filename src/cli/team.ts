@@ -5,7 +5,6 @@
 import { userInfo } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { refuseUsage } from './errors.js';
 import { addTeamPerson, DirectoryInputError, DirectoryRefusedError, OWNER_ONLY, removeTeamPerson, teamDirectory } from '../core/teams/directory.js';
 import { memberRunningJobs } from '../core/teams/running-jobs.js';
 import { shareTotal, TEAM_SCHEMA, toMember } from '../shared/team-directory.js';
@@ -284,7 +283,7 @@ export async function cmdTeam(argv: string[], deps: TeamDeps = {}): Promise<numb
       }
       default:
         if (json) { console.error(JSON.stringify({ schema: TEAM_SCHEMA, version: 1, error: `Unknown team command '${sub}'.`, refused: false })); return 2; }
-        return refuseUsage('team', [sub, ...rest], USAGE);
+        console.error(USAGE); return 2;
     }
   } catch (err) {
     // Directory verbs keep their redacted operational message; every other verb
