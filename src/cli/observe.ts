@@ -1,7 +1,7 @@
 /**
  * `phm observe` prints the human observe snapshot. Read-only.
  */
-import { parsePullExport } from '../core/observe/pulls.js';
+import { PULL_EXPORT_UNREADABLE, parsePullExport } from '../core/observe/pulls.js';
 import { readJsonFile, readObserveSession, readObserveSnapshot } from '../core/observe/read.js';
 
 const USAGE = `phm observe [--json] [--human-steps <file>] [--bottlenecks <file>] [--prs <file>] [--days <n>] [--claim-minutes <n>]
@@ -71,7 +71,7 @@ export async function cmdObserve(args: string[]): Promise<number> {
   const pullsFile = flag(rest, '--prs');
   const parsed = pullsFile ? parsePullExport(await readJsonFile(pullsFile)) : null;
   if (pullsFile && !parsed) {
-    if (json) emit({ ok: false, error: 'Pull export could not be read' }); else console.error('Pull export could not be read');
+    if (json) emit({ ok: false, error: PULL_EXPORT_UNREADABLE }); else console.error(PULL_EXPORT_UNREADABLE);
     return 1;
   }
   const snapshot = await readObserveSnapshot({

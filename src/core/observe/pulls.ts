@@ -143,3 +143,8 @@ export function parsePullExport(raw: unknown): { pulls: PullFact[]; complete: bo
   }
   return { pulls, complete: body?.['complete'] !== false && body?.['truncated'] !== true };
 }
+
+/** Shared refusal for an unreadable `--prs` file: what is wrong, what shape is expected, how to retry. */
+export const PULL_EXPORT_UNREADABLE =
+  'Pull export could not be read: the file is missing, is not valid JSON, or is not a list of pull requests '
+  + '(each row needs repo, number, state and createdAt). Fix: check the path exists, then retry with `--prs /absolute/path/pulls.json`.';

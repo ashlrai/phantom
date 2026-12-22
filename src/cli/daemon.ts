@@ -1208,7 +1208,7 @@ async function cmdDaemonHealth(jsonMode: boolean): Promise<number> {
     return health.healthy ? 0 : 1;
   } catch {
     if (jsonMode) console.log(JSON.stringify({ error: 'daemon-health-unavailable' }));
-    else console.error('error: daemon health is unavailable. No state was changed.');
+    else console.error('error: daemon health is unavailable (its state could not be read). No state was changed. Fix: run `phm daemon doctor`; if it reports stale state, `phm daemon doctor --clear-stale`.');
     return 1;
   }
 }

@@ -39,5 +39,5 @@ export async function cmdLeaderBrief(args: string[]): Promise<number> {
       console.log(json ? JSON.stringify(brief) : lines.join('\n'));
     }
     return 0;
-  } catch { console.error('Leader brief could not be written.'); return 1; }
+  } catch { console.error('Leader brief could not be written: the runs folder or backlog is unreadable, or the --write path is not writable. Fix: run `phm leader --help`, and pass a `--write` path in a folder you own.'); return 1; }
 }

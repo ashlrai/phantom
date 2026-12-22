@@ -102,7 +102,7 @@ export async function cmdDesktop(args: string[], dependencies?: ConsumerInstallD
       let result=await inspectConsumerDesktopUpgrade(upgradeDeps??createConsumerUpgradeDependencies(),{...options,mode:options.mode,requireApp:options.requireApp??false});
       if(options.apply&&result.state==='ready')result=await applyConsumerDesktopUpgrade(result);
       await emit(result);return ['ready','current','upgraded','reverted'].includes(result.state)?0:1;
-    }catch {console.error('Desktop upgrade unavailable.');return 1;}
+    }catch {console.error('Desktop upgrade unavailable: the install result could not be read. Fix: run `phm desktop --help`, and reinstall with the desktop installer if it persists.');return 1;}
   }
   let observed: ConsumerInstallResult;
   try {

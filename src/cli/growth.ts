@@ -3,6 +3,7 @@
  * Read-only. A series with no ledger is `no-data-source`, never a made-up line.
  */
 import { isAbsolute } from 'node:path';
+import { PULL_EXPORT_UNREADABLE } from '../core/observe/pulls.js';
 import { readGrowthReport } from '../core/growth/read.js';
 import { isGrowthRange, type GrowthRange, type GrowthReport } from '../core/growth/series.js';
 
@@ -61,7 +62,7 @@ export async function cmdGrowth(args: string[]): Promise<number> {
   }
   const report = await readGrowthReport({ range, pullsFile });
   if (!report) {
-    console.error('Pull export could not be read');
+    console.error(PULL_EXPORT_UNREADABLE);
     return 1;
   }
   if (json) console.log(JSON.stringify(report, null, 2));

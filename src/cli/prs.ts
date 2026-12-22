@@ -131,7 +131,7 @@ export async function cmdPrs(args: string[]): Promise<number> {
   }
   if (!/^ashlrai\/[A-Za-z0-9_.-]+$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..') || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 || !json) { console.error(usage); return 2; }
   const list = await run(tmpdir(), 'gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', 'number,headRefName,headRefOid,baseRefName,mergeable,statusCheckRollup,createdAt']);
-  if (!ok(list)) { console.error('prs triage: GitHub read failed'); return 1; }
+  if (!ok(list)) { console.error('prs triage: `gh pr list` failed, so no PRs could be read. Fix: run `gh auth status` (then `gh auth login` if signed out), confirm you can see the repo, then retry.'); return 1; }
   try {
     const rows: Array<{ number: number; headRefName: string; headRefOid: string; baseRefName: string; mergeable: string; createdAt: string; statusCheckRollup: Array<{ status?: string; conclusion?: string; state?: string }> | null }> = JSON.parse(list.stdout);
     if (!Array.isArray(rows)) throw new Error('invalid');
@@ -152,5 +152,5 @@ export async function cmdPrs(args: string[]): Promise<number> {
     for (const pr of prs) counts[pr.verdict]!++;
     console.log(JSON.stringify({ schema: 'prs.triage.v1', repo, generatedAt: new Date(now).toISOString(), complete: rows.length < limit, counts, prs }));
     return 0;
-  } catch { console.error('prs triage: invalid response or inspection failed'); return 1; }
+  } catch { console.error('prs triage: GitHub answered, but a PR could not be inspected (unexpected response or a failed git step). Fix: retry with a smaller `--limit 20`; if it repeats, run `gh pr list --repo ' + repo + ' --limit 1` to check access.'); return 1; }
 }
