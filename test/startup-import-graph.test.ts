@@ -156,6 +156,17 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(70);
   });
 
+  it('keeps the router outcome ledger and leader network off the lane console and owner mailbox', () => {
+    // parseReadyTsv callers (72 CLI handlers) never read the jobs ledger, and
+    // mailbox readers never deliver: both load their heavy graph on first call.
+    const lane = startupClosure(['src/core/fleet/lane-console.ts']).files;
+    expect(lane, 'router/outcomes.ts is loaded by lane-console startup again').not.toContain('src/core/router/outcomes.ts');
+    expect(lane.size).toBeLessThan(40);
+    const mailbox = startupClosure(['src/core/comms/leader-mailbox.ts']).files;
+    expect(mailbox, 'leader-network-runtime.ts is loaded by leader-mailbox startup again')
+      .not.toContain('src/core/agents/leader-network-runtime.ts');
+  });
+
   it('keeps the outcome, audit and lifecycle readers off phm skills startup', () => {
     // Each skills verb loads its own core graph on first use, so usage and
     // bad-argument paths (and plain `list`) never load the trajectory reader.
