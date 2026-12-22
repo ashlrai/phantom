@@ -85,7 +85,7 @@ import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocatio
 import { USAGE_PING_SEND_FLAG } from '../core/metrics/usage-ping.js';
 import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
-import { cliErrorMessage, reportCliError, unknownChoiceMessage, unknownOptionError } from './errors.js';
+import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
 import type { AshlrConfig, AshlrIndex, IndexedItem, ToolsRegistry, McpRegistry } from '../core/types.js';
 
@@ -1940,7 +1940,7 @@ async function cmdConfig(args: string[]): Promise<void> {
 
   // A typo such as `config gt roots` used to print the summary and exit 0.
   if (subCmd && !['path', 'list', 'show', 'get', 'set'].includes(subCmd)) {
-    die(`${unknownChoiceMessage('config subcommand', subCmd, ['path', 'list', 'show', 'get', 'set', 'effective'], 'phm config --help')}\n${CONFIG_USAGE}`, 2);
+    die(`Unknown config subcommand: ${subCmd}\n${CONFIG_USAGE}`, 2);
   }
 
   const cfg = loadConfig();

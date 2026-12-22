@@ -13,7 +13,6 @@
 
 import { readFileSync, writeFileSync, existsSync, copyFileSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { unknownOptionError } from './errors.js';
 import { resolve, join, dirname, delimiter, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
@@ -146,11 +145,6 @@ async function cmdMcpRun(lazy = false): Promise<number> {
 // ---------------------------------------------------------------------------
 
 async function cmdMcpList(args: string[]): Promise<number> {
-  const usageError = unknownOptionError('mcp list', args, { flags: ['--json'] });
-  if (usageError) {
-    console.error(`error: ${usageError}`);
-    return 2;
-  }
   const jsonMode = args.includes('--json');
 
   // Overlap the three independent inputs: fleet-tool registration (imports the
