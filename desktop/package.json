@@ -1,6 +1,6 @@
 {
   "name": "ashlr-desktop",
-  "version": "4.0.31",
+  "version": "4.0.32",
   "private": true,
   "license": "MIT",
   "description": "Tauri desktop wrapper for Phantom by AshlrAI",
