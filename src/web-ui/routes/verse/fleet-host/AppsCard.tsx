@@ -5,14 +5,18 @@ import { useDocumentVisible, usePollWhileVisible, useSectionVisible } from '../s
 import { APP_CONFIRM_MS, appActionFailureText, postAppAction } from './apps-action.js';
 import { appRows, appActionsFor, appActionConfirmLabel, appActionOutcomeText, type AppAction } from './apps-card-model.js';
 import { appsCardQuery } from './apps-card-query.js';
-import { apiGet, apiPost } from '../../../data/client.js';
+import { ApiError, apiGet, apiPost } from '../../../data/client.js';
 import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
-import { appRecoveryRow } from './apps-recovery-row-model.js';
+import { appRecoveryRow, unknownRecoveryRow } from './apps-recovery-row-model.js';
 import styles from './fleet-host.module.css';
 
 const recoveryQuery = { key: 'fleet-apps-recovery', async fetch(signal?: AbortSignal): Promise<unknown> {
-  try { return await apiGet<unknown>('/api/verse/fleet/apps/recovery', signal); } catch { return null; }
+  try { return await apiGet<unknown>('/api/verse/fleet/apps/recovery', signal); }
+  catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 } };
 
 export function AppsCard({ visible }: { visible: boolean }) {
@@ -60,13 +64,18 @@ export function AppsCard({ visible }: { visible: boolean }) {
     finally { posting.current = false; setBusy(false); refresh(); }
   };
   if (read.data === null) return null;
+  // A failed recovery read is not "no recovery recorded". With an earlier good reading we keep showing it
+  // (read-only, no Retry: a retry is a mutation); with none we say the state is unknown.
+  const recoveryFailed = recovery.status === 'error';
+  const recoveryStale = recoveryFailed && Boolean(recovery.data);
   return <section className={styles.section} aria-label="Managed apps">
     <h3 className={styles.title}>Managed apps</h3>
     {!read.data ? <p className={styles.muted} role="status">{read.status === 'error' ? 'Managed apps are unavailable.' : 'Reading managed apps…'}</p>
       : !read.data.available ? <p className={styles.muted}>App control needs a Phantom source checkout.</p>
       : <>
         {read.status === 'error' ? <p className={styles.muted} role="status">Managed apps could not refresh. Showing the last reading.</p> : null}
-        <ul>{appRows(read.data).map((row) => { const recoveryRow = appRecoveryRow(recovery.status === 'error' ? null : recovery.data, row.app); return <li className={styles.line} key={row.app}>
+        {recoveryStale ? <p className={styles.muted} role="status">Recovery status could not refresh. Showing the last reading.</p> : null}
+        <ul>{appRows(read.data).map((row) => { const found = recoveryFailed && !recovery.data ? unknownRecoveryRow() : appRecoveryRow(recovery.data, row.app); const recoveryRow = recoveryStale ? { ...found, canRetry: false } : found; return <li className={styles.line} key={row.app}>
           <div><span>{row.app}: {row.state}</span>
           <p className={styles.muted} data-tone={recoveryRow.tone}>{recoveryRow.label}{recoveryRow.ageText ? ` · ${recoveryRow.ageText}` : ''}</p></div>
           <div className={styles.actions}>{recoveryRow.canRetry ? <Button size="sm" disabled={busy || !active} aria-label={`Retry recovery ${row.app}`} onClick={() => { void retry(row.app); }}>Retry recovery</Button> : null}{appActionsFor(row).map((action) => <Button size="sm" key={action}
