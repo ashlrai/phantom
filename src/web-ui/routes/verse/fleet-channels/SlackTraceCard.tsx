@@ -20,7 +20,7 @@ export function SlackTraceCard({ visible, nowMs }: { visible: boolean; nowMs: nu
   if (read.data === undefined) {
     return <p className={styles.message} role="status">{read.status === 'error' ? 'Slack request trace is unavailable.' : 'Reading Slack request trace…'}</p>;
   }
-  return <SlackTraceBody view={read.data} nowMs={nowMs} board={board.data ?? null} />;
+  return <SlackTraceBody view={read.data} nowMs={nowMs} board={board.data ?? null} stale={read.status === 'error'} />;
 }
 
 const OWNED = ['ASSIGNED', 'RUNNING', 'VERIFIED'];
@@ -35,13 +35,16 @@ function WorkCell({ cell }: { cell: SlackWorkCell }) {
 }
 
 /** `board` (work-board response) is optional; without it the Work column is omitted. */
-export function SlackTraceBody({ view, nowMs, board }: { view: SlackTraceView; nowMs: number; board?: unknown }) {
+export function SlackTraceBody({ view, nowMs, board, stale = false }: { view: SlackTraceView; nowMs: number; board?: unknown; stale?: boolean }) {
   const withWork = board !== undefined;
   const when = (iso: string) => Number.isFinite(Date.parse(iso)) ? formatRelative(iso, nowMs) : iso;
   return <section className={styles.root} aria-label="Slack request trace" data-testid="slack-trace">
     <strong>Slack request trace</strong>
     <StatusEvidenceButton />
     <p className={styles.header}>{view.header}{view.asOf && <> · as of {when(view.asOf)}</>}</p>
+    {stale && <p className={styles.notice} role="status">
+      {Number.isFinite(Date.parse(view.asOf)) ? `Slack request trace could not be refreshed. Showing the reading from ${when(view.asOf)}.` : 'Slack request trace could not be refreshed. Showing the last reading.'}
+    </p>}
     {!view.complete && view.total > 0 && <p className={styles.notice} role="status">Counts may be undercounted: {view.total} requests seen.</p>}
     {view.truncated && <p className={styles.message}>Showing the newest {view.rows.length} requests.</p>}
     {view.rows.length > 0 && <table aria-label="Slack request rows">
