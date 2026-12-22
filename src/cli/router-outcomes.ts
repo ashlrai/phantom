@@ -3424,7 +3424,7 @@ export async function cmdRouterOutcomes(
     if (parsed.runsDir !== undefined) opts.runsDir = parsed.runsDir;
     if (parsed.lane !== undefined) opts.lane = parsed.lane;
     result = await read(opts);
-  } catch { console.error('Router outcomes unavailable.'); return 1; }
+  } catch { console.error('Router outcomes unavailable: the run ledger could not be read. Fix: check the folder exists (`ls ~/.ashlr-runs`) or pass `--runs-dir <path>`, then retry.'); return 1; }
   const report = buildRouterOutcomesReport(result, parsed.limit);
   console.log(parsed.json ? JSON.stringify(report) : routerOutcomeLines(report).join('\n'));
   return result.state === 'read' || result.state === 'missing' ? 0 : 1;

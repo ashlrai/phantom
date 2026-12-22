@@ -4,6 +4,8 @@ const usage = 'phm library [--json|--text] [--kind file|media|memory|message|con
 const showUsage = 'phm library show <id> [--json]';
 /** Reader seams so tests drive the CLI from fixtures. */
 export interface LibraryCliDeps { read?: typeof readLibrary; readItem?: typeof readLibraryItem }
+/** Why the read failed and the command that shows which source is at fault. */
+const LIBRARY_UNAVAILABLE = 'Library unavailable: a source (memory, messages or files) could not be read. Fix: run `phm doctor` to see which local store is damaged, then retry.';
 const size = (bytes: number | null): string => bytes === null ? 'size unknown' : `${bytes} bytes`;
 const row = (item: LibraryItem): string =>
   `${item.title} (${item.kind})\n  ${item.source} · by ${item.owner ?? 'unknown'} · ${item.asOf} · ${size(item.size)}\n  ${item.preview}`;
@@ -22,7 +24,7 @@ async function show(args: string[], deps: LibraryCliDeps): Promise<number> {
     else console.log(result.unavailable.length ? `Not found. Unavailable sources: ${result.unavailable.join(', ')}.` : 'No Library item has that id.');
     if (!json && (result.skippedRows ?? 0) > 0) console.log(`Skipped ${result.skippedRows} damaged bus record${result.skippedRows === 1 ? '' : 's'}.`);
     return result.item ? 0 : 1;
-  } catch { console.error('Library unavailable. Try again.'); return 1; }
+  } catch { console.error(LIBRARY_UNAVAILABLE); return 1; }
 }
 export async function cmdLibrary(args: string[], deps: LibraryCliDeps = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h', 'help'].includes(args[0]!)) {
@@ -67,5 +69,5 @@ export async function cmdLibrary(args: string[], deps: LibraryCliDeps = {}): Pro
       if ((snapshot.skippedRows ?? 0) > 0) console.log(`Skipped ${snapshot.skippedRows} damaged bus record${snapshot.skippedRows === 1 ? '' : 's'}.`);
     }
     return 0;
-  } catch { console.error('Library unavailable. Try again.'); return 1; }
+  } catch { console.error(LIBRARY_UNAVAILABLE); return 1; }
 }

@@ -16,8 +16,8 @@ export async function cmdRegistryGraph(options: GraphStatusOptions, json: boolea
     return graph.complete ? 0 : 1;
   } catch {
     // Read failures may carry private paths or input fragments.
-    if (json) console.log(JSON.stringify({ error: 'Graph sources unavailable' }));
-    else console.error('Graph sources unavailable');
+    if (json) console.log(JSON.stringify({ error: 'Graph sources unavailable: a declaration or catalog file could not be read. Fix: run `phm doctor`, or `git status` in a source checkout to find a damaged file, then retry.' }));
+    else console.error('Graph sources unavailable: a declaration or catalog file could not be read. Fix: run `phm doctor`, or `git status` in a source checkout to find a damaged file, then retry.');
     return 1;
   }
 }

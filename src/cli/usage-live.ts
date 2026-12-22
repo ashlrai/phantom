@@ -57,7 +57,7 @@ export async function cmdUsageLive(args: string[], deps: UsageLiveDeps = {}): Pr
     const opened = await openUsageBrowserSession({ home, headed, launch: deps.launch });
     if (opened.ok) session = opened.session;
     else if (opened.reason === 'profile-refused') { console.error('Usage browser profile path refused.'); return 1; }
-    else console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official readouts only.');
+    else console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official readouts only. Fix: `npm install -g playwright && npx playwright install chromium`, then retry.');
   }
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? abortableSleep;

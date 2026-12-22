@@ -105,7 +105,7 @@ export async function cmdAutopilot(argv: string[]): Promise<number> {
       try {
         numbers = (await listOwnedPrs(repo, await readViewer(), opts.ownedPrefixes)).filter((n) => !finished.has(n) || args.includes('--watch'));
       } catch (err) {
-        console.error(`! could not list open PRs: ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`! could not list open PRs: ${err instanceof Error ? err.message : String(err)}. Fix: run \`gh auth status\` (then \`gh auth login\`) and retry; the sweep continues with no PRs.`);
         numbers = [];
       }
       if (!json && !numbers.length) console.log(`-> ${repo}: no open autopilot PRs`);

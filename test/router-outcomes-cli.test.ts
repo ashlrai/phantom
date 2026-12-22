@@ -155,7 +155,7 @@ describe('phm router outcomes', () => {
   it('exits 1 when the ledger read itself fails', async () => {
     const h = harness(async () => { throw new Error('boom'); });
     expect(await cmdRouterOutcomes(['--json'], h.readFn)).toBe(1);
-    expect(h.errs()).toContain('Router outcomes unavailable.');
+    expect(h.errs()).toContain('Router outcomes unavailable: the run ledger could not be read. Fix:');
   });
 
   it.each([

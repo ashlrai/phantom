@@ -66,7 +66,7 @@ export async function cmdVerseRemote(args: string[], doctorDeps?: RemoteDoctorDe
     const response = await callAdmin({ action, subject: id, scope });
     if (!response.ok) return 1;
     if (!isRemoteRecord(response.value) || !('code' in response.value)) {
-      console.error('Invitation unavailable. Is the remote gateway running on this Mac?'); return 1;
+      console.error(`Invitation unavailable: the remote gateway did not return a code. Fix: check it with \`${REMOTE_STATUS}\` and start the phone gateway on this Mac if it is down, then retry.`); return 1;
     }
     const invite = response.value as { code: string; expiresAt: number };
     console.log(`One-use pairing code: ${invite.code}`);

@@ -48,8 +48,8 @@ export async function cmdRadar(args: string[]): Promise<number> {
     else for (const result of results) console.log(JSON.stringify(result));
     return ok ? 0 : 1;
   } catch {
-    if (json) emit({ ok: false, error: 'Radar catalogue or local state unavailable. See docs/RADAR.md.' });
-    else console.error('Radar catalogue or local state unavailable. See docs/RADAR.md.');
+    if (json) emit({ ok: false, error: 'Radar catalogue or local state unavailable: the source list or saved snapshots could not be read. Fix: run `phm radar list` to check the catalogue; see docs/RADAR.md.' });
+    else console.error('Radar catalogue or local state unavailable: the source list or saved snapshots could not be read. Fix: run `phm radar list` to check the catalogue; see docs/RADAR.md.');
     return 1;
   }
 }
