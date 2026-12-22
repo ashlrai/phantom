@@ -42,11 +42,12 @@
  * (approving), `send-prompt`, and the post-PR loop's Auto-fix — which the
  * operator switched on for that agent — each refused at the agent's cap.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { passesMutationGate, sendJson } from '../web/api-http-helpers.js';
+import { InvalidRequest, invalidRequest as invalid, readStrictJsonBody, readStrictQuery } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import { withFolderIo } from './folder-io.js';
 import { GitOpError, openPullRequest } from './git-ops.js';
@@ -303,12 +304,6 @@ export async function agentSpendCapRefusal(sessionId: string): Promise<string | 
 // Validation
 // ===========================================================================
 
-class InvalidRequest extends Error {}
-
-function invalid(message: string): never {
-  throw new InvalidRequest(message);
-}
-
 async function physical(path: string): Promise<string> {
   try {
     return await realpath(path);
@@ -343,39 +338,6 @@ async function checkedRoot(raw: unknown): Promise<string> {
     throw new AgentActionError(409, 'VERSE_GIT_REFUSED', 'That folder is not part of any chat or project in Phantom.');
   }
   return resolvePath(expanded);
-}
-
-function readQuery(req: IncomingMessage, allowed: readonly string[]): URLSearchParams {
-  let params: URLSearchParams;
-  try {
-    params = new URL(req.url ?? '/', 'http://localhost').searchParams;
-  } catch {
-    invalid('invalid query string');
-  }
-  for (const key of new Set(params.keys())) {
-    if (!allowed.includes(key)) invalid(`unknown query parameter: ${key}`);
-    if (params.getAll(key).length > 1) invalid(`${key} was given more than once`);
-  }
-  return params;
-}
-
-async function readJsonBody(req: IncomingMessage, allowed: readonly string[]): Promise<Record<string, unknown>> {
-  let text: string;
-  try {
-    text = await readBody(req, BODY_MAX_BYTES);
-  } catch {
-    invalid('request body is too large');
-  }
-  let parsed: unknown;
-  try {
-    parsed = text.trim() === '' ? {} : JSON.parse(text);
-  } catch {
-    invalid('body must be JSON');
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) invalid('body must be a JSON object');
-  const body = parsed as Record<string, unknown>;
-  for (const key of Object.keys(body)) if (!allowed.includes(key)) invalid(`unknown body key: ${key}`);
-  return body;
 }
 
 function optBool(body: Record<string, unknown>, key: string): boolean | undefined {
@@ -751,23 +713,23 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
   try {
     if (method === 'GET') {
       if (parts.length === 0) {
-        readQuery(req, []);
+        readStrictQuery(req, []);
         sendJson(res, 200, await boardResponse());
         return true;
       }
       if (parts.length === 1 && parts[0] === 'config') {
-        const q = readQuery(req, ['root']);
+        const q = readStrictQuery(req, ['root']);
         const root = await checkedRoot(q.get('root'));
         sendJson(res, 200, await readWorkspaceConfig(root));
         return true;
       }
       if (parts.length === 2 && parts[1] === 'checks') {
-        const q = readQuery(req, ['fresh']);
+        const q = readStrictQuery(req, ['fresh']);
         sendJson(res, 200, await checksFor(parts[0]!, q.get('fresh') === '1'));
         return true;
       }
       if (parts.length === 4 && parts[1] === 'scripts' && parts[3] === 'log') {
-        readQuery(req, []);
+        readStrictQuery(req, []);
         const agent = await agentOr404(parts[0]!);
         const run = agent.scripts.find((r) => r.id === parts[2]);
         if (!run || !RUN_ID_RE.test(run.id)) throw new AgentActionError(404, 'AGENT_NO_SCRIPT', 'No such run.');
@@ -788,20 +750,20 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
     await refreshLiveDeps();
 
     if (parts.length === 1 && parts[0] === 'workspaces') {
-      const body = await readJsonBody(req, ['root', 'title', 'name', 'planFirst', 'spendCapUsd', 'autoFix', 'autoMerge']);
+      const body = await readStrictJsonBody(req, ['root', 'title', 'name', 'planFirst', 'spendCapUsd', 'autoFix', 'autoMerge'], BODY_MAX_BYTES);
       const out = await createWorkspace(body);
       boardCache = null;
       sendJson(res, out.status, out.payload);
       return true;
     }
     if (parts.length === 1 && parts[0] === 'chat') {
-      const body = await readJsonBody(req, ['sessionId', 'title', 'planFirst', 'spendCapUsd', 'autoFix', 'autoMerge']);
+      const body = await readStrictJsonBody(req, ['sessionId', 'title', 'planFirst', 'spendCapUsd', 'autoFix', 'autoMerge'], BODY_MAX_BYTES);
       const out = await adoptChat(body);
       sendJson(res, out.status, out.payload);
       return true;
     }
     if (parts.length === 1 && parts[0] === 'bulk') {
-      const body = await readJsonBody(req, ['action', 'ids']);
+      const body = await readStrictJsonBody(req, ['action', 'ids'], BODY_MAX_BYTES);
       sendJson(res, 200, await bulk(body));
       return true;
     }
@@ -811,7 +773,7 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
     const verb = parts[1];
     if (!id || !verb) return false;
     if (id.startsWith('chat:') && verb === 'resolve' && parts.length === 2) {
-      await readJsonBody(req, []);
+      await readStrictJsonBody(req, [], BODY_MAX_BYTES);
       const sessionId = id.slice(5);
       const session = SESSION_ID_RE.test(sessionId) ? deps.engine()?.getSession(sessionId) : null;
       if (!session) throw new AgentActionError(404, 'VERSE_SESSION_NOT_FOUND', 'No such chat.');
@@ -826,10 +788,10 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
     if (parts.length === 2) {
       switch (verb) {
         case 'bind':
-          payload = await bind(agent, await readJsonBody(req, ['sessionId', 'prompt']));
+          payload = await bind(agent, await readStrictJsonBody(req, ['sessionId', 'prompt'], BODY_MAX_BYTES));
           break;
         case 'discard': {
-          await readJsonBody(req, []);
+          await readStrictJsonBody(req, [], BODY_MAX_BYTES);
           if (agent.sessionId) throw new AgentActionError(409, 'AGENT_BOUND', 'This agent has a chat: archive it instead.');
           if (agent.workspace && !agent.archived) await archiveAgent(ad, agent, 'manual', null);
           await deps.store().remove(agent.id);
@@ -837,10 +799,10 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
           break;
         }
         case 'settings':
-          payload = { agent: await updateSettings(agent, await readJsonBody(req, ['autoFix', 'autoMerge', 'spendCapUsd', 'pinned', 'title'])) };
+          payload = { agent: await updateSettings(agent, await readStrictJsonBody(req, ['autoFix', 'autoMerge', 'spendCapUsd', 'pinned', 'title'], BODY_MAX_BYTES)) };
           break;
         case 'plan': {
-          const body = await readJsonBody(req, ['action', 'text']);
+          const body = await readStrictJsonBody(req, ['action', 'text'], BODY_MAX_BYTES);
           const action = body['action'];
           if (action !== 'approve' && action !== 'discard') invalid('action must be approve or discard');
           const text = body['text'];
@@ -849,16 +811,16 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
           break;
         }
         case 'send-prompt': {
-          await readJsonBody(req, []);
+          await readStrictJsonBody(req, [], BODY_MAX_BYTES);
           if (!agent.pendingPrompt) throw new AgentActionError(409, 'AGENT_NO_PROMPT', 'There is no held prompt to send.');
           payload = { agent: await sendFirstPrompt(ad, agent, agent.pendingPrompt) };
           break;
         }
         case 'scripts':
-          payload = await runScript(agent, await readJsonBody(req, ['kind', 'index']));
+          payload = await runScript(agent, await readStrictJsonBody(req, ['kind', 'index'], BODY_MAX_BYTES));
           break;
         case 'pr': {
-          const body = await readJsonBody(req, ['title', 'body', 'draft']);
+          const body = await readStrictJsonBody(req, ['title', 'body', 'draft'], BODY_MAX_BYTES);
           if (!agent.workspace || agent.archived) throw new AgentActionError(409, 'AGENT_NO_WORKSPACE', 'This agent has no workspace to open a PR from.');
           const title = optTitle(body, false) ?? agent.title;
           const prBody = body['body'];
@@ -873,17 +835,17 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
           break;
         }
         case 'archive': {
-          await readJsonBody(req, []);
+          await readStrictJsonBody(req, [], BODY_MAX_BYTES);
           const config = agent.workspace ? (await readWorkspaceConfig(agent.workspace.rootPath)).config : null;
           payload = { agent: await archiveAgent(ad, agent, 'manual', config) };
           break;
         }
         case 'restore':
-          await readJsonBody(req, []);
+          await readStrictJsonBody(req, [], BODY_MAX_BYTES);
           payload = { agent: await restoreWorkspaceAgent(agent.id) };
           break;
         case 'resolve': {
-          await readJsonBody(req, []);
+          await readStrictJsonBody(req, [], BODY_MAX_BYTES);
           const session = agent.sessionId ? deps.engine()?.getSession(agent.sessionId) : null;
           payload = {
             agent: await deps.store().update(agent.id, (a) => ({ ...a, resolvedFailureTurn: session?.turnCount ?? a.resolvedFailureTurn })),
@@ -894,7 +856,7 @@ export const handleAgentsApi: ApiModule = async (ctx: VerseApiContext, req, res,
           return false;
       }
     } else if (parts.length === 4 && verb === 'scripts' && parts[3] === 'stop') {
-      await readJsonBody(req, []);
+      await readStrictJsonBody(req, [], BODY_MAX_BYTES);
       const run = agent.scripts.find((r) => r.id === parts[2]);
       if (!run) throw new AgentActionError(404, 'AGENT_NO_SCRIPT', 'No such run.');
       ad.launcher.stop(run.id);

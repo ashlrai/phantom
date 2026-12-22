@@ -79,7 +79,7 @@ import {
 } from '../fleet/build-stale.js';
 import { daemonServiceInstallOptions } from '../daemon/service-config.js';
 import { generateServiceDefinition, serviceStatus } from '../daemon/service.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { passesMutationGate, sendJson } from '../web/api-http-helpers.js';
 import { buildControlEssentials, type ControlEssentials } from '../web/control.js';
 import type { CachedFleetStatus } from '../web/fleet-status-cache.js';
 import type { ReadProjectionReader } from '../web/read-projections.js';
@@ -103,7 +103,7 @@ import {
 } from '../daemon/pause.js';
 import { getCachedRollup } from '../observability/rollup.js';
 import type { ActivityRollup } from '../types.js';
-import { sendInvalid } from './api-http.js';
+import { readJsonBody, sendInvalid } from './api-http.js';
 import {
   checkGuardedPath,
   checkGuardedPathAsync,
@@ -300,32 +300,6 @@ const ERROR_STATUS: Record<VerseControlErrorCode, 400 | 409 | 413 | 503> = {
 
 function sendError(res: ServerResponse, code: VerseControlErrorCode, error: string): void {
   sendJson(res, ERROR_STATUS[code], { code, error });
-}
-
-/** readBody() + JSON.parse with the contract's error shape. Null after responding. */
-async function readJsonBody(
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendError(res, 'VERSE_TOO_LARGE', 'request body too large');
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (!isRecord(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed;
 }
 
 /** Read one query parameter off a request URL. Never throws. */

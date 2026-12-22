@@ -20,7 +20,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import {
   BROWSER_POLL_MAX_WAIT_MS,
@@ -53,8 +53,7 @@ import { firstPendingFolder } from './folder-io.js';
 import { discoverDevServers, sessionRoots } from './preview.js';
 import { getVerseEngine } from './verse-api.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
-import { queryOf } from './api-http.js';
-import { isRecord } from '../util/is-record.js';
+import { queryOf, readJsonObject } from './api-http.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 /** A screenshot answer: an 8 MB image as base64 plus the envelope. */
@@ -70,28 +69,6 @@ export function setBrowserDevServerListerForTest(next: BrowserMcpDeps['devServer
 function invalid(res: ServerResponse, error: string): true {
   sendJson(res, 400, { code: 'VERSE_INVALID', error });
   return true;
-}
-
-async function readJsonObject(req: IncomingMessage, res: ServerResponse, maxBytes: number): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req, maxBytes);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    invalid(res, 'body must be JSON');
-    return null;
-  }
-  if (!isRecord(parsed)) {
-    invalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed;
 }
 
 function onlyKeys(body: Record<string, unknown>, allowed: readonly string[]): string | null {

@@ -27,8 +27,9 @@
  * installed Ollama tag. Nothing here spends: status commands and loopback
  * GETs only, and Launch/toggle open a visible Terminal the operator drives.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readBody, sendJson } from '../web/api-http-helpers.js';
+import type { ServerResponse } from 'node:http';
+import { sendJson } from '../web/api-http-helpers.js';
+import { readJsonBody } from './api-http.js';
 import { resolveLlamaServerOrigin } from '../local-runtime/llama/config.js';
 import type { AshlrConfig } from '../types.js';
 import type { ApiModule } from './api-modules.js';
@@ -117,37 +118,6 @@ export function warmVerseApps(cfg: AshlrConfig): Promise<void> {
   });
 }
 
-async function readStrictBody(
-  req: IncomingMessage,
-  res: ServerResponse,
-  allowed: readonly string[],
-): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid JSON body' });
-    return null;
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    sendJson(res, 400, { code: 'VERSE_INVALID', error: 'body must be a JSON object' });
-    return null;
-  }
-  const unknown = Object.keys(parsed).filter((key) => !allowed.includes(key));
-  if (unknown.length > 0) {
-    sendJson(res, 400, { code: 'VERSE_INVALID', error: `unknown field: ${unknown[0]!.slice(0, 64)}` });
-    return null;
-  }
-  return parsed as Record<string, unknown>;
-}
-
 function sendAction(res: ServerResponse, result: AppsActionResult): void {
   if (result.ok) sendJson(res, result.status, result.body);
   else sendJson(res, result.status, { code: result.code, error: result.error });
@@ -177,7 +147,7 @@ export const handleAppsApi: ApiModule = async (ctx, req, res, path, method) => {
       sendJson(res, 405, { error: `method not allowed: ${method} ${path}` });
       return true;
     }
-    const body = await readStrictBody(req, res, []);
+    const body = await readJsonBody(req, res, { allowedKeys: [], keyNoun: 'field' });
     if (!body) return true;
     sendJson(res, 200, await service.refresh());
     return true;
@@ -195,7 +165,7 @@ export const handleAppsApi: ApiModule = async (ctx, req, res, path, method) => {
   const [, appId, verb] = match;
 
   if (verb === 'toggle') {
-    const body = await readStrictBody(req, res, ['enabled', 'confirm']);
+    const body = await readJsonBody(req, res, { allowedKeys: ['enabled', 'confirm'], keyNoun: 'field' });
     if (!body) return true;
     // `confirm: true` is the page's statement that the operator saw both
     // commands; a body without it never changes another app's settings.
@@ -211,7 +181,7 @@ export const handleAppsApi: ApiModule = async (ctx, req, res, path, method) => {
     return true;
   }
 
-  const body = await readStrictBody(req, res, ['root', 'via', 'model']);
+  const body = await readJsonBody(req, res, { allowedKeys: ['root', 'via', 'model'], keyNoun: 'field' });
   if (!body) return true;
   const root = body['root'];
   if (typeof root !== 'string' || root.length === 0 || root.length > 4096) {

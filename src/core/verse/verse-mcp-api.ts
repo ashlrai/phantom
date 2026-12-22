@@ -38,6 +38,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { readBody, sendJson } from '../web/api-http-helpers.js';
+import { readJsonObject } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import { browserMcpDepsFor } from './browser-api.js';
 import { getTerminalManager, killSwitchEngagedAsync, TERMINAL_TAB_ID_RE, type TerminalManager } from './terminal.js';
@@ -86,7 +87,6 @@ import {
 } from './verse-mcp-types.js';
 import { VERSE_SESSION_ID_RE } from './verse-stream.js';
 import type { VerseSession } from './types.js';
-import { isRecord } from '../util/is-record.js';
 
 const SMALL_BODY_BYTES = 16 * 1024;
 const MCP_BODY_BYTES = 256 * 1024;
@@ -131,25 +131,9 @@ function writeRaw(res: ServerResponse, status: number, body?: unknown, extra: Re
   res.end(JSON.stringify(body));
 }
 
-async function readJsonObject(req: IncomingMessage, res: ServerResponse, allowed: readonly string[]): Promise<Record<string, unknown> | null> {
-  let raw: string;
-  try {
-    raw = await readBody(req, SMALL_BODY_BYTES);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    invalid(res, 'body must be JSON');
-    return null;
-  }
-  if (!isRecord(parsed)) {
-    invalid(res, 'body must be a JSON object');
-    return null;
-  }
+async function readBodyFields(req: IncomingMessage, res: ServerResponse, allowed: readonly string[]): Promise<Record<string, unknown> | null> {
+  const parsed = await readJsonObject(req, res, SMALL_BODY_BYTES);
+  if (!parsed) return null;
   for (const key of Object.keys(parsed)) {
     if (!allowed.includes(key)) {
       invalid(res, `unknown field: ${key.slice(0, 40)}`);
@@ -369,7 +353,7 @@ export const handleVerseMcpApi: ApiModule = async (_ctx, req, res, path, method)
       return true;
     }
     if (method !== 'POST' || path !== VERSE_MCP_GRANT_PATH) return false;
-    const body = await readJsonObject(req, res, ['sessionId', 'terminal', 'browser', 'browserScript', 'computer', 'computerApps']);
+    const body = await readBodyFields(req, res, ['sessionId', 'terminal', 'browser', 'browserScript', 'computer', 'computerApps']);
     if (!body) return true;
     const patch = parseGrantPatch(body);
     if (typeof patch === 'string') return invalid(res, patch);
@@ -395,7 +379,7 @@ export const handleVerseMcpApi: ApiModule = async (_ctx, req, res, path, method)
 
   if (path === VERSE_MCP_CONFIRM_PATH) {
     if (method !== 'POST') return false;
-    const body = await readJsonObject(req, res, ['sessionId', 'id', 'answer']);
+    const body = await readBodyFields(req, res, ['sessionId', 'id', 'answer']);
     if (!body) return true;
     if (typeof body['id'] !== 'string' || !/^cf_[A-Za-z0-9_-]{12}$/.test(body['id'])) return invalid(res, 'id is required');
     if (body['answer'] !== 'once' && body['answer'] !== 'chat' && body['answer'] !== 'deny') return invalid(res, 'answer must be once, chat or deny');
@@ -411,7 +395,7 @@ export const handleVerseMcpApi: ApiModule = async (_ctx, req, res, path, method)
 
   if (path === VERSE_MCP_SHARE_PATH) {
     if (method !== 'POST') return false;
-    const body = await readJsonObject(req, res, ['sessionId', 'tabId', 'shared']);
+    const body = await readBodyFields(req, res, ['sessionId', 'tabId', 'shared']);
     if (!body) return true;
     if (typeof body['shared'] !== 'boolean') return invalid(res, 'shared must be true or false');
     if (typeof body['tabId'] !== 'string' || !TERMINAL_TAB_ID_RE.test(body['tabId'])) return invalid(res, 'tabId is required');
@@ -433,7 +417,7 @@ export const handleVerseMcpApi: ApiModule = async (_ctx, req, res, path, method)
 
   if (path === VERSE_MCP_RESUME_PATH) {
     if (method !== 'POST') return false;
-    const body = await readJsonObject(req, res, ['tabId']);
+    const body = await readBodyFields(req, res, ['tabId']);
     if (!body) return true;
     if (typeof body['tabId'] !== 'string' || !TERMINAL_TAB_ID_RE.test(body['tabId'])) return invalid(res, 'tabId is required');
     resumeAgentTab(body['tabId']);

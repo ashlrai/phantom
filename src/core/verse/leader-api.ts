@@ -68,11 +68,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
-import { sendInvalid } from './api-http.js';
+import { readMutationBody, sendInvalid } from './api-http.js';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import type { NeedsYouItem } from './workbench-types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { handleLeaderAttachment, VERSE_LEADER_ATTACHMENT_PATH } from './leader-attachment-api.js';
 import { handleLeaderAttachmentList } from './leader-attachment-list-api.js';
 import { handleLeaderAttachmentRead } from './leader-attachment-read-api.js';
@@ -482,33 +482,6 @@ function hasOnlyKeys(body: Record<string, unknown>, allowed: readonly string[]):
   return null;
 }
 
-async function readMutationBody(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, allowEmpty = true): Promise<Record<string, unknown> | null> {
-  if (!ctx.allowDispatch) {
-    sendJson(res, 404, { error: 'not found' });
-    return null;
-  }
-  if (!passesMutationGate(req, res, ctx.token)) return null;
-  let raw: string;
-  try {
-    raw = await readBody(req);
-  } catch {
-    sendJson(res, 413, { code: 'VERSE_TOO_LARGE', error: 'request body too large' });
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = raw.length === 0 && allowEmpty ? {} : (JSON.parse(raw) as unknown);
-  } catch {
-    sendInvalid(res, 'invalid JSON body');
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    sendInvalid(res, 'body must be a JSON object');
-    return null;
-  }
-  return parsed as Record<string, unknown>;
-}
-
 function parseNote(value: unknown): string | null | undefined {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string' || value.length > NOTE_MAX) return undefined;
@@ -852,7 +825,7 @@ export const handleLeaderApi: ApiModule = async (ctx, req, res, path, method) =>
       sendJson(res, 200, await readLeaderInbox()); return true;
     }
     if (method !== 'POST') { sendJson(res, 405, { error: 'method not allowed' }); return true; }
-    const body = await readMutationBody(ctx, req, res, false);
+    const body = await readMutationBody(ctx, req, res, { requireBody: true });
     if (!body) return true;
     // requestId is the client-minted idempotency key one composed message
     // carries, same grammar as the fleet inbox route; the composer reuses it
@@ -917,7 +890,7 @@ export const handleLeaderApi: ApiModule = async (ctx, req, res, path, method) =>
     }
     if (path === `${VERSE_LEADER_PATH}/planner/slate`) {
       if (method !== 'GET' && method !== 'POST') { sendJson(res, 405, { error: 'method not allowed' }); return true; }
-      const body = method === 'POST' ? await readMutationBody(ctx, req, res, false) : null;
+      const body = method === 'POST' ? await readMutationBody(ctx, req, res, { requireBody: true }) : null;
       if (method === 'POST' && !body) return true;
       if ((req.url ?? '').includes('?')) { sendInvalid(res, 'this route takes no query parameters'); return true; }
       const runsRoot = hooks.plannerRunsRoot?.() ?? join(homedir(), '.ashlr-runs');
@@ -972,7 +945,7 @@ export const handleLeaderApi: ApiModule = async (ctx, req, res, path, method) =>
     }
     if (path === `${VERSE_LEADER_PATH}/planner/run`) {
       if (method !== 'POST') { sendJson(res, 405, { error: 'method not allowed' }); return true; }
-      const body = await readMutationBody(ctx, req, res, false);
+      const body = await readMutationBody(ctx, req, res, { requireBody: true });
       if (!body) return true;
       if (hasOnlyKeys(body, ['reason']) || (body['reason'] !== undefined
         && (typeof body['reason'] !== 'string' || body['reason'].length > 200))) {
