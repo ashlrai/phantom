@@ -3521,7 +3521,6 @@
     "test/merge-cockpit-owner-qualification-302s.test.ts": 14,
     "test/merge-cockpit-recovery-132.test.ts": 8,
     "test/merge-count-q8.test.ts": 30,
-    "test/merge-gate-latency.test.ts": 7,
     "test/merge-gates-310b.test.ts": 78,
     "test/merge-graph-original-246s.test.ts": 18,
     "test/merge-graph.test.ts": 14,
