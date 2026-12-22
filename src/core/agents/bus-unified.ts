@@ -30,7 +30,6 @@ import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { createBusWakeHook, type BusWakeResult } from '../fleet/bus-wake.js';
 import { busWakeQueueEnqueue, readBusWakes, type BusWakeRow } from '../fleet/bus-wake-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, busReadContains, busReadTextMatch, claimKeysOverlap, contextBodySchema,
@@ -180,6 +179,9 @@ function hoplogFile(options: UnifiedBusOptions): string | undefined {
 }
 
 async function post(envelope: BusEnvelope, wake: boolean, options: UnifiedBusOptions): Promise<UnifiedSendResult> {
+  // Loaded on the first send, not at import: the gate pulls the sandbox policy
+  // graph, and the 100+ read-only verbs that import this module never post.
+  const { localWriteGate } = await import('./send-gate.js');
   const blocked = localWriteGate();
   if (blocked) return refuse('refused', blocked.reason);
   if (scrubSecrets(JSON.stringify(envelope.body)) !== JSON.stringify(envelope.body)) {

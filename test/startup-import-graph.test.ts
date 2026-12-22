@@ -120,6 +120,16 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     }
   });
 
+  it('keeps the send gate and sandbox policy off the read-only bus handler', () => {
+    // bus-unified checks the kill switch and pause flag only when it posts, so
+    // the gate loads on the first send; listing and reading never need it.
+    const { files } = startupClosure(['src/cli/bus.ts']);
+    expect(files).toContain('src/core/agents/bus-unified.ts');
+    for (const gate of ['src/core/agents/send-gate.ts', 'src/core/sandbox/policy.ts']) {
+      expect(files, `${gate} is a static import of the bus handler again`).not.toContain(gate);
+    }
+  });
+
   it('keeps the drop-job writer graph and zod off phm doctor', () => {
     const { files, packages } = startupClosure(['src/cli/index.ts', 'src/cli/doctor-init.ts']);
     expect(files).toContain('src/core/doctor.ts');
