@@ -37,6 +37,8 @@ import {
 import type { AshlrConfig } from '../core/types.js';
 import { makeColors, isTty, pad } from './ui.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
+import { didYouMean } from './completions.js';
+import { shownToken, unknownSubcommandMessage } from './errors.js';
 
 const c = makeColors(isTty());
 
@@ -164,7 +166,11 @@ async function cmdPluginsInfo(name: string | undefined, jsonMode: boolean): Prom
   }
   const found = discoverPlugins().find((p) => p.manifest?.name === name || basename(p.dir) === name);
   if (!found) {
-    process.stderr.write(`error: plugin not found under ~/.ashlr/plugins/: ${name}\n`);
+    process.stderr.write(
+      `error: no plugin named "${shownToken(name)}" under ~/.ashlr/plugins/.\n` +
+      '  See every installed plugin, valid or not: phm plugins list --all\n' +
+      (isValidPluginName(name) ? `  Scaffold a new one: phm plugins init ${name}\n` : ''),
+    );
     return 1;
   }
   if (jsonMode) {
@@ -408,6 +414,15 @@ function initEntrySource(name: string, capability: PluginCapability): string {
   }
 }
 
+/**
+ * The closest valid plugin name to a rejected one (`My_Scanner` ->
+ * `my-scanner`), or null when nothing usable is left.
+ */
+function pluginNameSuggestion(name: string): string | null {
+  const candidate = name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 40).replace(/-+$/, '');
+  return candidate && isValidPluginName(candidate) ? candidate : null;
+}
+
 async function cmdPluginsInit(args: string[], jsonMode: boolean, dryRun: boolean): Promise<number> {
   const capIdx = args.indexOf('--capability');
   // The value after --capability is not the name: `init --capability command foo` names foo.
@@ -418,11 +433,19 @@ async function cmdPluginsInit(args: string[], jsonMode: boolean, dryRun: boolean
     return usageError('ashlr plugins init <name> [--capability scanner|template|provider|command] [--json] [--dry-run]');
   }
   if (!isValidPluginName(name)) {
-    process.stderr.write(`error: plugin name must match ^[a-z][a-z0-9-]{0,39}$ — got "${name}"\n`);
+    const suggestion = pluginNameSuggestion(name);
+    process.stderr.write(
+      `error: "${shownToken(name)}" is not a valid plugin name: it must start with a lowercase letter and use only lowercase letters, digits and dashes, 40 characters at most.\n` +
+      (suggestion ? `  Re-run: phm plugins init ${suggestion}\n` : '  Example: phm plugins init my-scanner\n'),
+    );
     return 2;
   }
   if (!isPluginCapability(rawCapability)) {
-    process.stderr.write(`error: --capability must be one of: ${PLUGIN_CAPABILITIES.join(', ')}\n`);
+    const near = rawCapability ? didYouMean(rawCapability, PLUGIN_CAPABILITIES) : null;
+    process.stderr.write(
+      `error: --capability ${rawCapability ? `"${shownToken(rawCapability)}"` : 'needs a value'}${rawCapability ? ' is not a plugin capability' : ''}; use one of: ${PLUGIN_CAPABILITIES.join(', ')}.\n` +
+      `  Re-run: phm plugins init ${name} --capability ${near ?? 'scanner'}\n`,
+    );
     return 2;
   }
   const capability = rawCapability;
@@ -521,8 +544,7 @@ export async function cmdPlugins(args: string[]): Promise<number> {
   if (sub === 'enable') return cmdPluginsEnable(args[1], yes, jsonMode, dryRun);
   if (sub === 'disable') return cmdPluginsDisable(args[1], jsonMode, dryRun);
 
-  process.stderr.write(`error: unknown plugins subcommand: ${sub}\n`);
-  printPluginsHelp();
+  process.stderr.write(`error: ${unknownSubcommandMessage('plugins', sub)}\n`);
   return 2;
 }
 

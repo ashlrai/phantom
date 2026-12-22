@@ -10,6 +10,7 @@
  */
 
 import { noColorRequested } from './ui.js';
+import { commandFailureMessage, configLoadErrorMessage, shownToken, writeDebugStack } from './errors.js';
 
 // Cmd type matches index.ts: (args: string[]) => Promise<number>
 type Cmd = (args: string[]) => Promise<number>;
@@ -48,6 +49,11 @@ ${_bold_s}Exit codes:${_reset}
   0  Winner found
   1  No winner (all candidates empty/failing)
   2  Usage error`);
+}
+
+/** The invocation as a copy-pasteable `best-of-n ...` line for fix and --debug hints. */
+function rerun(args: readonly string[]): string {
+  return ['best-of-n', ...args.map(arg => /^[\w./:=@-]+$/u.test(arg) ? arg : JSON.stringify(shownToken(arg)))].join(' ');
 }
 
 const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
@@ -108,7 +114,8 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
     const { loadConfig } = await import('../core/config.js');
     cfg = loadConfig();
   } catch (err) {
-    console.error(_red('Error: could not load ashlr config: ' + String(err)));
+    console.error(_red('Error: ' + configLoadErrorMessage(err)));
+    writeDebugStack(err);
     return 2;
   }
 
@@ -121,13 +128,16 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
       const items = (backlog as Record<string, unknown> | null)?.['items'] as import('../core/types.js').WorkItem[] | undefined ?? [];
       const found = items.find((w) => w.id === workItemId);
       if (!found) {
-        console.error(_red(`Error: work item '${workItemId}' not found in backlog.`));
-        console.error(_dim('Tip: use --repo + --title to construct a synthetic item.'));
+        console.error(_red(`Error: work item '${shownToken(workItemId)}' is not in the backlog (${items.length} item${items.length === 1 ? '' : 's'} loaded).`));
+        console.error(_dim('Fix: list the current ids with `phm backlog --json`, rebuild a stale backlog with `phm backlog refresh`, or run on a synthetic item: `phm best-of-n --repo <path> --title "<task>"`.'));
         return 2;
       }
       item = found;
     } catch (err) {
-      console.error(_red(`Error resolving work item: ${String(err)}`));
+      console.error(_red('Error: ' + commandFailureMessage('Could not read the backlog to resolve the work item', err,
+        'Rebuild it with `phm backlog refresh`, or run on a synthetic item: `phm best-of-n --repo <path> --title "<task>"`.',
+        rerun(args))));
+      writeDebugStack(err);
       return 2;
     }
   } else {
@@ -162,7 +172,10 @@ const cmdBestOfN: Cmd = async (args: string[]): Promise<number> => {
   try {
     result = await runBestOfN(item, cfg, { n });
   } catch (err) {
-    console.error(_red('Error: ' + String(err)));
+    console.error(_red('Error: ' + commandFailureMessage('best-of-N generation failed', err,
+      `Check the model lanes with \`phm doctor\`, or retry with one candidate: \`phm ${rerun([...args, '-n', '1'])}\`.`,
+      rerun(args))));
+    writeDebugStack(err);
     return 1;
   }
 

@@ -33,6 +33,7 @@ import { companionExecutableCandidates, companionExecutableKind } from '../core/
 
 import { pad, makeColors, isTty } from './ui.js';
 import { redactArgs } from '../core/mcp-argv-safety.js';
+import { cliErrorMessage, isCliDebug, shownToken, unknownSubcommandMessage, writeDebugStack } from './errors.js';
 export { redactArgs } from '../core/mcp-argv-safety.js';
 
 const { bold, dim, red, green, yellow, cyan, gray, magenta } = makeColors(isTty());
@@ -136,6 +137,12 @@ async function cmdMcpRun(lazy = false): Promise<number> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     process.stderr.write(`[ashlr mcp] gateway error: ${msg}\n`);
+    process.stderr.write(
+      'Why: the gateway could not start, so editors that launch `phm mcp` get no tools.\n' +
+      'Fix: run `phm mcp doctor` to find the failing server or config; if this install is incomplete or stale, `phm update` (source checkout: `npm ci && npm run build`).\n' +
+      'For a stack trace, rerun with `phm --debug mcp`.\n',
+    );
+    writeDebugStack(err);
     return 1;
   }
 }
@@ -1064,16 +1071,14 @@ export async function cmdMcp(args: string[]): Promise<number> {
       return 0;
     }
     if (args.length !== 1) {
-      process.stderr.write('Usage: phm mcp fleet\n');
-      return 2;
+      return refuseServerArgs('fleet', args.slice(1));
     }
     try {
       const { startFleetServer } = await import('../mcp/fleet-server.js');
       await startFleetServer();
       return 0;
-    } catch {
-      process.stderr.write('[phm mcp fleet] server unavailable\n');
-      return 1;
+    } catch (error) {
+      return reportServerUnavailable('fleet', error);
     }
   }
 
@@ -1083,16 +1088,14 @@ export async function cmdMcp(args: string[]): Promise<number> {
       return 0;
     }
     if (args.length !== 1) {
-      process.stderr.write('Usage: phm mcp context\n');
-      return 2;
+      return refuseServerArgs('context', args.slice(1));
     }
     try {
       const { startContextServer } = await import('../mcp/context-server.js');
       await startContextServer();
       return 0;
-    } catch {
-      process.stderr.write('[phm mcp context] server unavailable\n');
-      return 1;
+    } catch (error) {
+      return reportServerUnavailable('context', error);
     }
   }
 
@@ -1102,16 +1105,14 @@ export async function cmdMcp(args: string[]): Promise<number> {
       return 0;
     }
     if (args.length !== 1) {
-      process.stderr.write('Usage: phm mcp docs\n');
-      return 2;
+      return refuseServerArgs('docs', args.slice(1));
     }
     try {
       const { startDocsServer } = await import('../mcp/docs-server.js');
       await startDocsServer();
       return 0;
-    } catch {
-      process.stderr.write('[phm mcp docs] server unavailable\n');
-      return 1;
+    } catch (error) {
+      return reportServerUnavailable('docs', error);
     }
   }
 
@@ -1119,7 +1120,13 @@ export async function cmdMcp(args: string[]): Promise<number> {
   if (!sub || sub === 'run' || sub === '--lazy') {
     const flags = sub === 'run' ? args.slice(1) : args;
     if (flags.some(flag => flag !== '--lazy') || flags.length > 1) {
-      process.stderr.write('Usage: phm mcp [run] [--lazy]\n');
+      const unknown = flags.find(flag => flag !== '--lazy');
+      const reason = unknown === undefined ? '--lazy was given more than once' : `${shownToken(unknown)} is not an option of \`phm mcp${sub === 'run' ? ' run' : ''}\``;
+      process.stderr.write(
+        'Usage: phm mcp [run] [--lazy]\n' +
+        `Why: ${reason}; the gateway accepts only one optional --lazy flag.\n` +
+        'Fix: start it as `phm mcp` (or `phm mcp --lazy` to load server tools on first use); `phm mcp --help` lists the other subcommands.\n',
+      );
       return 2;
     }
     return cmdMcpRun(flags.includes('--lazy'));
@@ -1142,7 +1149,39 @@ export async function cmdMcp(args: string[]): Promise<number> {
   }
 
   // Unknown subcommand
-  console.error(red('error: ') + `unknown subcommand: ${bold(sub)}`);
-  console.error(dim('Run `phm mcp help` to list the subcommands.'));
+  console.error(red('error: ') + unknownSubcommandMessage('mcp', sub));
   return 2;
+}
+
+/**
+ * The stdio server verbs (`fleet`, `context`, `docs`) take no arguments. The
+ * bare usage line stays its own write (callers and tests match it); the
+ * second names what was refused and how to start the server.
+ */
+function refuseServerArgs(verb: string, extra: readonly string[]): number {
+  process.stderr.write(`Usage: phm mcp ${verb}\n`);
+  process.stderr.write(
+    `Why: \`phm mcp ${verb}\` takes no arguments, got: ${extra.map(shownToken).join(' ')}.\n` +
+    `Fix: start it as \`phm mcp ${verb}\` (editors launch it as a stdio MCP server); \`phm mcp ${verb} --help\` describes what it serves.\n`,
+  );
+  return 2;
+}
+
+/**
+ * A stdio server that failed to load or start. The source exception stays out
+ * of the default output (it lands in editor logs and can carry private
+ * detail); `phm --debug mcp <verb>` prints it with the stack.
+ */
+function reportServerUnavailable(verb: string, error: unknown): number {
+  process.stderr.write(`[phm mcp ${verb}] server unavailable\n`);
+  process.stderr.write(
+    `Why: the ${verb} MCP server could not load or start, so editors that launch \`phm mcp ${verb}\` get no tools.\n` +
+    'Fix: if this install is incomplete or stale, run `phm update` (source checkout: `npm ci && npm run build`), then restart the editor session.\n' +
+    `For the cause and a stack trace, rerun with \`phm --debug mcp ${verb}\`.\n`,
+  );
+  if (isCliDebug()) {
+    process.stderr.write(`cause: ${cliErrorMessage(error)}\n`);
+    writeDebugStack(error);
+  }
+  return 1;
 }

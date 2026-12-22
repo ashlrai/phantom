@@ -1,6 +1,10 @@
 import { statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { inventoryCompanions, type CompanionId, type CompanionInventoryOptions } from '../core/companion-inventory.js';
+import { didYouMean } from './completions.js';
+import { shownToken } from './errors.js';
+
+const PATH_OPTIONS = ['--root', '--bin-dir', '--secrets-bin', '--locus-bin', '--lexicon-bin'];
 
 const HELP = `Usage: phm companions [--json] [--root <absolute-install-root>] [--bin-dir <absolute-dir>]\n  [--secrets-bin <absolute-file>] [--locus-bin <absolute-file>] [--lexicon-bin <absolute-file>]
 
@@ -22,6 +26,14 @@ function pathKind(p: string): 'directory' | 'file' | undefined {
   }
 }
 
+/** A copy-pasteable absolute value for a path option. */
+function pathExample(option: string): string {
+  if (option === '--root') return '"$HOME/.local"';
+  if (option === '--bin-dir') return '"$HOME/.local/bin"';
+  const binary = option === '--secrets-bin' ? 'phantom' : option.slice(2, -4);
+  return `"$(command -v ${binary})"`;
+}
+
 export async function cmdCompanions(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
     process.stdout.write(HELP);
@@ -33,19 +45,33 @@ export async function cmdCompanions(args: string[]): Promise<number> {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json') { json = true; continue; }
-    if (!['--root', '--bin-dir', '--secrets-bin', '--locus-bin', '--lexicon-bin'].includes(arg)) {
-      process.stderr.write(`Unknown companions argument: ${arg}\n`);
+    if (!PATH_OPTIONS.includes(arg)) {
+      const near = didYouMean(arg, ['--json', ...PATH_OPTIONS]);
+      process.stderr.write(
+        `Unknown companions argument: ${shownToken(arg)}.${near ? ` Did you mean ${near}?` : ''}\n` +
+        'Run `phm companions --help` to see the supported options.\n',
+      );
       return 2;
     }
     const value = args[++i];
     if (!value || !isAbsolute(value)) {
-      process.stderr.write(`${arg} requires an absolute path.\n`);
+      process.stderr.write(
+        `${arg} requires an absolute path${value ? `, got: ${shownToken(value)}` : ''}.\n` +
+        (value && !value.startsWith('-') && !value.startsWith('~')
+          ? `Re-run with the full path: phm companions ${arg} ${shownToken(resolve(value))}\n`
+          : `Example: phm companions ${arg} ${pathExample(arg)}\n`),
+      );
       return 2;
     }
     // A mistyped path would otherwise report every companion as missing.
     const kind = arg === '--root' || arg === '--bin-dir' ? 'directory' : 'file';
     if (pathKind(value) !== kind) {
-      process.stderr.write(`${arg} ${value}: no such ${kind}.\n`);
+      process.stderr.write(
+        `${arg} ${shownToken(value)}: no such ${kind}, so every companion would report missing.\n` +
+        (kind === 'file'
+          ? 'Fix: pass the companion executable itself, or a folder of executables with --bin-dir.\n'
+          : 'Fix: pass an existing folder (--root takes the install root that holds bin/, --bin-dir the folder of executables).\n'),
+      );
       return 2;
     }
     if (arg === '--root') directories.push(join(value, 'bin'));

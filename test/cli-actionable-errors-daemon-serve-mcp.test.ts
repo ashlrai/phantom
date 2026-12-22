@@ -154,13 +154,13 @@ describe('phm mcp: actionable install and settings failures', () => {
     expect(payload.error).toContain('`mv ~/.ashlr/settings.json ~/.ashlr/settings.json.bad`, then re-run `phm mcp ecosystem`');
   });
 
-  it('points an unknown subcommand at phm mcp help', async () => {
+  it('suggests the closest subcommand and points at phm mcp --help', async () => {
     const { cmdMcp } = await import('../src/cli/mcp.js');
 
     const result = await capture(() => cmdMcp(['instal']));
 
     expect(result.code).toBe(2);
-    expect(result.err).toContain('unknown subcommand');
-    expect(result.err).toContain('Run `phm mcp help` to list the subcommands.');
+    expect(result.err).toContain('Unknown mcp subcommand: instal. Did you mean `phm mcp install`?');
+    expect(result.err).toContain('Run `phm mcp --help` to see every subcommand.');
   });
 });

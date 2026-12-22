@@ -36,6 +36,7 @@
 import { makeColors, isTty } from './ui.js';
 import { makeDemoContext, type DemoContext } from './demo-sandbox.js';
 import { rejectUnknownOptions } from './args.js';
+import { commandFailureMessage, writeDebugStack } from './errors.js';
 
 import type { AshlrConfig } from '../core/types.js';
 import { enroll, listEnrolled } from '../core/sandbox/policy.js';
@@ -199,7 +200,15 @@ export async function cmdDemo(
   } catch (err) {
     // Isolation failed BEFORE any state was touched — report + bail (exit 1).
     if (!asJson) {
-      console.error(red('demo: could not establish an isolated tmp context: ' + String(err)));
+      // Nothing was touched yet: the demo runs only inside a temporary HOME
+      // with a disposable git repo, so a failed setup stops here.
+      console.error(red('demo: ') + commandFailureMessage(
+        'Could not set up the throwaway demo sandbox, so nothing was run or changed',
+        err,
+        'Check that the temp folder ($TMPDIR) is writable and `git --version` works, then re-run `phm demo`.',
+        'demo',
+      ));
+      writeDebugStack(err);
     } else {
       console.log(JSON.stringify({ ok: false, error: String(err) }));
     }
