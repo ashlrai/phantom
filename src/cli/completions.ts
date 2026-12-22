@@ -417,6 +417,15 @@ function editDistance(a: string, b: string): number {
 }
 
 /**
+ * The subcommands and flags completion offers after `phm <command>` (empty
+ * when the verb takes none). Refusals use it to suggest the closest
+ * subcommand, so a verb's suggestion list and its completions cannot drift.
+ */
+export function subcommandsOf(command: string): readonly string[] {
+  return Object.hasOwn(SUBCOMMANDS, command) ? SUBCOMMANDS[command]! : [];
+}
+
+/**
  * Closest known command for a typo, or null when nothing is plausibly close
  * (distance must be ≤ 2 and less than half the input length).
  */

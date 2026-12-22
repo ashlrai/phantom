@@ -5,6 +5,7 @@ import { collectReleaseNotes, formatReleaseNotes, formatReleaseNotesMarkdown, wr
 import { buildPrNotes, formatPrNotesMarkdown, ghPrSource, resolveRepo, type PrSource } from '../core/release/pr-notes.js';
 import { cadenceText, readReleaseCadence, CADENCE_REPOS, type CadenceV1 } from '../core/release/cadence.js';
 import { execFileSync } from 'node:child_process';
+import { unknownSubcommandMessage } from './errors.js';
 
 const RELEASE_USAGE = 'phm release status [--json | --text] [--file <release-state.json>]\nphm release cadence [--repos <a,b>] [--json]\nphm release notes [--since <tag-or-date>] [--repo <name>] [--json] [--markdown] [--write]\nphm release autonomy [--json | --md] [--repo <name>]';
 
@@ -112,7 +113,10 @@ export async function cmdRelease(args: string[], deps: { prs?: PrSource; cadence
   const json = !args.includes('--text');
   const rest = args.filter((arg) => arg !== '--json' && arg !== '--text');
   if (rest[0] !== 'status') {
-    process.stderr.write(`${RELEASE_USAGE}\n`);
+    const reason = rest[0] === undefined
+      ? 'Give `phm release` a subcommand. Start with `phm release status --text`.'
+      : unknownSubcommandMessage('release', rest[0], ['status', 'notes', 'cadence', 'autonomy']);
+    process.stderr.write(`error: ${reason}\n${RELEASE_USAGE}\n`);
     return 2;
   }
   const fileFlag = rest.indexOf('--file');

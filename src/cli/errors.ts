@@ -1,6 +1,6 @@
 import { scrubSecrets } from '../core/util/scrub-secrets.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
-import { didYouMean } from './completions.js';
+import { didYouMean, subcommandsOf } from './completions.js';
 import { isTty, makeColors } from './ui.js';
 
 const STACK_FRAME = /^\s+at /;
@@ -382,6 +382,34 @@ export function unknownOptionError(command: string, args: readonly string[], all
   if (!bad) return null;
   const near = bad.kind === 'unknown' ? didYouMean(bad.token, [...(allowed.flags ?? []), ...(allowed.values ?? [])]) : null;
   return `${bad.message}${near ? ` (did you mean ${near}?)` : ''}. Run \`phm ${command} --help\` to see supported options.`;
+}
+
+/**
+ * ` Did you mean \`phm <command> <closest>\`?` for a mistyped subcommand, or
+ * '' when nothing is close. `choices` (default: the verb's completion list)
+ * may include flags; only words are suggested.
+ */
+export function didYouMeanSubcommand(command: string, token: string, choices: readonly string[] = subcommandsOf(command)): string {
+  const near = didYouMean(token, choices.filter(choice => !choice.startsWith('-')));
+  return near ? ` Did you mean \`phm ${command} ${near}\`?` : '';
+}
+
+/**
+ * A user-typed token made safe to echo in an error: bounded, with control
+ * characters replaced, so a pasted escape sequence cannot repaint the terminal.
+ */
+export function shownToken(token: string): string {
+  return token.replace(/\p{Cc}/gu, '?').slice(0, 80);
+}
+
+/**
+ * The refusal for a subcommand `phm <command>` does not have. Names the
+ * token, offers the corrected command when it looks like a typo
+ * (`phm skills lst` -> `phm skills list`) and points at the help that lists
+ * the rest.
+ */
+export function unknownSubcommandMessage(command: string, token: string, choices: readonly string[] = subcommandsOf(command)): string {
+  return `Unknown ${command} subcommand: ${shownToken(token)}.${didYouMeanSubcommand(command, token, choices)} Run \`phm ${command} --help\` to see every subcommand.`;
 }
 
 export function cliErrorMessage(error: unknown): string {

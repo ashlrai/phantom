@@ -15,6 +15,13 @@ import { isAbsolute, parse, resolve } from 'node:path';
 
 import type { BackendResourceState } from '../core/fabric/resource-monitor.js';
 import { noColorRequested } from './ui.js';
+import { didYouMean } from './completions.js';
+import { shownToken, unknownSubcommandMessage } from './errors.js';
+
+function optionHint(flag: string): string {
+  const near = didYouMean(flag, ['--json', '--watch', '--ledger', '--help']);
+  return near ? ` (did you mean ${near}?)` : '';
+}
 
 // ---------------------------------------------------------------------------
 // ANSI color helpers (inline — avoids circular dep on cli/ui.ts)
@@ -279,8 +286,13 @@ export async function cmdResources(args: string[]): Promise<number> {
   }
   // Reject an unknown command before help or provider discovery. Otherwise a
   // misspelled credit operation looks successful and may read unrelated accounts.
-  if (args.some(arg => !['--json', '--watch', '--ledger', '--help', '-h'].includes(arg)) || new Set(args).size !== args.length) {
-    process.stderr.write('Invalid resource arguments; use phm resources --help.\n');
+  const stray = args.find(arg => !['--json', '--watch', '--ledger', '--help', '-h'].includes(arg));
+  if (stray !== undefined || new Set(args).size !== args.length) {
+    // Name the token that missed and, for a near miss, the command meant.
+    const reason = stray === undefined ? 'each flag may be given once.'
+      : stray.startsWith('-') ? `unknown option ${shownToken(stray)}${optionHint(stray)}. The overview takes --json, --watch and --ledger.`
+      : unknownSubcommandMessage('resources', stray);
+    process.stderr.write(`Invalid resource arguments: ${reason}${reason.includes('--help') ? '' : ' Run `phm resources --help`.'}\n`);
     return 2;
   }
   if (args.includes('--help') || args.includes('-h')) {

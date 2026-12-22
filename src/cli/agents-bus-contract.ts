@@ -3,6 +3,7 @@ import { busV2ContractSummary } from '../core/agents/bus-v2-schema.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { CHANNEL_IDS, type ChannelId } from '../core/agents/channel-policy.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { unknownSubcommandMessage } from './errors.js';
 
 // Every branch below loads only what it runs: the unified bus router, chat,
 // profile, edges, mesh and channel code each pull 100-850 modules, and
@@ -69,6 +70,9 @@ function parseMeshFlagArgs(args: string[]): Record<string, string> | null {
 }
 
 /** Contract print is read-only. Channel probes write only to the local bus store. */
+/** Every first word `phm agents` dispatches (here or in index.ts). */
+const AGENTS_VERBS = ['apps', 'bus', 'chat', 'conversations', 'edges', 'help', 'list', 'mesh', 'messages', 'roster', 'show', 'validate', 'versions'];
+
 export async function runAgentsCli(
   args: string[],
   out: (text: string) => void = console.log,
@@ -210,6 +214,9 @@ export async function runAgentsCli(
     }
   }
   if (rest.length !== 2 || rest[0] !== 'bus' || rest[1] !== 'contract' || root !== undefined || args.filter(arg => arg !== '--json').length !== rest.length) {
+    // A verb this dispatcher does not know gets named, with the corrected
+    // command when it is a near miss, before the usage.
+    if (!json && rest[0] !== undefined && !rest[0].startsWith('-') && !AGENTS_VERBS.includes(rest[0])) err(`error: ${unknownSubcommandMessage('agents', rest[0], AGENTS_VERBS)}`);
     err(json ? JSON.stringify({ error: 'invalid-argument' }) : await helpText());
     return 2;
   }
