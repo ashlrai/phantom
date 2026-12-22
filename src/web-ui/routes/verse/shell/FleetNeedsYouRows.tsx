@@ -49,7 +49,7 @@ import { deriveStuckFixesNeedsYou } from './stuck-fixes-needs-you.js';
 import { stuckFixesQuery } from './stuck-fixes-query.js';
 import { selfTickNeedsYou } from './self-tick-needs-you.js';
 import { deriveStraySlotsNeedsYou } from './stray-slots-needs-you.js';
-import { straySlotsQuery } from './stray-slots-query.js';
+import { straySlotsQuery } from '../fleet-lanes/stray-slots-queries.js';
 import { deriveMeterFlatNeedsYou, meterFlatBusQuery } from './meter-flat-needs-you.js';
 import { deriveWasteHighNeedsYou } from './waste-high-needs-you.js';
 import { selfTickQuery } from './self-tick-query.js';
