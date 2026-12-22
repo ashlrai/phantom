@@ -80,9 +80,7 @@ export function AutonomyStatus({ status, now, onReapprove, blocked }: AutonomySt
 
   const expiry = grantExpiry(status, now);
   const sw = switchWord(status);
-  // A rethrown failure (401) leaves status 'error' with no data: say the read failed (null), not "Reading…" (undefined).
-  // An earlier good reading stays in place.
-  const last = lastEvent(ladder, decisions.data ? decisions.data.value : decisions.status === 'error' ? null : undefined);
+  const last = lastEvent(ladder, decisions.data ? decisions.data.value : undefined);
   const held = status.effectiveSwitch !== status.switch && status.effectiveReason ? status.effectiveReason : null;
   const reapproveWhy = expiry ? `The standing grant has ${expiry.text.replace(/ left$/, '')} left. Re-approving continues the ladder from ${view.stageName}.` : '';
 
