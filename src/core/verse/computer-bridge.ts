@@ -444,12 +444,6 @@ export function forgetComputerChat(sessionId: string): void {
   chats.delete(sessionId);
 }
 
-/** Does any chat hold a grant right now? (The window shows KILL while one does.) */
-export function anyComputerGrant(): boolean {
-  for (const state of chats.values()) if (state.grants.size > 0) return true;
-  return false;
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

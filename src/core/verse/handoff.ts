@@ -217,16 +217,6 @@ export function appendFinding(handoff: WorkerHandoff, finding: string): WorkerHa
   return { ...handoff, findings: [...(handoff.findings ?? []), finding.trim()] };
 }
 
-/**
- * Did `next` grow from `previous` by appending only?
- *
- * The guard for rule 1. Compares the rendered forms, because that is what the
- * model sees and therefore what the prefix cache keys on.
- */
-export function isAppendOnly(previous: WorkerHandoff, next: WorkerHandoff): boolean {
-  return renderHandoff(next).startsWith(renderHandoff(previous));
-}
-
 /** Rough token estimate for budgeting. Four characters per token. */
 export function estimateHandoffTokens(handoff: WorkerHandoff): number {
   return Math.ceil(renderHandoff(handoff).length / 4);

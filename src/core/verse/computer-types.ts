@@ -435,13 +435,6 @@ export function isComputerFrame(value: unknown): value is ComputerFrame {
     && (v['width'] as number) > 0 && (v['height'] as number) > 0 && (v['scale'] as number) > 0;
 }
 
-/** Screenshot pixel → global screen point, or null when outside the image. */
-export function frameToScreen(frame: ComputerFrame, x: number, y: number): { x: number; y: number } | null {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  if (x < 0 || y < 0 || x > frame.width || y > frame.height) return null;
-  return { x: frame.originX + x * frame.scale, y: frame.originY + y * frame.scale };
-}
-
 // ---------------------------------------------------------------------------
 // Page ↔ native protocol (shell contract "computer" v1)
 // ---------------------------------------------------------------------------

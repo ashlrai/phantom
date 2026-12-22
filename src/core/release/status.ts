@@ -110,21 +110,6 @@ export function readReleaseRows(deps: ReleaseStatusDeps = {}): ReleaseStatusRow[
   });
 }
 
-/**
- * One plain line per repo from the rows: "phantom: v0.42.1, 3 days ago, 212 commits since". A missing clone reads
- * "not checked out here", a clone without tags "never released", and anything unreadable "unknown", never 0.
- */
-export function releaseTagLines(rows: readonly ReleaseStatusRow[]): string[] {
-  return rows.map(row => {
-    const name = stripReleaseOwner(row.repo);
-    if (!row.path) return `${name}: not checked out here`;
-    if (!row.readable) return `${name}: unknown${row.reason ? ` (${row.reason})` : ''}`;
-    if (!row.latestTag) return row.reason === 'no tags in this clone' ? `${name}: never released` : `${name}: unknown${row.reason ? ` (${row.reason})` : ''}`;
-    const age = row.ageDays === null ? 'unknown age' : row.ageDays === 0 ? 'today' : `${count(row.ageDays, 'day')} ago`;
-    return `${name}: ${row.latestTag}, ${age}, ${row.unreleasedCommits === null ? 'unknown' : count(row.unreleasedCommits, 'commit')} since`;
-  });
-}
-
 export async function getReleaseStatus(deps: ReleaseStatusDeps = {}): Promise<ReleaseStatusReport> {
   const releaseRepos = await readReleaseRepos({ now: deps.now, repos: deps.repos,
     ...(deps.root || deps.roots ? { paths: (repo: string) => releaseRoots(deps).map(root => join(root, repo)) } : {}) });

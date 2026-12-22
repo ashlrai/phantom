@@ -4,7 +4,6 @@ import { classifyResources } from '../src/core/observe/resources.js';
 import { projectSensors } from '../src/core/observe/sensors.js';
 import { paceLane } from '../src/core/usage/sensor-pace.js';
 import {
-  includedWastePerWeek,
   presentUsageSensors,
   type UsageSensorReading,
 } from '../src/core/usage/sensor-reading.js';
@@ -96,7 +95,7 @@ describe('included waste forecast', () => {
     const pacedJobs = 4;
     const unusedAfter = 100 - (20.2 + pacedJobs * 0.1 * 168);
     expect(unusedAfter).toBeCloseTo(12.6, 5);
-    expect(includedWastePerWeek(presentUsageSensors([], NOW))).toBeNull();
+    expect(presentUsageSensors([], NOW).lanes.every((lane) => lane.idleIncludedWastedPerWeek === null)).toBe(true);
     // RQ-ROOT-ARTIFACTS-1 removed the repo-root journal. These two unknown
     // readings were that file; they must still not count as zero waste.
     const journal = [
@@ -108,7 +107,7 @@ describe('included waste forecast', () => {
       if (!line.trim()) return [];
       try { return [JSON.parse(line)]; } catch { return []; }
     });
-    expect(includedWastePerWeek(presentUsageSensors(historical, NOW))).toBeNull();
+    expect(presentUsageSensors(historical, NOW).lanes.every((lane) => lane.idleIncludedWastedPerWeek === null)).toBe(true);
   });
 
   it('keeps the Devin ACU cap and records included allowances separately', () => {

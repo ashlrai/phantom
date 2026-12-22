@@ -25,7 +25,6 @@ import {
   clickAction,
   computerAppPolicy,
   confirmationVerdict,
-  frameToScreen,
   isComputerFrame,
   isDeniedSettingsTitle,
   isUntrustedContentApp,
@@ -218,14 +217,6 @@ describe('untrusted framing', () => {
 
 describe('coordinates', () => {
   const frame: ComputerFrame = { display: 0, originX: 100, originY: 50, width: 1280, height: 800, scale: 2.7 };
-
-  it('maps screenshot pixels to global points and refuses outside the image', () => {
-    expect(frameToScreen(frame, 0, 0)).toEqual({ x: 100, y: 50 });
-    expect(frameToScreen(frame, 640, 400)).toEqual({ x: 100 + 640 * 2.7, y: 50 + 400 * 2.7 });
-    expect(frameToScreen(frame, -1, 0)).toBeNull();
-    expect(frameToScreen(frame, 1281, 0)).toBeNull();
-    expect(frameToScreen(frame, Number.NaN, 0)).toBeNull();
-  });
 
   it('validates frames', () => {
     expect(isComputerFrame(frame)).toBe(true);

@@ -13,7 +13,6 @@ import {
   capGuidanceText,
   foldGuidanceLines,
   guidanceAckTransition,
-  guidanceJobFromPath,
   isGuidanceJobId,
   strategyForLane,
   GUIDANCE_TEXT_MAX_BYTES,
@@ -91,19 +90,11 @@ describe('capGuidanceText', () => {
   });
 });
 
-describe('isGuidanceJobId / guidanceJobFromPath', () => {
+describe('isGuidanceJobId', () => {
   it.each([JOB, 'rq-1', 'A.b_c-d'])('accepts %s', (id) => expect(isGuidanceJobId(id)).toBe(true));
   it.each(['../etc', 'a/b', 'a\\b', 'a..b', '..', '', 'x', 'ab', 'job name', 'job\nname', 'job%2e%2e'])(
     'rejects %j', (id) => expect(isGuidanceJobId(id)).toBe(false));
   it('rejects an 81-char id', () => expect(isGuidanceJobId('a'.repeat(81))).toBe(false));
-  it('parses the route path and refuses traversal encodings', () => {
-    expect(guidanceJobFromPath(`/api/fleet/sessions/${JOB}/guidance`)).toBe(JOB);
-    expect(guidanceJobFromPath('/api/fleet/sessions/..%2Fetc/guidance')).toBe(null);
-    expect(guidanceJobFromPath('/api/fleet/sessions/a%2Fb/guidance')).toBe(null);
-    expect(guidanceJobFromPath('/api/fleet/sessions/%E0%A4%A/guidance')).toBe(null); // malformed percent-encoding
-    expect(guidanceJobFromPath('/api/fleet/sessions//guidance')).toBe(null);
-    expect(guidanceJobFromPath('/api/fleet/guidance')).toBe(null);
-  });
 });
 
 // ---------------------------------------------------------------------------

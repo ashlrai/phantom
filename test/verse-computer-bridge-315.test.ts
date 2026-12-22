@@ -13,7 +13,6 @@ import * as path from 'node:path';
 import {
   COMPUTER_CLAIM_TIMEOUT_MS,
   COMPUTER_WINDOW_STALE_MS,
-  anyComputerGrant,
   applyComputerAccessDecision,
   claimComputerCommands,
   completeComputerCommand,
@@ -161,7 +160,6 @@ describe('grants', () => {
   it('an access answer through the relay makes the grant before the tool call resolves', async () => {
     await grantNotes();
     expect(computerGrantsFor('s-1')).toEqual([{ bundleId: 'com.apple.Notes', tier: 'full' }]);
-    expect(anyComputerGrant()).toBe(true);
     expect(computerState().chats).toEqual([expect.objectContaining({ sessionId: 's-1', grants: [expect.objectContaining({ name: 'Notes', tier: 'full' })] })]);
   });
 
@@ -193,7 +191,6 @@ describe('grants', () => {
     const waiting = runComputerCommand('s-2', { kind: 'native', op: { op: 'list-apps' } });
     const state = killComputer();
     expect(state.chats).toEqual([]);
-    expect(anyComputerGrant()).toBe(false);
     expect(await waiting).toMatchObject({ ok: false, code: 'stopped' });
   });
 
