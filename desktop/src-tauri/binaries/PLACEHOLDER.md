@@ -17,9 +17,11 @@ Run the prepare-sidecar script from the `desktop/` directory:
 
 ```bash
 node scripts/prepare-sidecar.mjs
-# or, if @tauri-apps/cli is installed:
+# or:
 # npm run prepare-sidecar
 ```
 
-The script requires that a Bun-compiled `ashlr-raw` binary exists at
-`<repo-root>/binaries/ashlr-raw` (see desktop/README.md §Bundled Runtime).
+The script copies the Bun-compiled binary that `npm run build:binary` (run from
+the repository root) writes to `<repo-root>/dist-bin/ashlr`; the older
+`<repo-root>/binaries/ashlr-raw` location is still accepted. See
+[Build an installable app](../../README.md#build-an-installable-app).

@@ -218,18 +218,18 @@ symlink from all commits/transfers.
 
 Continuous firm operation needs an explicitly approved renewable policy, not a
 restart that silently resets finite jobs. The current
-[engineering supervisor](../../../src/core/resources/console-engineering-supervisor.ts)
+[engineering supervisor](../../src/core/resources/console-engineering-supervisor.ts)
 preserves its original deadline and lifetime enrollment count; the
-[successor coordinator](../../../src/core/resources/engineering-successor-coordinator.ts)
+[successor coordinator](../../src/core/resources/engineering-successor-coordinator.ts)
 also retains its proposal cap. Reopening the same queue renews neither.
 
-Reuse the [existing daemon loop](../../../src/core/daemon/loop.ts) and its
-[explicit UTC daily accounting rollover](../../../src/core/daemon/state.ts)
+Reuse the [existing daemon loop](../../src/core/daemon/loop.ts) and its
+[explicit UTC daily accounting rollover](../../src/core/daemon/state.ts)
 for an opt-in, exclusive engineering work mode, rather than another scheduler.
 The current daemon does not dispatch the console engineering workflow; reuse its
 resident lifecycle with the existing console owner, collector, preparation and
 supervision assembly. Its USD budget is separate from
-[account/scope quota evidence and reserves](../../../src/core/resources/pool-policy.ts):
+[account/scope quota evidence and reserves](../../src/core/resources/pool-policy.ts):
 calendar rollover must never imply refreshed provider quota or clear a reserve.
 
 The proposed policy pins project/profile, workers, renewal cadence and per-window
@@ -246,7 +246,7 @@ and restart on either side neither duplicates work nor renews a window. Preserve
 pause, KILL, unresolved receipts, General reservations, Spark eligibility and
 stale-quota holds across rollover. This milestone first uses an explicitly
 started process. The existing
-[resident activation door](../../../src/core/daemon/runtime-activation-resident-start-runtime.ts)
+[resident activation door](../../src/core/daemon/runtime-activation-resident-start-runtime.ts)
 has empty trust roots and no production start broker; stopped-release activation
 is not service-start authority. Native service activation remains separate.
 

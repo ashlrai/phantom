@@ -18,7 +18,7 @@ MONITORS = frozenset(("memguard",))
 #   leader  ai.ashlr.oversight — LaunchAgent running `ashlr leader tick`
 #            (docs/AUTHORITY.md, src/cli/leader.ts, test/vision-review-leader-310b.test.ts)
 #   orch    ai.ashlr.daemon — fleet orchestration daemon
-#            (src/core/daemon/service.ts, docs/internal/notes.md recovery log)
+#            (src/core/daemon/service.ts, docs/DAEMON-REVIVE.md)
 # The bridge host's dispatchd and memguard installs are externally managed and
 # carry no tracked launchd label here; supply them via --service role=label.
 TRACKED_LABELS = {"leader": "ai.ashlr.oversight", "orch": "ai.ashlr.daemon"}
