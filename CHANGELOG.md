@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.30 |
-| Latest dated changelog release (2026-12-21) | 4.0.30 |
+| Source package | 4.0.31 |
+| Latest dated changelog release (2026-12-22) | 4.0.31 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,20 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.31](https://github.com/ashlrai/phantom/compare/v4.0.30...v4.0.31) (2026-12-22)
-
-
-### Changes
-
-* **RQ-LF-DEADCODE-PHANTOM-1221192716:** RQ-LF-DEADCODE-PHANTOM-1221192716 ([#14770](https://github.com/ashlrai/phantom/issues/14770)) ([67da2a6](https://github.com/ashlrai/phantom/commit/67da2a6c2240f06e62a2ded6edf48295db29de74))
-* **RQ-LF-ERRMSG-PHANTOM-1221184853:** RQ-LF-ERRMSG-PHANTOM-1221184853 ([#14767](https://github.com/ashlrai/phantom/issues/14767)) ([0dda5d5](https://github.com/ashlrai/phantom/commit/0dda5d54779423219f8f6d9cd805b6a8d90cfa7b))
-* **RQ-LF-PERF-PHANTOM-1221191595:** RQ-LF-PERF-PHANTOM-1221191595: phantom perf ([#14769](https://github.com/ashlrai/phantom/issues/14769)) ([14d5c26](https://github.com/ashlrai/phantom/commit/14d5c265336596092f6d85d350c780fda47f63a3))
-* **RQ-LF-TESTGAP-PHANTOM-1221195244:** RQ-LF-TESTGAP-PHANTOM-1221195244 ([#14772](https://github.com/ashlrai/phantom/issues/14772)) ([b5fa1a3](https://github.com/ashlrai/phantom/commit/b5fa1a387a778ba9b13826bc1b9dda88a3495b6d))
-* **RQ-PHX-AUTONOMYLASTFAILC1712:** RQ-PHX-AUTONOMYLASTFAILC1712 ([#14771](https://github.com/ashlrai/phantom/issues/14771)) ([ee1d3dc](https://github.com/ashlrai/phantom/commit/ee1d3dc7994007c885738e55aca2311ee8f8a313))
-* **RQ-PHX-FAILOVERFRESH1221S13:** RQ-PHX-FAILOVERFRESH1221S13 ([#14766](https://github.com/ashlrai/phantom/issues/14766)) ([77b8850](https://github.com/ashlrai/phantom/commit/77b885082f28cc730147b1d888354d52ead95b74))
-* **RQ-PHX-MEMORYGUARDFIRSTFAILC1709:** RQ-PHX-MEMORYGUARDFIRSTFAILC1709 ([#14765](https://github.com/ashlrai/phantom/issues/14765)) ([33d59d4](https://github.com/ashlrai/phantom/commit/33d59d4bd61a6227ac533b5bd26acfc473e0da79))
-* **RQ-PHX-STANDBYKEEPC1710:** RQ-PHX-STANDBYKEEPC1710 ([#14768](https://github.com/ashlrai/phantom/issues/14768)) ([3c2214f](https://github.com/ashlrai/phantom/commit/3c2214f387be61bef8531e7498c2f92d184c7866))
 
 ## [Unreleased]
 
@@ -261,6 +247,20 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.31] - 2026-12-22
+
+
+### Changes
+
+* **RQ-LF-DEADCODE-PHANTOM-1221192716:** RQ-LF-DEADCODE-PHANTOM-1221192716 ([#14770](https://github.com/ashlrai/phantom/issues/14770)) ([67da2a6](https://github.com/ashlrai/phantom/commit/67da2a6c2240f06e62a2ded6edf48295db29de74))
+* **RQ-LF-ERRMSG-PHANTOM-1221184853:** RQ-LF-ERRMSG-PHANTOM-1221184853 ([#14767](https://github.com/ashlrai/phantom/issues/14767)) ([0dda5d5](https://github.com/ashlrai/phantom/commit/0dda5d54779423219f8f6d9cd805b6a8d90cfa7b))
+* **RQ-LF-PERF-PHANTOM-1221191595:** RQ-LF-PERF-PHANTOM-1221191595: phantom perf ([#14769](https://github.com/ashlrai/phantom/issues/14769)) ([14d5c26](https://github.com/ashlrai/phantom/commit/14d5c265336596092f6d85d350c780fda47f63a3))
+* **RQ-LF-TESTGAP-PHANTOM-1221195244:** RQ-LF-TESTGAP-PHANTOM-1221195244 ([#14772](https://github.com/ashlrai/phantom/issues/14772)) ([b5fa1a3](https://github.com/ashlrai/phantom/commit/b5fa1a387a778ba9b13826bc1b9dda88a3495b6d))
+* **RQ-PHX-AUTONOMYLASTFAILC1712:** RQ-PHX-AUTONOMYLASTFAILC1712 ([#14771](https://github.com/ashlrai/phantom/issues/14771)) ([ee1d3dc](https://github.com/ashlrai/phantom/commit/ee1d3dc7994007c885738e55aca2311ee8f8a313))
+* **RQ-PHX-FAILOVERFRESH1221S13:** RQ-PHX-FAILOVERFRESH1221S13 ([#14766](https://github.com/ashlrai/phantom/issues/14766)) ([77b8850](https://github.com/ashlrai/phantom/commit/77b885082f28cc730147b1d888354d52ead95b74))
+* **RQ-PHX-MEMORYGUARDFIRSTFAILC1709:** RQ-PHX-MEMORYGUARDFIRSTFAILC1709 ([#14765](https://github.com/ashlrai/phantom/issues/14765)) ([33d59d4](https://github.com/ashlrai/phantom/commit/33d59d4bd61a6227ac533b5bd26acfc473e0da79))
+* **RQ-PHX-STANDBYKEEPC1710:** RQ-PHX-STANDBYKEEPC1710 ([#14768](https://github.com/ashlrai/phantom/issues/14768)) ([3c2214f](https://github.com/ashlrai/phantom/commit/3c2214f387be61bef8531e7498c2f92d184c7866))
 
 ## [4.0.30] - 2026-12-21
 
