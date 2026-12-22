@@ -80,7 +80,9 @@ export function AutonomyStatus({ status, now, onReapprove, blocked }: AutonomySt
 
   const expiry = grantExpiry(status, now);
   const sw = switchWord(status);
-  const last = lastEvent(ladder, decisions.data ? decisions.data.value : undefined);
+  // A failed read (401, 5xx, network) must not look like one still in progress: null means "could not be read",
+  // undefined means "first read pending". A refresh that fails after a good read keeps the last good reading.
+  const last = lastEvent(ladder, decisions.data ? decisions.data.value : decisions.error ? null : undefined);
   const held = status.effectiveSwitch !== status.switch && status.effectiveReason ? status.effectiveReason : null;
   const reapproveWhy = expiry ? `The standing grant has ${expiry.text.replace(/ left$/, '')} left. Re-approving continues the ladder from ${view.stageName}.` : '';
 
