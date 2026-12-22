@@ -405,8 +405,10 @@ phm verse             # console at http://127.0.0.1:7777/verse/
 **Output for agents.** `--help` and `-h` print usage without acting and exit 0,
 including on commands that mutate (`fleet pause`, `worker setup`, `roadmap run`,
 `gh pr create`, `swarm approve`). A few commands with a strict argument grammar
-(`phm skills`, `phm improve`, `phm signals`, `phm owner-live`) print the same
-usage and exit 2 instead; none of them act. Set `NO_COLOR` to any non-empty value to drop
+(`phm skills`, `phm signals`, `phm owner-live`) print the same usage and exit 2
+instead; none of them act. After a verb, a few strict parsers do the same
+(`phm drafts list --help`, `phm radar run --help` and `phm channels add --help`
+exit 2 with usage). Set `NO_COLOR` to any non-empty value to drop
 ANSI codes from human output. Commands that take `--json` print one JSON object
 on stdout; `enroll add --json` and `authority stop --json` send their prose to
 stderr.

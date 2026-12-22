@@ -90,7 +90,7 @@ function splitFrameArg(more: string[]): { rest: string[]; frame?: string; error?
 }
 
 export async function cmdSessionHandoff(args: string[]): Promise<number> {
-  if (args.includes('--help') || args[0] === 'help') { console.log(USAGE); return 0; }
+  if (args.includes('--help') || args.includes('-h') || args[0] === 'help') { console.log(USAGE); return 0; }
   const rest = args.filter(arg => arg !== '--json');
   const [verb, ...more] = rest;
   const refuse = (error?: string) => {

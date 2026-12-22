@@ -67,6 +67,5 @@ for limits and approval requirements. Server registration does not prove readine
   USERPROFILE to that directory: Node's `homedir()` ignores HOME there, and
   `ASHLR_HOME` alone does not relocate config or the KILL switch. `--help` and `-h` print usage
   without acting and exit 0; a few strict-grammar commands (`phm skills`,
-  `phm improve`, `phm signals`, `phm owner-live`) print usage and exit 2
-  instead. For parseable output use `--json` where a command
+  `phm signals`, `phm owner-live`) print usage and exit 2 instead. For parseable output use `--json` where a command
   offers it, and set `NO_COLOR=1` to drop ANSI codes from human output.

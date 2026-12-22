@@ -238,6 +238,11 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
 
 export async function cmdCommsOwner(args: string[], options = ownerThreadOptions(), deps: CommsOwnerThreadDeps = {}): Promise<number> {
   const verb = args[0];
+  // Help prints the verb's whole usage and never reads or sends.
+  if ((verb === 'thread' || verb === 'send-owner') && (args.includes('--help') || args.includes('-h'))) {
+    console.log(verb === 'thread' ? THREAD_USAGE : SEND_USAGE);
+    return 0;
+  }
   if (verb === 'thread') {
     const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered', '--mirror-pending', '--watch', '--new-only'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame', '--interval-ms', '--max-samples'] });
     if (bad) { console.error(bad.message); console.error(THREAD_USAGE); return 2; }
