@@ -179,7 +179,7 @@ export async function cmdInvent(args: string[]): Promise<number> {
     if (arg === '--n' || arg === '-n') {
       const val = parseInt(args[++i] ?? '', 10);
       if (isNaN(val) || val < 1) {
-        console.error('error: --n requires a positive integer');
+        console.error(`error: --n needs a whole number of 1 or more${args[i] === undefined ? '' : ` (got ${JSON.stringify(args[i])})`}. Fix: e.g. \`phm invent --n 3\`.`);
         return 2;
       }
       n = val;
@@ -188,13 +188,13 @@ export async function cmdInvent(args: string[]): Promise<number> {
     if (arg === '--direction') {
       directionArg = args[++i];
       if (!directionArg) {
-        console.error('error: --direction requires a value');
+        console.error('error: --direction needs a value. Fix: e.g. `phm invent --direction "reduce cold-start time"`, or omit it.');
         return 2;
       }
       continue;
     }
     if (arg.startsWith('--')) {
-      console.error(`error: unknown flag ${arg}`);
+      console.error(`error: unknown flag ${arg}. Fix: run \`phm invent --help\` for the supported flags (--n, --direction, --emit, --json, --skip-dedup).`);
       return 2;
     }
     positional.push(arg);

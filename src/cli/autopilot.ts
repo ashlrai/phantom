@@ -68,7 +68,7 @@ export async function cmdAutopilot(argv: string[]): Promise<number> {
   if (!repo) {
     try { repo = repoFromRemote(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: checkout, encoding: 'utf8' })); } catch { repo = null; }
   }
-  if (!repo) { console.error('Could not tell the repository; pass --repo owner/name.'); return 2; }
+  if (!repo) { console.error(`Could not tell which repository to use: no --repo was given and ${checkout} has no \`origin\` remote. Fix: rerun with \`phm autopilot <pr> --repo owner/name\`, or run it from a clone (\`git remote add origin <url>\`).`); return 2; }
 
   const { tick, liveGuards, DEFAULT_OWNED_PREFIXES } = await import('../core/autopilot/act.js');
   const { listOwnedPrs, readViewer } = await import('../core/autopilot/github.js');

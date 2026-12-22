@@ -2185,7 +2185,7 @@ async function main(): Promise<void> {
         }
         const script = resolve(process.cwd(), 'scripts/gate.mjs');
         if (!existsSync(script)) {
-          console.error('phm check: run from the Phantom repository root (scripts/gate.mjs missing)');
+          console.error('phm check runs the repository gate, and scripts/gate.mjs was not found under ' + process.cwd() + '. Fix: `cd` to your Phantom checkout (the folder with package.json), then rerun `phm check`.');
           process.exitCode = 2;
           break;
         }

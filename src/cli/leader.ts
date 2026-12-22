@@ -741,7 +741,7 @@ async function runSeatDryRun(args: string[]): Promise<number> {
   if (args.length || seat !== 'auto' || !promptFile) { console.error(USAGE); return 2; }
   if (!dryRun) { console.error('Only --dry-run is supported: it prints the command, and the leader loop runs it.'); return 2; }
   const path = resolve(promptFile);
-  if (!existsSync(path) || !statSync(path).isFile()) { console.error('Prompt file not found.'); return 2; }
+  if (!existsSync(path) || !statSync(path).isFile()) { console.error(`Prompt file not found: ${promptFile}. Fix: pass an existing file, e.g. \`phm leader run --seat auto --prompt-file ./prompt.md --dry-run\`.`); return 2; }
   const { readLeaderSeat, pickSeat, leaderSeatCommand } = await import('../core/fleet/leader-seat.js');
   const choice = pickSeat(await readLeaderSeat());
   if (!choice.ok) {
@@ -928,7 +928,7 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
       return 0;
     } catch {
       if (sub === 'tick') await recordTick('failed', 1);
-      console.error('Leader run failed. Check Leader health and model availability.');
+      console.error('Leader run failed. Why: the Leader or its model seat is unavailable. Fix: run `phm leader seat` to see where it can run now and `phm doctor` for model health, then retry.');
       return 1;
     }
   }

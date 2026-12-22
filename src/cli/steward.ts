@@ -92,7 +92,7 @@ function schedule(argv: string[]): number {
     if (arg === '--hour') {
       const value = argv[++i];
       if (value === undefined || !/^\d{1,2}$/.test(value) || Number(value) > 23) {
-        console.error('error: --hour requires an integer from 0 to 23'); return 2;
+        console.error(`error: --hour needs a whole hour from 0 to 23${value === undefined ? ' but none was given' : ` (got ${JSON.stringify(value)})`}. Fix: e.g. \`--hour 3\` for 03:00 local time.`); return 2;
       }
       hour = Number(value);
     }

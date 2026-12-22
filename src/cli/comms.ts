@@ -37,6 +37,7 @@ import { ashlrHome } from '../core/cloud/store.js';
 import { normalizeEmailDropAddress, readEmailDropConfig, writeEmailDropConfig } from '../core/comms/email-drop-config.js';
 import { rejectUnknownOptions, type AllowedOptions } from './args.js';
 import { cliErrorMessage, reportCliError } from './errors.js';
+import { didYouMean } from './completions.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // ---------------------------------------------------------------------------
@@ -300,7 +301,7 @@ async function cmdSendTest(): Promise<number> {
     console.log(`Test message sent via ${channel}.`);
     return 0;
   } else {
-    console.error(`Send failed — check channel configuration (${channel}).`);
+    console.error(`Send failed: the ${channel} channel did not accept the test message (it may be unconfigured or disabled). Fix: run \`phm comms status\` to see what is missing, then \`phm comms diagnose\`.`);
     return 1;
   }
 }
@@ -554,7 +555,7 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
     return 2;
   }
   if (options.length === 0) {
-    console.error('ask requires at least one -o option');
+    console.error('ask needs at least one answer choice. Fix: add one or more -o options, e.g. `phm comms ask "Ship it?" -o "yes" -o "no"`.');
     return 2;
   }
 
@@ -585,7 +586,7 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
     console.log(`Question sent to ${dest}. Reply with a number (or tap a button) to answer.`);
     return 0;
   } else {
-    console.error('Send failed — check channel config or an existing outstanding question may be blocking.');
+    console.error('Send failed: the channel is not configured, or an earlier question is still waiting for an answer and blocks a new one. Fix: run `phm comms status` to see the channel and any open question, then retry.');
     return 1;
   }
 }
@@ -594,7 +595,8 @@ async function cmdAsk(text: string, options: string[]): Promise<number> {
 // Entry point
 // ---------------------------------------------------------------------------
 
-const COMMS_USAGE = 'Usage: phm comms <inbox|bus|requests|leader-network|email-drop|email-cycle|setup-email|status|thread|send-owner|diagnose|send-test|cycle|ask|digest|ask-vision|ask-merges|setup-telegram|pair-telegram|telegram-brand>';
+const COMMS_SUBCOMMANDS = ['inbox', 'bus', 'requests', 'leader-network', 'email-drop', 'email-cycle', 'setup-email', 'status', 'thread', 'send-owner', 'diagnose', 'send-test', 'cycle', 'ask', 'digest', 'ask-vision', 'ask-merges', 'setup-telegram', 'pair-telegram', 'telegram-brand'];
+const COMMS_USAGE = `Usage: phm comms <${COMMS_SUBCOMMANDS.join('|')}>`;
 
 function printCommsHelp(): void {
   console.log('');
@@ -728,7 +730,7 @@ export async function cmdComms(args: string[]): Promise<number> {
     case 'setup-telegram':
       return cmdSetupTelegram();
     default:
-      console.error(`unknown comms subcommand: ${sub}`);
+      console.error(`unknown comms subcommand: ${sub}${didYouMean(sub, COMMS_SUBCOMMANDS) ? ` (did you mean ${didYouMean(sub, COMMS_SUBCOMMANDS)}?)` : ''}`);
       console.error(COMMS_USAGE);
       console.error('Run `phm comms --help` for what each subcommand does.');
       return 2;
@@ -1016,7 +1018,7 @@ async function cmdSetupTelegram(): Promise<number> {
     console.log('Paste the correct chat id into cfg.comms.telegram.chatId in ~/.ashlr/config.json.');
     return 0;
   } catch {
-    console.error('Failed to call getUpdates — check your network connection.');
+    console.error('Could not reach the Telegram API (getUpdates failed). Why: no network, or the bot token in the config is wrong. Fix: check your connection, then rerun `phm comms setup-telegram`.');
     return 1;
   }
 }

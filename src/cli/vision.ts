@@ -589,7 +589,7 @@ async function cmdSet(args: string[]): Promise<number> {
   }
 
   if (!northStar && !endState) {
-    console.error('vision set: requires --north-star or --end-state');
+    console.error('vision set has nothing to change: pass --north-star "<text>" and/or --end-state "<text>". Fix: e.g. `phm vision set --north-star "Ship a calm, reliable agent workbench"`; `phm vision --help` lists the rest.');
     return 2;
   }
 
