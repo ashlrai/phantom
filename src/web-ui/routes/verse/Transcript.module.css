@@ -283,8 +283,7 @@
 /* ---- thinking: see chat/ThinkingBlock.module.css (V3.10) --------------- */
 
 /* ---- tool calls: one dense line, no card ------------------------------- */
-.tool,
-.toolRun { font-size: var(--text-sm-size); }
+.tool { font-size: var(--text-sm-size); }
 
 .toolLine {
   display: grid;
@@ -327,8 +326,7 @@
   opacity: 0.7;
   transition: transform var(--duration-fast) var(--ease-standard);
 }
-.tool[open] > .toolLine > .toolGlyph,
-.toolRun[open] > .toolLine > .toolGlyph { transform: rotate(90deg); }
+.tool[open] > .toolLine > .toolGlyph { transform: rotate(90deg); }
 
 .toolName {
   font-family: var(--font-mono);
@@ -357,16 +355,13 @@
 .toolFailed > .toolLine { border-left-color: var(--status-danger-solid); }
 .toolFailed > .toolLine > .toolState { color: var(--status-danger-fg); }
 
-.toolBody,
-.toolRunBody {
+.toolBody {
   display: grid;
   gap: var(--space-3);
   margin-top: var(--space-2);
   padding-left: var(--space-3);
   border-left: 2px solid var(--border-subtle);
 }
-.toolRunList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.toolRunList > li { min-width: 0; }
 .toolLabel {
   font-family: var(--font-display);
   font-size: var(--text-2xs-size, 11px);
@@ -453,7 +448,6 @@
 }
 .prTitle { font-weight: var(--font-weight-semibold); color: var(--text-primary); }
 .prState { color: var(--text-tertiary); }
-
 
 .jump {
   position: absolute;

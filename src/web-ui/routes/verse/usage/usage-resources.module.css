@@ -58,11 +58,6 @@
   margin: 0;
 }
 
-.amountMuted {
-  composes: amount;
-  color: var(--text-tertiary);
-}
-
 /* Meter — same track/fill treatment as the account window meters. */
 .track {
   position: relative;

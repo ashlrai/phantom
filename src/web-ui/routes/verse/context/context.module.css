@@ -275,7 +275,6 @@
   font-size: var(--text-2xs-size, 11px);
 }
 .memoryActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.memoryActions .spacer { flex: 1; }
 .danger { color: var(--status-danger-fg); }
 .danger:hover:not(:disabled) { background: var(--status-danger-bg); border-color: var(--status-danger-solid); }
 .counter { font-variant-numeric: tabular-nums; }

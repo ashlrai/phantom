@@ -17,7 +17,7 @@
 }
 .headline[data-health='attention'] { color: var(--status-danger-solid, var(--text-primary)); }
 .headline[data-health='watch'] { color: var(--status-warning-solid, var(--text-primary)); }
-.refresh, .nav button, .back {
+.refresh, .nav button {
   padding: 0;
   border: 0;
   background: none;
@@ -25,8 +25,8 @@
   font: inherit;
   cursor: pointer;
 }
-.refresh:hover, .nav button:hover, .back:hover { color: var(--text-primary); }
-.refresh:focus-visible, .nav button:focus-visible, .back:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); border-radius: var(--radius-sm); }
+.refresh:hover, .nav button:hover { color: var(--text-primary); }
+.refresh:focus-visible, .nav button:focus-visible { outline: none; box-shadow: var(--shadow-focus-ring); border-radius: var(--radius-sm); }
 .shipped, .quiet { margin: 0; color: var(--text-secondary); }
 .look { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
 .look li { color: var(--text-primary); }

@@ -36,9 +36,6 @@
 .panel time { color: var(--text-tertiary); font-size: var(--text-xs-size); }
 .feed, .gauges { list-style: none; padding: 0; margin: var(--space-3) 0 0; max-height: 380px; overflow: auto; }
 .feed li { display: flex; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border-subtle); overflow-wrap: anywhere; animation: showEnter .5s ease-out; }
-.dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--text-tertiary); }
-.dot[data-status='started'], .dot[data-status='running'] { background: var(--status-success-fg); animation: showPulse var(--duration-pulse) ease-in-out infinite; }
-.dot[data-status='failed'], .dot[data-status='blocked'] { background: var(--status-danger-fg); }
 li.thread { display: block; border-bottom: 1px solid var(--border-subtle); padding-bottom: var(--space-2); }
 .threadHead { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); min-width: 0; }
 .threadHead strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -57,5 +54,5 @@ li.thread { display: block; border-bottom: 1px solid var(--border-subtle); paddi
 .fill[data-low='true'] { background: var(--status-danger-fg); }
 @keyframes showEnter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @keyframes showPulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .feed li, .dot, .fill { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .feed li, .fill { animation: none; transition: none; } }
 @media (max-width: 900px) { .ambient { grid-template-columns: 1fr; } }
