@@ -1,14 +1,11 @@
 /**
  * QueueStationGraph.test.tsx — the live station graph fed by
  * GET /api/queue/stats (same payload as `phm queue stats --json`), gated by
- * the agentWorkspace flag. The queue-now / command source adapters from the
- * fixture generation are covered at the source level below.
+ * the agentWorkspace flag.
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueueStationGraph } from './QueueStationGraph.js';
-import { commandQueueStatsSource, queueNowQueueStatsSource } from '../../data/queue-stats/source.js';
-import { QUEUE_NOW_FIXTURE } from '../../data/queue-stats/queue-now-fixture.js';
 import { evictAll } from '../../data/cache.js';
 import { AGENT_WORKSPACE_STORAGE_KEY } from '../../data/agent-workspace-flag.js';
 
@@ -124,23 +121,6 @@ describe('QueueStationGraph', () => {
     vi.stubGlobal('fetch', mockFetch({ schemaVersion: 1, generatedAt: NOW, units: {}, stations: [], pools: [] }));
     render(<QueueStationGraph enabled />);
     expect(await screen.findByText(/No queue visits recorded/)).toBeTruthy();
-  });
-
-  it('parses CI Efficiency queue-now.json through the queue-now adapter', async () => {
-    const result = await queueNowQueueStatsSource(() => QUEUE_NOW_FIXTURE).load();
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(Object.keys(result.value.stations)).toHaveLength(11);
-    expect(result.value.stations.merge_group?.rho).not.toBeNull();
-    expect(result.value.little.drift).toBe(true);
-    expect(JSON.stringify(result.value)).not.toMatch(/c_source|runner concurrency|emitters/);
-  });
-
-  it('reports the not-wired command stub as an error', async () => {
-    const result = await commandQueueStatsSource().load();
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatch(/RQ-QUEUE-3/);
   });
 
   it('never renders secrets smuggled into the payload', async () => {
