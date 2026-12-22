@@ -1,4 +1,5 @@
 /** Wait (finite deadline) until a managed Mac app is running or stopped; observes only via `status`. */
+import { actionableMessage } from './errors.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { awaitAppState, FLEET_APPS, type AppAwaitResult, type AppAwaitTarget } from '../core/fleet/app-await.js';
@@ -76,7 +77,7 @@ export async function cmdFleetAppAwait(args: string[], deps: FleetAppAwaitDeps =
   const selectedRoot = root ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const script = deps.locateScript ? deps.locateScript(selectedRoot) : (findAppControlScript() ?? findInstalledAppControlScript(selectedRoot));
   if (script === null) {
-    console.error('fleet app-await: app control script not found; use a Phantom source checkout or run ashlr fleet bridge-install --apply');
+    console.error(actionableMessage("fleet app-await: the app control script was not found.", "this install has no app_control.py and none is installed under the runs directory.", "Run from a Phantom source checkout, or run `phm fleet bridge-install --apply`, then retry."));
     return 1;
   }
   const exec = deps.exec ?? runStatus;

@@ -1,3 +1,4 @@
+import { actionableMessage } from './errors.js';
 import {applyConsumerDesktopInstall, createConsumerInstallDependencies, inspectConsumerDesktopInstall,
   type ConsumerInstallDependencies, type ConsumerInstallResult} from '../core/desktop/consumer-install.js';
 import {cmdDesktopOperator, type DesktopOperatorCliDeps} from './desktop-operator.js';
@@ -94,7 +95,7 @@ export async function cmdDesktop(args: string[], dependencies?: ConsumerInstallD
       await emit(options.mode
         ? unsupportedConsumerDesktopUpgrade(options.mode)
         : {state:'held',version:null,reason:'unsupported-platform',installationAccepted:false,authorityResumed:false,shell:[]});
-    } catch {console.error('Desktop installation result channel failed.');}
+    } catch {console.error(actionableMessage("Desktop installation result could not be written.", "standard output is closed or not writable.", "Rerun `phm desktop install` with output going to a terminal or a file."));}
     return 1;
   }
   if(options.mode) {
@@ -102,7 +103,7 @@ export async function cmdDesktop(args: string[], dependencies?: ConsumerInstallD
       let result=await inspectConsumerDesktopUpgrade(upgradeDeps??createConsumerUpgradeDependencies(),{...options,mode:options.mode,requireApp:options.requireApp??false});
       if(options.apply&&result.state==='ready')result=await applyConsumerDesktopUpgrade(result);
       await emit(result);return ['ready','current','upgraded','reverted'].includes(result.state)?0:1;
-    }catch {console.error('Desktop upgrade unavailable.');return 1;}
+    }catch {console.error(actionableMessage("Desktop upgrade check failed.", "the installed desktop app or the update package could not be inspected.", "Run `phm desktop update status --json` to see the current state, then retry `phm desktop install --upgrade`."));return 1;}
   }
   let observed: ConsumerInstallResult;
   try {
@@ -113,6 +114,6 @@ export async function cmdDesktop(args: string[], dependencies?: ConsumerInstallD
     observed={state:'held',version:null,reason:'consumer-unavailable',installationAccepted:false,authorityResumed:false,shell:[]};
   }
   // A failed output channel cannot retry a completed or held installation.
-  try {await emit(observed);} catch {console.error('Desktop installation result channel failed.');return 1;}
+  try {await emit(observed);} catch {console.error(actionableMessage("Desktop installation result could not be written.", "standard output is closed or not writable, so nothing was reported (the installation itself is not retried).", "Run `phm desktop install` again with output going to a terminal or a file to see the current state."));return 1;}
   return observed.state==='ready'||observed.state==='installed'?0:1;
 }

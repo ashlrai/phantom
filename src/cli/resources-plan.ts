@@ -1,3 +1,4 @@
+import { actionableMessage } from './errors.js';
 import { isAbsolute } from 'node:path';
 import { defaultResourceLiveRunsDir } from '../core/usage/resource-live/feed.js';
 import { readFleetResourcePlan, writeFleetResourceAdvice } from '../core/usage/resource-live/fleet-plan.js';
@@ -18,7 +19,7 @@ export async function cmdResourcesPlan(args: string[]): Promise<number> {
   const plan = await readFleetResourcePlan(runsDir);
   if (advice) {
     try { writeFleetResourceAdvice(runsDir, plan); }
-    catch { console.error('resources plan: could not publish dispatcher advice'); return 1; }
+    catch { console.error(actionableMessage("resources plan: the dispatcher advice file was not written.", "the runs directory is not writable.", "Check the folder is writable (`ls -ld <runs-dir>`), or pass `--runs-dir <absolute-path>` to a folder you own.")); return 1; }
   }
   if (json) console.log(JSON.stringify(plan));
   else {

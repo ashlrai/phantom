@@ -1,4 +1,5 @@
 /** Explicit runner-export ingestion; importing this module has no side effects. */
+import { actionableMessage } from './errors.js';
 import { readBoundedRegularFile } from '../core/observability/hop-events.js';
 import { buildMemoryBenchmark, memoryBenchmarkSpans, memoryReportLine } from '../core/observability/memory-benchmark.js';
 
@@ -37,7 +38,7 @@ export async function cmdPulseMemory(args: string[]): Promise<number> {
     return delivery?.ok === false ? 1 : 0;
   } catch {
     // Neither malformed file contents nor transport exceptions may reveal secrets.
-    console.error('Memory benchmark failed: unreadable or invalid samples, or analytics unavailable.');
+    console.error(actionableMessage("Memory benchmark failed.", "the samples file is unreadable or not valid sample JSON, or the analytics sink did not accept the report.", "Check the samples file path and format with `phm pulse memory --help`, or run `phm doctor` to check the analytics sink."));
     return 1;
   }
 }

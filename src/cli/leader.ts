@@ -29,6 +29,7 @@
  * autonomy is doing. Exit codes: 0 success, 1 error / refused, 2 bad usage,
  * 3 no leader seat available (`seat`, `run --seat auto`).
  */
+import { actionableMessage } from './errors.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -921,7 +922,7 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
       if (tick.run?.memo) printMemo(tick.run.memo);
       if (tick.run && !['ok', 'skipped-unchanged'].includes(tick.run.outcome)) {
         await recordTick('failed', 1);
-        console.error('Leader tick failed to produce a successful run. Check Leader health and model availability.');
+        console.error(actionableMessage("Leader tick did not produce a successful run.", "the Leader run ended without an ok outcome, usually because no model was reachable.", "Run `phm leader status` for the last outcome and `phm doctor` for model availability, then retry `phm leader tick`."));
         return 1;
       }
       await recordTick('completed', 0);

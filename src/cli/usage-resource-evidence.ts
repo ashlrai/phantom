@@ -1,3 +1,4 @@
+import { actionableMessage } from './errors.js';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -33,7 +34,7 @@ export async function cmdUsageResourceEvidence(args: string[]): Promise<number> 
     } while (watch);
     return 0;
   } catch {
-    console.error('Resource evidence collection failed. Check the targets file and private runs directory.');
+    console.error(actionableMessage("Resource evidence collection failed.", "the targets file is unreadable or invalid, or the runs directory is not private to you.", "Check the --targets file is valid JSON, and that the --runs-dir folder is owned by you with mode 700 (`chmod 700 <dir>`), then retry."));
     return 1;
   }
 }

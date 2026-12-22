@@ -24,6 +24,7 @@
  * status); all proposal creation happens inside the sandboxed swarm.
  */
 
+import { actionableMessage } from './errors.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
@@ -1208,7 +1209,7 @@ async function cmdDaemonHealth(jsonMode: boolean): Promise<number> {
     return health.healthy ? 0 : 1;
   } catch {
     if (jsonMode) console.log(JSON.stringify({ error: 'daemon-health-unavailable' }));
-    else console.error('error: daemon health is unavailable. No state was changed.');
+    else console.error('error: ' + actionableMessage("Daemon health could not be read.", "the daemon state or log files are missing or unreadable (nothing was changed).", "Run `phm doctor` to check the Phantom home folder, then retry `phm daemon health`."));
     return 1;
   }
 }

@@ -1,3 +1,4 @@
+import { actionableMessage } from './errors.js';
 import { capturePublishProof } from '../core/fleet/proof-capture.js';
 import { cmdFleetProofOutcomes, PROOF_OUTCOMES_USAGE } from './fleet-eval-report.js';
 import { verifyProofResult } from '../core/fleet/proof-envelope.js';
@@ -33,7 +34,7 @@ export async function cmdFleetProof(args: string[]): Promise<number> {
       const proof = capturePublishProof({ repo, gitDir, layout: layout as 'repo' | 'linked' | undefined, base, output, ...(log && cmd && code ? { test: { log, cmd, exitCode: Number(code) } } : {}) });
       console.log(`PROOF ${proof.file} sha256:${proof.sha256}`);
       return 0;
-    } catch { console.error('Proof capture failed: invalid input, unavailable artifacts or existing bundle.'); return 1; }
+    } catch { console.error(actionableMessage("Proof capture failed.", "an input path is invalid, an artifact is unavailable, or the --output bundle already exists.", "Check the --repo, --git-dir and --test-log paths, and pick a new --output path, then retry `phm fleet proof`.")); return 1; }
   }
   console.error(usage); return 2;
 }

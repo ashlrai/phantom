@@ -473,3 +473,12 @@ export function commandFailureMessage(what: string, error: unknown, fix: string,
   const guided = /\nFix: /.test(detail) || /`(?:phm|ashlr) /.test(detail);
   return `${what}: ${detail}${guided ? '' : `\nFix: ${fix}`}\nFor a stack trace, rerun with \`phm --debug ${debugCommand}\`.`;
 }
+
+/**
+ * The three-part message for a failure whose cause is already known and
+ * carries no error text worth showing (a catch that must not echo file
+ * contents): what happened, why, and the exact command or step that fixes it.
+ */
+export function actionableMessage(what: string, why: string, fix: string): string {
+  return `${what}\nWhy: ${why}\nFix: ${fix}`;
+}

@@ -2,6 +2,7 @@
  * `phm growth` prints growth.series.v1, the same series the Growth charts draw.
  * Read-only. A series with no ledger is `no-data-source`, never a made-up line.
  */
+import { actionableMessage } from './errors.js';
 import { isAbsolute } from 'node:path';
 import { readGrowthReport } from '../core/growth/read.js';
 import { isGrowthRange, type GrowthRange, type GrowthReport } from '../core/growth/series.js';
@@ -56,12 +57,12 @@ export async function cmdGrowth(args: string[]): Promise<number> {
   const range: GrowthRange = rangeText;
   const pullsFile = flag(rest, '--prs');
   if (pullsFile && !isAbsolute(pullsFile)) {
-    console.error('Pull export path must be absolute');
+    console.error(actionableMessage("Pull export path must be absolute.", "--prs was given a relative path.", "Pass the full path, for example `phm growth --prs \"$PWD/prs.json\"`."));
     return 2;
   }
   const report = await readGrowthReport({ range, pullsFile });
   if (!report) {
-    console.error('Pull export could not be read');
+    console.error(actionableMessage("Pull export could not be read.", "the file is missing, unreadable or not a pull-request export.", "Check the file exists and is a JSON array of rows with repo, number and createdAt, or drop --prs to use local data."));
     return 1;
   }
   if (json) console.log(JSON.stringify(report, null, 2));

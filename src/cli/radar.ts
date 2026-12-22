@@ -1,4 +1,5 @@
 /** Public docs observations. No execution, model calls, notifications or listeners. */
+import { actionableMessage } from './errors.js';
 import { loadRadarSources } from '../core/radar/sources.js';
 import { readRadarState, runRadarSource } from '../core/radar/snapshot.js';
 import { diffRadarSnapshots } from '../core/radar/diff.js';
@@ -49,7 +50,7 @@ export async function cmdRadar(args: string[]): Promise<number> {
     return ok ? 0 : 1;
   } catch {
     if (json) emit({ ok: false, error: 'Radar catalogue or local state unavailable. See docs/RADAR.md.' });
-    else console.error('Radar catalogue or local state unavailable. See docs/RADAR.md.');
+    else console.error(actionableMessage("Radar could not read its catalogue or local state.", "a source file or the radar state folder is missing or unreadable.", "Run `phm radar --help` for the verbs, then retry; see docs/RADAR.md."));
     return 1;
   }
 }

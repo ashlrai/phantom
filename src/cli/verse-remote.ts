@@ -4,7 +4,7 @@ import { REMOTE_SUBJECT_RE, REMOTE_UUID_RE, isRemoteRecord } from '../core/web/r
 import { sendRemoteAdminCommand } from '../core/web/remote-admin.js';
 import { phonePairingQr } from '../core/web/phone-pairing-qr.js';
 import { diagnoseRemoteLocal, type RemoteDoctorDeps } from '../core/web/remote-local-doctor.js';
-import { reportCliError } from './errors.js';
+import { actionableMessage, reportCliError } from './errors.js';
 
 const REMOTE_STATUS = 'phm verse remote status --config "$HOME/.ashlr/verse-remote.json"';
 const INVITE_COMMAND = 'phm verse remote invite <Access-subject>';
@@ -66,7 +66,7 @@ export async function cmdVerseRemote(args: string[], doctorDeps?: RemoteDoctorDe
     const response = await callAdmin({ action, subject: id, scope });
     if (!response.ok) return 1;
     if (!isRemoteRecord(response.value) || !('code' in response.value)) {
-      console.error('Invitation unavailable. Is the remote gateway running on this Mac?'); return 1;
+      console.error(actionableMessage("No invitation was created.", "the remote gateway did not return a pairing code.", "Run `phm verse remote status --config \"$HOME/.ashlr/verse-remote.json\"` to check the gateway, then retry the invite.")); return 1;
     }
     const invite = response.value as { code: string; expiresAt: number };
     console.log(`One-use pairing code: ${invite.code}`);
