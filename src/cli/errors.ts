@@ -53,6 +53,7 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
         fix: `Check ownership with \`ls -ld ${typeof e?.path === 'string' ? e.path : '<path>'}\` and fix it with \`chmod u+rw\` (do not run phm with sudo).` };
     case 'ENOSPC':
     case 'EDQUOT':
+    case 'SQLITE_FULL':
       return { why: 'the disk is full or over quota.', fix: 'Free space (`df -h` shows usage; `phm disk` reports Phantom disk use), then retry.' };
     case 'EROFS':
       return { why: `the target is on a read-only file system${target}.`,
@@ -61,6 +62,7 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'ENFILE':
       return { why: 'too many files are open at once.', fix: 'Raise the limit with `ulimit -n 4096` in this shell, then retry.' };
     case 'EISDIR':
+    case 'ERR_FS_EISDIR':
     case 'ENOTDIR':
       return { why: `a file path points at a folder (or the reverse)${target}.`, fix: 'Pass the file itself, e.g. `phm <command> path/to/file`.' };
     case 'EEXIST':
@@ -74,6 +76,8 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'ERR_PARSE_ARGS_UNKNOWN_OPTION':
     case 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE':
     case 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL':
+    case 'ERR_INVALID_ARG_VALUE':
+    case 'ERR_OUT_OF_RANGE':
       return { why: 'a flag or argument was not recognised or is missing its value.', fix: 'See the accepted flags with `phm <command> --help`, then retry.' };
     case 'ERR_INVALID_ARG_TYPE':
       if (/"(?:path|file|filename)" argument[^]*Received undefined/.test(message)) {
@@ -101,6 +105,11 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'ETIMEDOUT':
     case 'ECONNRESET':
     case 'UND_ERR_CONNECT_TIMEOUT':
+    case 'UND_ERR_HEADERS_TIMEOUT':
+    case 'UND_ERR_BODY_TIMEOUT':
+    case 'UND_ERR_SOCKET':
+    case 'ERR_STREAM_PREMATURE_CLOSE':
+    case 'ENOTCONN':
       return { why: 'the network connection timed out or was dropped.', fix: 'Retry in a minute; if it persists run `phm doctor` and check VPN or proxy settings.' };
     case 'UNABLE_TO_VERIFY_LEAF_SIGNATURE':
     case 'SELF_SIGNED_CERT_IN_CHAIN':
@@ -121,10 +130,28 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
       return { why: 'the address or port is not usable on this machine.', fix: 'Pass a free port between 1024 and 65535, e.g. `--port 7777`.' };
     case 'ERR_INVALID_URL':
       return { why: 'a URL in the config or arguments is malformed.', fix: 'Include the scheme, e.g. `https://host/path`, then retry.' };
+    case 'EPROTO':
+    case 'ERR_SSL_WRONG_VERSION_NUMBER':
+      return { why: 'the server did not speak TLS on that port (an http:// service addressed as https://, or a proxy in the way).',
+        fix: 'Check the scheme in the configured URL (`http://` for local servers), then retry; run `phm doctor` to see the endpoints in use.' };
+    case 'ESRCH':
+      return { why: 'the process Phantom wanted to signal has already exited.', fix: 'Nothing to stop. Check the current state with `phm daemon status`, then retry if needed.' };
+    case 'ETXTBSY':
+      return { why: `the program file is being written or replaced right now${target}.`, fix: 'Wait a few seconds for the update or build to finish, then retry.' };
+    case 'EINVAL':
+      return { why: `the operating system rejected an argument or path as invalid${target}.`, fix: 'Check the path or value you passed (`phm <command> --help` shows the expected form), then retry.' };
+    case 'EAGAIN':
+      return { why: 'the machine has too many processes running to start another.', fix: 'Close other programs or wait a minute (`ps aux | wc -l` counts processes), then retry.' };
+    case 'ERR_FS_FILE_TOO_LARGE':
+    case 'ERR_STRING_TOO_LONG':
+      return { why: 'a file or output is too large to read into memory.', fix: 'Narrow the scope (a smaller file, fewer paths or a smaller `--limit`), or archive the oversized file, then retry.' };
     case 'MODULE_NOT_FOUND':
     case 'ERR_MODULE_NOT_FOUND':
       return { why: 'an installed Phantom file or dependency is missing.', fix: 'Reinstall with `npm ci && npm run build` (source checkout) or `npm i -g @ashlr/phantom`.' };
     default:
+  }
+  if (error instanceof RangeError && /Maximum call stack size exceeded/.test(message)) {
+    return { why: 'the input nests or loops deeper than Phantom can follow (often a symlink loop or a self-referencing config).', fix: 'Check for symlink loops with `find . -type l -exec ls -l {} +` and for self-references in the config, then retry.' };
   }
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
     return { why: 'the request took too long and was cancelled.', fix: 'Retry in a minute; if it persists run `phm doctor` and check VPN or proxy settings.' };
@@ -166,6 +193,16 @@ const MESSAGE_HINTS: Array<[RegExp, Hint | ((match: RegExpExecArray) => Hint)]> 
     (m) => ({ why: `the local model ${m[1]} has not been downloaded.`, fix: `Run \`ollama pull ${m[1]}\`, then retry.` })],
   [/EBADENGINE|Unsupported engine|engine "node" is incompatible/i,
     { why: 'this Node.js version is too old (Phantom needs 22.15 or newer).', fix: 'Check `node --version`, install Node 22.15+ (for example `nvm install 22`), then reinstall.' }],
+  [/JavaScript heap out of memory|Reached heap limit/i,
+    { why: 'the machine ran out of memory.', fix: 'Close other apps, narrow the scope (fewer files or a smaller `--limit`), or retry with `NODE_OPTIONS=--max-old-space-size=4096`.' }],
+  [/No space left on device|database or disk is full|SQLITE_FULL/i,
+    { why: 'the disk is full or over quota.', fix: 'Free space (`df -h` shows usage; `phm disk` reports Phantom disk use), then retry.' }],
+  [/cannot remove a locked working tree|is a missing but locked worktree|worktree[^\n]*is locked/i,
+    { why: 'that git worktree is locked (a job may still be using it, or one crashed).', fix: 'Check with `git worktree list`; if nothing is running there, unlock it with `git worktree unlock <path>`, then retry.' }],
+  [/bad config line \d+ in file|fatal: bad boolean config value|unable to read config file/i,
+    { why: 'a git config file has a syntax error.', fix: 'Open the file named in the message, fix or remove the bad line (`git config --list --show-origin` lists every file), then retry.' }],
+  [/Unable to create '(?![^']*index\.lock)[^']*\.lock': File exists/i,
+    { why: 'another git process is running here, or one crashed and left a lock file.', fix: 'Make sure no git command is running, then delete the lock file named in the message with `rm -f <that file>` and retry.' }],
   [/not a git repository/i, { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' }],
   [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
     { why: 'another git process is running here, or one crashed and left a lock file.',
