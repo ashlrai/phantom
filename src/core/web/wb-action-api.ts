@@ -16,6 +16,7 @@ import {
   queueJobProblem, runSteerAction, steerNoteProblem, steerPriorityProblem, stopJobProblem,
   type SteerDeps, type SteerRequest,
 } from '../workbench/steer.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const WB_ACTION_PATH = '/api/wb/v1/action';
 const actions = ['lane.pause', 'lane.resume', 'lane.target', 'queue.hold', 'queue.unhold', 'reap.count', 'job.retry',
@@ -143,7 +144,7 @@ export async function handleWbAction(req: IncomingMessage, res: ServerResponse,
     }
     // Durable intent precedes any side effect; an uncertain attempt cannot be replayed.
     await audit(directory, body.action, body.dryRun ? 'dry-run-attempt' : 'apply-attempt');
-    const done = await execute(body, options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), options.steerDeps);
+    const done = await execute(body, options.runsDir ?? envRunsDir(), options.steerDeps);
     await audit(directory, body.action, 'completed');
     sendJson(res, 200, { v: 1, dryRun: body.dryRun, ...(done.count === undefined ? {} : { count: done.count }), ...(done.outcome === undefined ? {} : { outcome: done.outcome }) });
   } catch {

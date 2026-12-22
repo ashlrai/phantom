@@ -2,7 +2,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildOpenAICompatibleClient } from '../run/provider-client.js';
 import type { AshlrConfig } from '../types.js';
@@ -20,6 +19,7 @@ import { isTeammateTaskPeer, runTeammateTasks } from './imessage-teammate-tasks.
 import { approvedTeammateHandle, reconcileTeammateMessage, sendApprovedTeammateMessage, type TeamTransportOptions } from './imessage-teammate-transport.js';
 import { isTeammateResponderStore, TEAMMATE_JOB_QUEUED_TTL_MS, TEAMMATE_RESPONDER_MAX_JOBS, TEAMMATE_RESPONDER_MAX_REPLIES, TEAMMATE_WORK_LANES, TEAMMATE_WORK_REPOS } from './imessage-teammate-receipts.js';
 import type { TeammateResponderStore, TeammateWorkReceipt } from './imessage-teammate-receipts.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 type Store = TeammateResponderStore;
 type QueuedWork = TeammateWorkReceipt;
@@ -172,7 +172,7 @@ export async function generateLocalTeammateReply(text: string, context: string, 
 /** One bounded, serialized pass. A sending row is reconciled, never replayed while its attempt could still land; a stale attempt with no chat.db record re-enters the send path a bounded number of times, then is suppressed. */
 export async function runTeammateResponder(cfg: AshlrConfig, options: TeammateWorkerOptions = {}) {
   const report = { schema: 'imessage.teammate-responder.v1', state: 'unavailable', examined: 0, sent: 0, suppressed: 0, pending: 0, leader: 0 };
-  const runs = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = options.runsDir ?? envRunsDir();
   const dir = imessageStateDir(runs);
   const now = options.now ?? Date.now;
   let held: ReturnType<typeof acquireLocalStoreLockWithOutcome> | undefined;
@@ -315,7 +315,7 @@ export async function runTeammateResponder(cfg: AshlrConfig, options: TeammateWo
 /** Shared by the CLI, existing resident Leader tick and desktop sidecar schedule. */
 export async function tickTeammateMessages(cfg: AshlrConfig, options: TeammateWorkerOptions = {}) {
   if (cfg.comms?.enabled !== true || process.platform !== 'darwin') return { state: 'disabled' as const };
-  const runs = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = options.runsDir ?? envRunsDir();
   const dir = imessageStateDir(runs);
   let lock: ReturnType<typeof acquireLocalStoreLockWithOutcome> | undefined;
   let result: Record<string, unknown>;

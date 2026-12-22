@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { poolDirectory, readPoolConfig } from '../drive/nodes/pool-host.js';
@@ -18,6 +18,7 @@ import type { ResourceLedgerV1 } from './runs-resource-ledger.js';
 import type { LeaderBoardRead } from './leader-board.js';
 import type { FleetQueueV1 } from './runs-parked-queue.js';
 import { parseRepoPriorities, readAppliedRepoPriorities, type RepoPriority } from './repo-market.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const MAX_BYTES = 1024 * 1024;
 const PEER_BYTES = 16 * 1024;
@@ -148,7 +149,7 @@ export function machineReport(machine: string, processes: string | null, claims:
 }
 
 function localDispatchLanes(now: number): Record<string, unknown> | undefined {
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   const status = readJson(join(runsDir, 'queue'), 'status.json', MAX_BYTES) as { last_tick?: unknown; lanes?: Record<string, unknown> } | null;
   if (!validStamp(status?.last_tick) || now - Date.parse(status.last_tick) > FRESH_MS) return undefined;
   return status.lanes;

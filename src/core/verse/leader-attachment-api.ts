@@ -15,11 +15,11 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, open, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sendJson } from '../web/api-http-helpers.js';
 import { headerValue, safeEqual } from '../web/read-session.js';
 import type { VerseApiContext } from './verse-api.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const VERSE_LEADER_ATTACHMENT_PATH = '/api/verse/leader/attachment';
 export const LEADER_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024;
@@ -54,13 +54,9 @@ function readRaw(req: IncomingMessage): Promise<Buffer | null> {
   });
 }
 
-function runsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-}
-
 /** `<runs dir>/inbox-attachments` — the ONE directory screenshots are stored in and read from. */
 export function leaderAttachmentDir(): string {
-  return join(runsDir(), 'inbox-attachments');
+  return join(envRunsDir(), 'inbox-attachments');
 }
 
 export async function handleLeaderAttachment(ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, method: string): Promise<boolean> {

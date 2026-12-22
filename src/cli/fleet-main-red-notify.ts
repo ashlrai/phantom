@@ -7,8 +7,6 @@
  * failed send is counted in sent.failed and never throws out of the verb;
  * exit stays 0. --dry-run prints the notices and writes and sends nothing.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { loadConfigReadOnly } from '../core/config.js';
 import {
   MAIN_RED_NOTIFY_SCHEMA, planMainRedNotices, readMainRedNotifyState, writeMainRedNotifyState,
@@ -18,6 +16,7 @@ import { readFleetMainHealth } from '../core/fleet/main-health.js';
 import { writeSignificantEmail } from '../core/fleet/operator-glance-read.js';
 import { sendTelegramMessage, telegramEnabled } from '../core/integrations/telegram.js';
 import type { AshlrConfig } from '../core/types.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet main-red-notify [--dry-run] [--json]';
 
@@ -74,7 +73,7 @@ export async function cmdFleetMainRedNotify(args: string[], deps: FleetMainRedNo
     else if (arg === '--json') json = true;
     else { error(usage); return 2; }
   }
-  const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsDir ?? envRunsDir();
   const prev = (deps.readState ?? readMainRedNotifyState)(runsDir);
   const health = await (deps.readHealth ?? readFleetMainHealth)({ runsDir, now: deps.now });
   const { notices, next } = planMainRedNotices(prev, health, (deps.now ?? Date.now)());

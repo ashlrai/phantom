@@ -7,8 +7,8 @@
  */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 interface LaneModelLaunch { lane: string; tier: string | null; model: string; at: string | null }
 interface LaneModelTierRow { tier: string; model: string | null; via: string | null }
@@ -112,7 +112,7 @@ export async function readLaneModelConfig(runsDir: string): Promise<ReadonlyMap<
 }
 
 export async function getLaneModelSnapshot(opts: LaneModelViewOptions = {}): Promise<LaneModelSnapshot> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const snapshot: LaneModelSnapshot = {
     schema: 'fleet.lane-models.v1', readOnly: true, generatedAt: (opts.now ?? (() => new Date()))().toISOString(),
     sources: {

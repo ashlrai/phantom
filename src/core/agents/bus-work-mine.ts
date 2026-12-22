@@ -69,7 +69,7 @@
  */
 import { coordinationRowBlocks, listCoordination, type WorkStatusView } from './claim-store.js';
 import { existsSync, lstatSync } from 'node:fs';
-import { hostname, homedir } from 'node:os';
+import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { busClaimJobRef, busClaimRepoMatch, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
 import { agentChannelNameSchema, agentLabels, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
@@ -119,6 +119,7 @@ import { probeLocalWriteGate, type LocalWriteGateProbe } from './send-gate.js';
 import { orgPlanePaths, readAgentPlane, undeliveredLedgerEntries } from '../org/agent-plane-reader.js';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import type { OrgPlane } from '../org/agent-plane-schema.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** Overrides for the shared task board (`phm bus board pending`) the board
  * section reads; production derives the same paths the board CLI uses. */
@@ -5121,7 +5122,7 @@ function sessionHandoffSearchText(entry: SessionHandoffListEntry): string {
  */
 function sessionsSection(options: BusWorkMineOptions, contains: string | undefined,
   sinceMs: number | undefined, beforeMs: number | undefined): BusWorkMineSessions {
-  const runs = options.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runs = options.runsRoot ?? envRunsDir();
   let list: SessionHandoffList;
   try {
     list = listSessionHandoffs(runs, {

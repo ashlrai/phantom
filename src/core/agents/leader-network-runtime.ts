@@ -21,6 +21,7 @@ import { createLeaderNetwork, parseMasonIdentities, type LeaderNetworkOptions } 
 import { classifyIntentByRules } from '../vision/leader-intent.js';
 import type { BusEnvelope } from '../fleet/bus-envelope.js';
 import { approvedLeaderInboxAppender, type LeaderInboxAppender } from './leader-inbox-writer.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const LOCAL_LEADER_IDENTITY: TeamIdentity = { channel: 'bus', id: 'local-owner' };
 export interface LeaderRuntimeOptions {
@@ -36,7 +37,7 @@ export interface LeaderRuntimeOptions {
 }
 
 function runsRoot(options: LeaderRuntimeOptions): string {
-  return options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  return options.runsDir ?? envRunsDir();
 }
 
 /** Owner policy files. `$HOME` cannot retarget identities or confirmation. */

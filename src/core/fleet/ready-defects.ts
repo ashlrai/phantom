@@ -39,6 +39,7 @@ import { join, resolve, sep } from 'node:path';
 
 import { KNOWN_STATUSES, readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
 import { MAX_READY, readSource, ROUTER_QUEUE_MAX_BYTES, type Source } from './runs-parked-queue.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** dispatchd `JID` — deliberately not lane-console's stricter JOB_ID: an id
  *  dispatchd accepts can still launch, so the defect verdict must too. */
@@ -133,7 +134,7 @@ export async function readReadyDefects(opts: {
 } = {}): Promise<ReadyDefectsV1> {
   const now = (opts.now ?? Date.now)();
   const generatedAt = new Date(now).toISOString();
-  const root = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   const queueDir = join(root, 'queue');
   const ready = await readSource(join(queueDir, 'ready.tsv'), MAX_READY, false);
   if (ready.state !== 'healthy') {

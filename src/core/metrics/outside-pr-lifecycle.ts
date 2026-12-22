@@ -104,7 +104,6 @@
  *     means no writes), and per-row write failures are counted, never
  *     raised.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -123,6 +122,7 @@ import {
   metricsFile, readTelemetry, recordEvent, userFacingArea,
   type TelemetryEvent, type TelemetryInput,
 } from './telemetry.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /**
  * Journal tail bound — the same 8 MiB cap outside-outcome-sync's dedup
@@ -374,7 +374,7 @@ export async function syncOutsidePrLifecycleTelemetry(
 ): Promise<OutsidePrLifecycleSyncResult> {
   const nowDate = (opts.now ?? (() => new Date()))();
   const nowMs = nowDate.getTime();
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const journalPath = outsidePrOutcomeJournalPath(runsDir);
   const path = metricsFile();
   try {

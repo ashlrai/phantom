@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { planFleetShed } from '../core/fleet/shed-plan.js';
 import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet shed-plan [--json]';
 const COMMAND = 'phm fleet shed-plan';
@@ -15,7 +15,7 @@ export async function cmdFleetShedPlan(args: string[], reader: (path: string) =>
     if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.shed-plan.v1', readOnly: true, error: usage.split('\n')[0] }));
     console.error(usage); return 2;
   }
-  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  const statusPath = join(envRunsDir(), 'queue', 'status.json');
   // Same classified read the other queue/status.json reports serve: the whole
   // plan is this one file, so a failure names the probed path and the fix.
   const result = await readQueueStatusReport(statusPath, reader, status => planFleetShed(status));

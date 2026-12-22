@@ -1,7 +1,7 @@
 import { explainRoutes } from '../core/queue/route-explain.js';
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { open, constants } from 'node:fs/promises';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 async function routeInput(file: string, limit = 32 * 1024): Promise<unknown> {
   if (file !== '-') {
@@ -27,7 +27,7 @@ async function routeInput(file: string, limit = 32 * 1024): Promise<unknown> {
 }
 
 const defaultRunsDir = (explicit?: string): string =>
-  explicit ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  explicit ?? envRunsDir();
 
 async function routeDecide(args: string[]): Promise<number> {
   let input: string | undefined, root = defaultRunsDir();

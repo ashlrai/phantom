@@ -1,11 +1,11 @@
 /** Read-only report; never edits queue state or launches jobs. */
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { queueDeadHeads, ledgerDeadHeadSkips } from '../core/fleet/queue-dead-heads.js';
 import { parseReadyTsv } from '../core/fleet/lane-console.js';
 import { jobsTailNote, readJobsTail } from '../core/fleet/report-ledger.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `ashlr fleet dead-heads [--json] [--root PATH] [--cap N]
 Read-only skip evidence; positions are one-based per lane. Default cap: 4 launchable lines. Default root: ASHLR_RUNS_DIR or ~/.ashlr-runs.
@@ -33,7 +33,7 @@ export async function cmdFleetDeadHeads(args: string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = envRunsDir();
   let cap = 4;
   let json = false;
   // --json can sit after the flag that fails, so the usage refusal reads it

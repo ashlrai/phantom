@@ -121,6 +121,7 @@ import {
   RETRO_ID_PATTERN,
   RETRO_REPO_PATTERN,
 } from './store.js';
+import { envRunsDir } from '../../fleet/dispatch-events-path.js';
 
 const JOB_ID_KEYS = ['job', 'job_id', 'jobId', 'id'] as const;
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;
@@ -849,7 +850,7 @@ export async function ensureNightlyInputs(opts: NightlyFeedOptions = {}): Promis
   const nowMs = opts.nowMs ?? Date.now();
   const tasks = collectTaskEvidence(opts, nowMs);
   const dir = join(learnHome(), 'retro-input');
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const revertedKeys = collectRevertedPrKeys(opts);
   const outside = await collectOutsidePrEvidence(runsDir, nowMs);
   try {

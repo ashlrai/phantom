@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { displaySurfaceTarget, evaluateStandingAuthority } from '../authority/effective-config.js';
 import type { EffectiveRepoPolicy } from '../authority/types.js';
@@ -13,6 +13,7 @@ import { parseReadyTsv } from './lane-console.js';
 import { repoIdentityOfPath } from './repo-identity.js';
 import { allocateRepos, canonicalMarketRepo, ECOSYSTEM_REPOS, readAppliedRepoPriorities, writeRepoPriorityRequest, type RepoPriority } from './repo-market.js';
 import { readSource } from './runs-parked-queue.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 type RepoFacts = {
   openPrs: number | null;
@@ -71,8 +72,6 @@ async function fetchRepoFacts(repos: readonly string[], now: number, run: GitRun
     return new Map();
   }
 }
-
-const root = () => process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
 let factsCache: { key: string; at: number; facts: Promise<Map<string, RepoFacts>> } | undefined;
 
 async function readyDepth(runsDir: string): Promise<Map<string, number> | null> {
@@ -163,7 +162,7 @@ export async function listManagedRepos(opts: { runsDir?: string; now?: number; r
   if (!opts.run && (!factsCache || factsCache.key !== key || now - factsCache.at >= 300_000 || now < factsCache.at)) {
     factsCache = { key, at: now, facts: read() };
   }
-  const runsDir = opts.runsDir ?? root();
+  const runsDir = opts.runsDir ?? envRunsDir();
   const [depth, facts, published, freshnessSource, priorities] = await Promise.all([
     readyDepth(runsDir), opts.run ? read() : factsCache!.facts,
     readSource(join(runsDir, 'queue', 'repo-shares.json'), 256 * 1024, false),

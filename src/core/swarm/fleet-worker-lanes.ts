@@ -1,11 +1,10 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { devinCliLaneVerdict, type DevinCliLaneInput } from '../devin/cli-engine.js';
 import { defaultDevinCliCandidates, probeDevinCli } from '../devin/cli-probe.js';
 import { resolveExecutable } from '../run/tool-path.js';
 import { antigravityAgentCheck } from '../usage/resource-live/sources.js';
 import { RESOURCE_LIVE_STALE_MS } from '../usage/resource-live/types.js';
 import { readZaiUsage } from '../usage/zai-usage.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 type Lane = 'agy-neon' | 'devin-flash' | 'glm-lite';
 type Reading = { evidence: 'unknown' | 'observed' | 'exhausted'; resetAt: string | null; reason?: string };
@@ -34,7 +33,7 @@ async function readLane(lane: Lane, deps: ProbeDeps): Promise<Reading> {
     if (denial?.status === 429 && /\bIndividual quota reached\b/i.test(denial.message)) {
       return { evidence: 'exhausted', resetAt: agyReset(denial.message, now), reason: 'agy_quota_exhausted' };
     }
-    const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const runsDir = envRunsDir();
     const read = await (deps.readAgy ?? (async time => {
       const row = await antigravityAgentCheck(runsDir).read(time);
       return row && 'used' in row ? row : null;

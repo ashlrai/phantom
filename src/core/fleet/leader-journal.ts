@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { redactHomePaths, scrubPrivateText } from '../util/scrub.js';
 import { readSource } from './runs-parked-queue.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_OPS_LEADER_JOURNAL_PATH = '/api/verse/ops/leader-journal';
 export interface JournalSection { title: string; bullets: string[] }
@@ -120,7 +120,7 @@ export async function readLeaderJournal(opts: { runsDir?: string; now?: () => nu
   const state: LeaderJournalV1 = { v: 1, generatedAt: new Date(now).toISOString(),
     sources: { orchestration: 'missing', planLog: 'missing', ingestLog: 'missing', ingested: 'missing' },
     notes: [], passes: [], ingest: [], ingested: [], rejectedLastHour: null };
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   const leader = join(root, 'leader');
   const drop = join(leader, 'drop');
   async function source(key: keyof LeaderJournalV1['sources'], path: string, dirs: string[], consume: (text: string, truncated: boolean) => void): Promise<void> {
@@ -278,7 +278,7 @@ export function fleetBoardPath(runsDir: string): string {
 }
 
 export function defaultFleetBoardRunsDir(): string {
-  return process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return envRunsDir();
 }
 
 // Strict projection — the file is evidence, not a trusted object. Unknown or

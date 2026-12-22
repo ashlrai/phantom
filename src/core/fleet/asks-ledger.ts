@@ -15,8 +15,8 @@
  * Never put a secret in a reply; a reply is a word or a percent.
  */
 import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const ASKS_LEDGER_FILE = 'asks-ledger.jsonl';
 
@@ -66,7 +66,7 @@ export function askLedgerRecordOf(input: AskLedgerInput): AskLedgerRecord {
   return { ...base, type: 'answer' };
 }
 
-const runsDirOf = (runsDir?: string): string => runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+const runsDirOf = (runsDir?: string): string => runsDir ?? envRunsDir();
 const fileOf = (runsDir: string): string => join(runsDir, ASKS_LEDGER_FILE);
 
 /** Append one record. False when it could not be written; never throws, never rewrites a line. */

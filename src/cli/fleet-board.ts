@@ -3,8 +3,6 @@
  * to <runs>/coordination/leader-board.json (core/fleet/leader-board.ts).
  * Read-only; a missing board means no tick has recorded one yet.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 
 import { cmdFleetCoordination } from './fleet-coordination.js';
 
@@ -14,6 +12,7 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readFleetReplica, refreshFleetReplicaOnRead } from '../core/fleet/fleet-replica.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameFleetLeaderBoard } from '../core/agents/bus-cli-adapters.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR] [--frame <cli>]
   --runs-dir DIR  Read DIR/coordination/leader-board.json (default: ASHLR_RUNS_DIR or ~/.ashlr-runs).
@@ -109,7 +108,7 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
   const observation = useReplica ? readFleetReplica(nowMs) : null;
   const result: LeaderBoardRead = observation
     ? observation.replica?.board ?? { status: 'unavailable', board: null }
-    : await read({ runsDir: runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs') });
+    : await read({ runsDir: runsDir ?? envRunsDir() });
   const board = result.board;
   const ageMs = board === null ? null : Math.max(0, nowMs - Date.parse(board.generatedAt));
   const ageSeconds = ageMs === null || !Number.isFinite(ageMs) ? null : Math.floor(ageMs / 1000);

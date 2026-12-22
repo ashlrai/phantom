@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import {
@@ -7,6 +6,7 @@ import {
   statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
 } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_LANE_SHARE_SCHEMA = 'fleet.lane-share.v1';
 /** A lane with none running is marked starved once it has this many jobs queued. */
@@ -133,7 +133,7 @@ export async function cmdFleetLaneShare(
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
     return usageFail();
   }
-  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  const statusPath = join(envRunsDir(), 'queue', 'status.json');
   // Same classified read fleet starved and unfed serve: the whole report is
   // this one file, so a failure names the probed path and the no-fleet fix.
   const result = await readQueueStatusReport(statusPath, reader, status =>

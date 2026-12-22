@@ -1,8 +1,8 @@
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_FLEET_CONTROL_LANES_PATH = '/api/verse/fleet/control/lanes';
 export const LANE_ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
@@ -66,7 +66,7 @@ async function directory(path: string): Promise<void> {
   if (!stat.isDirectory() || !owned(stat)) throw new LaneTargetError('unavailable');
 }
 async function source(opts: LaneTargetsOptions) {
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(root)) throw new LaneTargetError('unavailable');
   await directory(root);
   const queue = join(root, 'queue');

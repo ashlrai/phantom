@@ -44,13 +44,13 @@
  */
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DROP_JOB_LANES, DROP_JOB_TIERS } from './drop-job-writer.js';
 import { isPhantomJob, parseParkedState, readSource } from './runs-parked-queue.js';
 import { readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
 import { readLaneTargets } from './runs-lane-targets.js';
 import { parseReadyRows, parseReadyRowsReport, readReadyText, rewriteReadyRows, type ReadyRow } from './ready-row-edit.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const REASSIGN_LOG = 'reassign.log';
 /** router-queue.md is append-mostly Markdown history; same bound the unfed and supply reads use. */
@@ -216,7 +216,7 @@ export async function reassignQueuedJobs(input: ReassignInput, opts: ReassignOpt
   if ((input.job === undefined) === (input.fromLane === undefined)) {
     throw new TypeError('reassignQueuedJobs: exactly one of job or fromLane is required');
   }
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(root)) throw new ReassignError('queue-missing');
   const queueDir = join(root, 'queue');
   const now = (opts.now ?? (() => new Date()))();

@@ -1,9 +1,8 @@
 /** `phm jobs stranded`: pushed branches whose publication aborted at the default-branch fetch. Read-only. */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { landedReposFromEnv, readLandedFromGit, type LandedFromGit } from '../core/fleet/landed-from-git.js';
 import { parseSinceHours, readStrandedBranches } from '../core/fleet/stranded-branches.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm jobs stranded [--since 24h] [--runs-dir <dir>] [--requeue [--apply]] [--json]';
 export async function cmdJobsStranded(
@@ -23,7 +22,7 @@ export async function cmdJobsStranded(
   if (values.requeue) {
     try {
       const { planStrandedRequeue, requeueText, readGhLaneSlots } = await import('../core/fleet/stranded-requeue.js');
-      const plan = await planStrandedRequeue(values['runs-dir'] ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), { apply: values.apply === true, sinceHours, ghSlots: readGhLaneSlots, landed });
+      const plan = await planStrandedRequeue(values['runs-dir'] ?? envRunsDir(), { apply: values.apply === true, sinceHours, ghSlots: readGhLaneSlots, landed });
       console.log(values.json ? JSON.stringify(plan) : requeueText(plan).join('\n'));
       return plan.status === 'unknown' ? 1 : 0;
     } catch {
@@ -32,7 +31,7 @@ export async function cmdJobsStranded(
     }
   }
   try {
-    const report = await reader(values['runs-dir'] ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), { sinceHours });
+    const report = await reader(values['runs-dir'] ?? envRunsDir(), { sinceHours });
     if (values.json) console.log(JSON.stringify(report));
     else {
       const unknown = (v: string | number | null, unit = ''): string => (v === null ? 'unknown' : `${v}${unit}`);

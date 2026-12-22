@@ -1,14 +1,14 @@
 /** Offline IO: existing bounded metadata readers, with a single advisory append sink. */
 import { constants } from 'node:fs';
 import { mkdir, open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { readFleetHeartbeat } from '../../cli/fleet-heartbeat.js';
 import { redactHomePaths, scrubPrivateText } from '../util/scrub.js';
 import { AMPLIFY_OBJECTIVE, MAX_AGE_MS, projectAmplify, record, stamp, type AmplifySnapshot } from './snapshot.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
-export const amplifyRunsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+export const amplifyRunsDir = (): string => envRunsDir();
 const SMALL = 256 * 1024;
 const parse = (text: string): unknown => JSON.parse(text) as unknown;
 export async function readAmplifyStatus(root = amplifyRunsDir(), now = Date.now()): Promise<AmplifySnapshot> {

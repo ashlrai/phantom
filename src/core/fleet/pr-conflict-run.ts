@@ -1,10 +1,11 @@
 /** Live GitHub adapter for the dry-run-first PR conflict resolver. */
 import { readFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultGitRunner } from '../verse/git-ops.js';
 import { parseHoldList } from './rebase-plan.js';
 import { resolvePrConflicts, type ConflictPr } from './pr-conflict-resolver.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface ConflictRunOptions {
   apply: boolean; repo: string; root?: string; outputDir?: string; allowlistFile?: string; pr?: number; limit: number;
@@ -35,7 +36,7 @@ function parsePr(value: unknown): ConflictPr | null {
 }
 
 export async function runPrConflictResolution(options: ConflictRunOptions): Promise<unknown> {
-  const root = options.root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const root = options.root ?? envRunsDir();
   const holds = async (): Promise<Set<string>> => {
     const text = await readFile(join(root, 'queue', 'hold-list.txt'), 'utf8');
     if (text.length > 1024 * 1024) throw new Error('oversized hold list');

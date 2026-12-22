@@ -1,8 +1,7 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { loadAppsRecoveryIncident } from '../core/fleet/apps-recovery-glance.js';
 import { readOperatorGlance } from '../core/fleet/operator-glance-read.js';
 import { formatOperatorGlance } from '../core/fleet/operator-glance.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet glance [--json] [--root <dir>]';
 
@@ -24,7 +23,7 @@ export async function cmdFleetGlance(args: string[], opts: { runsDir?: string; n
   try {
     const now = (opts.now ?? (() => new Date()))();
     const glance = await readOperatorGlance({
-      runsDir: root ?? opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+      runsDir: root ?? opts.runsDir ?? envRunsDir(),
       now: () => now,
       loadRecovery: loadAppsRecoveryIncident,
     });

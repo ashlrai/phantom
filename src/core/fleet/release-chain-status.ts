@@ -30,6 +30,7 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Autorun completion markers. Fixture shas may be shorter than 40 hex. */
 const AUTORUN_RC = /^sha-([0-9a-f]{4,64})\.rc$/;
@@ -353,7 +354,7 @@ async function localJson(path: string): Promise<Record<string, unknown>> {
 export async function getLocalReleaseStatus(deps: LocalReleaseStatusDeps = {}): Promise<ReleaseSummary> {
   const cwdPackage = await localJson(join(process.cwd(), 'package.json'));
   const repo = deps.repoPath ?? (deps.root ? join(deps.root, 'phantom') : cwdPackage.name === '@ashlr/phantom' ? process.cwd() : join(homedir(), 'Projects', 'ashlrai', 'phantom'));
-  const runs = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = deps.runsDir ?? envRunsDir();
   const sign = join(runs, 'release-sign'), autorun = join(sign, 'autorun');
   const git = async (...args: string[]): Promise<string | null> => {
     try { return (await promisify(execFile)('git', ['-C', repo, ...args], { timeout: 5000, maxBuffer: 1024 * 1024 })).stdout.trim(); } catch { return null; }

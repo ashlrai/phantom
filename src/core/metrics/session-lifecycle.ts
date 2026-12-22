@@ -119,7 +119,6 @@
  *     fails closed (no dedup possible means no writes), and per-row write
  *     failures are counted, never raised.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { isNodePoolLedgerRow } from '../fleet/jobs-ledger-dialect.js';
@@ -142,6 +141,7 @@ import {
   metricsFile, readTelemetry, recordEvent,
   type TelemetryEvent, type TelemetryInput,
 } from './telemetry.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** Batch session wrappers carry aggregate telemetry. Members have their own job ids. */
 const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
@@ -556,7 +556,7 @@ export async function syncSessionLifecycleTelemetry(
 ): Promise<SessionLifecycleSyncResult> {
   const nowDate = (opts.now ?? (() => new Date()))();
   const nowMs = nowDate.getTime();
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
   const path = metricsFile();
   try {

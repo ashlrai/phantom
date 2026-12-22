@@ -5,7 +5,6 @@
  * PARKED-DEP `unmetDeps` projection in runs-parked-queue — parked rows are
  * expected to wait; this gate covers rows that are still queued to launch.
  */
-import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { KNOWN_STATUSES } from './lane-console.js';
 import {
@@ -14,6 +13,7 @@ import {
   readSource,
   type Source,
 } from './runs-parked-queue.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** A queued row whose DEPENDENCY GATE ids are not all MERGED. */
 export interface DepGateUnmet { job: string; lane: string | null; unmet: string[] }
@@ -37,7 +37,7 @@ const PARKED = /^PARKED/i;
 
 /** --runs-dir, then ASHLR_RUNS_DIR, then ~/.ashlr-runs — the fleet convention. */
 export function depGateRunsDir(explicit?: string): string {
-  return explicit ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  return explicit ?? envRunsDir();
 }
 
 /** Prompt paths stay inside the runs root, matching the parked queue reader. */

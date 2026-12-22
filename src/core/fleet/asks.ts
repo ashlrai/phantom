@@ -20,8 +20,7 @@ import { appendAskLedger, askLedgerRecordOf } from './asks-ledger.js';
 import { readNeedsMasonAnswer } from './needs-mason-answer.js';
 import { resolveNeedsMasonWithInbox } from './needs-mason-relay.js';
 import { readNeedsMasonLedger, type NeedsMasonLedgerItem, type NeedsMasonOptions } from './needs-mason-resolve.js';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const ASK_KINDS = ['password', '2fa', 'device', 'payment', 'outreach', 'usage', 'approval'] as const;
 export type AskKind = typeof ASK_KINDS[number];
@@ -131,7 +130,7 @@ const WORDING: Array<[AskKind, RegExp]> = [
 ];
 
 export const runsDirOf = (options: AsksOptions): string =>
-  options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  options.runsDir ?? envRunsDir();
 const isKind = (value: unknown): value is AskKind => typeof value === 'string' && (ASK_KINDS as readonly string[]).includes(value);
 const isAskAnswer = (value: unknown): value is AskAnswer => typeof value === 'string' && (ASK_ANSWERS as readonly string[]).includes(value);
 

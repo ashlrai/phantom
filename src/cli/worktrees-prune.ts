@@ -8,6 +8,7 @@ import { parseJobLedger } from '../core/disk-maint/worktrees.js';
 import { readSource } from '../core/fleet/runs-parked-queue.js';
 import { isKeptWorktree, measureWorktreeBytes, readKeptWorktrees } from '../core/worktree-retention.js';
 import { readWtAudit } from '../core/fleet/wt-audit.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export interface PruneDeps { root?: string; runsRoot?: string; now?: number; ps?: () => string | null }
 export interface PruneEntry { name: string; path: string; reason: 'merged' | 'closed' | 'empty'; ageHours: number; sizeBytes: number; sizeComplete: boolean; status: 'eligible' | 'removed' | 'refused' }
@@ -21,7 +22,7 @@ function auditSourcesHealthy(sources: Awaited<ReturnType<typeof readWtAudit>>['s
 /** Fail closed if lifecycle, pin, path or Git evidence cannot be verified. */
 export async function pruneWorktrees(apply: boolean, deps: PruneDeps = {}): Promise<{ dryRun: boolean; worktrees: PruneEntry[]; errors: number }> {
   const root = resolve(deps.root ?? join(homedir(), 'Projects', 'ashlrai', 'wt'));
-  const runsRoot = deps.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsRoot = deps.runsRoot ?? envRunsDir();
   const jobsPath = join(runsRoot, 'metrics', 'jobs.jsonl');
   const now = deps.now ?? Date.now();
   const source = await readSource(jobsPath, DISK_MAX_JOBS_BYTES, true);

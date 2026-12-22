@@ -16,9 +16,10 @@
  * another job and is not imported.
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultGitRunner } from '../core/verse/git-ops.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const REPO = 'ashlrai/phantom';
 const SCHEMA = 'fleet.dirty-landed.v1';
@@ -136,7 +137,7 @@ export async function cmdFleetLandedClose(args: string[], deps: FleetLandedClose
   if (parsed.apply) {
     const run = deps.runner ?? defaultRunner;
     const now = deps.now ?? (() => Date.now());
-    const runsDir = deps.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+    const runsDir = deps.runsDir ?? envRunsDir();
     const ledger = join(runsDir, 'queue', 'landed-closes.jsonl');
     try {
       await mkdir(join(runsDir, 'queue'), { recursive: true });

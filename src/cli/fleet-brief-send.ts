@@ -1,8 +1,7 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { applyDailyBriefPlan, DAILY_BRIEF_CHANNELS, DAILY_BRIEF_SLOTS, defaultDailyBriefSenders,
   planDailyBrief, readDailyBriefStamp,
   type DailyBriefChannel, type DailyBriefSlot, type DailyBriefPlanDeps, type DailyBriefSenders } from '../core/comms/daily-brief-send.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet brief-send [--json] [--apply] [--channel email|telegram]\n  [--slot morning|overnight] [--morning-at HH:MM] [--overnight-at HH:MM] [--runs-dir DIR]';
 
@@ -29,7 +28,7 @@ export interface FleetBriefSendDeps {
 export async function cmdFleetBriefSend(args: string[], deps: FleetBriefSendDeps = {}): Promise<number> {
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
-  let root = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = deps.runsDir ?? envRunsDir();
   let apply = false;
   let json = false;
   let channel: DailyBriefChannel | undefined;

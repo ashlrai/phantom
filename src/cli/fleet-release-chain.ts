@@ -17,10 +17,9 @@
  * 2 bad usage.
  */
 
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readInstalledBundleVersion } from '../core/release/train.js';
 import { readReleaseChainStatus, type ReleaseChainStatus } from '../core/fleet/release-chain-status.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_RELEASE_CHAIN_USAGE = 'ashlr fleet release-chain [--runs-dir DIR] [--json]';
 
@@ -48,7 +47,7 @@ export async function cmdFleetReleaseChain(args: string[], deps: FleetReleaseCha
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
   let json = false;
-  let runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let runsDir = deps.runsDir ?? envRunsDir();
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] === '-h' ? '--help' : args[i]!;

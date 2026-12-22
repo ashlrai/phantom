@@ -2,10 +2,10 @@
  * now: free slots (target - running) minus what is already queued, with
  * devin and codex-local ignoring queued. The same answer the planner
  * brief's WRITE BUDGET section carries. Read-only; never writes. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { planWriteBudget, writeBudgetBriefLines, writeBudgetLanesFromStatus, type WriteBudgetLaneInput } from '../core/fleet/planner-write-budget.js';
 import { readSource } from '../core/fleet/runs-parked-queue.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const STATUS_MAX = 1024 * 1024;
 const CLAUDE_MAX = 64 * 1024;
@@ -19,7 +19,7 @@ export async function cmdFleetWriteBudget(args: string[]): Promise<number> {
     else if (args[i] === '--runs-dir' && runsDirArg === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) runsDirArg = args[++i];
     else { console.error(usage); return 2; }
   }
-  const runsDir = runsDirArg ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = runsDirArg ?? envRunsDir();
   const [status, claude] = await Promise.all([
     readSource(join(runsDir, 'queue', 'status.json'), STATUS_MAX, false),
     readSource(join(runsDir, 'queue', 'claude-lane.state'), CLAUDE_MAX, false),

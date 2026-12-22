@@ -52,8 +52,7 @@
  *     problems as `state: 'error'`.
  */
 import { appendFile, mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 
 import { readLedgerTail, type LedgerReadState } from '../router/outcomes.js';
 import {
@@ -79,6 +78,7 @@ import {
   type OutsidePrOutcomeJournalRow,
   type OutsidePrScanJournalRow,
 } from './outside-pr-outcome-ledger.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Journal tail cap for the dedup read — the same 8 MiB bound the sibling outcome ledgers use. */
 export const OUTSIDE_OUTCOME_JOURNAL_TAIL_BYTES = 8 * 1024 * 1024;
@@ -270,7 +270,7 @@ export async function syncOutsidePrOutcomes(
   opts: OutsideOutcomeSyncOptions = {},
 ): Promise<OutsideOutcomeSyncResult> {
   const { journalPath: journalOverride, list, listClosures, ...listOpts } = opts;
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const journalPath = journalOverride ?? outsidePrOutcomeJournalPath(runsDir);
   try {
     // The journal gates the pass: without a readable verdict map a write

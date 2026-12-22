@@ -1,16 +1,13 @@
 /** Fleet apps tools are installed only by the MCP CLI entry point. */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { registerNativeToolPreparation, registerNativeTools, type NativeToolImpl } from './mcp-native.js';
 import { FLEET_APPS } from './fleet/app-await.js';
+import { envRunsDir } from './fleet/dispatch-events-path.js';
 
 // The apps-recovery source for the unified inbox. Installing it loads the
 // inbox's ~250-module graph, so it waits for the first unified-inbox tool call
 // instead of riding gateway start, `phm mcp list`, or unrelated tool calls.
 const installAppsRecovery = (): Promise<unknown> => import('./comms/unified-inbox-apps-recovery.js');
 const needsAppsRecoverySource = (toolName: string): boolean => toolName === 'ashlr_comms_inbox';
-
-const runsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 
 const tools: NativeToolImpl[] = [
   {
@@ -23,7 +20,7 @@ const tools: NativeToolImpl[] = [
     }, additionalProperties: false },
     safety: 'read',
     handler: async args => (await import('./fleet/apps-recovery-history.js')).readAppsRecoveryHistory(
-      runsDir(),
+      envRunsDir(),
       (args.after as number | undefined) ?? 0, (args.limit as number | undefined) ?? 25, args.invocationId as string | undefined,
     ),
   },
@@ -40,7 +37,7 @@ const tools: NativeToolImpl[] = [
     }, required: ['durationMs'], additionalProperties: false },
     safety: 'read',
     handler: async args => {
-      const flags = ['--root', runsDir(), '--duration-ms', String(args.durationMs), '--max-events', String(args.maxEvents ?? 100), '--jsonl'];
+      const flags = ['--root', envRunsDir(), '--duration-ms', String(args.durationMs), '--max-events', String(args.maxEvents ?? 100), '--jsonl'];
       for (const [key, flag] of [['after', '--after'], ['invocationId', '--invocation-id'], ['intervalMs', '--interval-ms']] as const) {
         if (args[key] !== undefined) flags.push(flag, String(args[key]));
       }
@@ -69,7 +66,7 @@ const tools: NativeToolImpl[] = [
     }, required: ['invocationId', 'maxAgeMs', 'timeoutMs'], additionalProperties: false },
     safety: 'read',
     handler: async args => (await import('./fleet/apps-recovery-wait.js')).waitAppsRecovery({
-      root: runsDir(), invocation: args.invocationId as string,
+      root: envRunsDir(), invocation: args.invocationId as string,
       maxAge: args.maxAgeMs as number, duration: args.timeoutMs as number, interval: (args.intervalMs as number | undefined) ?? 1000,
     }),
   },
@@ -84,7 +81,7 @@ const tools: NativeToolImpl[] = [
     handler: async args => {
       const { readAppsRecoveryInvocations } = await import('./fleet/apps-recovery-invocations.js');
       const { appsRecoveryVerdict } = await import('./fleet/apps-recovery-verdict.js');
-      const projection = readAppsRecoveryInvocations(runsDir());
+      const projection = readAppsRecoveryInvocations(envRunsDir());
       return appsRecoveryVerdict(projection, args.invocationId as string, args.maxAgeMs as number, Date.now());
     },
   },
@@ -101,7 +98,7 @@ const tools: NativeToolImpl[] = [
     safety: 'read',
     handler: async args => {
       const { cmdFleetAppsRecoveryBatch } = await import('../cli/fleet-apps-recovery-batch.js');
-      const commandArgs = ['--root', runsDir(), '--json',
+      const commandArgs = ['--root', envRunsDir(), '--json',
         '--max-age-ms', String(args.maxAgeMs), '--duration-ms', String(args.durationMs)];
       if (args.intervalMs !== undefined) commandArgs.push('--interval-ms', String(args.intervalMs));
       for (const id of args.invocationIds as string[]) commandArgs.push('--invocation', id);

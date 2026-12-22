@@ -37,6 +37,7 @@ import { setRepoHold } from '../core/fleet/quarantine.js';
 import type { RepoHoldChange, SetRepoHoldRequest } from '../core/fleet/fleet-types.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet incident-gate [--json] [--apply] [--runs-dir <abs>] [--window-hours <n>]
 Mines the runs dir for repeated failure classes. Without --apply this is a
@@ -145,7 +146,7 @@ export async function cmdFleetIncidentGate(args: string[], deps: IncidentGateCmd
     } else return invalid();
   }
   const nowMs = (deps.now ?? Date.now)();
-  const root = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = runsDir ?? envRunsDir();
   const stateDir = deps.stateDir ?? join(homedir(), '.ashlr', 'fleet');
   const windowMs = (windowHours ?? INCIDENT_WINDOW_MS / 3_600_000) * 3_600_000;
 

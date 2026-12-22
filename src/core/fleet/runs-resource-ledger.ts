@@ -10,6 +10,7 @@ import { readClaudeQuotaReading, usableClaudeWeekly } from './claude-quota-readi
 import { currentZaiUsage, readZaiUsage, ZAI_USAGE_SOURCE } from '../usage/zai-usage.js';
 import { redactHomePaths, scrubPrivateText } from '../util/scrub.js';
 import { readPublishedPoolUsage, type PublishedPoolUsage } from './published-pool-usage.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_LEADER_RESOURCES_PATH = '/api/verse/leader/resources';
 export interface ResourceLaneRow {
@@ -158,7 +159,7 @@ export function summarizeApiSpend(lines: string, nowMs: number, tzOffsetMinutes 
  * usage-history.ts). Off by default: most callers only read.
  */
 export async function readResourceLedger(opts: { runsDir?: string; now?: () => number; personalCodexHome?: string; recordHistory?: boolean } = {}): Promise<ResourceLedgerV1> {
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   const now = (opts.now ?? Date.now)();
   const result: ResourceLedgerV1 = { v: 1, generatedAt: new Date(now).toISOString(), sources: { status: 'missing', apiSpend: 'missing', jobs: 'missing' }, asOf: null, lanes: [], apiSpend: null, jobsMalformedRows: null };
   // A controller tick republishes cached quotas; it never recaptures them.

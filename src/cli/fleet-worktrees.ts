@@ -16,6 +16,7 @@ import { isAbsolute, join } from 'node:path';
 import { readSource, type Source } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { defaultDu, parseDuSubdirs } from './fleet-disk.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_WORKTREES_MAX_JOBS_BYTES = 8 * 1024 * 1024;
 const USAGE = 'usage: ashlr fleet worktrees [--wt-dir <abs>] [--json]';
@@ -79,7 +80,7 @@ const defaultMtime = (path: string): number | null => {
 export async function readFleetWorktrees(deps: FleetWorktreesDeps = {}): Promise<FleetWorktreesV1> {
   const nowMs = deps.now ?? Date.now();
   const wtDir = deps.wtRoot ?? join(homedir(), 'Projects', 'ashlrai', 'wt');
-  const runsDir = deps.runsRoot ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsRoot ?? envRunsDir();
   const readJobs = deps.readJobs ?? ((path: string) => readSource(path, FLEET_WORKTREES_MAX_JOBS_BYTES, true));
   let jobs: JobsSource;
   try {

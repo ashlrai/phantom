@@ -1,8 +1,8 @@
 /** Read-only detection of old unfinished jobs on lanes reporting no running work. */
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { queueStatusFailureMessage, queueStatusFreshness, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = `Usage: ashlr fleet lane-stall [--min-minutes N] [--json]
 List unfinished jobs older than N minutes (default 45) on lanes with running 0, grouped by lane. 
@@ -122,7 +122,7 @@ export async function cmdFleetLaneStall(args: string[], deps: FleetLaneStallDeps
     }
     minMinutes = Number(raw);
   }
-  const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsDir ?? envRunsDir();
   const reader = deps.reader ?? fsLaneStallReader(runsDir);
   const now = (deps.now ?? Date.now)();
   const statusPath = join(runsDir, 'queue', 'status.json');

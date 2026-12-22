@@ -6,12 +6,12 @@
  * and the desktop Resources list. Missing readings stay unknown. Advisory and
  * read-only: it never changes a target or dispatches.
  */
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { readUsagePace } from '../core/usage/pace.js';
 import { POOL_SHARE_SCHEMA, poolSpendLine, type PoolShareSnapshot } from '../core/usage/runway.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: ashlr fleet pools [--json] [--runs-dir <abs>]';
 
@@ -38,7 +38,7 @@ function publicPoolShareSnapshot(shares: PoolShareSnapshot): PoolShareSnapshot {
 
 export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(USAGE); return 0; }
-  let runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let runsDir = deps.runsDir ?? envRunsDir();
   let json = false;
   let hasRunsDir = false;
   for (let i = 0; i < args.length; i++) {

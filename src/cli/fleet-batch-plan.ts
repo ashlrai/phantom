@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export interface FleetBatch { batch: number; repo: string; ids: string[] }
 
@@ -37,7 +37,7 @@ export async function cmdFleetBatchPlan(args: string[]): Promise<number> {
   }
   let text: string;
   try {
-    text = await readFile(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'ready.tsv'), 'utf8');
+    text = await readFile(join(envRunsDir(), 'queue', 'ready.tsv'), 'utf8');
   } catch {
     console.error('error: unable to read queue/ready.tsv');
     return 1;

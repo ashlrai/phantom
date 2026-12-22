@@ -2,12 +2,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { createAppsChangesPublisher } from '../core/fleet/apps-changes-bus.js';
 import { FLEET_APPS } from '../core/fleet/app-await.js';
 import { selfCliPrefix, type AppsEnsureChildRunner } from './fleet-apps-ensure.js';
 import { abortableSleep } from '../core/util/await-support.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const exec = promisify(execFile);
 const usage = 'Usage: ashlr fleet apps-changes --duration-ms <1..300000> [--interval-ms <100..60000>] [--root <dir>] [--stop-file <path>] [--app <name>]... [--jsonl] [--bus]';
@@ -78,7 +78,7 @@ export async function cmdFleetAppsChanges(args: string[], deps: FleetAppsChanges
   let publisher: ReturnType<typeof createAppsChangesPublisher> | undefined;
   let published = 0, failed = 0;
   if (bus) {
-    try { publisher = (deps.createBusPublisher ?? createAppsChangesPublisher)(root ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')); }
+    try { publisher = (deps.createBusPublisher ?? createAppsChangesPublisher)(root ?? envRunsDir()); }
     catch { /* Publication remains best effort. */ }
   }
   let result: Awaited<ReturnType<typeof observeFleetAppsChanges>>;

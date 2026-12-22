@@ -37,6 +37,7 @@ import {
   isKeptWorktree, measureWorktreeBytes,
   type KeptWorktrees, type WorktreeMeasurement,
 } from '../core/worktree-retention.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export { parseJobLedger };
 
@@ -129,7 +130,7 @@ const defaultListDirs = (path: string): string[] =>
 export async function readDiskReport(deps: DiskDeps = {}): Promise<DiskReportV1> {
   const nowMs = deps.now ?? Date.now();
   const wtRoot = deps.wtRoot ?? join(homedir(), 'Projects', 'ashlrai', 'wt');
-  const runsRoot = deps.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsRoot = deps.runsRoot ?? envRunsDir();
   const tmpRoot = deps.tmpRoot ?? join(homedir(), '.ashlr', 'tmp');
   const listDirs = deps.listDirs ?? defaultListDirs;
   // One shared measurement budget across every folder: a huge tree degrades
@@ -317,7 +318,7 @@ export async function readDiskPlan(deps: DiskPlanDeps = {}): Promise<DiskPlanRep
   let trend: HostDiskTrend;
   try {
     trend = await (deps.trend ?? (async () => diskTrend(
-      await readDiskSamples(deps.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs')),
+      await readDiskSamples(deps.runsRoot ?? envRunsDir()),
       HOST_DISK_FLOOR_GB, nowMs)))();
   } catch {
     trend = diskTrend([], HOST_DISK_FLOOR_GB, nowMs);

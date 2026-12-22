@@ -8,14 +8,14 @@
  * --apply it is a dry-run over readUsageResets + planResetReleases: no slots
  * write, no audit append, no timers, no HTTP or desktop initialization.
  */
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { refreshHeldClaudeQuota, type ClaudeProbeOutcome } from '../core/fleet/claude-quota-refresh.js';
 import {
   planResetReleases, runResetReleaseOnce, type ResetReleaseResult, type RunResetReleaseOptions,
 } from '../core/fleet/usage-reset-release.js';
 import { readUsageResets, type UsageResetRow, type UsageResetsV1 } from '../core/fleet/usage-reset-detect.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet reset-release [--json] [--runs-dir <abs>] [--apply]
 Without --apply this is a dry-run: lanes whose autobackoff holds the evidence
@@ -63,7 +63,7 @@ export async function cmdFleetResetRelease(args: string[], deps: Dependencies = 
   try {
     // Apply only, before the snapshot, so a fresh reading is what gets planned and released.
     if (apply) {
-      const root = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+      const root = runsDir ?? envRunsDir();
       claudeProbe = await (deps.refreshClaude ?? refreshHeldClaudeQuota)({ runsDir: root, now });
     }
     resets = await (deps.read ?? readUsageResets)({ runsDir, now });

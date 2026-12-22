@@ -9,9 +9,9 @@
  */
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** Pool names: 1-40 lowercase letters, digits or hyphens, starting with a letter. */
 export const POOL_NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
@@ -26,7 +26,7 @@ export interface PoolReadingView { pool: string; reading: PoolReading | null; ag
 /** A record this old (by its recorded capture time) is stale. */
 const POOL_READING_STALE_SECONDS = 8 * 3600;
 
-const directory = (root?: string) => join(root ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue');
+const directory = (root?: string) => join(root ?? envRunsDir(), 'queue');
 const fileName = (pool: string) => `${poolName.parse(pool)}-reading.json`;
 
 /** Open without following links; cap reads even if the named file grows. */

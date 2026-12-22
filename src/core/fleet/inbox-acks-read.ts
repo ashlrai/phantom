@@ -14,12 +14,12 @@
  */
 import { open } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { inboxAckEntry } from './inbox-ack.js';
 import { answeringReplyTimed, inboxEntryMs, noChannelReason, type AckReplyTimed } from './inbox-ack-match.js';
 import { readOutboxEntries, replyTime } from './mason-outbox.js';
 import { INBOX_CHANNEL_LINE, INBOX_HEADING } from './inbox-channel-line.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Same bounded tail `phm fleet inbox-acks` reads: 256 KiB of MASON-INBOX.md. */
 export const INBOX_ACKS_TAIL_BYTES = 256 * 1024;
@@ -200,7 +200,7 @@ function reportInboxAckRows(raws: readonly string[], done: ReadonlyMap<string, {
  * each store reports its own state so a caller can keep unknown unknown.
  */
 export async function readInboxAcks(opts: InboxAcksReadOptions = {}): Promise<InboxAcksRead> {
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const limit = Number.isSafeInteger(opts.limit) && opts.limit! >= 1
     ? Math.min(opts.limit!, INBOX_ACKS_LIMIT_MAX) : INBOX_ACKS_LIMIT_MAX;
   const tail = await readInboxTail(join(runsDir, 'leader', 'MASON-INBOX.md'));

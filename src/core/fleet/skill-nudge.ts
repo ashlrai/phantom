@@ -5,7 +5,6 @@
  * attests, promotes, or routes on them.
  */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalJson } from '../authority/canonical-json.js';
 import type { SkillCard } from '../types.js';
@@ -26,6 +25,7 @@ import {
   MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE,
 } from '../improve/merge-bisect-backlog.js';
 import type { SkillNudgeSourceName, SkillNudgeSourceRead } from './skill-nudge-sources.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** The source contract lives in skill-nudge-sources.ts — a leaf module so discovery feeds can name the sources without this module's graph; re-exported here for consumers. */
 export { SKILL_NUDGE_SOURCE_NAMES } from './skill-nudge-sources.js';
@@ -758,7 +758,7 @@ async function readSource(
 export async function syncSkillNudgesFromJobsLedger(
   opts: SkillNudgeSyncOptions = {},
 ): Promise<SkillNudgeSyncResult> {
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
   const empty = { jobsPath, truncated: false, folded: 0, candidates: 0 };
   try {

@@ -1,10 +1,10 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { orchestrateFleet, type OrchestrationOptions } from '../core/fleet/orchestrate.js';
 import { readSource } from '../core/fleet/runs-parked-queue.js';
 import { readChiefOfStaffSnapshot, type FleetChiefOfStaffDeps } from './fleet-chief-of-staff.js';
 import { readEnvironmentCredential } from '../core/integrations/secrets.js';
 import { ownerThreadOptions } from './comms-owner-thread.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet orchestrate [--snapshot <path|auto>] [--top <1..8>] [--apply] [--json]\nOne advisory cycle; preview by default. Apply delegates through the authenticated peer bus and records a desktop owner-thread brief. Existing dispatch executes jobs.';
 export async function cmdFleetOrchestrate(args: string[], deps: FleetChiefOfStaffDeps & Omit<OrchestrationOptions, 'now'> = {}): Promise<number> {
@@ -24,7 +24,7 @@ export async function cmdFleetOrchestrate(args: string[], deps: FleetChiefOfStaf
   }
   try {
     const { snapshot, sources } = await readChiefOfStaffSnapshot(path, deps);
-    const root = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const root = deps.runsDir ?? envRunsDir();
     const ledger = await readSource(join(root, 'metrics/jobs.jsonl'), 16 * 1024 * 1024, false);
     const events = ledger.state !== 'healthy' ? null : ledger.text.split(/\r?\n/).filter(Boolean).map(line => {
       try { return JSON.parse(line) as unknown; } catch { return null; }

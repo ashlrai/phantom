@@ -13,9 +13,9 @@
  * surface it, but a missing/failed snapshot is never a silent empty input.
  */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /** A 500-PR page with files is ~5 MiB; 32 MiB is generous headroom. */
 export const MAX_SNAPSHOT_INPUT_BYTES = 32 * 1024 * 1024;
@@ -36,7 +36,7 @@ export type PrSnapshotRead =
   | { ok: false; state: 'missing' | 'unreadable' | 'too-large'; detail: string };
 
 export function defaultSnapshotRoot(root?: string): string {
-  return root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return root ?? envRunsDir();
 }
 
 async function readStream(stdin: Readable): Promise<{ ok: true; text: string } | { ok: false; detail: string }> {

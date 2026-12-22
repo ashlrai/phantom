@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import {
@@ -7,6 +6,7 @@ import {
   statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
 } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_TRIM_SCHEMA = 'fleet.trim.v1';
 /** A lane needs this many jobs in the 24h rollup before it can be called wasteful. */
@@ -140,7 +140,7 @@ export async function cmdFleetTrim(
     console.error(USAGE);
     return 2;
   }
-  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  const statusPath = join(envRunsDir(), 'queue', 'status.json');
   // The whole report is this one read, so its failure is classified like
   // fleet starved's and unfed's: the probed path plus the no-fleet fix.
   const result = await readQueueStatusReport(statusPath, reader, status =>

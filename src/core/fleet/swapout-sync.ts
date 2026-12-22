@@ -43,12 +43,12 @@
  * stays null, never 0, and no guard supplied means no assessment.
  */
 import { appendFile, mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { memoryView } from './memory-view.js';
 import { readSource, type Source } from './runs-parked-queue.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const SWAPOUT_SAMPLE_SCHEMA = 'fleet.swapout-sample.v1';
 /** `<runs>/metrics/swapout-rate.jsonl` — the ledger lane-autopilot's MEMORY_GUARD comment names. */
@@ -188,7 +188,7 @@ function syncResult(
  */
 export async function syncSwapoutSamples(opts: SwapoutSyncOptions = {}): Promise<SwapoutSyncResult> {
   const nowMs = (opts.now ?? Date.now)();
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const memstatPath = join(runsDir, SWAPOUT_MEMSTAT_RELATIVE);
   const ledgerPath = join(runsDir, SWAPOUT_RATE_LEDGER_RELATIVE);
   try {

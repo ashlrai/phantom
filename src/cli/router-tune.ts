@@ -1,6 +1,4 @@
 import { isAbsolute } from 'node:path';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS,
   readOutsidePrCommunitySeats,
@@ -14,6 +12,7 @@ import {
 import { tuneRouterWeights, type RouterTuneReport } from '../core/router/tune.js';
 import { communitySeatLines } from './community-seats-render.js';
 import { cliErrorMessage, reportCliError } from './errors.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const ROUTER_TUNE_USAGE =
   'Usage: phm router tune [--root <runs-dir>] [--min-sample <n>] [--max-shift <0<f<=1>] [--apply] [--json]\n' +
@@ -127,7 +126,7 @@ export async function cmdRouterTune(args: string[]): Promise<number> {
   if (parsed.help) { console.log(ROUTER_TUNE_USAGE); return 0; }
   if (parsed.root !== undefined && !isAbsolute(parsed.root)) return tuneUsage(args);
   try {
-    const runsDir = parsed.root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+    const runsDir = parsed.root ?? envRunsDir();
     // The community-seat and controller-quality reads are advisory
     // context like the sibling router-weights report: a journal problem
     // degrades to an 'unreadable' state on the report, never to a

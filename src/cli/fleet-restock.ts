@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { planRestock, type RestockPrecheck } from '../core/portfolio/restock-plan.js';
 import { type RestockLintOptions, restockReposRoot } from '../core/portfolio/restock-lint.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet restock plan [--json]\nPlan jobs of 6–10 items per repo. Checks candidates before grouping. Does not write the queue.';
 export function restockPrecheck(runs: string, repos: string): RestockPrecheck {
@@ -23,7 +24,7 @@ export async function cmdFleetRestock(args: string[], inputs?: { text: string; c
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   if (args[0] !== 'plan' || args.slice(1).some(arg => arg !== '--json') || args.length > 2) { console.error(usage); return 2; }
   const json = args.includes('--json');
-  const runs = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = envRunsDir();
   const queuePath = join(runs, 'queue', 'router-queue.md');
   // --json answers every failure with the same typed envelope the plan
   // carries — {schema, readOnly, error} — so a script never parses prose on

@@ -1,7 +1,7 @@
 import { readFleetAwareness } from './awareness-read.js';
 /** Read-only compute projection. Registry mirrors remain evidence, never authority. */
 import { readLaunchVitals, type LaunchVitals } from './launch-vitals.js';
-import { hostname, homedir } from 'node:os';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { parseState } from '../drive/nodes/state.js';
@@ -12,6 +12,7 @@ import { summarizeHosts, type ComputeHost, type ComputePoolTotals } from './comp
 import { scrubSecrets } from '../util/scrub.js';
 import { discoverNodePoolHomes, machineOfNodes, summarizeMachines, type ComputeMachine } from './node-pool-homes.js';
 import { readPoolGate, type PoolGateReport } from '../usage/pool-gate.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface ComputeNode {
   id: string; local: boolean; owners: string[]; heartbeatAt: number | null;
@@ -76,7 +77,7 @@ export async function readFleetCompute(options: {
   /** Test seam; default reads the pools-balance gate from runsDir. */
   poolGate?: () => Promise<PoolGateReport | null>;
 } = {}): Promise<FleetCompute> {
-  const home = options.home ?? ashlrHome(), runs = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const home = options.home ?? ashlrHome(), runs = options.runsDir ?? envRunsDir();
   const now = options.now ?? Date.now();
   const sources: FleetCompute['sources'] = {};
   const read = async (key: string, path: string): Promise<unknown> => {

@@ -6,6 +6,7 @@ import { cmdFleetWorktreeStale } from './fleet-worktree-stale.js';
 import { cmdFleetWtCache } from './fleet-wt-cache.js';
 import { liveOverride } from '../core/fleet/dynconfig.js';
 import { FLEET_DISK_LANE_FREEZE_GB, parseLaneDiskLines } from './fleet-disk.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE =
   'Usage: ashlr fleet disk-sweep [--force] [--apply] [--log] [--json] | --history [N] [--json]\n' +
@@ -51,16 +52,12 @@ async function defaultFreeGb(): Promise<number | null> {
   }
 }
 
-function runsDir(): string {
-  return process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-}
-
-function logPath(): string { return join(runsDir(), 'queue', 'disk-sweep.jsonl'); }
+function logPath(): string { return join(envRunsDir(), 'queue', 'disk-sweep.jsonl'); }
 
 async function defaultFreezeBelowGb(): Promise<number> {
-  const text = await readFile(join(runsDir(), 'queue', 'budget-overrides.json'), 'utf8').catch(() => '');
+  const text = await readFile(join(envRunsDir(), 'queue', 'budget-overrides.json'), 'utf8').catch(() => '');
   // A live override (RQ-DYNCONFIG-1) wins over budget-overrides.json; absent, behavior is unchanged.
-  const live = await liveOverride('compact.lanes.raise_freeze_below_gb', { runsDir: runsDir() });
+  const live = await liveOverride('compact.lanes.raise_freeze_below_gb', { runsDir: envRunsDir() });
   if (live !== undefined) return live;
   return text ? parseLaneDiskLines(text).freezeBelowGb : FLEET_DISK_LANE_FREEZE_GB;
 }
@@ -180,7 +177,7 @@ export async function cmdFleetDiskSweep(args: string[], deps: FleetDiskSweepDeps
   let logFailed = false;
   if (flags.has('--log')) {
     try {
-      await mkdir(join(runsDir(), 'queue'), { recursive: true });
+      await mkdir(join(envRunsDir(), 'queue'), { recursive: true });
       const { generatedAt, apply: applied, freeGb: free, swept: didSweep, freedGb: freed, steps: results } = view;
       await appendFile(logPath(), JSON.stringify({ generatedAt, apply: applied, freeGb: free, swept: didSweep, freedGb: freed, steps: results }) + '\n');
     } catch {

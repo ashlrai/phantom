@@ -1,17 +1,17 @@
 import { createInstalledReleaseReader } from '../core/fleet/installed-release-evidence.js';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../core/fleet/local-store-lock.js';
 import { fetchLatestRelease, planReleaseNotices, readReleaseLedger, validReleaseRepo, writeReleaseNotices,
   milestoneKey, observeMilestones, readMilestoneLedger, readPublicReleaseFeed, validMilestoneTag, writeMilestoneNotices,
   type MilestoneReader, type ReleaseRunner } from '../core/fleet/release-live-notice.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet release-live [--repo owner/name]... [--tag TAG] [--dry-run] [--json] [--runs-dir DIR]';
 export interface FleetReleaseLiveDeps { run?: ReleaseRunner; feed?: MilestoneReader; installed?: MilestoneReader; runsDir?: string; now?: () => Date; output?: (text: string) => void; error?: (text: string) => void }
 export async function cmdFleetReleaseLive(args: string[], deps: FleetReleaseLiveDeps = {}): Promise<number> {
   const output = deps.output ?? console.log, error = deps.error ?? console.error;
-  let root = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = deps.runsDir ?? envRunsDir();
   let dryRun = false, json = false, tag: string | undefined;
   const repos: string[] = [], flags = new Set<string>();
   for (let i = 0; i < args.length; i++) {

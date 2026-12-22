@@ -1,7 +1,6 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readLaneTargets, type LaneTargetRow } from './runs-lane-targets.js';
 import { readResourceLedger, type ResourceLaneRow } from './runs-resource-ledger.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface UsageResetRow {
   lane: string; held: boolean; heldReason: string | null; heldUntil: string | null;
@@ -74,7 +73,7 @@ export async function readUsageResets(opts: { runsDir?: string; now?: () => numb
   try {
     const nowMs = (opts.now ?? Date.now)();
     result.generatedAt = new Date(nowMs).toISOString();
-    const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const runsDir = opts.runsDir ?? envRunsDir();
     const [targets, ledger] = await Promise.all([
       readLaneTargets({ runsDir, now: () => new Date(nowMs) }),
       readResourceLedger({ runsDir, now: () => nowMs }),

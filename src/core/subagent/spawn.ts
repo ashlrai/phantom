@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { readKillState, readPauseState } from '../comms-agent/policy.js';
 import { TASK_CLASSES } from '../decide/registry.js';
@@ -11,6 +10,7 @@ import {
   costSchema, idSchema, parentSchema, readBounded, readSubagentRecord,
   tools, writeSubagentRecord, type SubagentOptions, type SubagentRecord,
 } from './store.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const MAX_SUBAGENT_DEPTH = 3;
 export interface SubagentSpawnInput {
@@ -82,7 +82,7 @@ export async function planSubagentSpawn(input: SubagentSpawnInput, options: Suba
   const paused = (options.paused ?? readPauseState)();
   if (paused) reasons.push('paused');
   if (!reasons.length) {
-    const root = options.runsRoot ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const root = options.runsRoot ?? envRunsDir();
     const sources = await loadRouteSources(root);
     const posture = await postureEvidence(root);
     const lanes = Object.keys(object(sources.slots)).filter(l => routeIdSchema.safeParse(l).success).sort();

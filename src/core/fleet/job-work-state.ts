@@ -13,11 +13,11 @@
  * `phm jobs state` and the Slack/iMessage status reply both call this.
  */
 import { lstat, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { JOB_ID_PATTERN, parsePublishResult } from './job-state.js';
 import { parseReadyTsv } from './lane-console.js';
 import { readyJobs } from './empty-family-apply.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export type WorkStateName = 'RECEIVED' | 'ASSIGNED' | 'RUNNING' | 'BLOCKED' | 'VERIFIED' | 'UNKNOWN';
 
@@ -134,7 +134,7 @@ async function seen(path: string, tail = false): Promise<Seen | null> {
 
 export async function readJobWorkState(job: string, options: { runsDir?: string } = {}): Promise<JobWorkState> {
   if (!JOB_ID_PATTERN.test(job)) throw new Error('invalid fleet job id');
-  const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   if (!isAbsolute(runsDir)) throw new Error('runsDir must be an absolute path');
   const [publish, rc, launches, readyTsv, routerQueue] = await Promise.all([
     seen(join(runsDir, `${job}.publish`), true),

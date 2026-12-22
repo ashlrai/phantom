@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { localTimestamp } from '../core/fleet/runs-parked-queue.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet leader-health [--json]\nRead leader failures, hours since success, and last bet time. Unknown means no evidence. Exit 1 after 2 failures in a row.';
 
@@ -35,7 +35,7 @@ export async function readFleetLeaderHealth(opts: FleetLeaderHealthOptions = {})
   const result: FleetLeaderHealth = { schema: 'fleet.leader-health.v1', source: 'unknown',
     consecutiveFailures: null, hoursSinceLastSuccess: null, lastBetAt: null, cause: null };
   let text: string | null;
-  const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   try {
     text = await (opts.readEvents ?? (path => readFile(path, 'utf8')))(
       join(runsDir, 'queue', 'dispatch-events.log'));

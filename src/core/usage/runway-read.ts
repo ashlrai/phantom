@@ -3,7 +3,6 @@
  * dispatchd status ledger `phm spend` already reads (`budget.<lane>.use_it_all`).
  * Unknown stays unknown.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PACE_POOLS, projectUsagePace, readDispatchStatus } from './pace.js';
 import {
@@ -14,6 +13,7 @@ import {
 } from './resource-usage-types.js';
 import { isFiniteNumber } from '../util/is-finite-number.js';
 import { POOL_RUNWAY_SCHEMA, runway, runwayHeadline, sortRunways, type RunwaySnapshot } from './runway.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const POOL_NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const MAX_POOLS = 24;
@@ -45,7 +45,7 @@ export function projectPoolRunway(raw: unknown, now = Date.now()): RunwaySnapsho
   return { schema: POOL_RUNWAY_SCHEMA, v: 1, asOf, headline: runwayHeadline(sorted), pools: sorted, shares: projectUsagePace(raw, now).shares };
 }
 
-export const runwayStatusPath = (runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): string =>
+export const runwayStatusPath = (runsDir = envRunsDir()): string =>
   join(runsDir, 'queue', 'status.json');
 
 export async function readPoolRunway(path = runwayStatusPath(), now = Date.now()): Promise<RunwaySnapshot> {

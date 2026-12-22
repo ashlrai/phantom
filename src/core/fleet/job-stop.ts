@@ -21,11 +21,11 @@
  */
 import { constants, type Stats } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { STRAY_ID_PATTERN, defaultStrayReaders, type StrayReaders } from './stray-slots.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_FLEET_RUNS_STOP_PATH = '/api/verse/fleet/runs/stop';
 export const JOB_STOPS_FILE = 'queue/job-stops.jsonl';
@@ -127,7 +127,7 @@ export async function stopJob(id: string, opts: StopJobOptions = {}): Promise<Jo
   const now = opts.now ?? Date.now;
   const at = new Date(now()).toISOString();
   const by = opts.by ?? DEFAULT_BY;
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const graceMs = opts.graceMs ?? DEFAULT_GRACE_MS;
 
   if (!STRAY_ID_PATTERN.test(id)) {

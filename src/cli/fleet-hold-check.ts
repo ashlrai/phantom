@@ -10,11 +10,11 @@
  * held, 2 on bad usage; never writes. Runs dir: ASHLR_RUNS_DIR, else ~/.ashlr-runs.
  */
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readLaneTargets } from '../core/fleet/runs-lane-targets.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { isRecord } from '../core/util/is-record.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: phm fleet hold-check [--json]';
 export const FLEET_HOLD_CHECK_SCHEMA = 'fleet.hold-check.v1';
@@ -76,7 +76,7 @@ async function readHold(runsDir: string): Promise<boolean | null> {
 
 /** Typed API for agents; the CLI below only prints this. */
 export async function checkFleetHold(opts: HoldCheckOptions = {}): Promise<HoldCheckView> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const [targets, usage, hold] = await Promise.all([
     readLaneTargets({ runsDir, now: opts.now }),
     readUsage(runsDir),

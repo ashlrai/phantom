@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from './cloud/store.js';
 import { appendBusInbox } from './fleet/bus-inbox.js';
@@ -16,6 +15,7 @@ import { computerAppPolicy } from './verse/computer-types.js';
 import { ACCESSIBILITY_PANE } from './desktop/operator-policy.js';
 import { findKnownApp, ownerBrowserQuitReason, protectedQuitReason, readMacApps, type KnownApp, type MacAppsProbe } from './apps-known.js';
 import { abortableSleep } from './util/await-support.js';
+import { envRunsDir } from './fleet/dispatch-events-path.js';
 
 export const APP_ACTIONS = ['open', 'quit', 'focus', 'status', 'restart'] as const;
 /** How long a quit may take before the app's state is reported as unknown. */
@@ -118,7 +118,7 @@ function defaultFeed(entry: AppsFeedEntry): boolean {
 }
 
 function defaultNeedsYou(text: string): boolean {
-  try { appendNeedsMasonLine(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), text); return true; }
+  try { appendNeedsMasonLine(envRunsDir(), text); return true; }
   catch { return false; }
 }
 

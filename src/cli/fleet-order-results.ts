@@ -1,8 +1,7 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readOrderTrace } from '../core/fleet/order-trace.js';
 import { applyOrderResults, leaderNetworkItemResolver, planOrderResults,
   type OrderItemResolver, type OrderResultWriter } from '../core/fleet/order-result-bridge.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet order-results [--apply] [--json] [--runs-dir DIR]';
 export interface FleetOrderResultsDeps {
@@ -17,7 +16,7 @@ export interface FleetOrderResultsDeps {
 export async function cmdFleetOrderResults(args: string[], deps: FleetOrderResultsDeps = {}): Promise<number> {
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
-  let root = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = deps.runsDir ?? envRunsDir();
   let apply = false;
   let json = false;
   const seen = new Set<string>();

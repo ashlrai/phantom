@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export interface FleetLoad {
   status: 'ok' | 'warn' | 'red';
@@ -20,7 +20,7 @@ export async function readFleetLoad(read: NonNullable<FleetLoadOptions['read']> 
   let admission: Record<string, unknown> = {};
   let unavailable = false;
   try {
-    const raw: unknown = JSON.parse(await read(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json')));
+    const raw: unknown = JSON.parse(await read(join(envRunsDir(), 'queue', 'status.json')));
     const value = (raw as { admission?: unknown } | null)?.admission;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('missing admission');
     admission = value as Record<string, unknown>;

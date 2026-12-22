@@ -1,7 +1,6 @@
 import { readTail } from '../core/fleet/ledger-lines.js';
 import { observedAdmission } from '../core/fleet/tick-cost.js';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetStartStatus } from '../core/fleet/admission-status.js';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
@@ -16,6 +15,7 @@ import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { settleAdvice } from '../core/fleet/settle-advice.js';
 import { summarizeAdmission } from '../core/fleet/admission-summary.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /** A lane parked by a fleet-wide block is red once it has this many jobs queued. */
 export const FLEET_ADMISSION_RED_QUEUED = 5;
@@ -215,7 +215,7 @@ export async function cmdFleetAdmission(
     if (path.endsWith('dispatchd.log')) return (await readTail(path, 256 * 1024))?.text ?? '';
     return path.endsWith('fleet-controller.jsonl') ? (await readJobsTail(path)).text ?? '' : readFile(path, 'utf8');
   });
-  const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = envRunsDir();
   const statusPath = join(root, 'queue/status.json');
   const optional = (path: string) => read(join(root, path)).catch(() => null);
   // The details report derives its status only from the status

@@ -9,11 +9,11 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 // The contract leaf, not drop-job-writer.js: the writer's graph (family yield,
 // loop metrics, zod) is ~80 source modules that `phm doctor` would load for three constants.
 import { DROP_JOB_LANES, INGEST_JOB_HEADER, INGEST_JOB_ID } from './drop-job-contract.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export type IngestDriftField = 'HEAD' | 'ID' | 'LANES';
 /** `match`, `drift: <field>` or `unknown: <reason>`: the whole answer in one string. */
@@ -30,7 +30,7 @@ export const INGEST_MISSING: IngestDriftVerdict = 'unknown: orch-ingest.py not f
 
 /** Where the host ingest lives; ASHLR_RUNS_DIR moves it like every runs reader. */
 export function defaultIngestPath(): string {
-  return join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'bin', 'orch-ingest.py');
+  return join(envRunsDir(), 'bin', 'orch-ingest.py');
 }
 
 /** Count rebinding forms too, so an unsupported override cannot look like a match. */

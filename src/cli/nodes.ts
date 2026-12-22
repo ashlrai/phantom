@@ -15,9 +15,9 @@ import { readHostLoad } from '../core/fleet/host-load.js';
 import { parseAdmissionCtl } from '../core/fleet/load-owners.js';
 import { readEngineAdmission } from '../core/fleet/engine-admission-view.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { chooseNodeForLane, defaultNodesViewDeps, nodesThatCanTake, readNodesView, selfUnverifiedCaps, type NodeRow, type NodesViewDeps } from '../core/fleet/nodes-view.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /** `phm nodes` deps: the view's sources plus the file-presence probe the
  * self-row unverified-caps check pays — the same allowlisted-path rule the
@@ -326,7 +326,7 @@ async function cmdNodesDispatch(args: string[], deps: NodesViewDeps, readQueue: 
 
 /** The real host guard reading: load average, the launch guard's file and the memory gate. */
 function defaultReadHost(): ReturnType<NodesOffloadDeps['readHost']> {
-  const runs = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runs = envRunsDir();
   const file = readStableRegularFile(join(runs, 'queue', 'admission-ctl.json'), { anchorPath: runs, maxFileBytes: 64 * 1024, remainingBytes: 64 * 1024 });
   return { load: readHostLoad(), admission: parseAdmissionCtl(file.ok ? file.text : null), memory: readEngineAdmission() };
 }

@@ -1,11 +1,10 @@
 /** List allowlisted teammate iMessages still waiting for a reply; --answered marks rowids handled. */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { markTeammateTextsAnswered, readTeammateTexts, type TeammateText } from '../core/comms/imessage-teammate-inbox.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { frameTeammateTexts } from '../core/agents/bus-cli-adapters.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet teammate-texts [--runs-dir <path>] [--since <minutes>] [--contains <text>] [--from <senderId>] [--answered <rowid,...>] [--frame <cli>] [--json]';
 const MAX_SINCE_MINUTES = 99_999;
@@ -110,7 +109,7 @@ export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateT
   // unframed mutation receipt would both lie about what ran.
   if (answeredFlag !== undefined &&
     (frame !== undefined || sinceMs !== undefined || containsNeedle !== undefined || from !== undefined)) return invalid();
-  const runsDir = runsFlag ?? deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = runsFlag ?? deps.runsDir ?? envRunsDir();
   const now = deps.now ?? (() => Date.now());
 
   if (answeredFlag !== undefined) {

@@ -5,12 +5,12 @@
  * the latest PLAN-LOG CEO summary) instead of an empty workspace. Nothing here
  * writes, and every source degrades to "unknown" rather than throwing.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetMainHealth } from '../fleet/main-health.js';
 import { readLeaderJournal } from '../fleet/leader-journal.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const LEADER_STATUS_SNAPSHOT_SCHEMA = 'leader.status-snapshot.v1';
 // Match fleet/status-api: dispatcher observations expire after 60 seconds.
@@ -103,7 +103,7 @@ export function summarizeQueueRollup(status: unknown): Pick<LeaderStatusSnapshot
 }
 
 export async function readLeaderStatusSnapshot(opts: { runsDir?: string; now?: () => number } = {}): Promise<LeaderStatusSnapshot> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const now = (opts.now ?? Date.now)();
   const unknownQueue = { ...summarizeQueueRollup(null), ...summarizeQueueActivity(null), queueState: 'unavailable' as const,
     queueObservedAt: null as string | null, queueError: 'unavailable' as LeaderStatusCollectionError['code'] | null };

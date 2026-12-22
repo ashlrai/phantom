@@ -2262,6 +2262,7 @@ import type { LedgerReadResult } from '../authority/types.js';
 import type { RepoHold } from '../fleet/fleet-types.js';
 import type { NeedsYouItem } from '../verse/workbench-types.js';
 import { readLeaderOfficePending, type LeaderOfficePendingRead } from '../agents/leader-office.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
@@ -3906,7 +3907,7 @@ function teammateFindingsItems(read: NonNullable<UnifiedInboxOptions['readFindin
  * just never passes the fold off as the whole thread's verdict.
  */
 function ownerThreadItems(read: NonNullable<UnifiedInboxOptions['readOwnerAwaiting']>, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: OwnerAwaitingReplies;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
@@ -3952,7 +3953,7 @@ const OWNER_REPLY_KEY = /^[A-Za-z0-9._:-]{8,80}$/;
  * whole journal's verdict.
  */
 function ownerDeliveryItems(read: NonNullable<UnifiedInboxOptions['readOwnerUndelivered']>, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: OwnerUndeliveredReplies;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
@@ -4033,7 +4034,7 @@ async function ownerReplyItems(
   read: NonNullable<UnifiedInboxOptions['readOwnerReply']>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: OwnerReplyLedgerRead;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') {
@@ -4099,7 +4100,7 @@ async function ownerReplyItems(
  */
 function ownerMirrorItems(read: NonNullable<UnifiedInboxOptions['readOwnerMirror']>,
   runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: OwnerMirrorPendingRead;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
@@ -4167,7 +4168,7 @@ const isoMs = (ms: number): string | null =>
  */
 function channelMirrorItems(read: NonNullable<UnifiedInboxOptions['readChannelReceipts']>,
   runsDir: string | undefined, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: ChannelReceiptsRead;
   try { result = read({ runsDir: dir }); } catch { result = { status: 'unavailable' }; }
   if (result.status !== 'ok') {
@@ -4340,7 +4341,7 @@ async function inboxAckItems(
   read: NonNullable<UnifiedInboxOptions['readInboxAcks']>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: InboxAcksRead;
   try { result = await read({ runsDir: dir }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   const state: UnifiedInboxSourceState =
@@ -4429,7 +4430,7 @@ async function draftItems(
       .filter(source => source.startsWith('comms-agent:'))
       .map(source => source.slice('comms-agent:'.length)),
   );
-  const commsDir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const commsDir = runsDir ?? envRunsDir();
   let commsDrafts: CommsDraft[] = [];
   let commsFailed = false;
   let commsSkipped = 0;
@@ -6618,7 +6619,7 @@ function sessionHandoffItems(read: NonNullable<UnifiedInboxOptions['readSessionH
     return { report: { state: 'unavailable', pending: null }, items: [] };
   }
   if (list.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   const items = list.handoffs
     .filter(entry => entry.state === 'open')
     .map((entry): Omit<UnifiedInboxItem, 'priority'> => {
@@ -6716,7 +6717,7 @@ const ORG_STORE_MAX_BYTES = 4 * 1024 * 1024;
 
 /** The runs root the org store lives under: `options.runsDir`, then `ASHLR_RUNS_DIR`, then `~/.ashlr-runs` — the same resolution every other runsDir source here applies, matching `orgRunsRoot`'s own env/home fallback. */
 function orgOutboxRunsDir(runsDir: string | undefined): string {
-  return runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return runsDir ?? envRunsDir();
 }
 
 /**
@@ -7049,7 +7050,7 @@ async function agentSessionItems(read: NonNullable<UnifiedInboxOptions['readAgen
 }
 
 function gmailItems(read: typeof readGmailArchivePlanLatest, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let latest: ReturnType<typeof readGmailArchivePlanLatest> = null;
   try { latest = read(dir); } catch { latest = null; }
   if (latest === null) {
@@ -7931,7 +7932,7 @@ function leaderDeliveryItems(read: NonNullable<UnifiedInboxOptions['readLeaderUn
  */
 function leaderNetworkItems(read: NonNullable<UnifiedInboxOptions['readLeaderNetwork']>,
   runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: LeaderNetworkStateRead;
   try { result = read({ runsDir: dir }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   if (result.status !== 'ok') {
@@ -8767,7 +8768,7 @@ const queueWaitLabel = (ageS: number): string => {
  */
 async function routerQueueItems(read: NonNullable<UnifiedInboxOptions['readRouterQueue']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: RouterQueueStuckRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -8802,7 +8803,7 @@ async function routerQueueItems(read: NonNullable<UnifiedInboxOptions['readRoute
  * the read reports `eventsAvailable: false` and the source degrades, since
  * every listed job's launch state is then unproven. */
 async function readRouterQueueSource(options: { runsDir?: string; now?: () => number }): Promise<RouterQueueStuckRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     const { jobs, eventsAvailable } = await readStuckQueue(dir, options.now?.() ?? Date.now());
     return { state: eventsAvailable ? 'healthy' : 'degraded', jobs };
@@ -8835,7 +8836,7 @@ async function readRouterQueueSource(options: { runsDir?: string; now?: () => nu
  */
 async function jobsStuckItems(read: NonNullable<UnifiedInboxOptions['readJobsStuck']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: JobsStuckSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -8872,7 +8873,7 @@ async function jobsStuckItems(read: NonNullable<UnifiedInboxOptions['readJobsStu
  * anything else is 'unavailable' — the stuck set is unknown, never an
  * empty list passed off as fact. */
 async function readJobsStuckSource(options: { runsDir?: string; now?: () => number }): Promise<JobsStuckSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   const report: StuckJobsReport = await readStuckJobs({ runsDir: dir, now: options.now });
   if (report.known) return { state: 'healthy', jobs: report.stuck };
   try {
@@ -8903,7 +8904,7 @@ async function readJobsStuckSource(options: { runsDir?: string; now?: () => numb
  */
 async function queueParkedItems(read: NonNullable<UnifiedInboxOptions['readQueueParked']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: QueueParkedRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -8969,7 +8970,7 @@ async function queueParkedItems(read: NonNullable<UnifiedInboxOptions['readQueue
  * 'degraded' a partial read (the listed rows are a floor) — and any throw
  * is 'unavailable', never an empty queue passed off as fact. */
 async function readQueueParkedSource(options: { runsDir?: string; now?: () => number }): Promise<QueueParkedRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     const view: FleetQueueV1 = await readFleetQueue({ runsDir: dir, depDetail: true, now: options.now });
     const ready = view.sources.ready;
@@ -9011,7 +9012,7 @@ const QUEUE_DEFECT_REASONS: Record<ReadyDefectReason, string> = {
  */
 async function queueDefectItems(read: NonNullable<UnifiedInboxOptions['readQueueDefects']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: QueueDefectsRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -9047,7 +9048,7 @@ async function queueDefectItems(read: NonNullable<UnifiedInboxOptions['readQueue
  * — and any throw is 'unavailable', never an empty queue passed off as
  * fact. */
 async function readQueueDefectsSource(options: { runsDir?: string; now?: () => number }): Promise<QueueDefectsRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     const view: ReadyDefectsV1 = await readReadyDefects({ runsDir: dir, now: options.now });
     return { state: view.state, total: view.total, defects: view.defects };
@@ -9086,7 +9087,7 @@ const STUCK_FIX_HIGH_MINUTES = 60;
  */
 async function stuckFixItems(read: NonNullable<UnifiedInboxOptions['readStuckFixes']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: StuckFixesSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -9116,7 +9117,7 @@ async function stuckFixItems(read: NonNullable<UnifiedInboxOptions['readStuckFix
  * ledger that exists but cannot be folded is 'unavailable' — the stuck
  * set is unknown, never an empty list passed off as fact. */
 async function readStuckFixesSource(options: { runsDir?: string; now?: () => number }): Promise<StuckFixesSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     lstatSync(join(dir, 'metrics', 'jobs.jsonl'));
   } catch (error) {
@@ -9157,7 +9158,7 @@ async function readStuckFixesSource(options: { runsDir?: string; now?: () => num
  */
 async function strandedWorkItems(read: NonNullable<UnifiedInboxOptions['readStrandedWork']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; coveredJobs: ReadonlySet<string> }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: StrandedWorkSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [], coveredJobs: new Set() }; }
@@ -9205,7 +9206,7 @@ async function strandedWorkItems(read: NonNullable<UnifiedInboxOptions['readStra
  * 'degraded', the listed rows a floor. The read itself never throws on
  * missing files; a throwing read is 'unavailable' all the same. */
 async function readStrandedWorkSource(options: { runsDir?: string; now?: () => number }): Promise<StrandedWorkSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     lstatSync(join(dir, 'queue', 'status.json'));
   } catch (error) {
@@ -9254,7 +9255,7 @@ async function readStrandedWorkSource(options: { runsDir?: string; now?: () => n
  */
 async function strandedBranchesItems(read: NonNullable<UnifiedInboxOptions['readStrandedBranches']>,
   options: UnifiedInboxOptions, coveredJobs: ReadonlySet<string>): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: StrandedBranchesSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -9296,7 +9297,7 @@ async function strandedBranchesItems(read: NonNullable<UnifiedInboxOptions['read
  * publish log unreadable — maps to 'degraded', the listed branches a
  * floor. */
 async function readStrandedBranchesSource(options: { runsDir?: string; now?: () => number }): Promise<StrandedBranchesSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     const report = await readStrandedBranches(dir, { now: options.now?.() });
     return { state: report.status === 'unknown' ? 'degraded' : 'healthy', branches: report.branches };
@@ -9343,7 +9344,7 @@ const dispatchStuckActs = (job: DispatchStuckJob): readonly string[] => {
  */
 async function dispatchStuckItems(read: NonNullable<UnifiedInboxOptions['readDispatchStuck']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: DispatchStuckSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -9379,7 +9380,7 @@ async function dispatchStuckItems(read: NonNullable<UnifiedInboxOptions['readDis
  * as fact; a degraded ready read keeps every event-proven job but marks
  * the source 'degraded' — lane attribution is a floor. */
 async function readDispatchStuckSource(options: { runsDir?: string; now?: () => number }): Promise<DispatchStuckSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     const report: DispatchStuckRead = await readDispatchStuckJobs({ runsDir: dir }, options.now?.() ?? Date.now());
     if (report.sources.events !== 'healthy') return { state: 'unavailable', jobs: [] };
@@ -9420,7 +9421,7 @@ async function readDispatchStuckSource(options: { runsDir?: string; now?: () => 
  */
 async function fleetHeldItems(read: NonNullable<UnifiedInboxOptions['readFleetHeld']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: FleetHeldSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -9486,7 +9487,7 @@ async function fleetHeldItems(read: NonNullable<UnifiedInboxOptions['readFleetHe
  * claudeLane source changes no row — only detail text — so it stays
  * 'healthy'. */
 async function readFleetHeldSource(options: { runsDir?: string; now?: () => number }): Promise<FleetHeldSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let state: FleetRunsDirState;
   try { state = await readFleetRunsDirState({ runsDir: dir, now: options.now }); }
   catch { return { state: 'unavailable', rows: [] }; }
@@ -9562,7 +9563,7 @@ function mainGuardianStaleItem(statusAt: string | null): Omit<UnifiedInboxItem, 
  */
 async function mainHealthItems(read: NonNullable<UnifiedInboxOptions['readMainHealth']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: MainHealthSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -9796,7 +9797,7 @@ function appsRecoveryIncidentApps(row: AppsRecoverySourceRead['invocations'][num
  */
 function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecovery']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   const nowMs = (options.now ?? Date.now)();
   const verdictOf = installedAppsRecovery?.verdict;
   if (verdictOf === undefined) return { report: { state: 'unavailable', pending: null }, items: [] };
@@ -9867,7 +9868,7 @@ function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecove
  * seam is 'unavailable', never an empty incident list passed off as fact. */
 function readAppsRecoverySource(options: { runsDir?: string; now?: () => number }): AppsRecoverySourceRead {
   if (installedAppsRecovery === undefined) throw new Error('apps-recovery source not installed');
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   return installedAppsRecovery.read(dir);
 }
 /** Incident-file scan bound — `bus/core` holds a handful of live
@@ -9921,7 +9922,7 @@ const autofixStoreDirSafe = (stat: { isSymbolicLink(): boolean; isDirectory(): b
  */
 function readAutofixIncidentsSource(options: { runsDir?: string; now?: () => number }): AutofixIncidentsSourceRead {
   const empty = { incidents: [] as AutofixIncidentPending[], skipped: 0 };
-  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const dir = incidentDir(runsDir);
   let dirStat;
   try { dirStat = lstatSync(dir); }
@@ -10033,7 +10034,7 @@ function readAutofixIncidentsSource(options: { runsDir?: string; now?: () => num
  */
 function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofixIncidents']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: AutofixIncidentsSourceRead;
   try { result = read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -10101,7 +10102,7 @@ const channelHealthPresentation = (channel: string): { label: string; acts: read
  */
 async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: ReadonlySet<string> }> {
   const nowMs = (options.now ?? Date.now)();
-  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   const covered = new Set<string>();
   let bridgesFailed = false;
@@ -10295,7 +10296,7 @@ async function readEmailInboxSource(runsDir: string): Promise<EmailInboxSourceRe
  */
 async function emailInboxItems(read: NonNullable<UnifiedInboxOptions['readEmailInbox']>,
   runsDir: string | undefined): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: EmailInboxSourceRead;
   try { result = await read({ runsDir: dir }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   const items: Omit<UnifiedInboxItem, 'priority'>[] = result.pending > 0 ? [{
@@ -10360,7 +10361,7 @@ async function readEmailOutboxSource(runsDir: string): Promise<EmailOutboxSource
  */
 async function emailOutboxItems(read: NonNullable<UnifiedInboxOptions['readEmailOutbox']>,
   runsDir: string | undefined): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   let result: EmailOutboxSourceRead;
   try { result = await read({ runsDir: dir }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   const items = result.entries.filter(entry => entry.state === 'stuck').map((entry): Omit<UnifiedInboxItem, 'priority'> => ({
@@ -10758,7 +10759,7 @@ function trailItems(read: NonNullable<UnifiedInboxOptions['readTrail']>,
  */
 async function jobControlItems(read: NonNullable<UnifiedInboxOptions['readJobControl']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let result: JobControlSourceRead;
   try { result = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -10796,7 +10797,7 @@ async function jobControlItems(read: NonNullable<UnifiedInboxOptions['readJobCon
  * empty list passed off as fact. The fold itself never throws on
  * malformed lines; it skips them by contract. */
 async function readJobControlSource(options: { runsDir?: string; now?: () => number }): Promise<JobControlSourceRead> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   try {
     lstatSync(join(dir, JOB_CONTROL_FILE));
   } catch (error) {
@@ -10889,7 +10890,7 @@ function uncoveredOrderItem(order: OrderTraceV1['orders'][number]): Omit<Unified
  */
 async function orderItems(read: NonNullable<UnifiedInboxOptions['readOrders']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const dir = options.runsDir ?? envRunsDir();
   let trace: OrderTraceV1;
   try { trace = await read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -10999,7 +11000,7 @@ async function orchestrationItems(
   read: NonNullable<UnifiedInboxOptions['readOrchestration']>,
   options: UnifiedInboxOptions,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
-  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   let result: OrchestrationSourceRead;
   try { result = await read({ runsDir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
@@ -11108,7 +11109,7 @@ async function orchestrationItems(
  * 'unavailable' journal here is exactly the file that makes every apply
  * run throw. Read-only: nothing is written and no lock is taken. */
 async function readOrchestrationSource(options: { runsDir?: string; now?: () => number }): Promise<OrchestrationSourceRead> {
-  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const candidates = [
     { label: 'runs-dir', dir: join(runsDir, 'queue', 'specialists') },
     { label: 'default', dir: join(homedir(), '.ashlr-runs', 'queue', 'specialists') },
@@ -11565,7 +11566,7 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
 
   // Channel dedupe receipts: append-only — the commit throws past the row
   // bound and every inbound channel receive then fails.
-  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   let receipts: ChannelReceiptsRead;
   try { receipts = (options.readChannelReceipts ?? ((o: { runsDir: string }) => readChannelReceipts(o.runsDir)))({ runsDir }); }
   catch { receipts = { status: 'unavailable' }; }
@@ -12568,7 +12569,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const peerDispatch = peerDispatchItems(options.readPeerDispatch ?? readPeerDispatchJournal, options);
   const peerInbox = peerInboxItems(options.readPeerInbox ?? readPeerInboxSource, options);
   const sessionHandoffs = sessionHandoffItems(options.readSessionHandoffs ?? ((o) => listSessionHandoffs(
-    o.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), { state: 'open' })), options);
+    o.runsDir ?? envRunsDir(), { state: 'open' })), options);
   const orgOutbox = orgOutboxItems(options.readOrgOutbox ?? readOrgPlaneOutbox, options);
   const subagents = subagentItems(options.readSubagents ?? readSubagentStoreSource, options);
   const agentSessions = await agentSessionItems(options.readAgentSessions ?? inspectAgentSessions, options);

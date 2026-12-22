@@ -72,7 +72,6 @@ import { recordTeammateText, senderIdFor } from './imessage-teammate-inbox.js';
 import { bridgeTeammateFindings, type FindingsBridgeOptions, type FindingsBridgeReport } from './imessage-findings-bridge.js';
 import { recordPatchFrame, sweepPatchTransfers, type PatchFrameOutcome, type PatchSweepReport } from './imessage-patch-transfer.js';
 import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   imessageAllowlist, isVerifiedMasonHandle, imessageStateDir, pollInboundSince, readCursor, readMaxRowId, writeCursor,
@@ -84,6 +83,7 @@ import { inboxWriteHealth } from '../fleet/mason-inbox.js';
 import { appendBusInbox } from '../fleet/bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import type { AshlrConfig } from '../types.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** Report inbox access without exposing message content or handles. */
 export async function imessageInboxHealth(runsDir?: string, busRoot?: string): Promise<{ inboxHealth?: 'missing' | 'permission-denied' }> {
@@ -314,7 +314,7 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
     // than inventing a "drained" verdict.
     result.hasMore = typeof polled.hasMore === 'boolean' ? polled.hasMore : null;
 
-    const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const runsDir = deps.runsDir ?? envRunsDir();
     let current = 0;
     let currentHandle = '';
     let currentBody = '';

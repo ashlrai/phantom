@@ -5,13 +5,12 @@
 import { CHANNEL_RECEIPT_LIMIT, createLocalChannelDedupeStore, type ChannelDedupeStore, type ChannelReceipt } from './channel-dedupe-store.js';
 import { createHash } from 'node:crypto';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { CROSS_CHANNEL_WINDOW_MS, decideCrossChannelMerge, normalizeForDedupe } from './cross-channel-dedupe.js';
 import { addInboxSource, appendInboxEntry, INBOX_MAX_CHARS, readRecentChannelEntries, type InboxAppendOptions, type InboxAppendResult } from './mason-inbox.js';
 import { publishChannelEnvelope, type ChannelPublishState } from './channel-bus-publish.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { queueCosEnvelope } from '../cos/intake.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export type { ChannelPublishState } from './channel-bus-publish.js';
 
@@ -241,7 +240,7 @@ export function createChannelReceiver(options: ChannelReceiverOptions): (input: 
       let entryId: string | undefined;
       if (previous && !options.write) {
         // The receipt proves sender+text; pinning to the receipt time identifies its exact entry.
-        const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+        const runsDir = options.runsDir ?? envRunsDir();
         const decision = decideCrossChannelMerge(
           { text: body, channel: inboxChannelSlug(envelope.channel), senderId: senderKey, receivedAt: now },
           // The bounded tail read's own coverage is best-effort attribution:

@@ -1,12 +1,12 @@
 /** Durable chief-of-staff handoff. No inference, credentials or network sends. */
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ChannelEnvelope, ReceiverChannel } from '../fleet/channel-envelope.js';
 import { readNeedsMason, resolveNeedsMason } from '../fleet/needs-mason-resolve.js';
 import { QueueStore } from '../queue/store.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export interface CosOrigin { channel: ReceiverChannel; senderId: string; threadId?: string }
 export interface CosRoute { kind: 'cos-intake'; origin: CosOrigin }
@@ -20,7 +20,7 @@ export const isCosJobId = (value: unknown): value is string =>
 export const isCosDigest = (value: unknown): value is string =>
   typeof value === 'string' && COS_DIGEST_RE.test(value);
 export const resolveCosRunsDir = (runsDir?: string): string =>
-  runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  runsDir ?? envRunsDir();
 export const cosDir = (runsDir?: string): string => join(resolveCosRunsDir(runsDir), 'cos');
 export const cosQueueStore = (runsDir?: string): QueueStore => new QueueStore(join(resolveCosRunsDir(runsDir), 'queue'), 250);
 const cosApprovalTexts = (id: string): readonly [string, string] => [

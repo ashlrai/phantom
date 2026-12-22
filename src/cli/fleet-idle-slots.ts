@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
 import { lstat, open, readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import { localTimestamp } from '../core/fleet/runs-parked-queue.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: phm fleet idle-slots [--hours N] [--max-age-seconds N] [--json]
 Per lane, over the last N hours (default 2) of dispatchd.log ticks: average running,
@@ -121,7 +121,7 @@ function parseTargets(raw: unknown): Map<string, number> {
  * ASHLR_RUNS_DIR, then ~/.ashlr-runs — resolved once so a failure message
  * names the exact dispatchd.log the read missed. */
 function runsRoot(opts: FleetIdleSlotsOptions): string {
-  return opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  return opts.runsDir ?? envRunsDir();
 }
 
 /** Read-only: never writes files. Returns null when dispatchd.log is unreadable. */

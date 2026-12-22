@@ -18,7 +18,6 @@
  * Mason answered. A dry run reads only.
  */
 import { appendFileSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { approvalOfLine } from '../fleet/approvals.js';
 import { askOfLine, shortIds } from '../fleet/asks.js';
@@ -27,6 +26,7 @@ import {
 } from '../fleet/needs-mason-resolve.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { classifyNeedsYou, needsYouWords, type NeedsYouClass, type NeedsYouLimit } from './classify.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export * from './classify.js';
 
@@ -105,7 +105,7 @@ export interface NeedsYouOptions extends Pick<NeedsMasonOptions, 'runsDir' | 'bu
 }
 
 const runsDirOf = (options: NeedsYouOptions): string =>
-  options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  options.runsDir ?? envRunsDir();
 const cap = (text: string): string => (text.length > TITLE_MAX ? `${text.slice(0, TITLE_MAX - 1)}…` : text);
 
 function itemOf(id: string, ref: string, text: string): NeedsYouItem {

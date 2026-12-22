@@ -1,11 +1,11 @@
 /** `phm publish resume|orphans|sweep`: finish a publish that pushed a fork branch but never opened a PR. */
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Gh } from '../core/autopilot/github.js';
 import type { RetryOptions } from '../core/publish/retry.js';
 import { listPublishOrphans, resumePublish, type PublishResumeResult } from '../core/publish/resume.js';
 import { sweepPublishResumes, type PublishResumeSweepReport } from '../core/fleet/publish-resume-sweep.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage:
   phm publish resume --branch <codex-bridge/job | job> [--repo <name>] [--json]
@@ -61,7 +61,7 @@ export async function cmdPublish(args: string[], gh?: Gh, retry?: RetryOptions):
     const limit = values.limit === undefined ? undefined : Number(values.limit);
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) { console.error(usage); return 2; }
     try {
-      const runsDir = resolve(values['runs-dir'] ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+      const runsDir = resolve(values['runs-dir'] ?? envRunsDir());
       const r = await sweepPublishResumes({ runsDir, apply: values.apply === true, limit, gh, retry });
       console.log(json ? JSON.stringify(r) : sweepLines(r));
       return r.status === 'unknown' ? 1 : 0;

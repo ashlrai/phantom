@@ -43,13 +43,13 @@
  */
 import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { parsePublishResult } from './job-state.js';
 import { listLiveWorkers, type ListLiveWorkersOptions } from './runs-live-workers.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerPrUrl } from './empty-cause.js';
 import { KNOWN_STATUSES, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.sessions.v1 wire shape.
@@ -585,7 +585,7 @@ function emptySession(job: string): FleetSessionV1 {
 
 export async function getFleetSessions(options: FleetSessionsOptions = {}): Promise<FleetSessionsV1> {
   const nowMs = (options.now ?? Date.now)();
-  const root = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = options.runsDir ?? envRunsDir();
   if (!isAbsolute(root)) throw new Error('runsDir must be an absolute path');
   const maxSessions = boundedLimit(options.maxSessions, DEFAULT_MAX_SESSIONS, 5000);
   const maxRecent = boundedLimit(options.maxRecent, DEFAULT_MAX_RECENT, 500);

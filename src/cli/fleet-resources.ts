@@ -13,12 +13,12 @@
  * Exits 1 when any lane is unseen, 2 on bad usage; never writes.
  */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { plainQueueText as plain } from '../core/fleet/queue-status-read.js';
 import { GLOBAL_SLOT_KEYS } from '../core/fleet/runs-lane-targets.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { rejectUnknownOptions } from './args.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: ashlr fleet resources [--runs-dir <abs>] [--lane <name>] [--json]';
 export const FLEET_RESOURCES_SCHEMA = 'fleet.resources.v1';
@@ -137,7 +137,7 @@ export function buildFleetResourcesView(
 /** Read slots.json and resources.json under `<runsDir>/queue`; never throws (read failures land in the view's source states). */
 export async function readFleetResourcesView(
   read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
-  runsDir: string = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+  runsDir: string = envRunsDir(),
   now: Date = new Date(),
   selectedLane?: string,
 ): Promise<FleetResourcesView> {

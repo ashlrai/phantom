@@ -10,6 +10,7 @@ import { reservePace } from '../usage/reserve-pace.js';
 import { poolLabel } from '../usage/runway.js';
 import type { PoolRow } from './pools-view.js';
 import { PACE_SCHEMA, when } from './pace-words.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export { PACE_SCHEMA, paceSentence, paceWord } from './pace-words.js';
 
@@ -91,10 +92,10 @@ export function buildFleetPace(view: { generatedAt: string; pools: readonly Pace
 /** Reads the status budget and usage history, then the verdicts. Read-only. */
 export async function readFleetPace(opts: { runsDir?: string; now?: () => number } = {}): Promise<FleetPaceV1> {
   const nowMs = (opts.now ?? Date.now)();
-  const [{ readDispatchStatus }, { readUsageSamples }, { burnSeries }, { homedir }, { join }] = await Promise.all([
-    import('../usage/spend.js'), import('./usage-history.js'), import('../usage/burn-rate.js'), import('node:os'), import('node:path'),
+  const [{ readDispatchStatus }, { readUsageSamples }, { burnSeries }, { join }] = await Promise.all([
+    import('../usage/spend.js'), import('./usage-history.js'), import('../usage/burn-rate.js'), import('node:path'),
   ]);
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const raw = await readDispatchStatus(join(runsDir, 'queue/status.json'));
   const object = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
   const status = object(raw), budget = object(status.budget), samples = await readUsageSamples({ runsDir, nowMs });

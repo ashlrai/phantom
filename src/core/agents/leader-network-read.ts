@@ -15,11 +15,11 @@
  * 'unavailable' — never an empty backlog passed off as fact — and the read
  * never throws, takes no lock and writes nothing. */
 import { lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { busBodyJobIds } from './bus-unified.js';
 import { isRecord } from '../util/is-record.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** The writer's own MAX_RECORD_BYTES cap (leader-network.ts); the read never
  * accepts a larger state file than the writer can produce. */
@@ -139,7 +139,7 @@ function digestFact(key: string, receipt: Record<string, unknown>): LeaderNetwor
  * rule `readRouteReplyFacts` applies. Never throws.
  */
 export function readLeaderNetworkState(options: { runsDir?: string } = {}): LeaderNetworkStateRead {
-  const root = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const root = options.runsDir ?? envRunsDir();
   const dir = join(root, 'leader');
   const file = join(dir, 'network-state.json');
   // readStableRegularFile folds a missing file into 'io-error', so absence is

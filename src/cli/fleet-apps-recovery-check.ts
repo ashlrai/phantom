@@ -1,13 +1,12 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readAppsRecoveryInvocations } from '../core/fleet/apps-recovery-invocations.js';
 import { appsRecoveryVerdict } from '../core/fleet/apps-recovery-verdict.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet apps-recovery-check --invocation <uuid> --max-age-ms <positive integer> [--root <dir>] [--json]';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function cmdFleetAppsRecoveryCheck(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = envRunsDir();
   let invocation = '', maxAgeMs = 0;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {

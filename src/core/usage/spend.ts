@@ -6,7 +6,6 @@
  * This module is in the Tier-1 import closure (test/fixtures/authority/
  * tier1-closure.json): add no imports here without that review.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PACE_POOLS, readDispatchStatus } from './pace.js';
 import {
@@ -18,6 +17,7 @@ import {
   roundTo,
 } from './resource-usage-types.js';
 import { isFiniteNumber } from '../util/is-finite-number.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export { readDispatchStatus } from './pace.js';
 
@@ -191,6 +191,6 @@ export function projectUsageSpend(raw: unknown, now = Date.now()): SpendSnapshot
   return { schema: USAGE_SPEND_SCHEMA, v: 1, asOf, headline: spendHeadline(pools), pools };
 }
 
-export async function readUsageSpend(path = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json'), now = Date.now()): Promise<SpendSnapshot> {
+export async function readUsageSpend(path = join(envRunsDir(), 'queue', 'status.json'), now = Date.now()): Promise<SpendSnapshot> {
   return projectUsageSpend(await readDispatchStatus(path), now);
 }

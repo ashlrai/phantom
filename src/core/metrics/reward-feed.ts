@@ -54,7 +54,6 @@
  *     result object with per-source health.
  */
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { ashlrHome } from '../cloud/store.js';
@@ -74,6 +73,7 @@ import {
   latestRewardSignals, REWARD_JOB_ID_PATTERN, REWARD_POOL_PATTERN, REWARD_REPO_PATTERN,
   rewardSignalPath, writeRewardSignals, type RewardSignalInput,
 } from './reward-signal.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const STATE_KEYS = ['phase', 'state', 'outcome', 'status', 'result', 'conclusion'] as const;
 // Terminal timestamps belong to the matching verdict. Generic receipt timestamps
@@ -570,7 +570,7 @@ export async function syncRewardSignalsFromJobsLedger(
   const nowMs = nowDate.getTime();
   const home = opts.home ?? ashlrHome();
   const path = rewardSignalPath(home);
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
   try {
     const jobs = await tailOrInjected(opts.jobsText, jobsPath);

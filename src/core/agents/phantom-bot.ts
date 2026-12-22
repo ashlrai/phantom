@@ -11,6 +11,7 @@ import { routeRequestSchema } from '../routing/decision-schema.js';
 import { decideRoute } from '../routing/decision.js';
 import { postureEvidence } from '../queue/route-explain.js';
 import { planFallbackChain } from '../router/fallback.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const id = z.string().regex(BOT_ID_PATTERN);
 const text = z.string().trim().min(1).max(4096);
@@ -76,7 +77,7 @@ export async function writePhantomBot(value: unknown, home = homedir()): Promise
   await writeFile(plan.paths[0]!, JSON.stringify(plan.record, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   return plan.record;
 }
-export async function explainPhantomBot(bot: PhantomBot, runs = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), now = Date.now()) {
+export async function explainPhantomBot(bot: PhantomBot, runs = envRunsDir(), now = Date.now()) {
   bot = parsePhantomBot(bot);
   const sources = await loadRouteSources(runs);
   const saved = routeRequestSchema.safeParse(sources.request);

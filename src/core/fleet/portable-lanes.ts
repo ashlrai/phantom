@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ashlrHome } from '../cloud/store.js';
@@ -6,6 +5,7 @@ import { readCustomResources, type CustomResource } from '../usage/resource-live
 import { readPrivateJson } from '../usage/resource-live/store.js';
 import { RESOURCE_LIVE_ALLOWANCES, type ResourceLiveAllowance } from '../usage/resource-live/types.js';
 import { GLOBAL_SLOT_KEYS, LANE_ID_RE } from './runs-lane-targets.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const profileLane = z.object({
   id: z.string().regex(LANE_ID_RE).refine(lane => !GLOBAL_SLOT_KEYS.has(lane) && lane !== 'unknown'),
@@ -59,7 +59,7 @@ export function resolvePortableFleetLanes(profile: unknown, slots: unknown, cust
   });
 }
 
-export async function readPortableFleetLanes(runs = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): Promise<PortableFleetLane[]> {
+export async function readPortableFleetLanes(runs = envRunsDir()): Promise<PortableFleetLane[]> {
   const [profile, slots, custom] = await Promise.all([
     readPrivateJson(join(ashlrHome(), 'fleet-profile.json'), 64 * 1024),
     readPrivateJson(join(runs, 'queue', 'slots.json'), 128 * 1024),

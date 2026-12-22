@@ -1,11 +1,10 @@
 /** Idempotent "make sure this app is running": status, launch once only if definitively stopped, then observe. */
 import { execFile } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { awaitAppState, FLEET_APPS } from '../core/fleet/app-await.js';
 import { findAppControlScript, findInstalledAppControlScript, type FleetAppExecOptions } from './fleet-app.js';
 import { abortableSleep } from '../core/util/await-support.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const execFileAsync = promisify(execFile);
 const usage = 'Usage: ashlr fleet app-ensure <app> [--root <dir>] [--timeout-ms <n>] [--interval-ms <n>] [--json]';
@@ -78,7 +77,7 @@ export async function cmdFleetAppEnsure(args: string[], deps: FleetAppEnsureDeps
       else intervalMs = n;
     }
   }
-  const selectedRoot = root ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const selectedRoot = root ?? envRunsDir();
   const script = deps.locateScript ? deps.locateScript(selectedRoot) : (findAppControlScript() ?? findInstalledAppControlScript(selectedRoot));
   if (script === null) {
     console.error('fleet app-ensure: app control script not found; use a Phantom source checkout or run ashlr fleet bridge-install --apply');

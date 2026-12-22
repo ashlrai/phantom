@@ -1,5 +1,4 @@
 import { appendFile, mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { MEMORY_GUARD } from '../resources/lane-autopilot.js';
 import type {
@@ -35,6 +34,7 @@ import {
 import {
   ROUTER_WEIGHTS_LEDGER_LIMIT, ROUTER_WEIGHTS_RELATIVE, ROUTER_WEIGHTS_SCHEMA,
 } from './weights-journal.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 // Outcome-driven router weight proposals (ENDSTATE D5 first step). Folds the
 // recorded router.outcome.v1 jobs ledger, enriched by work-market.v1
@@ -2979,7 +2979,7 @@ async function recordedWeightKeys(runsDir: string): Promise<{ keys: Set<string>;
  * no router, bandit, queue or spend path consumes the journal.
  */
 export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<RouterTuneReport> {
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(runsDir)) throw new RangeError('runsDir must be an absolute path');
   const minSample = opts.minSample ?? ROUTER_TUNE_DEFAULT_MIN_SAMPLE;
   const maxShift = opts.maxShift ?? ROUTER_TUNE_DEFAULT_MAX_SHIFT;

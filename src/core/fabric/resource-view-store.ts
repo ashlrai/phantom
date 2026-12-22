@@ -9,6 +9,7 @@ import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { readDevinUsage, withDevinUsage, type DevinUsageResult } from './readers/devin-usage.js';
 import { buildResourceView, MACHINE_MAX_AGE_MS, resourceObject, type ResourceView } from './resource-view.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 export function resourceViewDirectory(): string {
@@ -172,7 +173,7 @@ async function readControllerMemory(root: string, nowMs: number): Promise<Resour
 }
 
 export async function readResourceView(directory = resourceViewDirectory(), nowMs = Date.now(),
-  runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+  runsDir = envRunsDir(),
   readDevin: () => Promise<DevinUsageResult> = readDevinUsage): Promise<ResourceView> {
   const [view, controllerMemory] = await Promise.all([readFleetView(directory, nowMs, readDevin), readControllerMemory(runsDir, nowMs)]);
   return controllerMemory ? { ...view, controllerMemory } : view;

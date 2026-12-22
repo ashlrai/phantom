@@ -13,7 +13,6 @@
  * work, which is a hint about who spends, not a measurement of it.
  */
 import { readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { burnRate, type BurnSample } from './burn-rate.js';
 import {
@@ -25,6 +24,7 @@ import {
 import { isFiniteNumber } from '../util/is-finite-number.js';
 import { readDispatchStatus } from './spend.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const BURN_WHO_SCHEMA = 'usage.burn.v1' as const;
 const BURN_POOL = 'claude';
@@ -216,7 +216,7 @@ interface ReadBurnOptions { runsDir?: string; now?: number; timeZone?: string }
 
 /** Reads the files `phm fleet burn` explains. Any missing file is just an empty source. */
 export async function readBurnWho(options: ReadBurnOptions = {}): Promise<BurnWho> {
-  const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const text = async (path: string, tail: boolean): Promise<string> => (await readSource(path, MAX_BYTES, tail)).text;
   const loopDir = join(runsDir, 'devin-cloud-in', 'claude-loop');
   const names = (await readdir(loopDir).catch(() => [] as string[])).filter(n => LOOP_LOG.test(n)).sort();

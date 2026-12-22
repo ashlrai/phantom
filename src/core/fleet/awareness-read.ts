@@ -1,11 +1,11 @@
 /** Fixed, bounded local reads. Mirrors are observations only; dispatch uses the witness transaction. */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { parseState, type NodesState } from '../drive/nodes/state.js';
 import { projectFleetAwareness } from './awareness.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 async function readJson(path: string, signal: AbortSignal): Promise<unknown> {
@@ -26,7 +26,7 @@ async function readJson(path: string, signal: AbortSignal): Promise<unknown> {
 
 export async function readFleetAwareness(options: { home?: string; runsDir?: string; now?: number; signal?: AbortSignal;
   read?: typeof readJson; deadlineMs?: number } = {}) {
-  const home = options.home ?? ashlrHome(), runs = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const home = options.home ?? ashlrHome(), runs = options.runsDir ?? envRunsDir();
   const read = options.read ?? readJson, now = options.now ?? Date.now();
   const phase = async (name: string, path: string, parse: (v: unknown) => unknown) => {
     const controller = new AbortController(), started = performance.now();

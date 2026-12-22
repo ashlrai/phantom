@@ -6,11 +6,10 @@
  */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   parseUsageHistory, projectUsageHistory, USAGE_HISTORY_SCHEMA, usageHistoryPath, type UsageHistoryV1,
 } from './usage-history.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const MAX_STORED_HISTORY_BYTES = 16 * 1024 * 1024;
 
@@ -67,7 +66,7 @@ async function readStoredHistoryFile(path: string): Promise<StoredHistoryRead> {
 
 /** Project only `metrics/usage-history.json`; generated_at is projection time, while reading timestamps stay unchanged. */
 export async function readStoredUsageBrief(opts: { runsDir?: string; now?: () => number; pool?: string } = {}): Promise<StoredUsageBriefHistory> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const nowMs = (opts.now ?? Date.now)();
   const result: StoredUsageBriefHistory = {
     schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(nowMs).toISOString(), source_state: 'missing',

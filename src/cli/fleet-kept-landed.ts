@@ -2,6 +2,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readKeptLanded, type KeptLandedReport, type KeptLandedRow } from '../core/fleet/kept-landed.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: phm fleet kept-landed [--older-than <hours>] [--json]';
 const HELP = `${USAGE}
@@ -45,7 +46,7 @@ export async function cmdFleetKeptLanded(args: string[], deps: FleetKeptLandedDe
   try {
     const report = await read({
       wtRoot: deps.wtRoot ?? process.env.ASHLR_WT_DIR ?? join(homedir(), 'Projects/ashlrai/wt'),
-      runsRoot: deps.runsRoot ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+      runsRoot: deps.runsRoot ?? envRunsDir(),
       olderThanHours,
       now: deps.now,
     });

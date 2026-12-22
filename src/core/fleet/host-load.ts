@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { cpus, homedir, loadavg, platform } from 'node:os';
+import { cpus, loadavg, platform } from 'node:os';
 import { join } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { readLoadOwnerInputs, summarizeLoadOwners, type LoadOwnerInputs, type LoadOwners } from './load-owners.js';
 import { findHostLeftovers, leftoverJob, processTool, readLeftoverEvidence, type LeftoverEvidence } from './host-leftovers.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface HostLoad {
   load1: number | null; load5: number | null; load15: number | null;
@@ -293,7 +294,7 @@ export const readHostPs = (full = false): Promise<string | null> => new Promise(
   (error, stdout) => resolve(error ? null : stdout)));
 
 /** Reads the host runtime's live job claims (queue/run/resource-sessions/<job>.json). Read-only; null when absent. */
-export function readHostLoadJobRoots(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): HostLoadJobRoot[] | null {
+export function readHostLoadJobRoots(runsDir = envRunsDir()): HostLoadJobRoot[] | null {
   const dir = join(runsDir, 'queue', 'run', 'resource-sessions');
   let names: string[];
   try { names = readdirSync(dir).filter(name => name.endsWith('.json')).sort().slice(0, 256); } catch { return null; }

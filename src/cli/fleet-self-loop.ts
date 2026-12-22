@@ -45,8 +45,7 @@
  * command. A read error other than a missing file ends the run as
  * termination 'stop-check-error' (exit 1).
  */
-import { isAbsolute, join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { isAbsolute, resolve } from 'node:path';
 import { cmdFleetSelfTick } from './fleet-self-tick.js';
 import { looksLikeOption } from './args.js';
 import type { RunSelfTickOptions, SelfTickSteps } from '../core/fleet/self-tick.js';
@@ -68,6 +67,7 @@ import {
   type SelfLoopBusConfig,
 } from '../core/fleet/self-loop-bus-progress.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /** Hard cap on any streamed NDJSON line. Export lets tests assert the bound. */
 export const SELF_LOOP_STREAM_MAX_CHARS = 16_384;
@@ -243,7 +243,7 @@ export async function cmdFleetSelfLoop(args: string[], deps: Dependencies = {}):
   const busConfig: SelfLoopBusConfig | null = busParse.value;
   // One root for the lock and all three steps of every pass, resolved here
   // once — same fallbacks as self-tick, so nothing can drift between passes.
-  const root = resolve(runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+  const root = resolve(runsDir ?? envRunsDir());
   const now = deps.now ?? Date.now;
   const realTick: SelfLoopTick = async () => {
     const captured: string[] = [];

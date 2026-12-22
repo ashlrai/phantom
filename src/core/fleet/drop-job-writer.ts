@@ -30,7 +30,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import {
@@ -42,6 +41,7 @@ import {
   validateDropJob,
   type DropJobInput,
 } from './drop-job-contract.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export * from './drop-job-contract.js';
 
@@ -93,7 +93,7 @@ export class DropJobPathError extends Error {
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs — the fleet runs-dir convention. */
 export function resolveDropJobRoot(override?: string): string {
-  const dir = override ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const dir = override ?? envRunsDir();
   if (!isAbsolute(dir)) throw new Error('drop-job runs dir must be an absolute path');
   return resolve(dir);
 }

@@ -31,7 +31,6 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type { AshlrConfig } from '../types.js';
@@ -61,6 +60,7 @@ import {
   WB_FLEET_PATH,
   type WorkbenchFleetViewDeps,
 } from './workbench-fleet-view.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 // ---------------------------------------------------------------------------
 // Routes
@@ -356,7 +356,7 @@ async function readWbQueue(runsDir: string): Promise<{ queue: Record<string, unk
 
 async function handleWbSteer(cfg: AshlrConfig, res: ServerResponse, deps: WbSteerDeps = {}): Promise<void> {
   const { fleet, fleetState } = projectFleetSteer(readFleetInventory(deps.fleetPath ?? fleetInventoryPath()));
-  const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsDir ?? envRunsDir();
   const [queueRead, seats] = await Promise.all([
     readWbQueue(runsDir),
     (async (): Promise<{ seats: unknown[]; seatsState: 'ok' | 'unavailable' }> => {

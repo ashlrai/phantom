@@ -47,7 +47,6 @@
  *    the same file — or nothing when nothing changed.
  */
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -61,6 +60,7 @@ import {
   readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Finish window for candidates — the fleet's usual 72 h evidence horizon. */
 export const MODEL_CAP_SYNC_HOURS = 72;
@@ -192,7 +192,7 @@ export async function syncModelCapsFromJobsLedger(
   opts: ModelCapSyncOptions = {},
 ): Promise<ModelCapSyncResult> {
   const nowMs = (opts.now ?? (() => new Date()))().getTime();
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
   try {
     const jobs = await tailOrInjected(opts.jobsText, jobsPath);

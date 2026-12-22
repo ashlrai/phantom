@@ -18,10 +18,10 @@
  */
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DECLARED_LANE_CAPABILITIES } from './lane-capabilities.js';
 import { ORG_LANES } from './org-map.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Fixed column order; JSON output follows it. github-write means through the bridge publish path, not gh in the worker. */
 export const TOOL_CAPABILITIES = ['github-read', 'github-write', 'web-search', 'browser', 'computer-use', 'shell', 'package-install'] as const;
@@ -238,7 +238,7 @@ const CONNECTOR_KIND: Readonly<Record<string, NamedToolKind>> = { 'mcp-stdio': '
 
 /** Read every source; each fails on its own and is reported as missing or degraded. Never installs, enables or changes anything. */
 export async function loadToolParity(opts: ToolParityOptions = {}): Promise<ToolParityReport> {
-  const runs = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = opts.runsDir ?? envRunsDir();
   const readers: Required<ToolParityReaders> = {
     connectors: async () => (await (await import('../connectors/profile.js')).readProfile(opts.home)).connectors,
     laneTools: async () => {

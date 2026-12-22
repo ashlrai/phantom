@@ -20,7 +20,7 @@
  */
 
 import { readdir, readFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CloudGh } from '../core/cloud/pr-actions.js';
 import {
@@ -31,6 +31,7 @@ import {
 } from '../core/fleet/pr-hygiene.js';
 import type { MergedFleetPr } from '../core/fleet/superseded-prs.js';
 import { defaultGitRunner } from '../core/verse/git-ops.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = `Usage: ashlr fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]
 Audit open PRs for stale, conflicting, file-overlapping and superseded candidates.
@@ -59,7 +60,7 @@ const defaultGh: CloudGh = async args => {
 
 /** Job prompts under the runs dir; ASHLR_RUNS_DIR overrides like the other fleet readers. */
 async function readPrompts(): Promise<ReadonlyMap<string, string>> {
-  const directory = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'prompts');
+  const directory = join(envRunsDir(), 'queue', 'prompts');
   const entries = await readdir(directory, { withFileTypes: true });
   const prompts = new Map<string, string>();
   for (const entry of entries) {

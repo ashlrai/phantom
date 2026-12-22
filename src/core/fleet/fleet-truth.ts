@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const FLEET_OWNER = 'ashlrai';
 export const FLEET_TIME_ZONE = 'America/New_York';
@@ -238,7 +239,7 @@ async function defaultLedgerMerges(sinceMs: number, untilMs: number): Promise<Le
 }
 
 function runsRoot(opts: FleetTruthOptions): string {
-  return opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return opts.runsDir ?? envRunsDir();
 }
 
 async function readQueue(root: string): Promise<{ ready: number; blocked: number } | null> {

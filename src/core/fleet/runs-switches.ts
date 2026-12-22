@@ -1,7 +1,7 @@
 import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, unlink } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_FLEET_CONTROL_SWITCHES_PATH = '/api/verse/fleet/control/switches';
 export const RUNS_SWITCHES = [
@@ -20,7 +20,7 @@ export interface RunsSwitchesOptions { runsDir?: string; now?: () => Date }
 
 /** ASHLR_RUNS_DIR overrides ~/.ashlr-runs; only absolute paths are accepted. */
 function runsDirectory(opts: RunsSwitchesOptions): string {
-  const dir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const dir = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(dir)) throw new Error('runs directory must be absolute');
   return dir;
 }

@@ -1,7 +1,7 @@
 /** Read-only fleet heartbeat: how old are the queue tick and each supervisor status file. */
 import { readdir, readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE =
   'Usage: ashlr fleet heartbeat [--max-age <minutes>] [--json]\n' +
@@ -173,7 +173,7 @@ export async function cmdFleetHeartbeat(args: string[], deps: FleetHeartbeatDeps
     maxAge = Number(raw);
   }
 
-  const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsDir ?? envRunsDir();
   const reader = deps.reader ?? fsHeartbeatReader(runsDir);
   const view = await readFleetHeartbeat(reader, (deps.now ?? Date.now)(), maxAge, deps.timeoutMs);
   if (json) process.stdout.write(`${JSON.stringify(view, null, 2)}\n`);

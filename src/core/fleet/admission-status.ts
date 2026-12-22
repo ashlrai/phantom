@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { localTimestamp } from './runs-parked-queue.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface FleetStartStatus {
   state: 'blocked' | 'settling' | 'open' | 'unknown';
@@ -73,7 +73,7 @@ export function admissionStatus(text: string | null, now = Date.now()): FleetSta
 export async function readFleetStartStatus(options: {
   runsDir?: string; now?: number; read?: (path: string) => Promise<string | null>;
 } = {}): Promise<FleetStartStatus> {
-  const path = process.env.ASHLR_ADMISSION_CTL_PATH ?? join(options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'admission-ctl.json');
+  const path = process.env.ASHLR_ADMISSION_CTL_PATH ?? join(options.runsDir ?? envRunsDir(), 'queue', 'admission-ctl.json');
   let text: string | null = null;
   try { text = await (options.read ?? readTelemetryFile)(path); } catch { /* Unknown, without leaking paths or contents. */ }
   return admissionStatus(text, options.now);

@@ -5,16 +5,16 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { assertMetadata } from '../connectors/profile.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { INTENT_LEDGER_SCHEMA, IntentError, emptyLedger, isIntentLedger, type IntentLedger } from './schema.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 
 export function intentRunsDir(root?: string): string {
-  return root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return root ?? envRunsDir();
 }
 
 export function intentLedgerPath(root?: string): string {

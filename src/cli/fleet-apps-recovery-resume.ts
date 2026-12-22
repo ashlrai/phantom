@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { readRecoveryBatchRequest, validateRecoveryBatchRequest, writeRecoveryBatchRequest } from '../core/fleet/apps-recovery-batch-request.js';
 import { cmdFleetAppsRecoveryBatch } from './fleet-apps-recovery-batch.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet apps-recovery-resume --request <path|-> [--invocation <uuid> ...] --max-age-ms <n> --duration-ms <n> [--interval-ms <n>] [--root <dir>] [--stop-file <path>] [--wait-all] [--stream] [--bus] [--json]';
 
@@ -71,7 +71,7 @@ export async function cmdFleetAppsRecoveryResume(args: string[], deps: Deps = {}
     if (root !== undefined && root !== request.root) return invalid();
   } else if (ids.length) {
     try {
-      const selectedRoot = root ?? (process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+      const selectedRoot = root ?? (envRunsDir());
       if (!selectedRoot || selectedRoot.includes('\0')) return invalid();
       request = validateRecoveryBatchRequest({ version: 1, invocationIds: ids, root: resolve(selectedRoot) });
     }

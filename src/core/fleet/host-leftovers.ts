@@ -8,6 +8,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { readTail } from './ledger-lines.js';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import type { ProcessRow } from './host-load.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface LeftoverEvidence { worktreeRoot: string; cwds: ReadonlyMap<number, string>; liveJobs: ReadonlyMap<string, boolean | null> }
 export interface LeftoverProcess { pid: number; job: string; tool: string; cpu: number; ageSeconds: number | null }
@@ -30,7 +31,7 @@ export function findHostLeftovers(rows: readonly ProcessRow[], evidence?: Leftov
     cpuPercent: Math.round(items.reduce((sum, row) => sum + row.cpu, 0) * 10) / 10, jobs: [...new Set(items.map(row => row.job))].slice(0, 5) };
 }
 
-export async function readLeftoverEvidence(rows: readonly ProcessRow[], runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): Promise<LeftoverEvidence> {
+export async function readLeftoverEvidence(rows: readonly ProcessRow[], runsDir = envRunsDir()): Promise<LeftoverEvidence> {
   const cwds = new Map<number, string>(), worktreeRoot = join(homedir(), 'Projects/ashlrai/wt');
   const candidates = rows.filter(row => row.ppid === 1);
   if (process.platform === 'linux') for (const row of candidates) {

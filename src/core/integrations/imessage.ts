@@ -34,6 +34,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, writ
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import type { AshlrConfig } from '../types.js';
 import { escapeAppleScript } from './desktop-notify.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -404,7 +405,7 @@ export async function pollPairReplies(afterRowId: number, handles: string[]): Pr
 // ---------------------------------------------------------------------------
 
 export function imessageStateDir(runsDir?: string): string {
-  return join(runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), 'imessage');
+  return join(runsDir ?? envRunsDir(), 'imessage');
 }
 
 function writePrivateJson(file: string, value: unknown): void {

@@ -2,7 +2,6 @@
  * email reply outbox, read live as counts only. Never sends, moves or writes;
  * never returns a draft body, subject, recipient address, file name or path. */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import { listDrafts } from '../cos/drafts.js';
@@ -16,6 +15,7 @@ import { readLocalSendPolicy } from '../agents/send-gate.js';
 import { readChannelHealth, type ChannelHealthReport } from '../fleet/channel-health.js';
 import { buildSlackBridgeStatus, type SlackBridgeStatus } from '../agents/slack-status.js';
 import { sanitizeIdentityText } from '../fleet/runtime-identity.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const VERSE_FLEET_COMMS_STATUS_PATH = '/api/verse/fleet/comms-status';
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
@@ -61,8 +61,6 @@ const SLACK_CHANNEL_ID = /^[CDG][A-Z0-9]{2,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 const SLACK_SAMPLE_MAX = 5;
 
-const defaultRunsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-
 async function readDrafts(runsDir: string): Promise<DraftsStatus> {
   const pending = await listDrafts({ runsDir, status: 'pending' });
   let oldestPendingAt: string | null = null;
@@ -74,7 +72,7 @@ async function readDrafts(runsDir: string): Promise<DraftsStatus> {
 
 export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): ApiModule {
   const now = deps.now ?? (() => new Date());
-  const runsDir = deps.runsDir ?? defaultRunsDir();
+  const runsDir = deps.runsDir ?? envRunsDir();
 
   async function status(res: Parameters<ApiModule>[2]): Promise<void> {
     let drafts: DraftsStatus | null = null;

@@ -1,11 +1,11 @@
 /** Read-only: paths claimed by job prompts still waiting in the fleet queue. No process spawn lives here. */
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { safeStat } from './drop-job-fate.js';
 import { extractJobPaths } from './job-precheck.js';
 import { isEnoent } from '../util/errors.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** `RQ-PHX-<id>.md` — the only queued prompt names that claim paths. */
 const QUEUED_NAME = /^RQ-PHX-([A-Z0-9]{3,40})\.md$/;
@@ -54,7 +54,7 @@ async function readPromptFile(path: string): Promise<string> {
 export async function readQueuedPathClaims(
   { runsRoot, readDir, readFile }: ReadQueuedPathClaimsDeps = {},
 ): Promise<QueuedPathClaims> {
-  const root = resolve(runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'));
+  const root = resolve(runsRoot ?? envRunsDir());
   const dir = join(root, 'queue/prompts');
   let degraded = false;
   let names: string[];

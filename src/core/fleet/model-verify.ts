@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { mkdir, open, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export type ModelStatus = 'verified' | 'unverified' | 'retired';
 export interface VerifiedModelRegistryEntry {
@@ -40,7 +41,7 @@ export async function readText(path: string | URL, max = 1024 * 1024): Promise<s
 const readJson = async (path: string | URL): Promise<unknown> => JSON.parse(await readText(path));
 /** The router's choices in models.json, in file order. Effort and mode rows are launcher settings, not model IDs. Throws when unreadable. */
 export async function readRouterChoices(opts: ModelVerifyOptions = {}): Promise<Array<{ key: string; model: string | null }>> {
-  const models = await readJson(join(opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'models.json'));
+  const models = await readJson(join(opts.runsDir ?? envRunsDir(), 'models.json'));
   if (!object(models)) throw new Error('invalid model sources');
   return Object.keys(models).filter(key => key !== 'effort' && !key.startsWith('effort.') && !key.startsWith('mode.'))
     .map(key => ({ key, model: typeof models[key] === 'string' ? models[key].trim() : null }));

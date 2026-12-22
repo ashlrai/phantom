@@ -14,12 +14,12 @@
  * This journal is evidence, not a ledger.
  */
 import { lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 import { isSlackChannelId, isSlackTs } from './slack-network.js';
 import { isSlackRequestId } from './slack-reply-identity.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const SLACK_JOURNAL_MAX_BYTES = 256 * 1024;
 const SLACK_JOURNAL_KEEP_BYTES = 192 * 1024;
@@ -74,7 +74,7 @@ export interface SlackJournalRead {
 }
 
 function runsRoot(runsDir?: string): string {
-  return runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return runsDir ?? envRunsDir();
 }
 
 export function slackBridgeDir(runsDir?: string): string {

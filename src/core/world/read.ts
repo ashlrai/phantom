@@ -32,6 +32,7 @@ import { projectWorldModel, type IntentWorldReading } from './project.js';
 import { defaultAppUpdateStatusDeps, readAppUpdateStatus, type AppUpdateStatus } from '../app-update-status.js';
 import { WORLD_CACHE_TTL_MS, type WorldModel } from './types.js';
 import type { ObserveSnapshot } from '../observe/types.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const MAX_BYTES = 1_048_576;
 
@@ -94,7 +95,7 @@ async function writeDisk(model: CachedWorld): Promise<void> {
 }
 
 async function readQueue(): Promise<{ ready: number; claimed: number } | null> {
-  const path = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'queue.v1.json');
+  const path = join(envRunsDir(), 'queue', 'queue.v1.json');
   try {
     const stat = await lstat(path);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_BYTES) return null;

@@ -1,6 +1,6 @@
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { waitAppsRecovery, type AppsRecoveryWaitDeps as ServiceDeps } from '../core/fleet/apps-recovery-wait.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet apps-recovery-wait --invocation <v4 uuid> --max-age-ms <positive integer> --duration-ms <1..300000> [--interval-ms <100..60000>] [--root <dir>] [--stop-file <path>] [--json]';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -10,7 +10,7 @@ export async function cmdFleetAppsRecoveryWait(args: string[], deps: AppsRecover
   const emit = deps.emit ?? console.log;
   if (args.length === 1 && args[0] === '--help') { emit(usage); return 0; }
   const invalid = (): number => { console.error(`error: invalid arguments\n${usage}`); return 2; };
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = envRunsDir();
   let stopFile: string | undefined;
   let invocation = '', maxAge = 0, duration = 0, interval = 1000;
   const seen = new Set<string>();

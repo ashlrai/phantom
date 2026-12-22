@@ -12,12 +12,12 @@
  * red_first when present, else red_since. A state file that cannot be read
  * leaves every answer "unknown"; it is never guessed — and never green.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const MAX_REPOS = 200;
 export const defaultStatePath = (): string =>
-  join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'guardian', 'state.json');
+  join(envRunsDir(), 'guardian', 'state.json');
 
 export interface RedAgeRow {
   repo: string; state: string; redSince: string | null; redMinutes: number | null;

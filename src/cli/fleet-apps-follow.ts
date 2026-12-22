@@ -1,9 +1,8 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { closeSync, constants, fstatSync, openSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFollowCheckpoint, writeFollowCheckpointWithRoot, normalizeRoot } from '../core/fleet/apps-follow-checkpoint.js';
 import { readAppsRecoveryHistory } from '../core/fleet/apps-recovery-history.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet apps-follow --duration-ms <1..300000> [--root <dir>] [--after <cursor> | --checkpoint <path>] [--invocation-id <uuid>] [--until-summary] [--interval-ms <100..60000>] [--max-events <1..1000>] [--stop-file <path>] --jsonl';
 type Deps = {
@@ -36,7 +35,7 @@ function stdoutLine(line: string, signal: AbortSignal): Promise<void> {
 export async function cmdFleetAppsFollow(args: string[], deps: Deps = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   const invalid = (): number => { console.error(`error: invalid fleet apps-follow arguments\n${usage}`); return 2; };
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = envRunsDir();
   let explicitRoot = false, after = 0, duration = 0, interval = 1000, maxEvents = 1000, invocationId: string | undefined, checkpoint: string | undefined, stopFile: string | undefined;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {

@@ -1,16 +1,16 @@
 /** Bounded, read-only projection of the planner acknowledgement ledger. */
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export interface FleetInboxAcksApiDeps { runsDir?: string; now?: () => number }
 export function createFleetInboxAcksApi(deps: FleetInboxAcksApiDeps = {}): ApiModule {
   return async (_ctx, _req, res, path, method) => {
     if (path !== '/api/verse/fleet/inbox/acks' || method !== 'GET') return false;
     try {
-      const root = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+      const root = deps.runsDir ?? envRunsDir();
       let available = true;
       let text = '';
       try {

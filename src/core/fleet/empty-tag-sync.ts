@@ -40,7 +40,6 @@
  *     the remainder waits for the next sync. Ledger problems come back as
  *     `state`, write problems as `state: 'error'` — the job never throws.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { currentAttemptFinishes } from './empty-finishes.js';
@@ -53,6 +52,7 @@ import {
   readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Finish window for candidates — the fleet's usual 72 h evidence horizon. */
 export const EMPTY_TAG_SYNC_HOURS = 72;
@@ -119,7 +119,7 @@ export async function syncEmptyTagsFromJobsLedger(
   opts: EmptyTagSyncOptions = {},
 ): Promise<EmptyTagSyncResult> {
   const nowMs = (opts.now ?? (() => new Date()))().getTime();
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
   const tagsPath = join(runsDir, 'metrics', 'empty-tags.jsonl');
   try {

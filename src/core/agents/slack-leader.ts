@@ -1,6 +1,5 @@
 /** Trusted Socket Mode owner adapter for the existing Leader network. */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { realHome } from '../real-home.js';
 import { validateBusEnvelope, type BusEnvelope } from '../fleet/bus-envelope.js';
@@ -14,6 +13,7 @@ import { createSlackApi, deliverSlackEnvelope, type SlackCall, type SlackDeliver
 import { parseCommsConfirmation, type DeliverResult, type TeamIdentity } from './channel-policy.js';
 import { slackEventToBus, type SlackInboundDecision, type SlackIngestContext } from './slack-inbound.js';
 import type { LeaderChannelAdapter } from './leader-channel-adapter.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** Owner "status" auto-answer, injected by the socket wiring: this module is
  * inside the Tier-1 closure, so it cannot import the status composer itself. */
@@ -90,7 +90,7 @@ export async function ingestSlackLeaderEnvelope(message: BusEnvelope, options: S
         user.is_bot !== false || user.is_app_user === true || user.deleted === true || user.is_stranger === true ||
         user.is_restricted === true || user.is_ultra_restricted === true || options.signal?.aborted) return { owned: true, durable: false };
   } catch { return { owned: true, durable: false }; }
-  const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const body = checked.value.body;
   const text = body && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string' ? body.text : undefined;
   const appendInbox = leaderInboxAppender(options);
@@ -248,10 +248,10 @@ export async function deliverSlackLeaderMessage(identity: TeamIdentity, message:
 export async function flushSlackLeaderReplies(options: SlackLeaderOptions = {}): Promise<{ state: 'completed' | 'unavailable'; sent: number }> {
   try {
     const sources = leaderNetworkSources(options);
-    const network = createLeaderNetwork({ ...sources, runsDir: options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+    const network = createLeaderNetwork({ ...sources, runsDir: options.runsDir ?? envRunsDir(),
       busRoot: options.busRoot, now: options.now, appendInbox: leaderInboxAppender(options), deliver: (identity, message) => deliverSlackLeaderMessage(identity, message, options) });
     let sent = 0;
-    const directory = join(options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'leader');
+    const directory = join(options.runsDir ?? envRunsDir(), 'leader');
     const batch = takeLeaderReplyBatch((await network.pending()).filter(row => row.envelope.channel === 'slack' && row.replyText), directory, 'slack-reply-cursor.json');
     for (const pending of batch) {
       if (options.signal?.aborted) break;

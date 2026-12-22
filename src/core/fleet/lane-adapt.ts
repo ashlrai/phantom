@@ -2,13 +2,13 @@
  * The highest level observed in the window is not a configured target.
  * Current conditions and recovery remain unknown without positive evidence.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readDispatchEvents, type DispatchEvent } from '../fabric/dispatch-events.js';
 import { readJobsTail } from './report-ledger.js';
 import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { readFleetRunsDirState } from './runs-dir-state.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const LANE_ADAPT_SCHEMA = 'lanes.adapt.v1';
 /** Memory counts as healthy again at this free percent (the controller's own "ok" zone starts at 25). */
@@ -313,7 +313,7 @@ export async function readLaneAdapt(options: ReadLaneAdaptOptions = {}): Promise
   const [log, state, jobs] = await Promise.all([
     readers.events({ ...runs, since: new Date(sinceMs).toISOString() }).catch(() => null),
     readers.state({ ...runs, now: () => nowMs }).catch(() => null),
-    readers.jobs(join(options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'metrics', 'jobs.jsonl')).catch(() => ({ text: null })),
+    readers.jobs(join(options.runsDir ?? envRunsDir(), 'metrics', 'jobs.jsonl')).catch(() => ({ text: null })),
   ]);
   return buildLaneAdapt({
     events: log?.events ?? [], lanes: state?.lanes ?? [], memFreePct: state?.memFreePct ?? null, paused: state?.paused ?? null,

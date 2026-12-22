@@ -4,9 +4,8 @@
  * is the source of truth when every relay is down (RQ-REPORTS-NO-GROK-1
  * ledger slice, recovered from PR #4284).
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { buildReportLedger, renderReportLedgerText, type ReportLedger } from '../core/fleet/report-ledger.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet report-ledger [--runs-dir DIR] [--json]
 
@@ -52,7 +51,7 @@ export async function cmdFleetReportLedger(args: string[], deps: FleetReportLedg
   const parsed = parseArgs(args);
   if (parsed === null) { error(usage); return 2; }
   const runsDir = parsed.runsDir ?? deps.runsDir
-    ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    ?? envRunsDir();
   const report: ReportLedger = await buildReportLedger({ runsDir, now: deps.now?.() });
   output(parsed.json ? JSON.stringify(report) : renderReportLedgerText(report));
   return 0;

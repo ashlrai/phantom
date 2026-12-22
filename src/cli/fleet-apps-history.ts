@@ -1,12 +1,11 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readAppsRecoveryHistory } from '../core/fleet/apps-recovery-history.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet apps-history [--root <dir>] [--after <cursor>] [--limit <1..100>] [--invocation-id <uuid>] [--json]';
 export async function cmdFleetAppsHistory(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   const invalid = (): number => { console.error(`error: invalid fleet apps-history arguments\n${usage}`); return 2; };
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), after = 0, limit = 25, invocationId: string | undefined;
+  let root = envRunsDir(), after = 0, limit = 25, invocationId: string | undefined;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: ashlr fleet stuck-prs [--min-age 60] --json';
 export interface StuckPr { job: string; url: string; repo: string; ageMinutes: number }
@@ -12,7 +12,7 @@ export interface FleetStuckPrsDeps {
   error?: (text: string) => void;
 }
 
-const defaultRead = () => readFile(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'metrics', 'jobs.jsonl'), 'utf8');
+const defaultRead = () => readFile(join(envRunsDir(), 'metrics', 'jobs.jsonl'), 'utf8');
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** Jobs whose latest outcome is still OPEN and whose first PR url is older than minAge minutes, oldest first. */

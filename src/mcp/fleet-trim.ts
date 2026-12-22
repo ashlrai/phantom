@@ -7,11 +7,11 @@
  * agent on either surface sees the same answer.
  */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { FLEET_TRIM_SCHEMA, trimFleet, type FleetTrimReader, type FleetTrimReport } from '../cli/fleet-trim.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const COMMAND = 'phm fleet trim';
 
@@ -30,7 +30,7 @@ export async function readFleetTrimTool(
   deps: { readStatus?: FleetTrimReader; now?: number } = {},
 ): Promise<FleetTrimReport | FleetTrimErrorV1> {
   // Same runs-root resolution as the CLI: ASHLR_RUNS_DIR wins, else ~/.ashlr-runs.
-  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  const statusPath = join(envRunsDir(), 'queue', 'status.json');
   const result = await readQueueStatusReport(statusPath, deps.readStatus ?? (path => readFile(path, 'utf8')), status =>
     sanitizePublicJson(trimFleet(status, deps.now ?? Date.now())) as FleetTrimReport);
   if (!result.ok) {

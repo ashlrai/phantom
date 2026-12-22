@@ -1,6 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { lstat, mkdir, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -13,6 +12,7 @@ import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LED
 import { parseLedgerTs } from '../metrics/loop.js';
 import { prAreaLabel } from '../metrics/telemetry.js';
 import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-class.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 // Read-only recorded job outcomes from the newest ROUTER_OUTCOME_LEDGER_LIMIT
 // bytes of <runs>/metrics/jobs.jsonl, joined with the per-call spend ledger
@@ -1634,7 +1634,7 @@ export function tailTruncated(read: LedgerTailRead): boolean {
 }
 
 export function defaultRouterRunsDir(runsDir?: string): string {
-  return runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return runsDir ?? envRunsDir();
 }
 
 export function resolveRouterRunsDir(runsDir?: string): string {

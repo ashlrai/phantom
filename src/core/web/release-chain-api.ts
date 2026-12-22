@@ -1,8 +1,7 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readReleaseChainStatus } from '../fleet/release-chain-status.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 /** Read the same local signing evidence as the fleet CLI. */
-export function releaseChainResponse(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')) {
+export function releaseChainResponse(runsDir = envRunsDir()) {
   return readReleaseChainStatus({ runsDir });
 }

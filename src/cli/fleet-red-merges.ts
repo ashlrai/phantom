@@ -10,9 +10,9 @@
  *
  * Never writes, never routes, never touches merge or dispatch authority.
  */
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { jobsLedgerTail, jobsTailNote, readJobsTail, type JobsLedgerRead } from '../core/fleet/report-ledger.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet red-merges [--root <dir>] [--hours <1..168>] [--json]';
 const MAX_JOBS_BYTES = 32 * 1024 * 1024;
@@ -174,7 +174,7 @@ export async function cmdFleetRedMerges(args: string[], deps: FleetRedMergesDeps
       'be read prints unknown, never zero. Read-only; never dispatches or mutates.');
     return 0;
   }
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = envRunsDir();
   let hours = 24;
   let json = false;
   const seen = new Set<string>();

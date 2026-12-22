@@ -1,11 +1,11 @@
 import { readFile, mkdir, writeFile, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { loadConfigReadOnly } from '../core/config.js';
 import { readWasteRiskInputs } from '../core/resources/waste-risk-read.js';
 import { projectWasteRisk, type WasteRiskProjection } from '../core/resources/waste-risk.js';
 import { notifyWasteRiskTransition } from '../core/resources/waste-risk-notify.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'ashlr fleet waste-risk [--json] [--notify] [--runs-dir <abs>] — advisory only';
 
@@ -20,7 +20,7 @@ export async function cmdFleetWasteRisk(args: string[], deps: WasteRiskDeps = {}
     console.log(usage);
     return 0;
   }
-  let runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let runsDir = envRunsDir();
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--runs-dir' && args[i + 1] && isAbsolute(args[i + 1]!)) runsDir = args[++i]!;
     else if (!['--json', '--notify'].includes(args[i]!)) return 2;

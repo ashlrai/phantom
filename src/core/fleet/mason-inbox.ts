@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, open, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
@@ -9,6 +8,7 @@ import { INBOX_CHANNEL_LINE, isOwnPairEcho } from './inbox-channel-line.js';
 import type { RecentInboxEntry } from './cross-channel-dedupe.js';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
 import { INBOX_ATTACH_MAX_CHARS, INBOX_ATTACH_SUMMARY_CHARS, inboxAttachmentRelPath, parseInboxAttachmentPointer, summariseForInbox, writeInboxAttachment } from './inbox-attachment.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface InboxEntry {
   id?: string;
@@ -148,7 +148,7 @@ export function parseInbox(markdown: string, limit = 20): InboxEntry[] {
 
 /** Read-only check of the existing owner inbox, including mode bits when run as root. */
 export async function inboxWriteHealth(runsDir?: string): Promise<'missing' | 'permission-denied' | null> {
-  const file = join(runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'leader', 'MASON-INBOX.md');
+  const file = join(runsDir ?? envRunsDir(), 'leader', 'MASON-INBOX.md');
   const failure = await probeInboxWrite(file);
   return failure === 'write-failed' ? 'permission-denied' : failure;
 }
@@ -180,7 +180,7 @@ export async function appendInboxEntry(text: string, opts: InboxAppendOptions = 
   if (scrubSecrets(clean) !== clean || (long && scrubSecrets(text) !== text)) return { ok: false, reason: 'secret-shaped' };
 
   try {
-    const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const runsDir = opts.runsDir ?? envRunsDir();
     const source = safeSource(opts.source);
     const now = (opts.now ?? (() => new Date()))();
     const at = localTimestamp(now);
@@ -235,7 +235,7 @@ export interface InboxEntriesRead {
 export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<InboxEntriesRead> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const runsDir = opts.runsDir ?? envRunsDir();
     handle = await open(join(runsDir, 'leader', 'MASON-INBOX.md'), 'r');
     const info = await handle.stat();
     // Windows opens a directory and reports it zero-sized, so no read would
@@ -301,7 +301,7 @@ const CHANNEL_LINE_WITH_ID = /^(\d{4}-\d{2}-\d{2}T\S+)\s+\[src:([a-z0-9._-]{1,32
 export function addInboxSource(entryId: string, channel: string, opts: { runsDir?: string } = {}): boolean {
   if (!/^[a-z0-9._-]{1,32}$/.test(channel) || !/^[A-Za-z0-9._:-]{1,64}$/.test(entryId)) return false;
   try {
-    const file = join(opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'leader', 'MASON-INBOX.md');
+    const file = join(opts.runsDir ?? envRunsDir(), 'leader', 'MASON-INBOX.md');
     const lines = readFileSync(file, 'utf8').split('\n');
     const at = lines.findIndex((line) => CHANNEL_LINE_WITH_ID.exec(line)?.[3] === entryId);
     if (at < 0) return false;

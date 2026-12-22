@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join, resolve, relative, sep } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface IngestedRow { at: string; id: string; pass: string; lane: string; tier: string; title: string }
 export interface DropJobFate {
@@ -42,7 +42,7 @@ export async function readDropJobFates({ runsRoot, limit = 20, now = Date.now }:
 } = {}): Promise<DropJobFatesV1> {
   const nowMs = now();
   const result: DropJobFatesV1 = { v: 1, generatedAt: new Date(nowMs).toISOString(), sourceState: 'missing', fates: [] };
-  const root = resolve(runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'));
+  const root = resolve(runsRoot ?? envRunsDir());
   let found = false;
   let degraded = false;
   const failure = (error: unknown) => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') degraded = true; };

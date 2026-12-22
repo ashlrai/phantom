@@ -27,6 +27,7 @@ import { promisify } from 'node:util';
 import { observeGitAsync } from './git-observations.js';
 import { measureWorktreeBytes, type WorktreeMeasurement } from '../worktree-retention.js';
 import { readWtAudit, type WtAuditDeps, type WtAuditReport, type WtAuditEntry, type WtAuditState } from './wt-audit.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Hours of quiet before a worktree of each class is safe to remove. Only these two classes can ever be safe. */
 export const WORKTREES_SAFE_AGE_HOURS = { merged: 2, empty: 2 } as const satisfies Partial<Record<WorktreeState, number>>;
@@ -293,7 +294,7 @@ function assessReaper(input: {
   return make('healthy', 'ran-recently', null);
 }
 
-export const defaultRunsRoot = (): string => process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+export const defaultRunsRoot = (): string => envRunsDir();
 export const defaultWtRoot = (): string => process.env['ASHLR_WT_DIR'] ?? join(homedir(), 'Projects', 'ashlrai', 'wt');
 
 async function pool<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {

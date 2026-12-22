@@ -14,11 +14,11 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { writePrivateFileAtomicallyAsync } from '../util/private-file-write.js';
 import { poolLabel, RUNWAY_SPARE_PERCENT, RUNWAY_STARVE_MIN_IDLE_HOURS, RUNWAY_STARVE_MIN_IDLE_SHARE } from '../usage/runway.js';
 import type { ResourceLedgerV1 } from './runs-resource-ledger.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const USAGE_HISTORY_SCHEMA = 'fleet.usage-history.v1' as const;
 /** Same data over HTTP (leader-api.ts), with an optional `?pool=<name>`. */
@@ -367,13 +367,13 @@ export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, now
 
 /** Stored readings for the burn rate (`phm pools`): read-only, empty when the file is absent or damaged. */
 export async function readUsageSamples(opts: { runsDir?: string; nowMs?: number } = {}): Promise<UsageReading[]> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   return parseUsageHistory(await readHistoryFile(usageHistoryPath(runsDir)), opts.nowMs ?? Date.now());
 }
 
 /** Take a fresh ledger reading (recording it), then project every pool's current window. */
 export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string; storedOnly?: boolean } = {}): Promise<UsageHistoryV1> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const nowMs = (opts.now ?? Date.now)();
   const result: UsageHistoryV1 = { schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(nowMs).toISOString(), source_state: 'missing', pools: [] };
   if (opts.storedOnly) {

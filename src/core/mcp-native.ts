@@ -48,6 +48,7 @@ import { ROSTER_SOURCES } from './fleet/roster-sources.js';
 import { desktopOperatorTools } from './desktop/operator-mcp.js';
 import { selfSurfaceTools } from './desktop/self-surface-mcp.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
+import { envRunsDir } from './fleet/dispatch-events-path.js';
 
 // Handler-only dependencies are imported lazily inside each handler so
 // `tools/list` pays for schemas and the safety gate only — not the ~300-file
@@ -421,7 +422,7 @@ const TOOLS: NativeToolImpl[] = [
       const { readNeedsMason } = await import('./fleet/needs-mason-resolve.js');
       let result: ReturnType<typeof readNeedsMason>;
       // Same reader and runs-dir resolution as the CLI; item text is already secret-scrubbed on read.
-      try { result = readNeedsMason({ runsDir: process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs') }); }
+      try { result = readNeedsMason({ runsDir: envRunsDir() }); }
       catch { result = { status: 'unavailable', items: [] }; }
       const limit = typeof args.limit === 'number' ? args.limit : 20;
       return { v: 1, status: result.status, count: result.items.length, items: result.items.slice(0, limit) };
@@ -443,7 +444,7 @@ const TOOLS: NativeToolImpl[] = [
       const result = await resolveNeedsMasonWithInbox(
         { itemId: args.itemId as string, ...(typeof args.reply === 'string' ? { reply: args.reply } : {}) },
         // MCP callers are agents, not Mason: record the agent surface, never 'cli'.
-        { runsDir: process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), source: 'leader' });
+        { runsDir: envRunsDir(), source: 'leader' });
       if (!result.ok) return { error: result.error, status: result.code, itemId: args.itemId, inbox: result.inbox };
       return { v: 1, status: 'resolved', itemId: result.itemId, duplicate: result.duplicate, cursor: result.cursor, inbox: result.inbox };
     },

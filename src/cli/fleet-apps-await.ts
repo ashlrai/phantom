@@ -1,10 +1,9 @@
 /** Observe an explicit GUI app set under one finite readiness budget. */
 import { execFile } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { awaitAppState, FLEET_APPS } from '../core/fleet/app-await.js';
 import { findAppControlScript, findInstalledAppControlScript, type FleetAppExec } from './fleet-app.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const execAsync = promisify(execFile);
 
@@ -47,7 +46,7 @@ const usage = 'Usage: ashlr fleet apps-await --apps <names> --timeout-ms <1-3000
 /** Execute a bounded observe-only await over an explicit app group. The CLI entry point parses args and delegates here; MCP calls it directly. */
 export async function awaitFleetApps(options: FleetAppsAwaitOptions, deps: FleetAppsAwaitDeps = {}): Promise<FleetAppsAwaitReport> {
   const { apps, target = 'running', timeoutMs = 30000, intervalMs = 1000, root } = options;
-  const resolvedRoot = root ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const resolvedRoot = root ?? envRunsDir();
   const clock = deps.now ?? (() => performance.now());
   const start = clock();
   const wallStart = performance.now();
@@ -136,7 +135,7 @@ export async function cmdFleetAppsAwait(args: string[], deps: FleetAppsAwaitDeps
   const timeoutMs = number(flags.get('--timeout-ms'), 1, 300_000);
   const intervalMs = number(flags.get('--interval-ms') ?? '1000', 100, 60_000);
   if (timeoutMs === null || intervalMs === null) return invalid();
-  const root = flags.get('--root') ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = flags.get('--root') ?? envRunsDir();
   const report = await awaitFleetApps({
     apps: names, target: (target ?? 'running') as 'running' | 'stopped',
     timeoutMs, intervalMs, root,

@@ -1,7 +1,6 @@
 /** Show how fast allowlisted teammate (Dot) iMessages get answered, and the oldest unanswered one. */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readTeammateLatency, type TeammateLatencySummary } from '../core/comms/teammate-reply-latency.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet teammate-latency [--window-hours <1-168>] [--target-minutes <1-120>] [--runs-dir <path>] [--json]';
 
@@ -58,7 +57,7 @@ export async function cmdFleetTeammateLatency(args: string[], deps: FleetTeammat
       }
     } else return invalid();
   }
-  const runsDir = runsFlag ?? deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = runsFlag ?? deps.runsDir ?? envRunsDir();
   const summary = readTeammateLatency({ runsDir, now: deps.now, windowMs: windowHours * 3_600_000, targetMinutes });
   output(json ? JSON.stringify(summary) : formatLatencyLine(summary));
   // A degraded source that yielded no texts at all is unreadable, not merely quiet.

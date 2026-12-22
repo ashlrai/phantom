@@ -1,11 +1,10 @@
 /** Show which recent MASON-INBOX entries are acknowledged on their channel; --flush sends the pending acks now. */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { acknowledgeInboxEntries, type InboxAckSenders } from '../core/fleet/inbox-ack.js';
 import { readInboxAcks, INBOX_ACK_ROW_STATES, type InboxAckReportRow, type InboxAcksRead, type InboxAckRowState } from '../core/fleet/inbox-acks-read.js';
 import { BUS_CLIS } from '../core/agents/bus-identity.js';
 import { frameFleetInboxAcks, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet inbox-acks [--runs-dir <path>] [--limit <1-200>] [--state <acked|skipped|pending|no-channel>] [--flush] [--frame <cli>] [--json]';
 const DEFAULT_LIMIT = 20;
@@ -108,7 +107,7 @@ export async function cmdFleetInboxAcks(args: string[], deps: FleetInboxAcksDeps
   }
   const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
   if (frame !== undefined && adapter === undefined) return invalid();
-  const runsDir = runsFlag ?? deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = runsFlag ?? deps.runsDir ?? envRunsDir();
   const now = deps.now ?? (() => new Date());
   const readOptions = { runsDir, limit, ...(state === undefined ? {} : { state }) };
 

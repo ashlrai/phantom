@@ -1,10 +1,9 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { planOrderBlockedNotices } from '../core/fleet/order-blocked-notice.js';
 import { readOrderTrace } from '../core/fleet/order-trace.js';
 import { planOrderMergeNotices, readOrderNoticeLedger, sendOrderMergeNotices,
   type OrderMergeNoticeSenders } from '../core/fleet/order-merge-notice.js';
 import { readLaneTargets, type LaneTargetsV1 } from '../core/fleet/runs-lane-targets.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet order-notices [--apply] [--json] [--runs-dir DIR]';
 export interface FleetOrderNoticesDeps {
@@ -19,7 +18,7 @@ export interface FleetOrderNoticesDeps {
 export async function cmdFleetOrderNotices(args: string[], deps: FleetOrderNoticesDeps = {}): Promise<number> {
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
-  let root = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = deps.runsDir ?? envRunsDir();
   let apply = false;
   let json = false;
   const seen = new Set<string>();

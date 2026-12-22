@@ -4,12 +4,11 @@
  * the only writes land in friction/ledger.jsonl — scan rows when counts
  * change and `note` rows from `phm friction note`. No secret values.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   appendFrictionLedger, foldFrictionLedger, frictionNoteRow, frictionScanRow,
   mineFriction, readFrictionInput,
 } from '../core/fleet/friction.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = `phm friction [--runs-dir <dir>] [--no-record] [--json]
 phm friction note <item-id> --status open|in-progress|fixed|wontfix [--owner <owner>] [--runs-dir <dir>] [--json]
@@ -20,7 +19,7 @@ status come from that ledger.`;
 
 const parseArgs = (args: string[]): { dir: string; rest: string[] } | null => {
   const i = args.indexOf('--runs-dir');
-  if (i === -1) return { dir: process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), rest: args.filter(a => a !== '--json') };
+  if (i === -1) return { dir: envRunsDir(), rest: args.filter(a => a !== '--json') };
   const dir = args[i + 1];
   if (!dir || dir.startsWith('--')) return null;
   return { dir, rest: args.filter((a, j) => a !== '--json' && j !== i && j !== i + 1) };

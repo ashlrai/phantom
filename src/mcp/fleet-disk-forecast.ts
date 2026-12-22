@@ -1,13 +1,13 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskForecast, type DiskForecast } from '../core/fleet/disk-forecast.js';
 import { readSource } from '../core/fleet/runs-parked-queue.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export function parseFleetDiskForecastArgs(args: Record<string, unknown> | undefined): Record<string, never> | null {
   return Object.keys(args ?? {}).length === 0 ? {} : null;
 }
 
-export async function readFleetDiskForecast(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): Promise<{
+export async function readFleetDiskForecast(runsDir = envRunsDir()): Promise<{
   schema: 'fleet.mcp.disk-forecast.v1'; forecast: DiskForecast; advice: 'ok' | 'avoid-large-writes' | 'unknown';
 }> {
   let forecast: DiskForecast;

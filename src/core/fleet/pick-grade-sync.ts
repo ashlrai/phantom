@@ -70,6 +70,7 @@ import {
   readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** Future-stamp guard — the same skew allowance selector-picks-backlog applies. */
 const SKEW_MS = 300_000;
@@ -322,7 +323,7 @@ function emptyResult(
  * come back as `state`, write problems as `state: 'error'`.
  */
 export async function syncPickGrades(opts: PickGradeSyncOptions = {}): Promise<PickGradeSyncResult> {
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const jobsPath = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
   const picksPath = opts.picksPath ?? join(runsDir, 'selector', 'picks.jsonl');
   const home = opts.home ?? homedir();

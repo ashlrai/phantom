@@ -1,8 +1,8 @@
 /** Summarize the complete precheck skip log within a trailing time window. */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { localTimestamp, readSource } from '../core/fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet precheck-repeats [--hours N] [--json]';
 const HOUR = 3_600_000;
@@ -17,7 +17,7 @@ export interface PrecheckRepeatsReport {
   total: number | null; malformed: number; byCode: Count[]; byReason: Count[]; repeats: Repeat[];
 }
 
-export async function fleetPrecheckRepeats(hours = 24, now = Date.now(), root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): Promise<PrecheckRepeatsReport> {
+export async function fleetPrecheckRepeats(hours = 24, now = Date.now(), root = envRunsDir()): Promise<PrecheckRepeatsReport> {
   const source = await readSource(join(root, 'queue', 'precheck-skips.tsv'), MAX_BYTES, false);
   const report: PrecheckRepeatsReport = { schema: 'fleet.precheck-repeats.v1', hours, source: source.state,
     total: source.state === 'healthy' ? 0 : null, malformed: 0, byCode: [], byReason: [], repeats: [] };

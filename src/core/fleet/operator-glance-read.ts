@@ -16,6 +16,7 @@ import { readOperatorSecret, secretsMatch } from './operator-proof.js';
 import { summarizeFleetSlowPrs } from '../../cli/fleet-slow-prs.js';
 import { buildOperatorGlance, type OperatorGlance } from './operator-glance.js';
 import { hideResolvedNeedsMason } from './needs-mason-resolve.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const MAX_BYTES = 32 * 1024;
 
@@ -129,7 +130,7 @@ export async function readOperatorGlance(opts: {
   let recoveryIncident: string | null = null;
   if (opts.loadRecovery) {
     try {
-      const busRoot = opts.busRoot ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+      const busRoot = opts.busRoot ?? envRunsDir();
       recoveryIncident = opts.loadRecovery(busRoot, at.getTime());
     } catch { /* unavailable recovery evidence stays quiet */ }
   }

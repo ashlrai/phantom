@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { StarvedLane, StarvedRead } from '../core/fleet/lane-starved.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
@@ -8,6 +7,7 @@ import {
   statusAdmitReason as admitReason, statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
 } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_STARVED_SCHEMA = 'fleet.starved.v1';
 /** A lane with none running turns the view red once it has this many jobs queued. */
@@ -157,7 +157,7 @@ export async function cmdFleetStarved(
     console.error(USAGE);
     return 2;
   }
-  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  const statusPath = join(envRunsDir(), 'queue', 'status.json');
   // The whole report is this one read, so its failure is classified — missing
   // status names the probed path and the no-fleet fix, unreadable and invalid
   // name the path — instead of the content-free error a first run dead-ends on.

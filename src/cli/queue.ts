@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { queueReportFromText } from '../core/queue-metrics.js';
 import { readQueueVisits } from '../core/queue/journal.js';
 import { estimateQueueStats } from '../core/queue/stats.js';
 import { unknownSubcommandMessage } from './errors.js';
 import { queueFail } from './queue-envelope.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const HELP = `Usage: phm queue [--json]
        phm queue top <id> | lane <id> <lane> | drop <id> [--dry-run] [--json]
@@ -154,7 +154,7 @@ export async function cmdQueue(args: string[]): Promise<number> {
     // The same runs-root default readStuckQueue applies, resolved once so a
     // failed read can name the exact queue file it probed — the same honesty
     // phm fleet unfed gives a missing status.json.
-    const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const root = envRunsDir();
     const queuePath = join(root, 'queue', 'router-queue.md');
     try {
       const { readStuckQueue } = await import('../core/queue/stuck.js');

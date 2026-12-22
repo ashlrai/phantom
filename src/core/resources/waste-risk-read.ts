@@ -1,10 +1,10 @@
 /** Offline advisory evidence; no provider probes or dispatch authority. */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { defaultLaneTruthReaders, LANE_TRUTH_MAX_AGE_MS, type LaneState, type MeterSample } from '../fleet/lane-truth.js';
 import { readResourceLedger, type ResourceLedgerV1 } from '../fleet/runs-resource-ledger.js';
 import { readLaneTargets } from '../fleet/runs-lane-targets.js';
 import type { WasteRiskInput } from './waste-risk.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export interface WasteRiskFacts {
   lanes: readonly LaneState[];
@@ -53,11 +53,11 @@ export function buildWasteRiskInputs(facts: WasteRiskFacts, nowIso: string): Was
   });
 }
 
-export async function readWasteRiskInputs(runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), nowIso = new Date().toISOString()): Promise<WasteRiskInput[]> {
+export async function readWasteRiskInputs(runsDir = envRunsDir(), nowIso = new Date().toISOString()): Promise<WasteRiskInput[]> {
   const readers = defaultLaneTruthReaders(homedir(), Date.parse(nowIso));
   // readers.lanes() resolves the same root (ASHLR_RUNS_DIR under the real
   // home), so slot-derived lane states apply exactly when runsDir names it.
-  const laneTruthRoot = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const laneTruthRoot = envRunsDir();
   const [ledger, meters, targets, localLanes] = await Promise.all([
     readResourceLedger({ runsDir, now: () => Date.parse(nowIso) }), readers.meters(),
     readLaneTargets({ runsDir }), runsDir === laneTruthRoot ? readers.lanes() : Promise.resolve([]),

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const safePoolName = (name: string): string => scrubSecrets(
   name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim(),
@@ -131,7 +131,7 @@ export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = p
     if (options.snapshotPath) {
       path = options.snapshotPath;
     } else {
-      path = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+      path = join(envRunsDir(), 'queue', 'status.json');
     }
     const rawJson = await reader(path);
     const report = apiPools(JSON.parse(rawJson), options);

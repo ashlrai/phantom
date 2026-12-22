@@ -7,11 +7,11 @@
  * with nulls while the file set is unknown, the same coverage contract the
  * coordination claims read reports. */
 import { lstat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import { readHandoffFiles, type HandoffFile, type HandoffReadResult } from '../fleet/handoff-files.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const VERSE_FLEET_HANDOFFS_PATH = '/api/verse/fleet/handoffs';
 
@@ -23,8 +23,6 @@ export interface FleetHandoffsApiDeps {
   read?: (runsDir: string) => Promise<HandoffReadResult>;
   now?: () => Date;
 }
-
-const defaultRunsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 
 /** 'absent' only when the handoff directory is plainly not there; any other failure is 'unavailable'. */
 async function handoffState(runsDir: string): Promise<'present' | 'absent' | 'unavailable'> {
@@ -38,7 +36,7 @@ async function handoffState(runsDir: string): Promise<'present' | 'absent' | 'un
 
 export function createFleetHandoffsApi(deps: FleetHandoffsApiDeps = {}): ApiModule {
   const now = deps.now ?? (() => new Date());
-  const runsDir = deps.runsDir ?? defaultRunsDir();
+  const runsDir = deps.runsDir ?? envRunsDir();
   const read = deps.read ?? (deps.list
     // The list seam returns the complete row set it was given, so its
     // coverage is every row shown and nothing omitted.

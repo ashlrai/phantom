@@ -4,17 +4,17 @@
 import { type BigIntStats, closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { dirname, join } from 'node:path';
-import { homedir } from 'node:os';
 import { ensurePrivateDirectory } from '../verse/preferences.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { busMessageIds, BUS_HOPLOG_READ_BYTES } from './bus-hoplog.js';
 import type { BusWakeOptions, BusWakeRequest } from './bus-wake.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface BusWakeRow extends BusWakeRequest { readonly at: number }
 interface WakeOptions { root?: string; now?: () => number; maxBytes?: number }
 export function busWakeQueuePath(root?: string): string {
-  return join(root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), 'bus', 'wake-queue.jsonl');
+  return join(root ?? envRunsDir(), 'bus', 'wake-queue.jsonl');
 }
 type Stat = BigIntStats;
 const posix = process.platform !== 'win32';

@@ -10,10 +10,10 @@
  */
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { appendBusInbox, type BusInboxOptions } from './bus-inbox.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const NEEDS_MASON_REPLY_MAX = 500;
 export const NEEDS_MASON_RESOLVED_KIND = 'needs_mason.resolved';
@@ -36,7 +36,7 @@ export type NeedsMasonResolveResult =
   | { ok: false; code: 'invalid' | 'reply-too-long' | 'unknown' | 'already-resolved' | 'unavailable'; error: string };
 
 const runsDirOf = (options: NeedsMasonOptions): string =>
-  options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  options.runsDir ?? envRunsDir();
 const fileOf = (options: NeedsMasonOptions): string => join(runsDirOf(options), 'NEEDS-MASON.md');
 const itemId = (text: string): string => `nm-${createHash('sha256').update(text).digest('hex').slice(0, 12)}`;
 

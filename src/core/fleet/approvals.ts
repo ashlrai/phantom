@@ -21,8 +21,7 @@ import { readNeedsMasonLedger, type NeedsMasonLedgerItem, type NeedsMasonOptions
 import { askOfLine, formatAge, shortIds, type AskKind } from './asks.js';
 import { OPERATOR_SENDER_ID } from './channel-envelope.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const APPROVALS_SCHEMA = 'approvals.asks.v1';
 export const APPROVAL_ANSWER_SCHEMA = 'approvals.answer.v1';
@@ -92,7 +91,7 @@ export interface ApprovalsOptions extends Pick<NeedsMasonOptions, 'runsDir' | 'b
 export interface ApprovalAnswerDeps { resolve?: typeof resolveNeedsMasonWithInbox; readAnswer?: typeof readNeedsMasonAnswer }
 
 const runsDirOf = (options: ApprovalsOptions): string =>
-  options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  options.runsDir ?? envRunsDir();
 // eslint-disable-next-line no-control-regex
 const oneLine = (value: string): string => value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** One-letter replies a phone keyboard makes easy. */

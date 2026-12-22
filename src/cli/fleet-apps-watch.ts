@@ -2,12 +2,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { createAppsWatchPublisher, type AppsWatchEvent, type AppsWatchDiagnostic } from '../core/fleet/apps-watch-bus.js';
 import { FLEET_APPS } from '../core/fleet/app-await.js';
 import { selfCliPrefix, type AppsEnsureChildRunner } from './fleet-apps-ensure.js';
 import { abortableSleep } from '../core/util/await-support.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const execFileAsync = promisify(execFile);
 const usage = 'Usage: ashlr fleet apps-watch <app>... --duration-ms <1..300000> [--interval-ms <100..60000>] [--attempt-timeout-ms <1..300000>] [--root <dir>] [--stop-file <path>] [--max-consecutive-failures <1..10>] [--max-recoveries <1..1000>] [--bus] [--json | --jsonl]';
@@ -203,7 +203,7 @@ export async function watchFleetApps(
   let published = 0, publicationFailures = 0;
   let publisher: ((event: AppsWatchEvent) => boolean) | undefined;
   if (bus) {
-    try { publisher = (deps.createBusPublisher ?? createAppsWatchPublisher)(root ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')); }
+    try { publisher = (deps.createBusPublisher ?? createAppsWatchPublisher)(root ?? envRunsDir()); }
     catch { publisher = () => false; }
   }
   const publish = (event: AppsWatchEvent): void => {

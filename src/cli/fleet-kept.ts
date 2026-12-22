@@ -1,9 +1,9 @@
 /** Why finished job worktrees were kept, grouped by reason with the oldest ids. Read-only. */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { queueStatusFailureMessage, readQueueStatusReport, type QueueStatusFailure } from '../core/fleet/queue-status-read.js';
 import { FLEET_ABORTS_TAIL_LINES, parseAbortTs } from './fleet-aborts.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_KEPT_SCHEMA = 'fleet.kept.v1';
 export const FLEET_KEPT_OLDEST = 3;
@@ -151,7 +151,7 @@ export async function cmdFleetKept(
     return 2;
   }
   const json = args[0] === '--json';
-  const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   const statusPath = join(runsDir, 'queue', 'status.json');
   const jobsPath = join(runsDir, 'metrics', 'jobs.jsonl');
   const read = await readFleetKeptReport(statusPath, jobsPath, readStatus, readJobs);

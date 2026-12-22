@@ -8,15 +8,15 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseGuardianState } from './fleet-main-red-age.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'usage: ashlr fleet red-blame [--repo <name>] [--json]';
 const MAX_ERRORS = 200;
 const ERROR_LINE = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/;
 const defaultStatePath = (): string =>
-  join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'guardian', 'state.json');
+  join(envRunsDir(), 'guardian', 'state.json');
 
 type Output = { log: (message: string) => void; error: (message: string) => void };
 export interface FleetRedBlameDeps {

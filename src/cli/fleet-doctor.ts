@@ -14,6 +14,7 @@ import { readGuardianDoctorCheck } from '../core/fleet/guardian-doctor.js';
 import { readTickState, type FleetTickStateV1 } from '../core/fleet/fleet-runtime-journal.js';
 import type { FleetPausedRepoKind } from '../core/fleet/fleet-types.js';
 import { readFile, readdir, stat } from 'node:fs/promises';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: ashlr fleet doctor [--json]\nRead-only health check: one line per check (leader, heartbeat, stuck-prs, slow-prs, waste, kept, worktrees, guardian, lanes, repos) as ok, warn or red, with the reason. Checks run together with a 2.5 second deadline each. Exits 1 when any check is red, 2 on bad usage.';
 
@@ -72,7 +73,7 @@ async function leaderCheck(o: FleetDoctorOptions, now: number): Promise<DoctorCh
 }
 
 async function heartbeatCheck(o: FleetDoctorOptions, now: number): Promise<DoctorCheck> {
-  const reader = o.heartbeat ?? fsHeartbeatReader(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+  const reader = o.heartbeat ?? fsHeartbeatReader(envRunsDir());
   const view = await readFleetHeartbeat(reader, now, HEARTBEAT_MAX_MIN);
   const stale = view.sources.filter(s => s.stale);
   // A dead queue tick stops all dispatch; a stale supervisor file only degrades visibility.
@@ -112,7 +113,7 @@ async function worktreeCheck(o: FleetDoctorOptions, readJobs: TaskCheckReader, n
 
 /** Default reader for the queue status file, shared by the kept and lanes checks. */
 const readQueueStatus = (): Promise<string> =>
-  readFile(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json'), 'utf8');
+  readFile(join(envRunsDir(), 'queue', 'status.json'), 'utf8');
 
 async function slowPrsCheck(read: TaskCheckReader): Promise<DoctorCheck> {
   const text = await read();

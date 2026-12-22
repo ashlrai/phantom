@@ -23,7 +23,6 @@
  * owners are untrusted data and grant no authority. */
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { isSlackChannelId, isSlackTeamId, isSlackTs, parseSlackThreadRef } from '../agents/slack-network.js';
 import type { WorkBoardResult } from '../comms/work-board.js';
@@ -31,6 +30,7 @@ import type { WorkItemEvidence, WorkItemState } from '../comms/work-item-state.j
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** The only to-states that ever post; RUNNING and RECEIVED stay silent. */
 export const BOARD_NOTIFY_STATES = ['ASSIGNED', 'BLOCKED', 'VERIFIED'] as const;
@@ -448,7 +448,7 @@ const boundedString = (v: unknown, max: number): v is string => typeof v === 'st
 
 /** `~/.ashlr-runs/work-board-notify` — alongside the other durable fleet state. */
 export function boardNotifyDir(runsDir?: string): string {
-  const base = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const base = runsDir ?? envRunsDir();
   return join(base, 'work-board-notify');
 }
 

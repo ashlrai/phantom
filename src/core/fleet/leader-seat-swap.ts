@@ -10,11 +10,11 @@
  * that line to `<runs>/leader/drafts/`; the pinned wrapper is never touched.
  */
 import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneModelFamily } from './lane-models.js';
 import { leaderSeatCommand, readLeaderSeat, seatModelName, type LeaderLaneSeat, type LeaderSeatFailure, type LeaderSeatReaders, type LeaderSeatReport } from './leader-seat.js';
 import type { PoolRow, PoolsViewV1 } from './pools-view.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const SEAT_SWAP_SCHEMA = 'leader.seat-swap.v1';
 /** The current pool counts as spent at this share used. */
@@ -157,7 +157,7 @@ export async function readSeatPools(runsDir: string, now: number): Promise<Pools
 
 export async function readSeatSwap(readers: Partial<LeaderSeatReaders> & { pools?: () => Promise<PoolsViewV1 | null>; runsDir?: string } = {}, input: SeatSwapInput = {}): Promise<SeatSwapView> {
   const now = (readers.now ?? Date.now)();
-  const runsDir = readers.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = readers.runsDir ?? envRunsDir();
   const failuresRead = readers.failures ?? (async () => []);
   const [report, pools, failures] = await Promise.all([
     readLeaderSeat({ ...readers, now: () => now }), (readers.pools ?? (() => readSeatPools(runsDir, now)))(),

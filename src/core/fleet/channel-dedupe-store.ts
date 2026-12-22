@@ -3,12 +3,12 @@
 import type { ReceiverChannel } from './channel-envelope.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const CHANNEL_RECEIPT_LIMIT = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -68,7 +68,7 @@ function decodeChannelReceipts(text: string): Map<string, ChannelReceipt> | null
  * lock and never writes: a verified-absent file is 'missing', and a file the
  * transaction would refuse — unreadable, oversized or contract-breaking — is
  * 'unavailable', the same verdict `receive` reaches as 'dedupe-store-unavailable'. */
-export function readChannelReceipts(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): ChannelReceiptsRead {
+export function readChannelReceipts(runsDir = envRunsDir()): ChannelReceiptsRead {
   const parent = resolve(runsDir, 'channel-receipts');
   const file = join(parent, 'receipts.json');
   try { lstatSync(file); } catch (error) {
@@ -81,7 +81,7 @@ export function readChannelReceipts(runsDir = process.env.ASHLR_RUNS_DIR ?? join
   return { status: 'ok', receipts: [...receipts].map(([hash, receipt]) => ({ hash, receipt })) };
 }
 
-export function createLocalChannelDedupeStore(runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): ChannelDedupeStore {
+export function createLocalChannelDedupeStore(runsDir = envRunsDir()): ChannelDedupeStore {
   const parent = resolve(runsDir, 'channel-receipts');
   const file = join(parent, 'receipts.json');
   return {

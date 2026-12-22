@@ -93,6 +93,7 @@ import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
 import { readOwnerMirrorPending } from '../comms/owner-thread.js';
 import type { CommsRunSummary, CommsStandingApprovals } from '../comms-agent/run.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export interface UnifiedBusStatusOptions {
   /** Same root as BusInboxOptions.root; default `$ASHLR_HOME/fleet`. */
@@ -1711,7 +1712,7 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   let sessionHandoffs: UnifiedBusStatus['sessionHandoffs'];
   try {
     const list = listSessionHandoffs(options.runsRoot ??
-      process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'));
+      envRunsDir());
     if (list.status === 'unavailable' || list.handoffs === null) {
       sessionHandoffs = { source: 'unavailable', journals: null, open: null,
         awaitingFailover: null, unreadable: null, truncated: null };
@@ -1862,7 +1863,7 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // keeps its own try so one unreadable store degrades only its own half,
   // and counts only — never message text, idempotency keys, channel names
   // or handles.
-  const inboundRunsDir = options.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const inboundRunsDir = options.runsRoot ?? envRunsDir();
   let ownerThreadMirror: UnifiedBusStatus['inboundMirror']['ownerThread'];
   try {
     const read = readOwnerMirrorPending({ runsDir: inboundRunsDir });

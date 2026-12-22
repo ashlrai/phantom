@@ -1,12 +1,12 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { diskForecast } from '../core/fleet/disk-forecast.js';
 import { readSource } from '../core/fleet/runs-parked-queue.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet disk-forecast [--storage <disk-growth-history.json>] [--jobs <jobs.jsonl>] [--json]';
 export async function cmdFleetDiskForecast(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = envRunsDir();
   let storage = join(root, 'queue', 'disk-growth-history.json'), jobs = join(root, 'metrics', 'jobs.jsonl'), json = false;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {

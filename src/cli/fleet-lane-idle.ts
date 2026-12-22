@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
@@ -8,6 +7,7 @@ import {
   statusCount as count, statusMaybeCount as maybeCount, statusRecord as record,
 } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet lane-idle [--json] [--lane NAME]
 Explain why lanes are below their launch target (the configured target tightened by the controller's effective_target shed) from queue/status.json. Read-only.
@@ -121,7 +121,7 @@ export async function cmdFleetLaneIdle(
     if (eq === -1) i++;
     selected = raw;
   }
-  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  const statusPath = join(envRunsDir(), 'queue', 'status.json');
   // The whole report is this one read, so its failure is classified like the
   // sibling lane reports (starved, lane-starve, launchable, ...): missing
   // names the probed path and the no-fleet fix, unreadable and invalid say

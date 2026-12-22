@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseKeptWorktrees } from './fleet-kept.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export interface KeptAgeRow { id: string; ageHours: number | null; exists: boolean | null }
 export interface KeptAgeReport {
@@ -14,7 +15,7 @@ export interface KeptAgeOptions { runsDir?: string; wtDir?: string; now?: number
 
 /** Read queue evidence only; missing or inaccessible evidence remains unknown. */
 export async function readFleetKeptAge(options: KeptAgeOptions = {}): Promise<KeptAgeReport> {
-  const runs = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = options.runsDir ?? envRunsDir();
   const wt = options.wtDir ?? process.env.ASHLR_WT_DIR ?? join(homedir(), 'Projects/ashlrai/wt');
   const now = options.now ?? Date.now();
   const ids = parseKeptWorktrees(await readFile(join(runs, 'queue/status.json'), 'utf8'));

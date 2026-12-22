@@ -81,6 +81,7 @@ import { parseStarvedState, readStarved, STARVED_STATE_FILE, type StarvedRead } 
 import { KNOWN_STATUSES, readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { budgetTimestamp } from './resource-reset-evidence.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.lanes.v1 wire shape.
@@ -887,7 +888,7 @@ async function laneEmptyNotes(runsDir: string, nowMs: number, provider: LaneEmpt
 export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}): Promise<FleetLaneSnapshot> {
   const now = options.now?.() ?? new Date();
   const mergeWindowMs = options.mergeWindowMs ?? DEFAULT_MERGE_WINDOW_MS;
-  const queueDir = options.queueDir ?? join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue');
+  const queueDir = options.queueDir ?? join(envRunsDir(), 'queue');
   const statusText = await readTelemetryFile(join(queueDir, 'status.json'));
   const status = (() => {
     try { return statusText === null ? null : record(JSON.parse(statusText)); } catch { return null; }

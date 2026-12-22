@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { defaultStrayReaders, readStraySlots, STRAY_ID_PATTERN, VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH, type StraySlotsReport } from './stray-slots.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_FLEET_CONTROL_STRAY_STOP_PATH = VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH;
 export interface StrayStopAction { action: 'stop'; lane: string; job: string; pid: number }
@@ -34,7 +34,7 @@ export interface StrayStopDeps {
 export async function stopStray(action: StrayStopAction, deps: StrayStopDeps = {
   readStraySlots: () => readStraySlots(defaultStrayReaders),
   kill: (pid, signal) => process.kill(pid, signal),
-  ledgerFile: join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'stray-stops.jsonl'),
+  ledgerFile: join(envRunsDir(), 'stray-stops.jsonl'),
   now: () => new Date(),
 }): Promise<StrayStopResultV1> {
   const fresh = await deps.readStraySlots();

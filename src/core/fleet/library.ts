@@ -11,6 +11,7 @@ import { BUS_INBOX_MAX_MESSAGES, scanBusInboxPage } from './bus-inbox.js';
 import { readHandoffFiles } from './handoff-files.js';
 import { listLeaderFiles } from './library-files.js';
 import { loadSpecialistRoster, readSpecialistFile } from './roster.js';
+import { envRunsDir } from './dispatch-events-path.js';
 export const LIBRARY_KINDS = ['file', 'media', 'memory', 'message', 'context'] as const;
 export type LibraryKind = typeof LIBRARY_KINDS[number];
 /** Wire version shared by `phm library --json`, `phm library show --json` and the desktop API. Fields only ever get added. */
@@ -68,7 +69,7 @@ const latestEntry = (text: string): string => text.trim().split(/\n(?=## )/).at(
 export interface LibraryDeps { runsDir?: string; home?: string; now?: () => Date; sources?: Partial<LibrarySources> }
 /** A missing leader folder is an empty Library, not an unavailable one. */
 async function leaderFiles(runsDir?: string): ReturnType<typeof listLeaderFiles> {
-  const dir = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   try { if (!(await lstat(join(dir, 'leader'))).isDirectory()) throw new Error('Unavailable'); }
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e; }
   return listLeaderFiles(dir);

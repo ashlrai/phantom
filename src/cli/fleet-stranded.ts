@@ -1,9 +1,9 @@
 /** Read-only: finished work that never became a pull request, plus unfinished run markers on explicitly idle lanes. */
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readStrandedWork, strandedWorkText, STRANDED_DEFAULT_DAYS, STRANDED_MAX_DAYS, type StrandedWorkReport } from '../core/fleet/stranded-work.js';
 import { queueStatusFailureMessage, queueStatusLanes, readQueueStatusDocument } from '../core/fleet/queue-status-read.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export interface StrandedRun { id: string; lane: string; ageMinutes: number }
 export interface StrandedReport { v: 1; minutes: number; runs: StrandedRun[] }
@@ -44,7 +44,7 @@ async function strandedRunMarkers(runDir: string, lanes: StrandedLanes, now: num
 }
 
 export async function readFleetStranded(options: StrandedOptions = {}, minutes = 90): Promise<StrandedReport> {
-  const root = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = options.runsDir ?? envRunsDir();
   const status = JSON.parse(await readFile(join(root, 'queue', 'status.json'), 'utf8')) as { lanes?: Record<string, { running?: unknown } | null> | null } | null;
   return { v: 1, minutes, runs: await strandedRunMarkers(join(root, 'queue', 'run'), strandedLaneMap(status), options.now ?? Date.now(), minutes) };
 }
@@ -67,7 +67,7 @@ export async function cmdFleetStranded(args: string[], options: StrandedOptions 
     if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) { console.error(usage); return 2; }
     minutes = Number(raw);
   }
-  const root = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = options.runsDir ?? envRunsDir();
   const statusPath = join(root, 'queue', 'status.json');
   const runDir = join(root, 'queue', 'run');
   const fail = (error: string): number => {

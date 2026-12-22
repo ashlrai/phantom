@@ -31,6 +31,7 @@ import { isAbsolute, join } from 'node:path';
 import { liveOverride } from '../core/fleet/dynconfig.js';
 import { localTimestamp, readSource, type Source } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_DISK_WINDOW_HOURS = 12;
 export const FLEET_DISK_TARGET_FREE_GB = 150;
@@ -237,7 +238,7 @@ export const defaultDu = (root: string): string => {
 
 export async function readFleetDisk(deps: FleetDiskDeps = {}): Promise<FleetDiskV1> {
   const nowMs = deps.now ?? Date.now();
-  const runsDir = deps.runsRoot ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsRoot ?? envRunsDir();
   const readEvents = deps.readEvents ?? ((path: string) => readSource(path, FLEET_DISK_MAX_TAIL_BYTES, true));
   const readOverrides = deps.readOverrides ?? ((path: string) => readSource(path, FLEET_DISK_MAX_OVERRIDES_BYTES, false));
   let events: EventsSource;

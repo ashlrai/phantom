@@ -4,13 +4,12 @@
  * network, no gh (RQ-REPORTS-NO-GROK-1 report-file slice, recovered from
  * PR #4284).
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   buildReportLedgerFiles,
   REPORT_SLOTS,
   type ReportSlot,
 } from '../core/fleet/report-ledger-files.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet report-ledger-build [--slot auto|0730|2000] [--force] [--runs-dir DIR] [--json]
 
@@ -75,7 +74,7 @@ export async function cmdFleetReportLedgerBuild(args: string[], deps: FleetRepor
   const parsed = parseArgs(args);
   if (parsed === null) { error(usage); return 2; }
   const runsDir = parsed.runsDir ?? deps.runsDir
-    ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    ?? envRunsDir();
   const result = await buildReportLedgerFiles({
     runsDir, slot: parsed.slot, force: parsed.force, now: deps.now?.(),
   });

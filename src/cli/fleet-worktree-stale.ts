@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { ledgerPhase, ledgerPrUrl } from '../core/fleet/empty-cause.js';
 import { ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from '../core/fleet/jobs-ledger-dialect.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /** dispatchd's id pick: publish claims name jobId first, lifecycle rows job first. */
 const firstString = (row: Record<string, unknown>, keys: readonly string[]): string | null => {
@@ -79,7 +80,7 @@ const defaultFs: FleetWorktreeStaleFs = {
 const defaultGit = async (argv: string[]): Promise<string> => (await execFileAsync('git', argv, { timeout: 60_000 })).stdout;
 
 function defaultReadJobs(): () => Promise<string> {
-  const runs = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = envRunsDir();
   return async () => {
     try { return await readFile(join(runs, 'metrics', 'jobs.jsonl'), 'utf8'); } catch { return ''; }
   };

@@ -1,10 +1,10 @@
 /** Read-only, bounded projection of dispatchd's queue and precheck log. */
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { KNOWN_STATUSES, MARKET_LANE_ID, readyEnvelopeSpec, resolveReadyMarketRow } from './unfed-market.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const VERSE_FLEET_LIVE_QUEUE_PATH = '/api/verse/fleet/live/queue';
 /** PARKED-DEP / PARKED-DEPENDENCY row whose DEPENDENCY GATE ids are not all MERGED. */
@@ -313,7 +313,7 @@ export async function readSourceEnds(path: string, max: number): Promise<SourceE
 
 export async function readFleetQueue(opts: { runsDir?: string; now?: () => number; limit?: number; depDetail?: boolean; onWaitingJob?: (lane: string, id: string) => void } = {}): Promise<FleetQueueV1> {
   const now = (opts.now ?? Date.now)();
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   // Loaded here, not at the top: lane-console brings about 55 modules, and most
   // importers of this file want only readSource or the small parsers above.
   const { parseReadyTsv } = await import('./lane-console.js');

@@ -11,13 +11,12 @@
  * means not answered, no ledger row means not yet received.
  */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readInboxAckStates } from './inbox-ack-state.js';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
 import { readInboxEntries, type InboxEntry } from './mason-inbox.js';
 import { readOutboxEntries, replyTime, type OutboxEntry } from './mason-outbox.js';
 import { LEADER_CHAT_OPEN_MS, type LeaderChat, type LeaderChatMessage } from './leader-chat-types.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export type { LeaderChat, LeaderChatMessage, LeaderChatState } from './leader-chat-types.js';
 export { LEADER_CHAT_OPEN_MS } from './leader-chat-types.js';
@@ -90,7 +89,7 @@ export function buildLeaderChat(input: LeaderChatInput): LeaderChat {
 
 /** Read MASON-INBOX.md, both reply journals and the ack ledger (bounded tails), then build the chat. */
 export async function readLeaderChat(opts: { runsDir?: string; nowMs?: number; limit?: number } = {}): Promise<LeaderChat & { sources: { inbox: string; replies: string } }> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const [inbox, replies] = await Promise.all([readInboxEntries({ runsDir, limit: 200 }), readOutboxEntries({ runsDir, limit: 200 })]);
   const chat = buildLeaderChat({
     inbox: inbox.entries, replies: replies.entries, acks: readInboxAckStates(runsDir),

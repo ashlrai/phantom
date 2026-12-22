@@ -27,7 +27,6 @@
  */
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DROP_JOB_LANES } from './drop-job-writer.js';
 import {
@@ -40,6 +39,7 @@ import { readLaneTargets, LANE_ID_RE, type LaneTargetRow } from './runs-lane-tar
 import { listLiveWorkers, type LiveWorker } from './runs-live-workers.js';
 import { ReassignError, reassignQueuedJobs } from './runs-reassign.js';
 import { STRAY_ID_PATTERN } from './stray-slots.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface JobControlRequest { action: JobControlAction; job: string; lane?: string; dryRun?: boolean }
 
@@ -57,14 +57,12 @@ export interface JobControlOptions {
 
 type LedgerRow = JobControlLedgerRow;
 
-const defaultRunsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-
 /**
  * Every request the control file holds, oldest first, each folded with its acknowledgements. Read only: the
  * session thread shows a job's rows. A missing file is no requests; an unreadable one throws.
  */
 export async function readJobControlLedger(opts: { runsDir?: string } = {}): Promise<JobControlLedgerRow[]> {
-  const runsDir = opts.runsDir ?? defaultRunsDir();
+  const runsDir = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(runsDir)) throw new TypeError('runs directory must be absolute');
   return readLedger(runsDir);
 }
@@ -126,7 +124,7 @@ export async function requestJobControl(request: JobControlRequest, opts: JobCon
   const lane = action === 'move' ? request.lane ?? '' : null;
   if (!isJobControlAction(action) || !STRAY_ID_PATTERN.test(job)) throw new TypeError('invalid job control request');
   if (lane !== null && !LANE_ID_RE.test(lane)) throw new TypeError('move needs a lane');
-  const runsDir = opts.runsDir ?? defaultRunsDir();
+  const runsDir = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(runsDir)) throw new TypeError('runs directory must be absolute');
   const dryRun = request.dryRun === true;
   const at = new Date((opts.now ?? Date.now)()).toISOString();

@@ -16,12 +16,11 @@
  * mail, probes Messages or toggles a gate; deliberate draft-only send posture
  * is never reported as a blocker.
  */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { readGmailTriageLatest } from './gmail-triage-latest.js';
 import { readGmailArchivePlanLatest } from './gmail-archive-plan-latest.js';
 import { diagnoseEmailDrop, type EmailDiagnosis } from './email-diagnosis.js';
 import { checkIMessagePath, type IMessagePathDeps } from './imessage-path-check.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const CUTOVER_READINESS_SCHEMA = 'fleet.comms-cutover-readiness.v1';
 export type CutoverState = 'ready' | 'blocked' | 'unsupported' | 'unverified';
@@ -201,7 +200,7 @@ function gmailInboxTriage(
  * Never throws; never sends, mutates config or touches Messages itself.
  */
 export async function buildCommsCutoverReadiness(deps: CommsCutoverReadinessDeps = {}): Promise<CommsCutoverReport> {
-  const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = deps.runsDir ?? envRunsDir();
   let email: EmailDiagnosis | null = null;
   try {
     email = await (deps.diagnoseEmail ?? diagnoseEmailDrop)(runsDir);

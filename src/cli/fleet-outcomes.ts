@@ -19,6 +19,7 @@ import {
 import { standingRevertedPrKeys } from '../core/improve/reverted.js';
 import { readFleetOutcomeEvidence } from '../core/routing/fleet-outcome-evidence.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
        phm fleet outcomes [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--cross-review <file>] [--json]
@@ -79,7 +80,7 @@ async function readEvents(path: string | undefined): Promise<string | null> {
 }
 
 function defaultJobsLedger(): string {
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   return join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
 }
 
@@ -259,7 +260,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
   // learn/propose and the learned-skills consumers already read — a job
   // killed outside the dispatch pipeline still counts as a finished
   // attempt instead of waiting out the censor horizon.
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
   const { loadConfigReadOnly } = await import('../core/config.js');

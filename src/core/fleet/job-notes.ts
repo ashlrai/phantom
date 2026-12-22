@@ -19,7 +19,6 @@
  * nothing.
  */
 import { mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import {
@@ -31,6 +30,7 @@ import { parseReadyRows, readReadyText } from './ready-row-edit.js';
 import { listLiveWorkers } from './runs-live-workers.js';
 import { STRAY_ID_PATTERN } from './stray-slots.js';
 import { isEnoent } from '../util/errors.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /** What this computer knows about a job: still taking notes, over, or not known at all. */
 export type JobNoteState = 'open' | 'finished' | 'unknown';
@@ -47,7 +47,7 @@ export interface JobNoteOptions {
 }
 
 function resolveRunsDir(runsDir: string | undefined): string {
-  const dir = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const dir = runsDir ?? envRunsDir();
   if (!isAbsolute(dir)) throw new TypeError('runs directory must be absolute');
   return dir;
 }

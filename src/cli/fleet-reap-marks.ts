@@ -1,6 +1,6 @@
 import { lstat, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet reap-marks [--min <minutes>] [--apply] [--json]';
 type Marker = { jobId: string; ageMinutes: number; status?: 'blocked' };
@@ -22,7 +22,7 @@ export async function cmdFleetReapMarks(args: string[]): Promise<number> {
     else if (arg === '--json' && !json) json = true;
     else { console.error(usage); return 2; }
   }
-  const root = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'run');
+  const root = join(envRunsDir(), 'queue', 'run');
   const now = Date.now();
   const markers: Marker[] = [];
   try {

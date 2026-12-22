@@ -1,6 +1,5 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { buildContextPack, type ContextPackOptions } from '../core/fleet/context-pack.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet context-pack build --job <id> --lane <lane> [--max-tokens 256..2000] [--merges 0..100] [--json] (output is always JSON)';
 export async function cmdFleetContextPack(args: string[], options: Partial<ContextPackOptions> = {}): Promise<number> {
@@ -17,7 +16,7 @@ export async function cmdFleetContextPack(args: string[], options: Partial<Conte
   if (!values.has('--job') || !values.has('--lane')) { console.error(usage); return 2; }
   try {
     const pack = await buildContextPack({ ...options, job: values.get('--job')!, lane: values.get('--lane')!,
-      runsDir: options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+      runsDir: options.runsDir ?? envRunsDir(),
       maxTokens: values.has('--max-tokens') ? Number(values.get('--max-tokens')) : undefined,
       merges: values.has('--merges') ? Number(values.get('--merges')) : undefined });
     console.log(pack);

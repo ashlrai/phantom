@@ -1,5 +1,4 @@
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 
 import {
@@ -13,6 +12,7 @@ import {
 import { IDLE_LANES_SCHEMA, parseIdleLanesDoc, type IdleLane } from '../core/fleet/idle-lanes.js';
 import { queueStatusFailureMessage, queueStatusFreshness, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { readLedgerTail } from '../core/router/outcomes.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 export type { IdleLane } from '../core/fleet/idle-lanes.js';
 
 export type IdleLaneReader = (path: string) => Promise<string>;
@@ -84,7 +84,7 @@ export async function cmdFleetIdleLanes(
   }
   const { json, stuckAfterMin } = parsed;
   const snapshot = parsed.runsDir !== undefined;
-  const runsDir = parsed.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = parsed.runsDir ?? envRunsDir();
   const statusPath = join(runsDir, 'queue', 'status.json');
   // The lane verdict and its ledger-age enrichment are one report, so the
   // status read's failure is classified exactly like the sibling lane reports

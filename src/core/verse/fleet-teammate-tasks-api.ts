@@ -1,12 +1,11 @@
 import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { listTeammateTasks, teammateTaskLedgerMatch,
   TEAMMATE_TASK_KINDS, TEAMMATE_TASK_PEERS, TEAMMATE_TASK_STATES,
   type TeammateTaskKind, type TeammateTaskLedgerFilter, type TeammateTaskPeer, type TeammateTaskState } from '../comms/imessage-teammate-tasks.js';
 import { readCommsImessageTasks, type CommsImessageTaskReceipt } from '../comms/imessage-tasks-mcp.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 const MAX_ROWS = 50;
 type Raw = ReturnType<typeof listTeammateTasks>;
@@ -58,7 +57,7 @@ export function projectTeammateTasks(raw: Raw, nowIso: string, filter?: Teammate
 
 /** Default binding read: the MCP reader joined by exact selectors over the same snapshot; unreadable evidence is 'unavailable'. */
 async function readBindings(raw: Raw, filter?: TeammateTaskLedgerFilter): Promise<TeammateBindings> {
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   const report = await readCommsImessageTasks({ ...(filter ?? {}), limit: Math.max(raw.tasks.length, 1) },
     { runsDir, listTasks: () => raw });
   return new Map((report.tasks ?? []).map(t => [t.jobId, { queueBinding: t.queueBinding, queueClaim: t.queueClaim }]));

@@ -1,11 +1,11 @@
 /** Preview merged PR evidence for fleet eval-report and publish a complete export only with --apply. */
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   DEFAULT_EVAL_PRS_DAYS, DEFAULT_EVAL_PRS_LIMIT, MAX_EVAL_PRS_REPOS,
   exportEvalPrs, type ExportEvalPrsOptions,
 } from '../core/fleet/eval-prs-export.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: phm fleet eval-prs-export [--repo owner/name]... [--runs-dir <abs>] [--days <n>] [--limit <n>] [--apply] [--json]
 
@@ -31,7 +31,7 @@ export async function cmdFleetEvalPrsExport(
       days: { type: 'string' }, limit: { type: 'string' },
       apply: { type: 'boolean' }, json: { type: 'boolean' },
     } });
-    const runsDir = values['runs-dir'] ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const runsDir = values['runs-dir'] ?? envRunsDir();
     const days = Number(values.days ?? DEFAULT_EVAL_PRS_DAYS);
     const limit = Number(values.limit ?? DEFAULT_EVAL_PRS_LIMIT);
     if (!isAbsolute(runsDir) || (values.repo?.length ?? 0) > MAX_EVAL_PRS_REPOS ||

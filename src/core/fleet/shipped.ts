@@ -1,8 +1,8 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readFleetShippedMerges, type GhRunner } from './fleet-truth.js';
 import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const SHIPPED_REPOS = ['phantom', 'phantom-secrets', 'ashlr-plugin', 'ashlr-stack', 'locus', 'lexicon', 'ashlr-md'].map(name => `ashlrai/${name}`);
 export interface ShippedPr {
@@ -19,7 +19,7 @@ export async function readFleetShipped(deps: { now?: number; gh?: GhRunner; read
   const lanes = new Map<string, Set<string>>();
   const [merges, known] = await Promise.all([
     readFleetShippedMerges(since, now, SHIPPED_REPOS, deps.gh),
-    (deps.read ?? readLedgerLines)(join(process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), 'metrics/jobs.jsonl'), line => {
+    (deps.read ?? readLedgerLines)(join(envRunsDir(), 'metrics/jobs.jsonl'), line => {
       try {
         const row = JSON.parse(line), job = row.job ?? row.jobId ?? row.job_id ?? row.id, lane = row.lane ?? row.pool ?? row.arm;
         const repo = typeof row.repo === 'string' && row.repo.startsWith('ashlrai/') ? row.repo : `ashlrai/${row.repo}`;

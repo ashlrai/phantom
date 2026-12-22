@@ -7,7 +7,6 @@
  * security-reviewed poster at request time.
  */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { formatAsOf } from '../comms/as-of-label.js';
@@ -28,6 +27,7 @@ import {
   SLACK_AUDIENCE_GATES, SLACK_MEMBER_CAP,
   type SlackAudienceResult, type SlackAudienceSnapshot,
 } from './slack-audience.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export interface SlackBridgeStatus {
   v: 1;
@@ -187,7 +187,7 @@ export function readSlackWorkStatus(options: { runsDir?: string; busRoot?: strin
   const now = (options.now ?? (() => new Date()))();
   let asOf: string | null = null;
   try {
-    const read = readPrivateFileCapped(join(options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue/status.json'), 1024 * 1024);
+    const read = readPrivateFileCapped(join(options.runsDir ?? envRunsDir(), 'queue/status.json'), 1024 * 1024);
     const tick: unknown = read && !read.truncated ? JSON.parse(read.text)?.last_tick : null;
     if (typeof tick === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(tick) && Number.isFinite(Date.parse(tick)) && Date.parse(tick) <= now.getTime()) asOf = new Date(tick).toISOString();
   } catch { /* Missing, malformed or future fleet time stays unknown. */ }

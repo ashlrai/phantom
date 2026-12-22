@@ -32,7 +32,6 @@
  * a cluster below MIN_CLUSTER_FAILURES is evidence too thin to act on.
  */
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import type { FleetEngine } from '../fleet/fleet-types.js';
@@ -51,6 +50,7 @@ import {
   validateHarnessHypothesis,
 } from './harness-registry.js';
 import type { HarnessConfigPatch, HarnessConfigV1, HarnessEffort, HarnessHypothesis, HarnessTarget } from './harness-types.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const PROPOSE_SCHEMA = 'learn.propose.v1';
 export const PROPOSE_WINDOW_DAYS = 7;
@@ -1439,7 +1439,7 @@ function crossReviewDecisionThemes(text: string): Map<string, ReviewDecisionThem
  */
 export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
   const now = opts.now ?? new Date();
-  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   const [jobsRead, eventsRead, stopsRead, ghostsRead, redMasterRead, crossReviewRead, mergeEventsRead, emptyTagsRead] = await Promise.all([
     readSource(opts.jobsText, () => readLedgerTail(join(runsDir, 'metrics', 'jobs.jsonl'), LEDGER_TAIL_BYTES)),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —

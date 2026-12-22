@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { readFleetQueue, type FleetQueueV1 } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet queue-parked [--root <absolute>] [--json]\n'
   + 'Read-only view of parked jobs: parked reasons, BLOCKED jobs with unmet dependency gates, and EVIDENCE-ONLY jobs whose gates are all MERGED. '
@@ -51,7 +51,7 @@ export async function cmdFleetQueueParked(args: string[]): Promise<number> {
     console.error(usage);
     return 2;
   };
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  let root = envRunsDir();
   let json = false;
   let rootSeen = false;
   for (let i = 0; i < args.length; i++) {

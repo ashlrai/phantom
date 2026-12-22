@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { localTimestamp, readSource } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet leader [--json]\nRead the last 12 leader runs from the last 2000 dispatch log lines. Read-only.';
 type Reader = (path: string) => Promise<string>;
@@ -30,7 +30,7 @@ export async function readFleetLeader(options: FleetLeaderOptions = {}): Promise
   // Same runs-root resolution fleet leader-health applies to the same
   // dispatch-events.log and leader/opus-run-*.out files: the documented
   // ASHLR_RUNS_DIR override, else ~/.ashlr-runs.
-  const base = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const base = envRunsDir();
   const text = await (options.readEvents ?? readEventsTail)(join(base, 'queue', 'dispatch-events.log'));
   const lines = text.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();

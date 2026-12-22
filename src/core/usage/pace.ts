@@ -1,5 +1,4 @@
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   asUsageRecord,
@@ -9,6 +8,7 @@ import {
 } from './resource-usage-types.js';
 import { isFiniteNumber } from '../util/is-finite-number.js';
 import { poolShareSnapshot, type PoolShareInput, type PoolShareSnapshot } from './runway.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const PACE_POOLS = ['zai', 'gemini', 'claude', 'codex-personal'] as const;
 export interface PaceRow { pool: string; projectedPercent: number | null; hoursLeft: number | null; recommendedSlots: number | null;
@@ -117,6 +117,6 @@ export async function readDispatchStatus(path: string, openFile: typeof open = o
   } catch { return null; }
 }
 
-export async function readUsagePace(path = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json'), openFile: typeof open = open): Promise<PaceSnapshot> {
+export async function readUsagePace(path = join(envRunsDir(), 'queue', 'status.json'), openFile: typeof open = open): Promise<PaceSnapshot> {
   return projectUsagePace(await readDispatchStatus(path, openFile));
 }

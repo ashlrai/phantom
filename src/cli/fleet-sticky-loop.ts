@@ -1,9 +1,9 @@
 /** Read-only correlation of recorded drop rows and sticky reinjections. */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { journalStartIso, localTimestamp, readSource } from '../core/fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /**
  * The runs-root dispatch journal is append-only and never rotated, so the
@@ -65,7 +65,7 @@ export async function cmdFleetStickyLoop(args: string[]): Promise<number> {
     else { console.error(usage); return 2; }
   }
   if (!Number.isFinite(hours) || hours <= 0 || hours > 87600) { console.error(usage); return 2; }
-  const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = envRunsDir();
   try {
     const [eventsTail, drops, sticky] = await Promise.all([
       readSource(join(root, 'dispatch-events.log'), STICKY_EVENTS_TAIL_BYTES, true),

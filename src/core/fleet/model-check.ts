@@ -5,9 +5,9 @@
  * The Models card and `GET /api/verse/fleet/control/models/check` return the same report.
  */
 import { lstat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { checkModelsAgainstDocs, loadVerifiedRegistry, MODEL_ALIASES, readDocsRecords, readRouterChoices, readText, selectVerifiedModel, type DocsModelRecord, type DocsVerdict, type ModelVerifyOptions, type VerifiedModelRegistryEntry } from './model-verify.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const MODEL_CHECK_STALE_DAYS = 14;
 export type ModelCheckState = 'confirmed' | 'stale' | 'unconfirmed';
@@ -119,7 +119,7 @@ export async function checkModels(opts: ModelCheckOptions = {}): Promise<ModelCh
   try {
     const choices = await readRouterChoices(opts);
     if (choices.some(choice => choice.model === 'auto')) {
-      const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+      const runsDir = opts.runsDir ?? envRunsDir();
       macAuto = await lstat(join(runsDir, 'bin', 'dispatchd.py')).then(info => info.isFile() || info.isSymbolicLink(), () => false);
     }
     for (const { key, model } of choices)

@@ -1,8 +1,8 @@
-import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSelfRefresh } from '../core/fabric/lane-usage-self-io.js';
 import { SELF_LANES, type SelfLane } from '../core/fabric/lane-usage-self.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 /**
  * One-shot lane usage refresh for launchd or the bridge: reads each lane's sanctioned source,
@@ -10,7 +10,7 @@ import { SELF_LANES, type SelfLane } from '../core/fabric/lane-usage-self.js';
  * No watcher or timer; the caller schedules it (contrib/mac/com.ashlr.usage-self.plist.in).
  */
 export async function runUsageSelf(argv: string[]): Promise<string> {
-  let runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let runsDir = envRunsDir();
   let codexPersonalHome: string | undefined; let dryRun = false; const lanes: SelfLane[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];

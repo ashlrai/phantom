@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readSource } from '../core/fleet/runs-parked-queue.js';
 import { parseFleetSnapshot, planChiefOfStaff, type FleetSnapshot } from '../core/fleet/chief-of-staff.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet chief-of-staff [--snapshot <path|auto>] [--json|--brief]';
 const MAX_BYTES = 1024 * 1024;
@@ -119,7 +119,7 @@ export async function readChiefOfStaffSnapshot(path = 'auto', deps: FleetChiefOf
     return text;
   };
   const snapshot = path === 'auto'
-      ? await autoSnapshot(read, deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), (deps.now ?? (() => new Date()))().toISOString(), sources)
+      ? await autoSnapshot(read, deps.runsDir ?? envRunsDir(), (deps.now ?? (() => new Date()))().toISOString(), sources)
       : parseFleetSnapshot(JSON.parse(await read(path)));
   return { snapshot, sources };
 }

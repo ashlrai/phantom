@@ -6,10 +6,10 @@
  * timer's own run left behind. `last: null` means no recorded run;
  * `{ state: 'unreadable' }` means a present record that failed validation.
  */
-import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { readSelfTickLast, type SelfTickLastView } from '../core/fleet/self-tick-last.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export interface FleetSelfTickLastResult {
   schemaVersion: 1;
@@ -32,7 +32,7 @@ export function parseFleetSelfTickLastArgs(args: Record<string, unknown> | undef
 
 export async function readFleetSelfTickLast(deps: FleetSelfTickLastDeps = {}): Promise<FleetSelfTickLastResult> {
   const now = deps.now ?? Date.now;
-  const runsDir = resolve(deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+  const runsDir = resolve(deps.runsDir ?? envRunsDir());
   const at = now();
   return {
     schemaVersion: 1,

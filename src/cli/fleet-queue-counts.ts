@@ -1,12 +1,12 @@
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { getLaneQueueCounts } from '../core/fleet/queue-counts.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: phm fleet queue-counts [--root <abs>] [--json]\nSee ready, parked and running jobs per lane, oldest waits and merges in the last hour. Use --json for source timestamps and dispatcher freshness. A stale parked job is waiting on gates that already merged. Wait includes ready and parked jobs and restarts when a job re-enters the queue. Reads <root>/queue and <root>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR or ~/.ashlr-runs). Read-only.';
 
 export async function cmdFleetQueueCounts(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), json = false;
+  let root = envRunsDir(), json = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--root' && args[i + 1] && isAbsolute(args[i + 1]!)) root = args[++i]!;

@@ -8,12 +8,12 @@
  * agent on either surface sees the same answer.
  */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   FLEET_KEPT_SCHEMA, fleetKeptFailureMessage, readFleetKeptReport,
   type FleetKeptReader, type FleetKeptReport,
 } from '../cli/fleet-kept.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const COMMAND = 'phm fleet kept';
 
@@ -32,7 +32,7 @@ export async function readFleetKeptTool(
   deps: { readStatus?: FleetKeptReader; readJobs?: FleetKeptReader } = {},
 ): Promise<FleetKeptReport | FleetKeptErrorV1> {
   // Same runs-root resolution as the CLI: ASHLR_RUNS_DIR wins, else ~/.ashlr-runs.
-  const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = envRunsDir();
   const statusPath = join(runsDir, 'queue', 'status.json');
   const jobsPath = join(runsDir, 'metrics', 'jobs.jsonl');
   const read = await readFleetKeptReport(

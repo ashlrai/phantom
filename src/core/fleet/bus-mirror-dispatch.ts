@@ -8,12 +8,12 @@
  * carries the failure. */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readFleetBusFeed, readFleetBusFeedEventsSync, type BusFeedEvent, type BusFeedEventKind } from './bus-feed.js';
 import { appendBusInbox, inspectBusInbox, type BusInboxInspection, type BusInboxOptions, type BusInboxPost } from './bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { BusEnvelope } from './bus-envelope.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 const BUS_MIRROR_INTERVAL_MS = 30_000;
 const BUS_MIRROR_HEADROOM_COUNT = 900;
@@ -66,9 +66,7 @@ export interface MirrorDispatchDeps {
   limit?: number;
 }
 export interface StartBusMirrorOptions extends MirrorDispatchDeps { intervalMs?: number }
-
-function runsDir(): string { return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'); }
-function defaultCursorFile(): string { return join(runsDir(), 'queue', 'bus-mirror.cursor'); }
+function defaultCursorFile(): string { return join(envRunsDir(), 'queue', 'bus-mirror.cursor'); }
 function clampLimit(limit: number | undefined): number {
   const value = Number.isFinite(limit) ? Math.floor(limit!) : 50;
   return Math.min(BUS_MIRROR_FEED_LIMIT_MAX, Math.max(1, value));
@@ -232,7 +230,7 @@ export interface BusMirrorLagFeed {
 export interface BusMirrorLagOptions {
   /** Runs root the feed's events file and the cursor's `queue/` dir resolve
    *  under; default `ASHLR_RUNS_DIR` ?? `~/.ashlr-runs` — the same resolution
-   *  the mirror's own `runsDir()` applies to its cursor file. */
+   *  the mirror's own `envRunsDir()` applies to its cursor file. */
   runsDir?: string;
   /** Cursor file override — the same seam `MirrorDispatchDeps.cursorFile`
    *  gives the pass. */
@@ -396,7 +394,7 @@ export function busMirrorLagFromFeed(feed: BusMirrorLagFeed, resolved: BusMirror
 
 function resolveLagInputs(options: { runsDir?: string; cursorFile?: string; staleMs?: number; now?: () => number }):
   { runsRoot: string; cursorFile: string; staleMs: number; nowMs: number } {
-  const runsRoot = options.runsDir ?? runsDir();
+  const runsRoot = options.runsDir ?? envRunsDir();
   const cursorFile = options.cursorFile ?? join(runsRoot, 'queue', 'bus-mirror.cursor');
   const staleMs = options.staleMs !== undefined && Number.isFinite(options.staleMs) && options.staleMs >= 0
     ? options.staleMs : BUS_MIRROR_LAG_STALE_MS;

@@ -1,10 +1,9 @@
 /** Retained recovery evidence only: no probes or app control. */
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { fleetAppsRecoveryProviders } from '../fleet/app-recovery-providers.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { handleFleetAppsApi } from './fleet-apps-api.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const handleFleetAppsRecoveryApi: ApiModule = async (ctx, req, res, path, method) => {
   if (path !== '/api/verse/fleet/apps/recovery') return handleFleetAppsApi(ctx, req, res, path, method);
@@ -13,7 +12,7 @@ export const handleFleetAppsRecoveryApi: ApiModule = async (ctx, req, res, path,
   try {
     const providers = fleetAppsRecoveryProviders();
     if (!providers) throw new Error('recovery providers unavailable');
-    const projection = providers.readInvocations(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+    const projection = providers.readInvocations(envRunsDir());
     // Newest retained evidence wins per app regardless of projection order.
     const rows = [...projection.invocations].sort((a, b) => b.latestTime - a.latestTime || b.latestCursor - a.latestCursor || a.invocationId.localeCompare(b.invocationId));
     if (projection.availability === 'available') for (const row of rows) {

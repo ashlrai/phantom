@@ -20,8 +20,8 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export const LIVE_CONFIG_FILE = 'live-config.json';
 export const LIVE_CONFIG_AUDIT_FILE = 'live-config-audit.jsonl';
@@ -135,7 +135,7 @@ const clean = (s: string): string => s.replace(/[\x00-\x1f\x7f]/g, ' ').trim(); 
 const isPrimitive = (v: unknown): v is ConfigValue => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' || typeof v === 'boolean';
 
 export function runsDirOf(opts: ConfigOptions = {}): string {
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   if (!isAbsolute(root)) throw new DynConfigError('unavailable', 'runs dir must be absolute');
   return root;
 }

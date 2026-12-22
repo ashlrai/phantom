@@ -22,13 +22,13 @@
  * mutation, no signal. SteerRefusedError marks a bad-input refusal
  * (CLI usage exit, HTTP 400 territory); every other failure is operational.
  */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { QueueStore } from '../queue/store.js';
 import { appendInboxEntry, INBOX_MAX_CHARS } from '../fleet/mason-inbox.js';
 import { findJobProcesses, stopJob, type JobStopResult, type StopJobOptions } from '../fleet/job-stop.js';
 import { STRAY_ID_PATTERN } from '../fleet/stray-slots.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export type SteerRequest =
   | { action: 'steer.note'; text: string }
@@ -90,7 +90,7 @@ export interface SteerOptions {
 }
 
 const runsDirOf = (options: SteerOptions): string =>
-  options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  options.runsDir ?? envRunsDir();
 
 /**
  * Run one steer verb after its fields validated. Throws SteerRefusedError for

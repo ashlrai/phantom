@@ -1,13 +1,13 @@
 /** Read-only dispatchd projection. Each source fails independently; no job contents are read. */
 import { open, readdir, lstat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { fleetNotRunning, launchVerdictLine, type LaunchRecord, type NotRunningRow } from './fleet-held.js';
 import { GLOBAL_SLOT_KEYS, LANE_ID_RE } from './runs-lane-targets.js';
 import { ledgerEventName, ledgerJobId, ledgerLane, ledgerPrUrl, ledgerStamp } from './empty-cause.js';
 import { dispatcherAdmissionHeadroom } from './lane-launch-target.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface FleetRunsLane {
   seat?: { health: 'ok'|'degraded'|'down'|'unknown'; usedPct: number|null; resetAt: string|null; observedAt: string|null; passAt: string|null; passMs: number|null;
@@ -189,7 +189,7 @@ async function readLaunchRecords(root: string, now: number): Promise<LaunchRecor
   return records;
 }
 export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}): Promise<FleetRunsDirState & { metricsFreshness: FleetTelemetryFreshness }> {
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? envRunsDir();
   const now = (opts.now ?? Date.now)();
   const state: FleetRunsDirState & { metricsFreshness: FleetTelemetryFreshness } = {
     v: 1, generatedAt: new Date(now).toISOString(), runsDirPresent: false, sourceState: 'missing',

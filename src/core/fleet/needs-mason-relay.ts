@@ -1,8 +1,7 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { appendInboxEntry } from './mason-inbox.js';
 import { ensureDeliveryDir, listNeedsMasonDeliveries, readDelivery, serializeDelivery, writeDelivery, type DeliveryState } from './needs-mason-reply-delivery.js';
 import { listNeedsMason, readNeedsMasonLedger, resolveNeedsMason, type NeedsMasonOptions, type NeedsMasonResolveResult } from './needs-mason-resolve.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /**
  * `deliveryReceipt: 'unrecorded'` means the append succeeded but the receipt could not be
@@ -29,7 +28,7 @@ export async function resolveNeedsMasonWithInbox(
   input: unknown,
   options: NeedsMasonOptions & { appendInbox?: typeof appendInboxEntry } = {},
 ): Promise<NeedsMasonRelayResult> {
-  const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const fields = input !== null && typeof input === 'object' && !Array.isArray(input)
     ? input as Record<string, unknown> : {};
   const id = typeof fields.itemId === 'string' && ITEM_ID.test(fields.itemId) ? fields.itemId : null;
@@ -57,7 +56,7 @@ export type NeedsMasonReplyDeliveryReport =
  * readable; null when the item or the ledger is unknown — never guessed.
  */
 export function readNeedsMasonReplyDeliveries(options: NeedsMasonOptions = {}): NeedsMasonReplyDeliveryReport {
-  const runsDir = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const listing = listNeedsMasonDeliveries(runsDir);
   if (listing.status !== 'ok') return { status: 'unavailable' };
   const ledger = readNeedsMasonLedger({ ...options, runsDir });

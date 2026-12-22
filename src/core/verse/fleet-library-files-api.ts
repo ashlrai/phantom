@@ -4,13 +4,13 @@
  * or full file content, and never reports a failed read as zero files.
  * /items adds the unified Library under the existing bus and media read gates. */
 import { lstat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
 import { sendJson } from '../web/api-http-helpers.js';
 import { listLeaderFiles, type LibraryFile } from '../fleet/library-files.js';
 import { parseLibraryFilter, readLibrary, type LibraryFilter } from '../fleet/library.js';
 import { authorizeLeaderAttachmentRead } from './leader-attachment-read-api.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const VERSE_FLEET_LIBRARY_FILES_PATH = '/api/verse/fleet/library-files';
 
@@ -22,8 +22,6 @@ export interface FleetLibraryFilesApiDeps {
   readLibrary?: typeof readLibrary;
   now?: () => Date;
 }
-
-const defaultRunsDir = (): string => process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 
 /** 'absent' only when the leader directory is plainly not there; any other failure is 'unavailable'. */
 async function leaderState(runsDir: string): Promise<'present' | 'absent' | 'unavailable'> {
@@ -37,7 +35,7 @@ async function leaderState(runsDir: string): Promise<'present' | 'absent' | 'una
 
 export function createFleetLibraryFilesApi(deps: FleetLibraryFilesApiDeps = {}): ApiModule {
   const now = deps.now ?? (() => new Date());
-  const runsDir = deps.runsDir ?? defaultRunsDir();
+  const runsDir = deps.runsDir ?? envRunsDir();
   const list = deps.list ?? listLeaderFiles;
 
   return async (ctx, req, res, path, method) => {

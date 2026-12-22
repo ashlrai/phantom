@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isQueueTier } from '../core/drive/queue-tier.js';
 import { BUS_MIRROR_KNOWN_LANES } from '../core/fleet/bus-mirror-dispatch.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const reasons = ['under 5 fields', 'bad id', 'unknown lane', 'unknown tier', 'repo dir missing', 'prompt missing or outside queue/prompts'] as const;
 type Reason = typeof reasons[number];
@@ -63,7 +64,7 @@ export async function cmdFleetReadyBad(args: string[]): Promise<number> {
     console.error(usage); return 2;
   }
   const json = args[0] === '--json';
-  const root = resolve(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+  const root = resolve(envRunsDir());
   let text: string;
   try { text = await readFile(join(root, 'queue', 'ready.tsv'), 'utf8'); }
   catch {

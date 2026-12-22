@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { admissionStatus } from './admission-status.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface LaunchVitals {
   reason: string | null;
@@ -15,7 +15,7 @@ const DISPATCHER_MAX_AGE_MS = 60_000; // Two 30-second dispatcher ticks.
 
 /** Missing or invalid observations stay unknown; never infer permission to launch. */
 export async function readLaunchVitals(
-  runs = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+  runs = envRunsDir(),
   now = Date.now(),
 ): Promise<LaunchVitals> {
   const [status, guard] = await Promise.all([

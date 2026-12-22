@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
 import { FLEET_RUNS_INBOX_MAX_CHARS } from '../verse/fleet-runs-types.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface OutboxEntry {
   /** Heading wall time, `YYYY-MM-DD HH:MM` ET or ISO; '' when the heading has none. */
@@ -255,7 +255,7 @@ async function readTail(path: string, maxBytes = MAX_READ_BYTES): Promise<{ text
  * `windowed` marks a journal whose file exceeded the tail bound — `entries`
  * is then the newest slice of that journal, never claimed complete. */
 export async function readOutboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: OutboxEntry[]; windowed?: true }> {
-  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? envRunsDir();
   let sourceState: 'healthy' | 'missing' | 'degraded' = 'missing';
   let windowed = false;
   const entries: OutboxEntry[] = [];
@@ -287,7 +287,7 @@ export async function readOutboxEntries(opts: { runsDir?: string; limit?: number
  * `comms.leaderPlanLogPath` config value, then the runs dir.
  */
 export function planLogPath(file?: string, configured?: string): string {
-  return file || process.env.PHANTOM_PLAN_LOG || configured || join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'leader', 'PLAN-LOG.md');
+  return file || process.env.PHANTOM_PLAN_LOG || configured || join(envRunsDir(), 'leader', 'PLAN-LOG.md');
 }
 
 /** Dated replies, oldest first, keeping the newest copy of each text per date. */

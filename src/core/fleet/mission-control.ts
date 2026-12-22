@@ -9,7 +9,6 @@
  */
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { getLaneModelSnapshot } from './lane-models.js';
 import { readingIsFresh } from '../usage/sensor-reading.js';
@@ -35,6 +34,7 @@ import type {
   MissionSourceState,
   MissionSources,
 } from './mission-control-types.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export type {
   MissionControlV1,
@@ -484,7 +484,7 @@ async function readMains(root: string): Promise<{ state: MissionSourceState; mai
 }
 
 function runsRoot(given?: string): string | null {
-  const dir = given ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const dir = given ?? envRunsDir();
   return typeof dir === 'string' && isAbsolute(dir) && !dir.includes('\0') ? dir : null;
 }
 

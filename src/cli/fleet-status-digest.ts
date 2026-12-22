@@ -1,9 +1,8 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { composeOwnerStatusReply, type OwnerStatusDeps } from '../core/agents/owner-status-reply.js';
 import { gatherStatusDigestInput, type StatusDigestSources } from '../core/leader/status-digest-sources.js';
 import { buildStatusDigest } from '../core/leader/status-digest.js';
 import { readOwnerDisplayName } from '../core/owner-display-read.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = 'Usage: ashlr fleet status-digest [--json] [--runs-dir <path>]';
 
@@ -21,7 +20,7 @@ export async function cmdFleetStatusDigest(args: string[], deps: {
     else if (arg === '--runs-dir' && runsDir === undefined && next && !next.startsWith('-')) { runsDir = next; i++; }
     else { console.error(usage); return 2; }
   }
-  const root = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = runsDir ?? envRunsDir();
   const now = (deps.now ?? (() => new Date()))();
   if (json) {
     const [facts, ownerName] = await Promise.all([gatherStatusDigestInput(root, now, deps.sources), readOwnerDisplayName()]);

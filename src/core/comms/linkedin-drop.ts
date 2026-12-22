@@ -13,9 +13,9 @@
  * at most MAX_FILE_BYTES each. Never throws.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export const LINKEDIN_DROP_MAX_FILES = 200;
 export const LINKEDIN_DROP_MAX_FILE_BYTES = 64 * 1024;
@@ -98,7 +98,7 @@ export function linkedInDropDir(runsDir: string): string {
 }
 
 export function readLinkedInDrop(options: LinkedInDropOptions = {}): LinkedInDropResult {
-  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const runsDir = options.runsDir ?? envRunsDir();
   const base = linkedInDropDir(runsDir);
   const inbox = join(base, 'inbox');
   if (!existsSync(inbox)) return { sourceState: 'missing', messages: [], skipped: 0 };

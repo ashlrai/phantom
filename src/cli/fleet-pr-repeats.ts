@@ -1,8 +1,8 @@
 /** Report PR jobs seen more than twice by (job, url) pair in the last N hours. */
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const USAGE = 'Usage: ashlr fleet pr-repeats [--hours N] [--json]';
 const HOUR = 3_600_000;
@@ -20,7 +20,7 @@ export interface FleetPrRepeatsReport {
 
 const text = (v: unknown): string => (typeof v === 'string' && v.trim() ? v.trim() : '');
 const defaultRead: PrRepeatsReader = () =>
-  readFile(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'metrics', 'jobs.jsonl'), 'utf8')
+  readFile(join(envRunsDir(), 'metrics', 'jobs.jsonl'), 'utf8')
     .catch(() => null);
 
 /** Group rows by (job, url) and return those seen more than twice. */

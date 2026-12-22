@@ -1,11 +1,11 @@
 /** Free lane slots held by finished jobs: SIGTERM each observed stray through stopStray (dry run unless --apply). */
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultStrayReaders, readStraySlots, STRAY_ID_PATTERN } from '../core/fleet/stray-slots.js';
 import { stopStray, StrayStopError, type StrayStopDeps } from '../core/fleet/stray-stop.js';
 import { actOnStuckJobs, stuckNote, type StuckActionDeps, type StuckActionResult } from '../core/fleet/running-stuck.js';
 import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const DEFAULT_MAX = 20;
 const usage = `Usage: ashlr fleet stray-stop [--json] [--apply] [--stuck] [--lane NAME ...] [--max N] [--runs-dir DIR]
@@ -50,7 +50,7 @@ export async function cmdFleetStrayStop(args: string[], deps: Partial<StrayStopD
     readStraySlots: deps.readStraySlots ?? (() => readStraySlots(defaultStrayReaders)),
     kill: deps.kill ?? ((pid, signal) => process.kill(pid, signal)),
     now: deps.now ?? (() => new Date()),
-    ledgerFile: deps.ledgerFile ?? join(runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'stray-stops.jsonl'),
+    ledgerFile: deps.ledgerFile ?? join(runsDir ?? envRunsDir(), 'stray-stops.jsonl'),
   };
   const limit = max ?? DEFAULT_MAX;
   let found: StrayStopPlanned[];

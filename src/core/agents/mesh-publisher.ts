@@ -1,5 +1,4 @@
 /** Local metadata only; readers stay side-effect free. No message content or transport. */
-import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { desktopSessions, type DesktopSessionsResult } from '../desktop/desktop-sessions.js';
@@ -11,6 +10,7 @@ import { readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { providerSchema } from './bus-v2-schema.js';
 import { localWriteGate } from './send-gate.js';
 import { publishMeshObservation, readAgentMesh, MESH_FRESH_MS, type MeshObservation } from './mesh.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 type Claim = { agent: string; task: string; seen: number | null; until: number };
 export interface MeshPublisherOptions {
@@ -30,7 +30,7 @@ const taskText = (tasks: string[]) => [...new Set(tasks)].sort().join(', ').slic
 
 export async function publishAgentMesh(options: MeshPublisherOptions = {}) {
   if (options.signal?.aborted || localWriteGate()) return { status: 'held', published: 0, failed: 0 };
-  const now = (options.now ?? Date.now)(), runs = options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const now = (options.now ?? Date.now)(), runs = options.runsDir ?? envRunsDir();
   const fixed = { root: options.root, now: () => now };
   const before = readAgentMesh(fixed), rows: MeshObservation[] = [], sources: Record<string, boolean> = {};
   const add = (source: MeshObservation['source'], agent: string, lane: string, lastSeen: number | null,

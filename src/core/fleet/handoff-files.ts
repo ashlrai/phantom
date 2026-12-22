@@ -1,8 +1,8 @@
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubPrivateText } from '../util/scrub.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 export interface HandoffFile {
   folder: string;
@@ -88,7 +88,7 @@ export interface HandoffReadResult {
 }
 
 export async function readHandoffFiles(
-  root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'),
+  root = envRunsDir(),
   readDir: typeof readdir = readdir,
 ): Promise<HandoffReadResult> {
   const handoff = join(root, 'handoff');

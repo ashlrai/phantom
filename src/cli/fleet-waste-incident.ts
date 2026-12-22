@@ -5,14 +5,14 @@
  * 'duplicate'. Without --apply this is a dry run that writes nothing. Advisory
  * only: no lane target, hold or dispatch file is touched.
  */
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { appendBusInbox } from '../core/fleet/bus-inbox.js';
 import {
   buildWasteIncidentEnvelope, planWasteIncidents, postWasteIncidents, type WasteIncidentPost,
 } from '../core/fleet/waste-incident.js';
 import { readWasteRiskInputs } from '../core/resources/waste-risk-read.js';
 import { projectWasteRisk } from '../core/resources/waste-risk.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet waste-incident [--json] [--apply] [--runs-dir <abs>]
 Without --apply this is a dry run: it prints the incidents it would post and
@@ -48,7 +48,7 @@ export async function cmdFleetWasteIncident(args: string[], deps: Dependencies =
   const nowMs = (deps.now ?? Date.now)();
   let rows;
   try {
-    const inputs = await (deps.read ?? readWasteRiskInputs)(runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), new Date(nowMs).toISOString());
+    const inputs = await (deps.read ?? readWasteRiskInputs)(runsDir ?? envRunsDir(), new Date(nowMs).toISOString());
     rows = inputs.map(projectWasteRisk);
   } catch {
     error('fleet waste-incident: waste-risk evidence unavailable');

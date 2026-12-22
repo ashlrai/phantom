@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseReadyTsv } from '../core/fleet/lane-console.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 export const FLEET_ROUTE_PINS_SCHEMA = 'fleet.route-pins.v1';
 
@@ -103,7 +103,7 @@ export async function cmdFleetRoutePins(args: string[], runsDir?: string): Promi
     return 2;
   }
   const json = args[0] === '--json';
-  const root = runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = runsDir ?? envRunsDir();
   let report: FleetRoutePinsReport;
   try {
     const queue = join(root, 'queue');

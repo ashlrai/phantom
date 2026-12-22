@@ -1,8 +1,8 @@
 import { lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import type { HostLoadReport } from './host-load.js';
+import { envRunsDir } from './dispatch-events-path.js';
 
 /**
  * Who owns the machine's load, by producer, and what the admission guard says about it. Read-only: it reads the
@@ -124,7 +124,7 @@ export function summarizeLoadOwners(report: HostLoadReport, input: LoadOwnerInpu
 }
 
 /** The impure half: admission-ctl.json and each fleet job's log time. Never throws; a missing file is unknown. */
-export function readLoadOwnerInputs(report: HostLoadReport, runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs')): LoadOwnerInputs {
+export function readLoadOwnerInputs(report: HostLoadReport, runsDir = envRunsDir()): LoadOwnerInputs {
   const file = readStableRegularFile(join(runsDir, 'queue', 'admission-ctl.json'), { anchorPath: runsDir, maxFileBytes: 64 * 1024, remainingBytes: 64 * 1024 });
   const logMtimes = new Map<string, number>();
   for (const job of report.groups.find(g => g.id === 'fleet-workers')?.items ?? []) {

@@ -1,5 +1,3 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { postureEvidence } from '../queue/route-explain.js';
 import { readPublishedDevinWeekly, type DevinWeeklyCapacity } from '../devin/weekly-capacity.js';
 import { parseResourceLiveSidecar, readResourceLiveFile, readResourceHistoryFile } from './resource-live/store.js';
@@ -8,6 +6,7 @@ import { planBurnDown } from './resource-live/burn-down.js';
 import { readCustomResources, type CustomResource } from './resource-live/custom.js';
 import { DEVIN_FLASH_EXPIRES_AT, LANE_ALLOWANCE_STALE_MS, RESOURCE_LIVE_ALLOWANCES, type LaneHistory, type ResourceLiveTier, type ResourceLiveUnit } from './resource-live/types.js';
 import { asNonNegativeNumber } from './resource-usage-types.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 type Posture = NonNullable<Awaited<ReturnType<typeof postureEvidence>>>;
 interface LaneAllowanceInputs {
@@ -125,7 +124,7 @@ export function projectLaneAllowance(inputs: LaneAllowanceInputs, nowMs: number)
 }
 
 export async function readLaneAllowance(deps: { runsDir?: string; weeklyFile?: string; nowMs?: number } = {}): Promise<LaneAllowanceSnapshot> {
-  const runs = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runs = deps.runsDir ?? envRunsDir();
   const now = deps.nowMs ?? Date.now();
   const [resourceLive, history, posture, custom] = await Promise.all([readResourceLiveFile(runs), readResourceHistoryFile(runs), postureEvidence(runs), readCustomResources()]);
   const weekly = readPublishedDevinWeekly(now, deps.weeklyFile);

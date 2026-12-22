@@ -1,12 +1,11 @@
 import { appendNeedsMasonLine } from '../core/fleet/needs-mason-append.js';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   applySafariImport, markSafariImportDone, planSafariImport, readSafariImportState, SafariImportStateError,
 } from '../core/fleet/safari-import-ask.js';
 import {
   runSafariImportHelper, SAFARI_IMPORT_HELPER_USAGE, type SafariImportHelperDeps,
 } from '../core/fleet/safari-import-helper.js';
+import { envRunsDir } from '../core/fleet/dispatch-events-path.js';
 
 const usage = `Usage: ashlr fleet safari-import [--json] [--apply | --done] [--runs-dir <dir>]
        ${SAFARI_IMPORT_HELPER_USAGE}
@@ -48,7 +47,7 @@ export async function cmdFleetSafariImport(
     else { console.error(usage); return 2; }
   }
   if (apply && done) { console.error(usage); return 2; }
-  const runsDir = runsDirArg ?? opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const runsDir = runsDirArg ?? opts.runsDir ?? envRunsDir();
   const now = opts.now ?? (() => new Date());
   const print = (plan: string, extra: Record<string, unknown> = {}): void =>
     console.log(json ? JSON.stringify({ plan, ...extra }) : `safari-import: ${plan}${extra.asked ? ' (NEEDS-MASON line added)' : ''}`);

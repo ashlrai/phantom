@@ -29,6 +29,7 @@ import { liveOwnerTransports } from '../comms/owner-live-transport.js';
 import { postOwnerNotice, type OwnerThreadOptions } from '../comms/owner-thread.js';
 import { releaseClaimByEventId } from '../teams/state.js';
 import { createDevinBotAdapter, devinQuota } from './devin-bot-adapter.js';
+import { envRunsDir } from '../fleet/dispatch-events-path.js';
 
 export type QuotaEvidence = { status: 'measured' | 'exhausted'; usedPct: number; resetAt: string | null; asOf: string; source: string }
   | { status: 'unknown'; reason: string; asOf: string | null };
@@ -81,7 +82,7 @@ export interface SeatOptions {
   releaseNode?: (claim: NonNullable<QueueJobV1['claim']>) => boolean;
 }
 const root = (o: SeatOptions) => join(o.home ?? homedir(), '.phantom', 'bots');
-const runs = (o: SeatOptions) => o.runs ?? (o.home ? join(o.home, '.ashlr-runs') : process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
+const runs = (o: SeatOptions) => o.runs ?? (o.home ? join(o.home, '.ashlr-runs') : envRunsDir());
 const fleet = (o: SeatOptions) => o.fleetRoot ?? (o.home ? join(o.home, '.ashlr', 'fleet') : coordinationRoot());
 function ownerOptions(o: SeatOptions): OwnerThreadOptions {
   if (o.ownerOptions) return o.ownerOptions;
