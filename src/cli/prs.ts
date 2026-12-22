@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { refuseUsage } from './errors.js';
 import { withScratchRepo } from '../core/fleet/dirty-landed-inspect.js';
 import { defaultGitRunner } from '../core/verse/git-ops.js';
 
@@ -120,16 +121,21 @@ export async function inspectTriage(dir: string, remote: string, row: TriageHead
 export async function cmdPrs(args: string[]): Promise<number> {
   if (args[0] === 'arm-sweep') return (await import('./prs-arm-sweep.js')).cmdPrsArmSweep(args.slice(1));
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
-  if (args.shift() !== 'triage') { console.error(usage); return 2; }
+  const argv = [...args];
+  if (args.shift() !== 'triage') return refuseUsage('prs', argv, usage);
   let repo = 'ashlrai/phantom', limit = 100, json = false;
   while (args.length) {
     const arg = args.shift();
     if (arg === '--json' && !json) json = true;
     else if (arg === '--repo') repo = args.shift() ?? '';
     else if (arg === '--limit') { const value = args.shift() ?? ''; limit = /^\d+$/.test(value) ? Number(value) : 0; }
-    else { console.error(usage); return 2; }
+    else return refuseUsage('prs', argv, usage);
   }
-  if (!/^ashlrai\/[A-Za-z0-9_.-]+$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..') || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 || !json) { console.error(usage); return 2; }
+  if (!/^ashlrai\/[A-Za-z0-9_.-]+$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..') || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 || !json) {
+    return refuseUsage('prs', argv, usage, { reason: !json ? '`phm prs triage` prints JSON only. Run `phm prs triage --json`.'
+      : !Number.isSafeInteger(limit) || limit < 1 || limit > 10000 ? '--limit takes a whole number from 1 to 10000, e.g. `phm prs triage --limit 100 --json`.'
+      : '--repo takes an ashlrai repository as owner/name, e.g. `phm prs triage --repo ashlrai/phantom --json`.' });
+  }
   const list = await run(tmpdir(), 'gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(limit), '--json', 'number,headRefName,headRefOid,baseRefName,mergeable,statusCheckRollup,createdAt']);
   if (!ok(list)) { console.error('prs triage: GitHub read failed'); return 1; }
   try {
