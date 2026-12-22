@@ -420,7 +420,10 @@ Every Fabric component follows the M53/M240 contract:
 | `cfg.foundry.fabric?.semanticDiffCache` | `false` | L2 for diffs disabled |
 | `cfg.foundry.learnedRouting` | `false` | exact opt-in; off/absent → empty map → sort no-op (M240 existing) |
 | `cfg.foundry.intelligence` | absent | M53 recommendRoute not called (existing) |
-| `ASHLR_FABRIC_DISABLE=1` | — | Hard-disables all Fabric at the process level |
+
+There is no process-level environment switch: no code reads `ASHLR_FABRIC_DISABLE`,
+so turn Fabric off with the config flags above. `semanticDiffCache` is also not
+implemented yet; semantic reuse of diffs stays off.
 
 ### Never-throw + safe-fallback everywhere
 
