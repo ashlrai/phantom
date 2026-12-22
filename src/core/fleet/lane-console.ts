@@ -79,7 +79,6 @@ import { laneHealthFor, type LaneHealth } from './lane-badge.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { parseStarvedState, readStarved, STARVED_STATE_FILE, type StarvedRead } from './lane-starved.js';
 import { KNOWN_STATUSES, readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
-import { readLedgerTail } from '../router/outcomes.js';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { budgetTimestamp } from './resource-reset-evidence.js';
 
@@ -975,6 +974,9 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   let mergeWindowGap = false;
   try {
     const ledgerBytes = options.ledgerBytes ?? MAX_LEDGER_FILE_BYTES;
+    // router/outcomes.ts is ~6k lines and the readers of this module's pure
+    // parsers (parseReadyTsv) never touch the ledger: load it on first read.
+    const { readLedgerTail } = await import('../router/outcomes.js');
     const ledgers = await Promise.all([
       readLedgerTail(join(queueDir, 'jobs.jsonl'), ledgerBytes),
       readLedgerTail(join(dirname(queueDir), 'metrics', 'jobs.jsonl'), ledgerBytes),

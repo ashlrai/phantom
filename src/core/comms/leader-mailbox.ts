@@ -11,7 +11,6 @@ import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { acceptLocalMailboxOnce } from './local-mailbox-receipts.js';
 import { appendInboxEntry } from '../fleet/mason-inbox.js';
 import { createLeaderNetwork } from '../agents/leader-network.js';
-import { readLeaderNetworkConfig } from '../agents/leader-network-runtime.js';
 
 export const OWNER_THREAD_CLAIM_KEY = 'queue:RQ-COMMS-UNIFIED-1';
 export const OWNER_THREAD_ID = 'owner';
@@ -85,6 +84,8 @@ export function createLeaderMailbox(options: { runsDir: string; configDir?: stri
           }
           return { status: 'unavailable' as const, reason: 'Leader inbox is unavailable.' };
         }
+        // Loaded on first delivery: the runtime drags the leader network graph.
+        const { readLeaderNetworkConfig } = await import('../agents/leader-network-runtime.js');
         const sources = readLeaderNetworkConfig({ configDir: options.configDir, runsDir: options.runsDir });
         const channel = ownerChannelToBus(message.channel);
         const network = createLeaderNetwork({
