@@ -111,6 +111,15 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect(files.size).toBeLessThan(230);
   });
 
+  it('keeps the disk census graph off the fleet CLI handler', () => {
+    // formatFleetStatus renders a disk report; only the call-time scan reads wt-census.
+    const { files } = startupClosure(['src/cli/fleet.ts']);
+    expect(files).toContain('src/core/fleet/disk-attribution-format.ts');
+    for (const scan of ['src/core/fleet/disk-attribution.ts', 'src/core/fleet/wt-census.ts', 'src/core/fleet/wt-audit.ts']) {
+      expect(files, `${scan} is a static import of the fleet handler again`).not.toContain(scan);
+    }
+  });
+
   it('keeps the drop-job writer graph and zod off phm doctor', () => {
     const { files, packages } = startupClosure(['src/cli/index.ts', 'src/cli/doctor-init.ts']);
     expect(files).toContain('src/core/doctor.ts');
