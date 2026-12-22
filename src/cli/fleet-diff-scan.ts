@@ -63,5 +63,5 @@ export async function cmdFleetDiffScan(args: string[]): Promise<number> {
   }
   if (!seen.has('--json')) { console.error(USAGE); return 2; }
   try { console.log(JSON.stringify(readDiffScan(dir))); return 0; }
-  catch { console.error('Could not read the git diff. Choose a worktree with a HEAD commit.'); return 1; }
+  catch { console.error('Could not read the git diff. Fix: run it inside a git worktree that has a commit (`git -C <dir> rev-parse HEAD`), or pass `--dir <worktree>`.'); return 1; }
 }

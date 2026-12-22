@@ -42,10 +42,10 @@ export async function cmdFleetGmailTriage(args: string[]): Promise<number> {
       }
     } else { console.error('Invalid arguments.'); return 2; }
   }
-  if (!dir) { console.error('Missing --dir.'); return 2; }
+  if (!dir) { console.error('Missing --dir. Pass the folder of .eml files, for example `--dir ~/Mail/inbox`.'); return 2; }
   let inbox;
   try { inbox = readEmlInboxDetailed(dir, scan === undefined ? undefined : { limit: scan }); }
-  catch { console.error('Mail directory is missing or unreadable.'); return 2; }
+  catch { console.error('Mail directory is missing or unreadable. Fix: check the --dir path exists (`ls <dir>`) and is readable, then retry.'); return 2; }
   const { messages, scope } = inbox;
   const classifications = messages.map(message => classifyGmailHeuristic(message));
   // pollGmailBridge rejects batches over 100; scan wider by polling bounded slices of the same selection.

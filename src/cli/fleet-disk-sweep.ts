@@ -124,7 +124,7 @@ export async function cmdFleetDiskSweep(args: string[], deps: FleetDiskSweepDeps
   }
   if (historyCount !== undefined) {
     if (flags.has('--force') || flags.has('--apply') || flags.has('--log')) {
-      console.error('error: --history cannot be combined with --force, --apply or --log');
+      console.error('error: --history only reads the log, so it cannot be combined with --force, --apply or --log. Fix: run `phm fleet disk-sweep --history <n>` on its own.');
       return 2;
     }
     try {
@@ -137,7 +137,7 @@ export async function cmdFleetDiskSweep(args: string[], deps: FleetDiskSweepDeps
       else if (lines.length) process.stdout.write(lines.join('\n') + '\n');
       return 0;
     } catch {
-      console.error('error: could not read disk sweep history');
+      console.error('error: could not read the disk sweep history. Fix: check the log under ASHLR_RUNS_DIR (default ~/.ashlr-runs/queue) is readable and each line is JSON, then retry.');
       return 1;
     }
   }
@@ -184,7 +184,7 @@ export async function cmdFleetDiskSweep(args: string[], deps: FleetDiskSweepDeps
       const { generatedAt, apply: applied, freeGb: free, swept: didSweep, freedGb: freed, steps: results } = view;
       await appendFile(logPath(), JSON.stringify({ generatedAt, apply: applied, freeGb: free, swept: didSweep, freedGb: freed, steps: results }) + '\n');
     } catch {
-      console.error('error: could not write disk sweep log');
+      console.error('error: could not write the disk sweep log. Fix: free space (`df -h`) and check ASHLR_RUNS_DIR (default ~/.ashlr-runs) is writable.');
       logFailed = true;
     }
   }

@@ -23,7 +23,7 @@ export async function cmdFleetCiPlan(args: string[]): Promise<void> {
   try { entries = await readdir(folder, { withFileTypes: true }); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    console.error('Workflow folder is missing.');
+    console.error('No .github/workflows folder here. Fix: run from the repository root (`cd <your-repo>`), then retry.');
     process.exitCode = 2;
     return;
   }

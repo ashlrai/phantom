@@ -664,6 +664,16 @@ describe('daemon valid flags remain supported', () => {
     expect(result.stderr).toContain('Service uninstall failed: launchctl bootout exited 5');
     expect(result.stderr).toContain('`phm daemon service-status`, then retry `phm daemon uninstall`');
   });
+
+  it('explains a permission-denied uninstall with a Fix line', async () => {
+    effects.uninstall.mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', path: '/Library/LaunchDaemons/x.plist' }));
+
+    const result = await capture(['uninstall']);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Service uninstall failed: EACCES: permission denied');
+    expect(result.stderr).toContain('Fix: ');
+  });
 });
 
 describe('daemon install authority boundary', () => {

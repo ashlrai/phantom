@@ -67,7 +67,7 @@ export async function cmdEstates(args: string[]): Promise<number> {
     } else if (arg === '--repo') {
       repoId = args[++i];
       if (!repoId) {
-        console.error(json ? JSON.stringify({ error: 'Missing value for --repo' }) : 'Missing value for --repo');
+        console.error(json ? JSON.stringify({ error: 'Missing value for --repo' }) : 'Missing value for --repo. Pass a repo id, for example `phm estates --repo owner/name` (run `phm estates` to list ids).');
         return 2;
       }
     } else if (arg.startsWith('-')) {

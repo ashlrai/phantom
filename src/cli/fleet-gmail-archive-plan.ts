@@ -31,10 +31,10 @@ export async function cmdFleetGmailArchivePlan(args: string[]): Promise<number> 
       else if (arg === '--target') target = Number(value); else scan = Number(value);
     } else { console.error('Invalid arguments.'); return 2; }
   }
-  if (!dir) { console.error('Missing --dir.'); return 2; }
+  if (!dir) { console.error('Missing --dir. Pass the folder of .eml files, for example `--dir ~/Mail/inbox`.'); return 2; }
   let read;
   try { read = readEmlInboxDetailed(dir, { limit: scan }); }
-  catch { console.error('Mail directory is missing or unreadable.'); return 2; }
+  catch { console.error('Mail directory is missing or unreadable. Fix: check the --dir path exists (`ls <dir>`) and is readable, then retry.'); return 2; }
   const messages = read.messages;
   const plan = archivePlan(messages, messages.map(m => classifyGmailHeuristic(m)), target);
   const chosen = new Set(plan.archiveCandidates);
