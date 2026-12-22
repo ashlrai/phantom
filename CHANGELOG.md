@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.32 |
-| Latest dated changelog release (2026-12-22) | 4.0.32 |
+| Source package | 4.0.33 |
+| Latest dated changelog release (2026-12-22) | 4.0.33 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,25 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.33](https://github.com/ashlrai/phantom/compare/v4.0.32...v4.0.33) (2026-12-22)
-
-
-### Changes
-
-* **RQ-LF-DEADCODE-PHANTOM-1221221268:** RQ-LF-DEADCODE-PHANTOM-1221221268 ([#14801](https://github.com/ashlrai/phantom/issues/14801)) ([1cc6082](https://github.com/ashlrai/phantom/commit/1cc6082f995e799309d8860a16f7096c55e5c299))
-* **RQ-LF-DEADCODE-PHANTOM-1221221882:** RQ-LF-DEADCODE-PHANTOM-1221221882 ([#14805](https://github.com/ashlrai/phantom/issues/14805)) ([74ae2f5](https://github.com/ashlrai/phantom/commit/74ae2f5d76f3d921bbf047c16efd48c119ecabd3))
-* **RQ-LF-DEADCODE-PHANTOM-1221224838:** RQ-LF-DEADCODE-PHANTOM-1221224838 ([#14808](https://github.com/ashlrai/phantom/issues/14808)) ([f283356](https://github.com/ashlrai/phantom/commit/f2833563ae140935a9cb6c2a542b4e13c1214bfa))
-* **RQ-LF-DOCSTRUTH-PHANTOM-122122333:** RQ-LF-DOCSTRUTH-PHANTOM-122122333: docs truth pass ([#14809](https://github.com/ashlrai/phantom/issues/14809)) ([5a90a9b](https://github.com/ashlrai/phantom/commit/5a90a9b0b35b5aa6c552bde5a3e7372ed367d8d6))
-* **RQ-LF-ERRMSG-PHANTOM-122121445:** RQ-LF-ERRMSG-PHANTOM-122121445 ([#14798](https://github.com/ashlrai/phantom/issues/14798)) ([94a4aa3](https://github.com/ashlrai/phantom/commit/94a4aa315e8a5ca80ea4d4d87ee86c09a09f46a9))
-* **RQ-LF-ERRMSG-PHANTOM-1221215319:** RQ-LF-ERRMSG-PHANTOM-1221215319: phantom errmsg ([#14802](https://github.com/ashlrai/phantom/issues/14802)) ([72213f8](https://github.com/ashlrai/phantom/commit/72213f87010f3cf6848c5186805ef4560b3763cc))
-* **RQ-LF-ERRMSG-PHANTOM-1221221575:** RQ-LF-ERRMSG-PHANTOM-1221221575 ([#14804](https://github.com/ashlrai/phantom/issues/14804)) ([b8fa414](https://github.com/ashlrai/phantom/commit/b8fa41448c4cc7e709ca87210ed2761508c6acb7))
-* **RQ-LF-TESTGAP-PHANTOM-1221222496:** RQ-LF-TESTGAP-PHANTOM-1221222496 ([#14803](https://github.com/ashlrai/phantom/issues/14803)) ([acf7647](https://github.com/ashlrai/phantom/commit/acf76471a4e3b978b3278c1b20344df921f75338))
-* **RQ-LF-TESTGAP-PHANTOM-1221230152:** RQ-LF-TESTGAP-PHANTOM-1221230152 ([#14811](https://github.com/ashlrai/phantom/issues/14811)) ([4b0226f](https://github.com/ashlrai/phantom/commit/4b0226f697a8f865d25d7c2da722aed8f7be8638))
-* **RQ-PHX-DECISIONSFIRSTFAILC1718:** RQ-PHX-DECISIONSFIRSTFAILC1718 ([#14800](https://github.com/ashlrai/phantom/issues/14800)) ([daafc83](https://github.com/ashlrai/phantom/commit/daafc830637e077d426dee492045d97123aa99cf))
-* **RQ-PHX-MACHINESFIRSTFAILC1717:** RQ-PHX-MACHINESFIRSTFAILC1717 ([#14797](https://github.com/ashlrai/phantom/issues/14797)) ([7f11f58](https://github.com/ashlrai/phantom/commit/7f11f58b6c47b268a4627f5ad5ccb564613f64fd))
-* **RQ-PHX-ORCHESTRATIONSTALEC1719:** RQ-PHX-ORCHESTRATIONSTALEC1719 ([#14806](https://github.com/ashlrai/phantom/issues/14806)) ([9400c6b](https://github.com/ashlrai/phantom/commit/9400c6bf2970837552c7575c6e7cb30cc084fba0))
-* **RQ-PHX-SLACKTRACESTALEC1720:** RQ-PHX-SLACKTRACESTALEC1720 ([#14810](https://github.com/ashlrai/phantom/issues/14810)) ([2ace939](https://github.com/ashlrai/phantom/commit/2ace939f8f2248b89c1d9defecad64f7bd84d454))
 
 ## [Unreleased]
 
@@ -266,6 +247,25 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.33] - 2026-12-22
+
+
+### Changes
+
+* **RQ-LF-DEADCODE-PHANTOM-1221221268:** RQ-LF-DEADCODE-PHANTOM-1221221268 ([#14801](https://github.com/ashlrai/phantom/issues/14801)) ([1cc6082](https://github.com/ashlrai/phantom/commit/1cc6082f995e799309d8860a16f7096c55e5c299))
+* **RQ-LF-DEADCODE-PHANTOM-1221221882:** RQ-LF-DEADCODE-PHANTOM-1221221882 ([#14805](https://github.com/ashlrai/phantom/issues/14805)) ([74ae2f5](https://github.com/ashlrai/phantom/commit/74ae2f5d76f3d921bbf047c16efd48c119ecabd3))
+* **RQ-LF-DEADCODE-PHANTOM-1221224838:** RQ-LF-DEADCODE-PHANTOM-1221224838 ([#14808](https://github.com/ashlrai/phantom/issues/14808)) ([f283356](https://github.com/ashlrai/phantom/commit/f2833563ae140935a9cb6c2a542b4e13c1214bfa))
+* **RQ-LF-DOCSTRUTH-PHANTOM-122122333:** RQ-LF-DOCSTRUTH-PHANTOM-122122333: docs truth pass ([#14809](https://github.com/ashlrai/phantom/issues/14809)) ([5a90a9b](https://github.com/ashlrai/phantom/commit/5a90a9b0b35b5aa6c552bde5a3e7372ed367d8d6))
+* **RQ-LF-ERRMSG-PHANTOM-122121445:** RQ-LF-ERRMSG-PHANTOM-122121445 ([#14798](https://github.com/ashlrai/phantom/issues/14798)) ([94a4aa3](https://github.com/ashlrai/phantom/commit/94a4aa315e8a5ca80ea4d4d87ee86c09a09f46a9))
+* **RQ-LF-ERRMSG-PHANTOM-1221215319:** RQ-LF-ERRMSG-PHANTOM-1221215319: phantom errmsg ([#14802](https://github.com/ashlrai/phantom/issues/14802)) ([72213f8](https://github.com/ashlrai/phantom/commit/72213f87010f3cf6848c5186805ef4560b3763cc))
+* **RQ-LF-ERRMSG-PHANTOM-1221221575:** RQ-LF-ERRMSG-PHANTOM-1221221575 ([#14804](https://github.com/ashlrai/phantom/issues/14804)) ([b8fa414](https://github.com/ashlrai/phantom/commit/b8fa41448c4cc7e709ca87210ed2761508c6acb7))
+* **RQ-LF-TESTGAP-PHANTOM-1221222496:** RQ-LF-TESTGAP-PHANTOM-1221222496 ([#14803](https://github.com/ashlrai/phantom/issues/14803)) ([acf7647](https://github.com/ashlrai/phantom/commit/acf76471a4e3b978b3278c1b20344df921f75338))
+* **RQ-LF-TESTGAP-PHANTOM-1221230152:** RQ-LF-TESTGAP-PHANTOM-1221230152 ([#14811](https://github.com/ashlrai/phantom/issues/14811)) ([4b0226f](https://github.com/ashlrai/phantom/commit/4b0226f697a8f865d25d7c2da722aed8f7be8638))
+* **RQ-PHX-DECISIONSFIRSTFAILC1718:** RQ-PHX-DECISIONSFIRSTFAILC1718 ([#14800](https://github.com/ashlrai/phantom/issues/14800)) ([daafc83](https://github.com/ashlrai/phantom/commit/daafc830637e077d426dee492045d97123aa99cf))
+* **RQ-PHX-MACHINESFIRSTFAILC1717:** RQ-PHX-MACHINESFIRSTFAILC1717 ([#14797](https://github.com/ashlrai/phantom/issues/14797)) ([7f11f58](https://github.com/ashlrai/phantom/commit/7f11f58b6c47b268a4627f5ad5ccb564613f64fd))
+* **RQ-PHX-ORCHESTRATIONSTALEC1719:** RQ-PHX-ORCHESTRATIONSTALEC1719 ([#14806](https://github.com/ashlrai/phantom/issues/14806)) ([9400c6b](https://github.com/ashlrai/phantom/commit/9400c6bf2970837552c7575c6e7cb30cc084fba0))
+* **RQ-PHX-SLACKTRACESTALEC1720:** RQ-PHX-SLACKTRACESTALEC1720 ([#14810](https://github.com/ashlrai/phantom/issues/14810)) ([2ace939](https://github.com/ashlrai/phantom/commit/2ace939f8f2248b89c1d9defecad64f7bd84d454))
 
 ## [4.0.32] - 2026-12-22
 
