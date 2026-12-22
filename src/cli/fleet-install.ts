@@ -19,7 +19,7 @@ export async function cmdFleetInstall(args: string[]): Promise<number> {
     else console.log(report.summary);
     return report.gaps.length ? 1 : 0;
   } catch {
-    console.error(flags.has('--json') ? JSON.stringify({ schema: 'fleet.install.v1', error: 'Cannot prepare bundle; check origin/master, manifest and output directory.' }) : 'Cannot prepare bundle; check origin/master, manifest and output directory.');
+    console.error(flags.has('--json') ? JSON.stringify({ schema: 'fleet.install.v1', error: 'Cannot prepare the install bundle. Check that `git fetch origin master` works inside --repo, that the manifest exists there, and that --bin points at a writable folder (`ls -ld <bin>`).' }) : 'Cannot prepare the install bundle. Check that `git fetch origin master` works inside --repo, that the manifest exists there, and that --bin points at a writable folder (`ls -ld <bin>`).');
     return 2;
   }
 }

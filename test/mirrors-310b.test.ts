@@ -598,7 +598,7 @@ describe('ashlr mirror CLI', () => {
       io.restore();
     }
     expect(JSON.parse(listOut)).toEqual([]);
-    expect(JSON.parse(refusalOut)).toEqual({ ok: false, reason: 'not a GitHub owner/name: ../etc' });
+    expect(JSON.parse(refusalOut)).toEqual({ ok: false, reason: 'not a GitHub owner/name: ../etc (write it as owner/name, e.g. `phm mirror add ashlrai/phantom`)' });
     expect(JSON.parse(unknownOut)).toEqual({ ok: false, reason: 'unknown mirror command: frobnicate' });
     expect(io.err()).toBe('');
     expect(existsSync(fleetMirrorsRoot())).toBe(false);

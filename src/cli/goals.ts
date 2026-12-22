@@ -367,7 +367,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
 
   const core = await importCore();
   if (!core) {
-    return failCli('goals command requires the M28 core (src/core/goals/*).', 1);
+    return failCli('the goals module could not be loaded, so this Phantom install looks incomplete or out of date. Run `phm update` (from a source checkout: `npm ci && npm run build`).', 1);
   }
 
   if (parsed.sub === 'repair-timestamps') {
@@ -428,7 +428,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
     case 'add': {
       const objective = parsed.arg1;
       if (!objective || objective.trim().length === 0) {
-        return failCli('add requires an objective string.', 2);
+        return failCli('add requires an objective, e.g. `phm goals add "ship the v2 importer"`.', 2);
       }
 
       // ENROLLMENT-SCOPING (M25 lesson): resolve() + isEnrolled()-check --project
@@ -448,7 +448,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
 
       const creation = core.createGoalIfAbsent(objective.trim(), { project });
       if (creation.status === 'failed') {
-        return failCli('goal creation persistence failed.', 1);
+        return failCli('the goal could not be saved to ~/.ashlr/goals. Check the folder is writable with `ls -ld ~/.ashlr/goals` and that the disk has space (`phm disk`), then retry.', 1);
       }
       const goal = creation.goal;
       if (parsed.json) {
@@ -499,7 +499,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
     case 'show': {
       // READ-ONLY.
       const id = parsed.arg1;
-      if (!id) return failCli('show requires a goal id.', 2);
+      if (!id) return failCli('show requires a goal id, e.g. `phm goals show <goal-id>` (see ids with `phm goals list`).', 2);
       const goal = core.loadGoal(id);
       if (!goal) {
         return goalNotFound(id);
@@ -535,7 +535,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
     // ─────────────────────────────────────────────────────────────────────
     case 'plan': {
       const id = parsed.arg1;
-      if (!id) return failCli('plan requires a goal id.', 2);
+      if (!id) return failCli('plan requires a goal id, e.g. `phm goals plan <goal-id>` (see ids with `phm goals list`).', 2);
       const goal = core.loadGoal(id);
       if (!goal) {
         return goalNotFound(id);
@@ -626,7 +626,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
     // ─────────────────────────────────────────────────────────────────────
     case 'advance': {
       const id = parsed.arg1;
-      if (!id) return failCli('advance requires a goal id.', 2);
+      if (!id) return failCli('advance requires a goal id, e.g. `phm goals advance <goal-id>` (see ids with `phm goals list`).', 2);
       const goal = core.loadGoal(id);
       if (!goal) {
         return goalNotFound(id);
@@ -775,7 +775,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
     case 'pause':
     case 'resume': {
       const id = parsed.arg1;
-      if (!id) return failCli(`${parsed.sub} requires a goal id.`, 2);
+      if (!id) return failCli(`${parsed.sub} requires a goal id, e.g. \`phm goals ${parsed.sub} <goal-id>\` (see ids with \`phm goals list\`).`, 2);
       const updated = parsed.sub === 'pause'
         ? core.pauseMilestone(id, parsed.arg2)
         : core.resumeMilestone(id, parsed.arg2);
@@ -792,7 +792,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
     case 'skip': {
       const id = parsed.arg1;
       const milestoneId = parsed.arg2;
-      if (!id || !milestoneId) return failCli('skip requires a goal id and a milestone id.', 2);
+      if (!id || !milestoneId) return failCli('skip requires a goal id and a milestone id, e.g. `phm goals skip <goal-id> <milestone-id>` (see them with `phm goals show <goal-id>`).', 2);
       const updated = core.skipMilestone(id, milestoneId);
       if (!updated) return failCli(`goal or milestone not found: ${id} / ${milestoneId}\n       List goal ids and milestones with \`phm goals list\`.`, 1);
       if (parsed.json) out(JSON.stringify(updated, null, 2));
@@ -808,7 +808,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
       const id = parsed.arg1;
       const orderedIds = parsed.positionals.slice(1);
       if (!id || orderedIds.length === 0) {
-        return failCli('reorder requires a goal id and at least one milestone id.', 2);
+        return failCli('reorder requires a goal id and at least one milestone id, e.g. `phm goals reorder <goal-id> <milestone-id>...` (see them with `phm goals show <goal-id>`).', 2);
       }
       const updated = core.reorderMilestones(id, orderedIds);
       if (!updated) {
@@ -829,7 +829,7 @@ export async function cmdGoals(args: string[]): Promise<number> {
       // STEERABLE: remove a goal record entirely. Pure local FS delete under
       // ~/.ashlr/goals — never touches a user repo, never applies a proposal.
       const id = parsed.arg1;
-      if (!id) return failCli('delete requires a goal id.', 2);
+      if (!id) return failCli('delete requires a goal id, e.g. `phm goals delete <goal-id>` (see ids with `phm goals list`).', 2);
       const goal = core.loadGoal(id);
       if (!goal) {
         return goalNotFound(id);

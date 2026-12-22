@@ -29,7 +29,7 @@ export async function cmdQueueDupcheck(args: string[]): Promise<number> {
   if (stats) {
     if (rest.length || gate || flags !== 1 + (json ? 1 : 0)) return usage();
     const s = await readDupcheckStats(defaultRunsDir());
-    if (!s) return fail('The dupcheck record (metrics/dupcheck.jsonl) could not be read, so the counts are unknown.');
+    if (!s) return fail('The dupcheck record (metrics/dupcheck.jsonl) could not be read, so the counts are unknown. Rows are appended by `phm queue dupcheck --gate`; if the file exists but is unreadable, check its permissions with `ls -l metrics/dupcheck.jsonl` in the runs folder.');
     console.log(json ? JSON.stringify(s) : dupcheckStatsLines(s).join('\n'));
     return 0;
   }

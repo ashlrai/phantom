@@ -723,7 +723,7 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
     console.log(json ? JSON.stringify(result, null, 2) : result.inbox.entries.map(entry => `${entry.at} ${entry.text}`).join('\n') || 'No inbox entries yet.');
     return 0;
   } catch {
-    console.error(json ? JSON.stringify({ error: 'leader-unavailable' }) : 'Leader state is unavailable.');
+    console.error(json ? JSON.stringify({ error: 'leader-unavailable' }) : 'Leader state could not be read, so nothing was changed. Run `phm doctor` to check the Phantom home folder, then retry `phm leader show`.');
     return 1;
   }
 }
@@ -855,7 +855,7 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
       console.log(json ? JSON.stringify(result) : `${result.posted.length} replies posted; ${result.skipped.length} skipped. Source: ${result.sourceState}. Uncertain: ${result.unknown.length}.${result.windowed ? ' Plan-log tail truncated — older replies may sit unposted.' : ''}`);
       return result.sourceState === 'unknown' || result.unknown.length ? 1 : 0;
     } catch {
-      console.error(json ? JSON.stringify({ error: 'leader-replies-unavailable' }) : 'Leader replies are unavailable.');
+      console.error(json ? JSON.stringify({ error: 'leader-replies-unavailable' }) : 'Leader replies could not be read, so nothing was posted. Run `phm doctor` to check the Phantom home folder, then retry `phm leader replies`.');
       return 1;
     }
   }

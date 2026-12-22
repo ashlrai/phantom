@@ -112,9 +112,9 @@ export async function cmdBets(argv: string[], deps: BetsCliDeps = {}): Promise<n
           const file = rest[fromAt + 1];
           if (!file || file.startsWith('--') || rest.some((a, i) => i !== fromAt && i !== fromAt + 1 && a !== '--gate' && a !== '--json')) return fail(BETS_USAGE);
           let text: string;
-          try { text = readFileSync(file, 'utf8'); } catch { return fail(`Cannot read the prompt file ${JSON.stringify(file)}.`); }
+          try { text = readFileSync(file, 'utf8'); } catch { return fail(`Cannot read the prompt file ${JSON.stringify(file)}. Check the path with \`ls -l ${file}\` and pass an existing file, e.g. \`--from-prompt ./prompt.txt\`.`); }
           goal = goalFromPrompt(text);
-          if (!goal) return fail('No task found: the prompt needs a line after "verbatim:" like "<id> (<tags>): <task>".');
+          if (!goal) return fail('No task found: the prompt needs a line after "verbatim:" like "<id> (<tags>): <task>". Or skip the file and pass the task directly as arguments.');
         } else {
           goal = rest.filter(a => a !== '--json' && a !== '--gate').join(' ').trim();
           if (!goal || rest.some(a => a.startsWith('--') && a !== '--json' && a !== '--gate')) return fail(BETS_USAGE);

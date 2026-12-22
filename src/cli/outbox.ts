@@ -37,7 +37,7 @@ export async function cmdOutbox(args: string[], deps: OutboxFromLogDeps & { plan
     console.log(json ? JSON.stringify(result) : line(result));
     return result.status === 'unreadable' ? 1 : 0;
   } catch {
-    console.error(json ? JSON.stringify({ error: 'outbox-unavailable' }) : 'The outbox could not be written.');
+    console.error(json ? JSON.stringify({ error: 'outbox-unavailable' }) : 'The outbox could not be written. Run `phm doctor` to check the Phantom home folder and disk space, then retry `phm outbox from-log`.');
     return 1;
   }
 }

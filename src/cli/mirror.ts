@@ -212,15 +212,15 @@ export async function runMirrorCli(args: string[]): Promise<number> {
     case 'path': {
       const [name] = parsed.positional;
       const identity = mirrors.parseNameWithOwner(name);
-      if (!identity) return fail('mirror path needs <owner/name>');
+      if (!identity) return fail('mirror path needs a repo, e.g. `phm mirror path owner/name` (list yours with `phm mirror list`)');
       print(mirrors.mirrorPathFor(identity.nameWithOwner));
       return 0;
     }
 
     case 'add': {
       const [name, extra] = parsed.positional;
-      if (!name || extra) return fail('mirror add needs exactly one <owner/name>');
-      if (!mirrors.parseNameWithOwner(name)) return fail(`not a GitHub owner/name: ${name}`);
+      if (!name || extra) return fail('mirror add needs exactly one repo, e.g. `phm mirror add owner/name`');
+      if (!mirrors.parseNameWithOwner(name)) return fail(`not a GitHub owner/name: ${name} (write it as owner/name, e.g. \`phm mirror add ashlrai/phantom\`)`);
       const result = await mirrors.ensureMirror({ nameWithOwner: name, base: parsed.base });
       if (parsed.json) printJson(result);
       else renderSync(result);
@@ -232,9 +232,9 @@ export async function runMirrorCli(args: string[]): Promise<number> {
       const names = parsed.all
         ? mirrors.listMirrors().map((row) => row.nameWithOwner)
         : parsed.positional;
-      if (names.length === 0) return fail(parsed.all ? 'no mirrors to sync' : 'mirror sync needs <owner/name>... or --all');
+      if (names.length === 0) return fail(parsed.all ? 'no mirrors to sync; add one first with `phm mirror add owner/name`' : 'mirror sync needs one or more repos or --all, e.g. `phm mirror sync owner/name` or `phm mirror sync --all`');
       const invalid = names.find((name) => !mirrors.parseNameWithOwner(name));
-      if (invalid) return fail(`not a GitHub owner/name: ${invalid}`);
+      if (invalid) return fail(`not a GitHub owner/name: ${invalid} (write it as owner/name; list yours with \`phm mirror list\`)`);
       const results: MirrorSyncResult[] = [];
       // Sequential on purpose: a manual sync is not latency-critical, and it
       // keeps the output in the order Mason asked for.
@@ -247,8 +247,8 @@ export async function runMirrorCli(args: string[]): Promise<number> {
     case 'remove':
     case 'rm': {
       const [name, extra] = parsed.positional;
-      if (!name || extra) return fail('mirror remove needs exactly one <owner/name>');
-      if (!mirrors.parseNameWithOwner(name)) return fail(`not a GitHub owner/name: ${name}`);
+      if (!name || extra) return fail('mirror remove needs exactly one repo, e.g. `phm mirror remove owner/name` (list yours with `phm mirror list`)');
+      if (!mirrors.parseNameWithOwner(name)) return fail(`not a GitHub owner/name: ${name} (write it as owner/name, e.g. \`phm mirror add ashlrai/phantom\`)`);
       const result = await mirrors.removeMirror(name, { force: parsed.force });
       if (parsed.json) printJson(result);
       else print(`${result.ok ? green('removed') : red('refused')} ${name}: ${result.reason}`);
