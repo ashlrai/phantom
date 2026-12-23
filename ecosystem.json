@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-22T16:43:14.253Z",
+  "asOf": "2026-12-23T16:35:50.700Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
     "stars": 58,
     "commits": 27662,
-    "forks": 32
+    "forks": 35
   },
   "repos": [
     {
@@ -18,24 +18,24 @@
       "forks": 6,
       "commits": 15844,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-22T07:29:04Z"
+      "pushedAt": "2026-12-22T16:43:17Z"
     },
     {
       "repo": "phantom-secrets",
       "url": "https://github.com/ashlrai/phantom-secrets",
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
       "stars": 20,
-      "forks": 5,
+      "forks": 6,
       "commits": 1821,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-22T05:02:26Z"
+      "pushedAt": "2026-12-23T12:42:50Z"
     },
     {
       "repo": "locus",
       "url": "https://github.com/ashlrai/locus",
       "description": "Identity plane for coding agents: wrong account, impossible. Multi-account MCP/CLI bindings so agents never act in the wrong tenant. Works with Phantom: phm.dev",
       "stars": 4,
-      "forks": 2,
+      "forks": 3,
       "commits": 1365,
       "defaultBranch": "main",
       "pushedAt": "2026-12-22T04:49:24Z"
@@ -45,7 +45,7 @@
       "url": "https://github.com/ashlrai/lexicon",
       "description": "A personal lexicon for voice-to-agents. One YAML file of the words speech-to-text gets wrong, applied everywhere your voice lands: MCP, Claude Code, the browser, macOS.",
       "stars": 3,
-      "forks": 6,
+      "forks": 7,
       "commits": 1589,
       "defaultBranch": "main",
       "pushedAt": "2026-12-22T04:46:39Z"
@@ -78,7 +78,7 @@
       "forks": 5,
       "commits": 2174,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-22T04:33:32Z"
+      "pushedAt": "2026-12-22T17:27:31Z"
     },
     {
       "repo": "ashlr-core-efficiency",
@@ -98,7 +98,7 @@
       "forks": 1,
       "commits": 160,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-19T17:17:45Z"
+      "pushedAt": "2026-12-23T14:17:45Z"
     },
     {
       "repo": "homebrew-phantom",
