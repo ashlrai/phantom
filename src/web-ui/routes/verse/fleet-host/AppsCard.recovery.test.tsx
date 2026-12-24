@@ -31,9 +31,9 @@ it('shows recovered age without retry', async () => {
   expect(await screen.findByText('recovered · 2m ago')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Retry recovery/ })).not.toBeInTheDocument();
 });
-it('unreadable recovery has a quiet fallback', async () => {
+it('unreadable recovery says unknown', async () => {
   serve('failed', true); render(<AppsCard visible />);
-  expect(await screen.findByText('no recovery recorded')).toBeInTheDocument();
+  expect(await screen.findByText('recovery unknown')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Retry recovery/ })).not.toBeInTheDocument();
 });
 it('locked controls cannot send an ensure request', async () => {

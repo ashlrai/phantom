@@ -13,3 +13,7 @@ export function appRecoveryRow(raw: unknown, app: string, now = Date.now()): Rec
   const canRetry = row.outcome === 'failed' || row.outcome === 'gave-up';
   return { label: labels[row.outcome]!, tone: canRetry ? 'warning' : row.outcome === 'recovered' ? 'success' : 'muted', ageText, canRetry };
 }
+/** The recovery read itself failed and nothing earlier was kept: say so rather than claiming none was recorded. */
+export function unknownRecoveryRow(): RecoveryRow {
+  return { label: 'recovery unknown', tone: 'muted', ageText: '', canRetry: false };
+}
