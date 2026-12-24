@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.33 |
-| Latest dated changelog release (2026-12-22) | 4.0.33 |
+| Source package | 4.0.34 |
+| Latest dated changelog release (2026-12-22) | 4.0.34 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -247,6 +247,14 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.34] - 2026-12-22
+
+
+### Changes
+
+* **RQ-LF-ERRMSG-PHANTOM-122123221:** RQ-LF-ERRMSG-PHANTOM-122123221 ([#14817](https://github.com/ashlrai/phantom/issues/14817)) ([1d170a9](https://github.com/ashlrai/phantom/commit/1d170a9cce9e7154355bf7e6c2aeb08126319af2))
+* **RQ-LF-TESTGAP-PHANTOM-1221230766:** RQ-LF-TESTGAP-PHANTOM-1221230766: testgap ([#14816](https://github.com/ashlrai/phantom/issues/14816)) ([7fd467d](https://github.com/ashlrai/phantom/commit/7fd467d6e3adb3bd3cf27b3b2fc18fa8454751cb))
 
 ## [4.0.33] - 2026-12-22
 
