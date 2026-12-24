@@ -100,7 +100,7 @@ export async function runCommsLeaderNetworkCli(
   if (parsed === null) { console.error(usage); return 2; }
   const result = (deps.read ?? readCommsLeaderNetwork)(parsed);
   if (result.sourceState === 'unavailable') {
-    console.error(json ? JSON.stringify({ error: 'leader-network-unavailable' }) : 'Leader network state is unavailable.');
+    console.error(json ? JSON.stringify({ error: 'leader-network-unavailable' }) : 'Leader network state could not be read. Run `phm doctor` to check the Phantom home folder, then retry the same command.');
     return 1;
   }
   if (frame !== undefined) {

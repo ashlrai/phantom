@@ -109,7 +109,7 @@ function resolveRepo(wiki: WikiModule, arg: string | undefined): { repo: string 
   if (arg === undefined) {
     const cwd = process.cwd();
     const hit = enrolled.find((r) => cwd === r || cwd.startsWith(r + path.sep));
-    return hit ? { repo: hit } : { error: 'Not inside an enrolled repo — pass a repo path or name, or --all.' };
+    return hit ? { repo: hit } : { error: 'The current folder is not inside an enrolled repo. Pass a repo path or name after the verb (e.g. `phm wiki build <repo>`), use --all, or enroll this repo with `phm enroll add <repo-path>`.' };
   }
   const abs = path.resolve(arg);
   const byPath = enrolled.find((r) => r === abs);

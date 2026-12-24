@@ -97,7 +97,6 @@ async function cmdSpendBudget(args: string[]): Promise<number> {
     else console.log(`${read.source}: ${read.policy.entries.map((entry) => `${entry.provider} ${entry.period} $${entry.usd}`).join(', ') || 'no entries'}`);
     return 0;
   }
-  if (command !== 'set') return fail('Expected budget get or set');
   const provider = flag(args, '--provider');
   const period = flag(args, '--period');
   const usdText = flag(args, '--usd');
@@ -118,6 +117,6 @@ async function cmdSpendBudget(args: string[]): Promise<number> {
     return 0;
   } catch (error) {
     if (error instanceof SpendBudgetOwnerError) return fail(error.message);
-    return fail('Spend budget was not changed');
+    return fail('Spend budget was not changed: the budget file could not be written. Check the Phantom home folder with `phm doctor` and free disk space (`phm disk`), then retry.');
   }
 }

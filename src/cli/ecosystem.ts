@@ -239,7 +239,7 @@ async function runChangelog(parsed: ParsedEcosystemArgs): Promise<number> {
   if (parsed.write) {
     const repoRoot = nearestRepoRoot(process.cwd());
     if (repoRoot === null) {
-      return failCli('--write requires running inside a repository checkout');
+      return failCli('--write saves the changelog into the repository, but this folder is not inside a git checkout. Run `cd <your-repo>` first, or drop --write to print it to the terminal.');
     }
     const markdownPath = join(repoRoot, ECOSYSTEM_CHANGELOG_MARKDOWN_PATH);
     const jsonPath = join(repoRoot, ECOSYSTEM_CHANGELOG_JSON_PATH);

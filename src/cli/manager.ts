@@ -203,7 +203,7 @@ export async function cmdManager(args: string[]): Promise<number> {
 
   const cfg = await loadCfg();
   if (!cfg) {
-    process.stderr.write(red('error: ') + 'failed to load config.\n');
+    process.stderr.write(red('error: ') + 'could not load the Phantom config, so the manager pass did not run. Check it with `phm doctor`, or rebuild the default with `phm init`.\n');
     return 1;
   }
 
