@@ -78,6 +78,7 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { SELF_TICK_HISTORY } from '../fleet/self-tick-last.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { parseSelfTickJournal } from './self-tick-backlog.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the fold produces at most one cell per kind. */
 export const EMPTY_STOP_BACKLOG_MAX_ITEMS = 4;
@@ -174,9 +175,6 @@ export interface EmptyStopCell {
   /** True when the self-tick journal tail was truncated: tick counts are lower bounds. */
   lowerBound: boolean;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate the action record against the writer's parseState

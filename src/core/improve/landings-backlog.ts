@@ -119,6 +119,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is six kinds at most. */
 export const LANDINGS_BACKLOG_MAX_ITEMS = 6;
@@ -205,9 +206,6 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded single-line text in the writer's identity shapes; '' never qualifies. */
 function boundedText(value: unknown, re: RegExp): value is string {

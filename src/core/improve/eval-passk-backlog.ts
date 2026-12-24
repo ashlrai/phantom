@@ -130,6 +130,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit: at most one per evidence axis. */
 export const EVAL_PASSK_MAX_ITEMS = 3;
@@ -254,9 +255,6 @@ export interface EvalPassKEvidence {
   /** Definite unmeasured-run count powering the stale axis: skips + failures + fragments + torn tail. */
   tailUnmeasured: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** A non-negative safe integer, the shape every recorded count takes. */
 function nonNegativeInt(value: unknown): value is number {

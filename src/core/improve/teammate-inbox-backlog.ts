@@ -97,6 +97,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { classifyTeammateIntent } from '../comms/imessage-teammate-inbox.js';
 import { isTeammateTaskPeer } from '../comms/imessage-teammate-tasks.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; intent cells are bounded by the worker's closed vocabulary. */
 export const TEAMMATE_INBOX_BACKLOG_MAX_ITEMS = 8;
@@ -165,9 +166,6 @@ export interface TeammateInboxMarkerRow {
   answeredRowid: number;
   atMs: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

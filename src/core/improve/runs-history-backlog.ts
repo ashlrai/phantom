@@ -95,6 +95,7 @@ import { isAbsolute, join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the lane set is bounded by the fleet's lane table. */
 export const RUNS_HISTORY_MAX_ITEMS = 8;
@@ -172,8 +173,6 @@ export interface RunsHistoryParse {
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const isCountOrNull = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
 

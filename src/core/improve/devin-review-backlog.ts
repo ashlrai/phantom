@@ -94,6 +94,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { devinHome, PR_REVIEW_JOURNAL_MAX_BYTES } from '../devin/store.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cell space is three outcomes plus oversize. */
 export const DEVIN_REVIEW_BACKLOG_MAX_ITEMS = 6;
@@ -167,9 +168,6 @@ const OUTCOMES = new Set(['requested', 'triggered', 'failed', 'quota-exhausted']
 const TERMINAL_OUTCOMES = new Set(['triggered', 'failed', 'quota-exhausted']);
 /** parseDevinPrReview's closed review-status vocabulary — the only values a 'triggered' row's status can carry. */
 const REVIEW_STATUSES = new Set(['pending', 'running', 'completed', 'errored', 'cancelled', 'skipped']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded no-control text: the writer's identity fields never carry control characters. */
 function boundedText(value: unknown, max: number): value is string {

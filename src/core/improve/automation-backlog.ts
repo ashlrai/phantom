@@ -95,6 +95,7 @@ import {
   AUTOMATION_LANES,
   AUTOMATION_REPO_PATTERN,
 } from '../automations/types.js';
+import { isRecord } from '../util/is-record.js';
 import { KILL_REASON, NO_GRANT_REASON } from '../automations/lanes.js';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
@@ -176,9 +177,6 @@ const LANES = new Set<string>(AUTOMATION_LANES);
 const GLOBAL_HOLD_REASONS = new Set([`Waiting: ${KILL_REASON}`, `Waiting: ${NO_GRANT_REASON}`]);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Bounded no-control text: the writer's identity fields never carry control characters. */
 function boundedText(value: unknown, max: number): value is string {

@@ -101,6 +101,7 @@ import { ashlrHome, CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '.
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended action cells. */
 export const AGENT_ACTIONS_BACKLOG_MAX_ITEMS = 12;
@@ -205,9 +206,6 @@ export interface AgentActionRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Journal-recorded strings are untrusted text; flatten runs of whitespace before use. */
 function flatText(value: string): string {

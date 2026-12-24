@@ -80,6 +80,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; at most one verdict per kind per host. */
 export const TUNABLES_COUNT_MAX_ITEMS = 8;
@@ -195,9 +196,6 @@ export interface TunablesCountRow {
 // ---------------------------------------------------------------------------
 // Parse — schema-tagged JSONL rows only, structurally valid fields only
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const nonNegativeIntOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;

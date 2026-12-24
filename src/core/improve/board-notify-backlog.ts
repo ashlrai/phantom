@@ -81,6 +81,7 @@ import {
   boardNotifyAttemptsPath,
   boardNotifyDir,
 } from '../fleet/work-board-notify.js';
+import { isRecord } from '../util/is-record.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -158,9 +159,6 @@ export interface BoardNotifyAttempt {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const boundedNonEmpty = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.trim() !== '' && value.length <= max;

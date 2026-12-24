@@ -89,6 +89,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the two adverse cell kinds bound the cells. */
 export const RELEASE_TAMPER_BACKLOG_MAX_ITEMS = 4;
@@ -255,9 +256,6 @@ export function parseReleaseTamperJournal(text: string): { lines: ReleaseTamperL
 // ---------------------------------------------------------------------------
 // Status doc — the writer's atomic per-run detail snapshot
 // ---------------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const nonNegativeOrNull = (value: unknown): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;

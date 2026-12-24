@@ -79,6 +79,7 @@ import { resolveDropJobRoot } from '../fleet/drop-job-writer.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { changeRequestStatusPath, readRequestPrs, type ChangeRequestPr } from '../verse/change-request.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; the cap bounds the open-ended surface×class set. */
 export const CHANGE_REQUEST_BACKLOG_MAX_ITEMS = 10;
@@ -125,9 +126,6 @@ export interface ChangeRequestRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Pure: validate one parsed journal line against validStatusRow's contract —

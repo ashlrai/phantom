@@ -61,6 +61,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; (kind, subject) cells are bounded by ask-kind diversity. */
 export const ASKS_BACKLOG_MAX_ITEMS = 8;
@@ -128,9 +129,6 @@ export interface AskLedgerRow {
   /** The typed decision on approval/credit-decision rows ('yes' | 'no' | 'later'), else ''. */
   decision: string;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

@@ -81,6 +81,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; seat and work cells are both naturally bounded. */
 export const BOT_HANDOFF_MAX_ITEMS = 8;
@@ -146,9 +147,6 @@ const SEAT_ID_RE = /^[a-z][a-z0-9-]{1,23}$/;
 const WORK_KINDS: ReadonlySet<string> = new Set(['node-job', 'bus-claim']);
 const MAX_REF_CHARS = 1024;
 const MAX_CONTEXT_CHARS = 512;
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // Control characters can never appear in a claim key, job id or seat
 // context the writer journals; a field carrying one is a foreign or

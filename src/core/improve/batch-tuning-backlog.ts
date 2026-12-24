@@ -98,6 +98,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The writer's schema literal (batcher.TUNING_SCHEMA). */
 export const BATCH_TUNING_SCHEMA = 'dispatchd.batch-tuning.v1';
@@ -193,9 +194,6 @@ export interface BatchTuningCell {
   firstAdverseMs: number;
   lastAdverseMs: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** Epoch seconds → epoch ms, refusing non-finite, non-positive and unit-confused values. */
 function epochSecondsToMs(value: unknown): number | null {

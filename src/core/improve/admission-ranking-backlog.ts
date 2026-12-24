@@ -90,6 +90,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerFile } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /**
  * Freshness bound on `at`. dispatchd's candidate pass runs every
@@ -170,9 +171,6 @@ export interface RankingSnapshot {
   /** Entries that failed the writer's contract and were skipped. */
   malformed: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const isNonNegInt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0;

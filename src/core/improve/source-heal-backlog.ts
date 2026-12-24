@@ -78,6 +78,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { findSource, realProbe, repairLogPath, type WorktreeProbe } from '../worktree-doctor.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; only three event kinds can ever recur, so the cap is slack. */
 export const SOURCE_HEAL_BACKLOG_MAX_ITEMS = 6;
@@ -141,9 +142,6 @@ export interface SourceHealRow {
 }
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const isEvent = (value: unknown): value is SourceHealEvent =>
   typeof value === 'string' && (SOURCE_HEAL_EVENTS as readonly string[]).includes(value);

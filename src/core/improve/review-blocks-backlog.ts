@@ -72,6 +72,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { cleanText, RETRO_ID_PATTERN, RETRO_REPO_PATTERN } from '../learn/retro/store.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; repo cells stay well under this. */
 export const REVIEW_BLOCKS_BACKLOG_MAX_ITEMS = 8;
@@ -128,9 +129,6 @@ export interface ReviewBlockRow {
   /** The outcome's own clock: the tracker's observedAt, canonical ISO. */
   atMs: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * The producer's nightlyIdentifier rule (extract.ts): the pattern bound

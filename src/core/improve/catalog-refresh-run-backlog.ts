@@ -135,6 +135,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit: at most one per evidence axis. */
 export const CATALOG_REFRESH_RUN_MAX_ITEMS = 3;
@@ -248,9 +249,6 @@ export interface CatalogRefreshRunEvidence {
   /** Consecutive newest completed refreshes that applied catalog mutations. */
   appliedStreak: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 

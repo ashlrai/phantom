@@ -115,6 +115,7 @@ import { CLOUD_REPO_PATTERN, FLEET_REPO_NAME, fleetRepoName } from '../cloud/sto
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { isRecord } from '../util/is-record.js';
 
 /** Items one call may emit; cells are per-key/per-lane/per-check/per-stage plus two file-level ones. */
 export const BOTTLENECK_BACKLOG_MAX_ITEMS = 8;
@@ -255,9 +256,6 @@ export interface BottleneckRow {
   /** eo_ping.stale === true on this row, with the pending ping's recorded fields when present. */
   eoStale: { ageHours: number | null; reasons: string[] } | null;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
