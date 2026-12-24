@@ -10,6 +10,8 @@ Phantom is an open-source workbench for running coding agents, coordinating a fl
 
 **Ecosystem:** Phantom is the hub. Separately installed companions add secrets (phantom-secrets), token-efficient agent tools (ashlr-plugin), identity scoping (Locus), vocabulary (lexicon), Markdown review (ashlr-md) and backend provisioning (ashlr-stack). See [companion setup](COMPANIONS.md) and the [ecosystem map](https://github.com/ashlrai/phantom/blob/master/docs/ECOSYSTEM-MAP.md).
 
+[Spool](https://github.com/ashlrai/spool) is another open-source engineering workbench from AshlrAI for coordinating coding agents, models and computers.
+
 | Start here | What you will do |
 | --- | --- |
 | [Quickstart](QUICKSTART.md#open-verse) | Install the CLI, open the console and check one resource. |
