@@ -21,9 +21,13 @@ export interface LandedClosesReport {
   rows: LandedCloseRow[] | null;
 }
 
-/** Same resolution the sibling fleet APIs use: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
+/**
+ * Same resolution the sibling fleet APIs use: ASHLR_RUNS_DIR, else ~/.ashlr-runs.
+ * A blank override counts as unset: an empty root would make every read
+ * relative to the current directory.
+ */
 export function defaultRunsDir(): string {
-  return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  return process.env.ASHLR_RUNS_DIR?.trim() || join(homedir(), '.ashlr-runs');
 }
 
 /** Reads the last 256 KiB; a missing file is known with zero counts, any other failure is unknown. Never throws. */

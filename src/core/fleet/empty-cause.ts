@@ -84,7 +84,7 @@ export interface LedgerRow { row: Record<string, unknown>; id: string; lane: str
 /**
  * jobs.jsonl field dialects, the same sets dispatchd `_vc_pick`,
  * metrics/loop and queue/job-outcomes accept: job ids take
- * job|job_id|jobId|id, the lane alias pool and timestamps
+ * job|job_id|jobId|id, the lane aliases pool and arm, and timestamps
  * ts|timestamp|at|time|mergedAt|closedAt|recordedAt|updatedAt. `at` stays
  * the row's own stamp in dialect order — consumers that need the PR's own
  * mergedAt read that field themselves (merge-latency, throughput).
@@ -97,7 +97,7 @@ const TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recor
  * dispatchd `_vc_pick`, metrics/loop and queue/job-outcomes: the event name
  * takes event|type|kind ('published' folds to 'publish'), the terminal
  * phase/state takes phase|state|outcome|status|result|conclusion, and the PR
- * link takes url|pr_url|prUrl|pr. Reconciler rows keep a publish-shaped event
+ * link takes url|pr_url|prUrl|pr|html_url. Reconciler rows keep a publish-shaped event
  * while carrying the terminal phase, so the phase — not the event name — is
  * the authoritative outcome signal.
  */
@@ -160,12 +160,12 @@ export function ledgerStateTokens(row: Record<string, unknown>): string[] {
   return out;
 }
 
-/** First PR-link string across url|pr_url|prUrl|pr. */
+/** First PR-link string across url|pr_url|prUrl|pr|html_url. */
 export function ledgerPrUrl(row: Record<string, unknown>): string | null {
   return pickString(row, URL_KEYS);
 }
 
-/** Lane across lane|pool — the same pair ledgerRows already normalizes into LedgerRow.lane. */
+/** Lane across lane|pool|arm, the same aliases ledgerRows already normalizes into LedgerRow.lane. */
 export function ledgerLane(row: Record<string, unknown>): string | null {
   return pickString(row, LANE_KEYS);
 }
