@@ -105,6 +105,33 @@ describe('getFleetTruth', () => {
     expect(page).toBe(2); expect(truth.mergeCountState).toBe('ok'); expect(truth.merged).toHaveLength(101);
   });
 
+  it('requests pages 2..N together once page 1 states the total', async () => {
+    const pageRows = (page: number, n: number) => Array.from({ length: n }, (_, i) => searchRow('ashlrai/phantom', (page - 1) * 100 + i + 1, ET_MIDNIGHT + i * 1000));
+    let inFlight = 0; let peak = 0; const asked: string[] = [];
+    const truth = await getFleetTruth(ET_MIDNIGHT, { nowMs: NOW, fresh: true, gh: async (args) => {
+      const page = Number(args.at(-1)!.slice('page='.length)); asked.push(`page=${page}`);
+      inFlight++; peak = Math.max(peak, inFlight);
+      await new Promise(resolve => setTimeout(resolve, page === 2 ? 20 : 1)); // page 3 answers first
+      inFlight--;
+      return response(pageRows(page, page === 3 ? 50 : 100), 250);
+    }, ledgerMerges: () => [], runsDir: noRunsDir });
+    expect(asked).toEqual(['page=1', 'page=2', 'page=3']);
+    expect(peak).toBe(2);
+    expect(truth.mergeCountState).toBe('ok'); expect(truth.merged).toHaveLength(250);
+    expect(new Set(truth.merged.map(row => row.number)).size).toBe(250);
+  });
+
+  it('stops at the first failed page in page order even when a later page succeeded', async () => {
+    const pageRows = (page: number) => Array.from({ length: 100 }, (_, i) => searchRow('ashlrai/phantom', (page - 1) * 100 + i + 1, ET_MIDNIGHT + i * 1000));
+    const truth = await getFleetTruth(ET_MIDNIGHT, { nowMs: NOW, fresh: true, gh: async (args) => {
+      const page = Number(args.at(-1)!.slice('page='.length));
+      if (page === 2) throw new Error('page unavailable');
+      return response(pageRows(page), 300);
+    }, ledgerMerges: () => [], runsDir: noRunsDir });
+    expect(truth.mergeCountState).toBe('unavailable');
+    expect(truth.merged.map(row => row.number).sort((a, b) => a - b)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+  });
+
   it('marks the search cap incomplete even when all ten pages arrive', async () => {
     let page = 0;
     const truth = await getFleetTruth(ET_MIDNIGHT, { nowMs: NOW, fresh: true, gh: async () => {

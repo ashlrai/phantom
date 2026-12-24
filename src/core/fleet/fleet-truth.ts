@@ -174,13 +174,22 @@ async function readGhMerges(sinceMs: number, nowMs: number, gh: GhRunner, fresh:
   const rows: GhRow[] = []; const seen = new Set<string>(); let total: number | undefined; let received = 0;
   let complete = true; let truncated = false;
   const deadline = monotonicNow() + GH_TIMEOUT_MS;
+  const query = `q=${repos.length ? repos.map(repo => `repo:${repo}`).join(' ') : `user:${FLEET_OWNER}`} is:pr is:merged merged:${key}..${new Date(nowMs).toISOString()}`;
+  const fetchPage = async (page: number): Promise<unknown> => {
+    const remaining = Math.floor(deadline - monotonicNow());
+    if (!Number.isFinite(remaining) || remaining < 1) throw new Error('merge search deadline');
+    return JSON.parse(await gh(['api', 'search/issues', '-X', 'GET', '-f', query,
+      '-f', 'per_page=100', '-f', `page=${page}`], { timeoutMs: Math.min(GH_TIMEOUT_MS, remaining) }));
+  };
+  // Page 1 states total_count, so pages 2..N are requested together (each
+  // gh search round trip is 1-2 s; serial pages made `phm status --json`
+  // wait for every one in turn). They are still checked strictly in page
+  // order below: a failed or short page stops the walk exactly where the
+  // serial loop stopped, and rows from earlier pages are kept.
+  let pending: Array<Promise<unknown>> = [];
   try {
     for (let page = 1; page <= 10; page++) {
-      const remaining = Math.floor(deadline - monotonicNow());
-      if (!Number.isFinite(remaining) || remaining < 1) throw new Error('merge search deadline');
-      const raw: unknown = JSON.parse(await gh(['api', 'search/issues', '-X', 'GET', '-f',
-        `q=${repos.length ? repos.map(repo => `repo:${repo}`).join(' ') : `user:${FLEET_OWNER}`} is:pr is:merged merged:${key}..${new Date(nowMs).toISOString()}`,
-        '-f', 'per_page=100', '-f', `page=${page}`], { timeoutMs: Math.min(GH_TIMEOUT_MS, remaining) }));
+      const raw: unknown = page === 1 ? await fetchPage(1) : await pending[page - 2];
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid merge search');
       const result = raw as Record<string, unknown>;
       if (!Number.isSafeInteger(result['total_count']) || Number(result['total_count']) < 0 ||
@@ -209,6 +218,13 @@ async function readGhMerges(sinceMs: number, nowMs: number, gh: GhRunner, fresh:
       if (received === count) break;
       if (result['items'].length !== 100) { complete = false; break; }
       if (page === 10) { truncated = true; complete = false; }
+      if (page === 1) {
+        const pages = Math.min(10, Math.ceil(count / 100));
+        pending = Array.from({ length: pages - 1 }, (_, i) => fetchPage(i + 2));
+        // A page the walk never reaches (an earlier one failed) must not
+        // surface as an unhandled rejection.
+        for (const request of pending) request.catch(() => undefined);
+      }
     }
     const entry = { at: nowMs, rows, truncated, complete: complete && received === total };
     if (!fresh && entry.complete) ghCache.set(key, entry);
