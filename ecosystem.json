@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-24T16:28:11.807Z",
+  "asOf": "2026-12-25T16:33:05.958Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
-    "stars": 58,
-    "commits": 27668,
+    "stars": 59,
+    "commits": 27669,
     "forks": 35
   },
   "repos": [
@@ -18,7 +18,7 @@
       "forks": 6,
       "commits": 15845,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-24T01:36:05Z"
+      "pushedAt": "2026-12-24T16:28:14Z"
     },
     {
       "repo": "phantom-secrets",
@@ -28,7 +28,7 @@
       "forks": 6,
       "commits": 1822,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-24T01:35:32Z"
+      "pushedAt": "2026-12-24T19:34:25Z"
     },
     {
       "repo": "locus",
@@ -54,7 +54,7 @@
       "repo": "ashlr-md",
       "url": "https://github.com/ashlrai/ashlr-md",
       "description": "An open-source, AI-native Markdown app for macOS, Windows, and Linux. Open any .md and it's instantly beautiful, with free on-device AI and agent (MCP) integration.",
-      "stars": 7,
+      "stars": 8,
       "forks": 3,
       "commits": 2569,
       "defaultBranch": "main",
@@ -76,9 +76,9 @@
       "description": "Token-efficiency plugin for Claude Code and Codex: MCP tools and hooks that replace high-volume Read/Grep/Edit/Bash calls with compact equivalents, powered by @ashlr/core-efficiency.",
       "stars": 5,
       "forks": 5,
-      "commits": 2174,
+      "commits": 2175,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-23T17:06:48Z"
+      "pushedAt": "2026-12-25T13:53:47Z"
     },
     {
       "repo": "ashlr-core-efficiency",
