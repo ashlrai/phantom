@@ -7,7 +7,7 @@ import { isAbsolute, join } from 'node:path';
 import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLeaveCommand, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
-import { allocatableMemoryHeadroom, assessNodeCapacity, type NodeCapacity } from '../core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, assessNodeCapacity, readHostCpu, type NodeCapacity } from '../core/drive/nodes/capacity.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -3363,7 +3363,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // ContributorReadiness and never gates nextStep. join and leave never
   // run it.
   const capacity = v === 'status'
-    ? (deps.capacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskFreeBytes)))()
+    ? (deps.capacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskFreeBytes, false, { readCpu: readHostCpu })))()
     : undefined;
   // status alone also derives the next step and the full blocker list:
   // contributorNextStep/contributorBlockers name from the same verdicts the

@@ -88,10 +88,11 @@ describe('muse isolated light slice', () => {
     expect(report.completions[0]?.nodeId).toBe('other-node');
   });
 
-  it('adds two light slots without changing provider capacity or pressure floors', () => {
+  it('keeps the light profile inside the 8 GB one-slot admission and every pressure floor', () => {
     const memory = { freePercent: 60, swapGb: 0, pressureLevel: 1 as const };
-    expect(assessNodeCapacity(8 * 1024 ** 3, memory, 30e9).slots).toBe(4);
-    expect(assessNodeCapacity(8 * 1024 ** 3, memory, 30e9, true).slots).toBe(2);
+    expect(assessNodeCapacity(8 * 1024 ** 3, memory, 30e9).slots).toBe(1);
+    expect(assessNodeCapacity(8 * 1024 ** 3, memory, 30e9, true).slots).toBe(1);
+    expect(assessNodeCapacity(16 * 1024 ** 3, memory, 30e9, true).slots).toBe(2);
     expect(assessNodeCapacity(8 * 1024 ** 3, { ...memory, pressureLevel: 2 }, 30e9, true).slots).toBe(0);
     expect(assessNodeCapacity(8 * 1024 ** 3, memory, 19e9, true).slots).toBe(0);
     expect(assessNodeCapacity(8 * 1024 ** 3, null, 30e9, true).slots).toBe(0);

@@ -80,6 +80,18 @@ describe('phm node measure', () => {
       capacity: { hostId: 'node-one', ramBytes: 16 * GIB, slots: 11, held: null, sampledAtMs: 42 } });
   });
 
+  it('carries the plain-words admission reason beside the sample under --json only', async () => {
+    const lines = capture();
+    const held: NodeCapacity = { ramBytes: 8 * GIB, slots: 0, held: 'memory-pressure', reason: 'muse: swap 8.5 GB used (ceiling 4 GB), refusing' };
+    expect(await cmdNodeMeasure(['--json'], deps(held))).toBe(0);
+    expect(lastJson(lines)).toMatchObject({ capacity: { held: 'memory-pressure', slots: 0 }, reason: 'muse: swap 8.5 GB used (ceiling 4 GB), refusing' });
+    expect(await cmdNodeMeasure([], deps(held))).toBe(0);
+    expect(isNodeCapacity(JSON.parse(lines.at(-1)!))).toBe(true);
+    const cpu: NodeCapacity = { ramBytes: 8 * GIB, slots: 0, held: 'cpu-pressure', reason: 'muse: load 17.9 on 8 cores (ceiling 1.5 per core), refusing' };
+    expect(await cmdNodeMeasure(['--json'], deps(cpu))).toBe(1);
+    expect(lastJson(lines).error.message).toContain('muse: load 17.9 on 8 cores');
+  });
+
   it('refuses unknown arguments as usage, with the envelope under --json', async () => {
     const lines = capture();
     expect(await cmdNodeMeasure(['--bogus', '--json'], deps(ready))).toBe(2);

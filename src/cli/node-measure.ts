@@ -49,9 +49,12 @@ export async function cmdNodeMeasure(args: string[], deps: NodeMeasureDeps = {})
   catch { return fail('Node capacity measurement failed.', 'Check that this node can read its own memory, disk and process tables, then retry.', 'error', 1); }
   const report = nodeBeatCapacity(capacity, { ...(deps.host ? { host: deps.host } : {}), ...(deps.now ? { now: deps.now } : {}) });
   if (!report.sample) {
-    return fail(`This node cannot report a capacity sample (held: ${report.held}).`,
+    return fail(`This node cannot report a capacity sample (held: ${capacity.reason ?? report.held}).`,
       'Omit --capacity on the beat and pass --slots 0 if the node should hold admission; the sample schema cannot express this hold.', 'held', 1);
   }
-  console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'measure', readOnly: true, capacity: report.sample }) : JSON.stringify(report.sample));
+  // The admission reason rides beside the sample in the --json envelope only:
+  // the bare output is pasted into --capacity, whose schema has no reason.
+  console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'measure', readOnly: true, capacity: report.sample,
+    ...(capacity.reason ? { reason: capacity.reason } : {}) }) : JSON.stringify(report.sample));
   return 0;
 }

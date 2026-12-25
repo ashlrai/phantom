@@ -10,7 +10,7 @@ vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs
 vi.mock('../src/core/drive/script-bridge.js', () => ({ checkDriveExecutable: ports.check }));
 vi.mock('../src/core/drive/nodes/pool-host.js', () => ({ callPool: ports.call }));
 vi.mock('../src/core/drive/nodes/capacity.js', () => ({ readNodeCapacity: ports.capacity,
-  nodeRamSlots: () => 4, sampleHostStats: ports.hostStats }));
+  nodeSlotBudget: () => 4, sampleHostStats: ports.hostStats }));
 vi.mock('../src/core/drive/nodes/host-slots.js', () => ({ hostSlots: () => ({ acquire: ports.acquire }) }));
 vi.mock('../src/core/drive/nodes/provider-binary.js', async original => ({ ...await original<typeof import('../src/core/drive/nodes/provider-binary.js')>(),
   resolveProviderBinary: (provider: string) => `/usr/local/bin/${provider}` }));
@@ -86,7 +86,7 @@ describe('multi-Mac worker lifecycle', () => {
     ports.spawn.mockReturnValueOnce(child).mockReturnValueOnce(second);
     const result = runNodeWorker({ ...config, node: 'muse', owner: 'ashlr' }, '/reviewed/runner', true);
     await Promise.resolve();
-    expect(ports.capacity).toHaveBeenCalledWith(true);
+    expect(ports.capacity).toHaveBeenCalledWith(true, expect.objectContaining({ node: 'muse' }));
     expect(ports.spawn).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(3000);
     const beats = ports.call.mock.calls.filter(c => c[1] === 'beat');

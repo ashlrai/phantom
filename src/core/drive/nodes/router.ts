@@ -2,7 +2,8 @@ import { scrubSecrets } from '../../util/scrub.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { capSpellSuggestions } from './cap-suggest.js';
 import { isVersionCap } from './phm-version.js';
-import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
+import { admissionPolicy, admitNode, pressureFromHostStats, type AdmissionPolicy, type NodeAdmission } from './admission.js';
+import { isHostStats, isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
 
 /** Load added per claim a node already holds or is planned to receive (permille). */
@@ -12,6 +13,25 @@ export const NODE_OFFLINE_MS = 300_000;
 /** Missing or old heartbeat evidence never admits new work. */
 export function nodeCanAcceptWork(node: NodeRecord, now: number): boolean {
   return node.expiresAt > now && node.heartbeatAt > 0 && node.heartbeatAt <= now && now - node.heartbeatAt < NODE_OFFLINE_MS;
+}
+
+/** Beat telemetry older than this is not evidence of the host's pressure now. */
+const HOST_STATS_FRESH_MS = 120_000;
+
+/**
+ * Whole-host admission (admission.ts) over a node's latest beat telemetry:
+ * free memory, disk and load per core, counting every process on the host,
+ * not only the ones Phantom started. Swap and kernel pressure are not in the
+ * beat; the node's own measurement carries those through its advertised
+ * slots and capacity hold. Null when the record has no fresh telemetry (a
+ * node that never sent host stats keeps its advertised slots as the only
+ * gate). This is the router's backstop for nodes whose own admission is
+ * older or missing; it never adds slots.
+ */
+export function routerAdmission(node: NodeRecord, now: number, policy: Partial<AdmissionPolicy> = {}): NodeAdmission | null {
+  const stats = node.hostStats;
+  if (!isHostStats(stats) || stats.sampledAtMs > now || now - stats.sampledAtMs >= HOST_STATS_FRESH_MS) return null;
+  return admitNode(node.nodeId, pressureFromHostStats(stats), admissionPolicy(stats.ramTotal, policy));
 }
 
 export interface RouteAssignment {
@@ -495,6 +515,7 @@ const HELD_WORDS: Record<string, string> = {
   'memory-pressure': 'memory pressure',
   'disk-unmeasured': 'disk not measured',
   'disk-pressure': 'disk pressure',
+  'cpu-pressure': 'cpu load',
 };
 
 /** The capacity fix names what actually blocks. A measured-full host keeps
@@ -562,7 +583,8 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authSt
  * competed for shared slots and host capacity in queue order, matching pull.
  * A standalone queue tallies claims without building the pool host view.
  */
-export function planRoutes(state: NodesState, now: number, owner?: string | readonly string[]): RouteAssignment[] {
+export function planRoutes(state: NodesState, now: number, owner?: string | readonly string[],
+  policyFor: (nodeId: string) => Partial<AdmissionPolicy> = () => ({})): RouteAssignment[] {
   const scope = owner === undefined ? undefined : new Set(typeof owner === 'string' ? [owner] : owner);
   const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
@@ -579,6 +601,13 @@ export function planRoutes(state: NodesState, now: number, owner?: string | read
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
   const claims = new Map(nodes.map(n => [n.nodeId, activeClaims(state, n, now)]));
+  // A node over its whole-host gate is skipped, so its work goes to the next
+  // candidate. Only a hold refuses here: slot counting stays with the node's
+  // own advertised bound.
+  const overGate = new Map(nodes.flatMap(n => {
+    const admission = routerAdmission(n, now, policyFor(n.nodeId));
+    return admission?.held ? [[n.nodeId, `${n.nodeId}: ${admission.detail}`] as const] : [];
+  }));
   // Jobs with exactly one feasible physical host, counted before any
   // reservation. A later flexible job then prefers a host that still has
   // room beyond that demand. Several workers on one host are one option.
@@ -587,7 +616,7 @@ export function planRoutes(state: NodesState, now: number, owner?: string | read
   if (state.pool) {
     const available = nodes.filter(node => {
       const host = hosts.get(node.nodeId);
-      return (node.slots === undefined || claims.get(node.nodeId)! < node.slots) &&
+      return !overGate.has(node.nodeId) && (node.slots === undefined || claims.get(node.nodeId)! < node.slots) &&
         host?.eligibleNodeIds.includes(node.nodeId) === true && (host.freeSlots ?? 0) > 0;
     });
     for (const job of state.jobs) {
@@ -617,6 +646,8 @@ export function planRoutes(state: NodesState, now: number, owner?: string | read
     for (const node of nodes) {
       const why = shortfall(node, job);
       if (why) { reasons.set(why.split(':')[0]!, 1); if (why === 'auth') authStates.add(node.auth); continue; }
+      const gate = overGate.get(node.nodeId);
+      if (gate) { reasons.set('capacity', 1); capacityBlocks.add('held'); heldWhys.add(gate); continue; }
       if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) {
         reasons.set('capacity', 1);
         // A zero bound a measured hold produced is a hold, not an exhausted

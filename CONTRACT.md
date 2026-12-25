@@ -4565,18 +4565,54 @@ burn_rate_per_hour, sessions, source, observed_at, state, reason }`. Unknown fie
 
 ## Node host capacity
 
+`src/core/drive/nodes/admission.ts` (pure) is the one per-node admission
+function the node worker, both `phm node join` paths, the router and
+`phm nodes` share. `admissionPolicy(ramBytes, override?)` returns
+`AdmissionPolicy { maxSlots, minFreeMemoryPercent, maxSwapGb,
+maxSwapoutsPerMin, minFreeDiskGb, maxLoadPerCore }` scaled by RAM (up to
+12 GiB: 1 slot, 20% free memory, 4 GiB swap, 1.5 load per core; up to
+24 GiB: 3 slots, 6 GiB swap; up to 48 GiB: 8 slots, 15%, 12 GiB swap, 2 per
+core; larger: `nodeRamSlots`, 15%, memguard's 48 GiB backstop, 2 per core;
+every tier 20 GiB disk and memguard's 100 swap-outs per minute). An override
+never lifts `maxSlots` past `nodeRamSlots`. `admitNode(node, pressure,
+policy, running?)` admits only when every whole-host gate in `HostPressure`
+holds (free memory, kernel pressure level, used swap, swap-out rate, free
+disk, one-minute load per core) and returns `NodeAdmission { node, admit,
+slots, maxSlots, running, held, detail, reason }`; `reason` is plain words
+such as `muse: swap 8.5 GB used (ceiling 4 GB), refusing`. A `null` reading
+holds memory, swap, kernel pressure and disk; an absent one skips that gate.
+`pressureFromHostStats(stats)` maps beat telemetry. `nodeRamSlots` and
+`packRamBytes` moved here and stay re-exported from `capacity.ts`.
+
 `assessNodeCapacity(ramBytes, memory, freeDiskBytes, light?, options?)` and
-`readNodeCapacity(light?, options?)` accept optional `CapacityOptions` with a
-trusted pack name/resource hint (`memory-bound` or `cpu-bound`) and injected CPU,
-memory-headroom (`readMemory`) and free-disk (`readDisk`) readers.
-CPU-bound packs require finite nonnegative load averages and a positive
-integer `availableParallelism`; one-minute load plus one must fit parallelism.
-`omlx-chat` opts in; API/probe packs and unspecified hints retain memory-only
-admission. Existing RAM, pressure, disk and light-profile limits are unchanged.
-`readNodeCapacity` samples headroom through `readPlatformHostHeadroom`: macOS
-kernel telemetry, Linux /proc (meminfo plus PSI), or Windows CIM (`Available
-MBytes`, commit charge over commit limit, used pagefile) through the inbox
-PowerShell; other platforms read nothing and hold `memory-unmeasured`.
+`readNodeCapacity(light?, options?)` delegate to `admitNode` and accept
+optional `CapacityOptions` with a trusted pack name/resource hint
+(`memory-bound` or `cpu-bound`), injected CPU (`readCpu`), memory-headroom
+(`readMemory`), free-disk (`readDisk`) and swap-out counter (`readSwapouts`)
+readers, `swapoutsPerMin`, `node` (named in the reason and used to find the
+fleet-profile override) and `policy` (a partial `AdmissionPolicy`).
+`NodeCapacity` gains optional `reason`; the beat sample never carries it.
+Load gates every pack once a reading exists; CPU-bound packs also require
+finite nonnegative load averages and a positive integer
+`availableParallelism`, with one-minute load plus one fitting parallelism.
+The light profile is `min(2, slots)`. `readNodeCapacity` samples memory
+through `allocatableMemoryHeadroom` (macOS `memory_pressure` free share with
+kernel telemetry, Linux /proc meminfo plus PSI, Windows CIM) and derives
+the swap-out rate between its own samples (`swapoutRate`); other platforms
+read nothing and hold `memory-unmeasured`. `readHostCpu()` and
+`readHostPressure()` are the platform readers; `nodeSlotBudget(ramBytes,
+policy?)` is the admission slot cap the host-slot lease registry shares.
+
+`NodeProfile` (`fleet.profile.v1`) gains optional `minFreeDiskGb`,
+`maxLoadPerCore` and `maxSwapoutsPerMin`; `profileAdmission(profile)` maps a
+profile to an override (`maxCliAgents`, `memoryFloorPercent`, `maxSwapGb`
+always) and `profileAdmissionLookup(profiles?)` gives one per node id.
+`assessProfileCapacity` is removed. `planRoutes(state, now, owner?,
+policyFor?)` skips a node whose fresh beat telemetry (`routerAdmission(node,
+now, policy?)`, under 2 minutes old) is over a whole-host gate and names the
+gate in the capacity fix; the store passes the fleet-profile lookup. The
+`phm nodes` row (`NodeRow.admission?`) carries the reason, and a peer over
+its gate reads `held`.
 
 `readNodeCapacity` applies `shareNodeCapacity(capacity, options?)`, with optional
 injected `HostSlots` registry/owned `HostSlotLease`. The physical host's existing

@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { assessProfileCapacity, nodeProfile, profileCaps, readConfiguredNodeProfiles } from '../src/core/drive/nodes/profiles.js';
+import { assessNodeCapacity } from '../src/core/drive/nodes/capacity.js';
+import { nodeProfile, profileAdmission, profileAdmissionLookup, profileCaps, readConfiguredNodeProfiles } from '../src/core/drive/nodes/profiles.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { buildNodesSnapshot } from '../src/core/nodes/view.js';
 import type { HostHeadroom } from '../src/core/run/host-headroom.js';
@@ -13,6 +14,9 @@ const nodeProfiles = readConfiguredNodeProfiles(fileURLToPath(new URL('../exampl
 const mbp = nodeProfile('mbp8', nodeProfiles)!;
 const ok: HostHeadroom = { freePercent: 30, swapGb: 0.5, pressureLevel: 1 };
 const DISK = 100e9;
+/** The node's admission with the profile applied as its per-node override (admission.ts). */
+const assessProfileCapacity = (profile: typeof mbp, ram: number, memory: HostHeadroom | null, disk: number | null) =>
+  assessNodeCapacity(ram, memory, disk, false, { node: profile.id, policy: profileAdmission(profile) });
 
 describe('mbp8 profile lane sizing', () => {
   it('declares the 8 GB host: 2 agents, no local models, tailnet address only', () => {
@@ -44,6 +48,19 @@ describe('mbp8 profile lane sizing', () => {
     expect(assessProfileCapacity(mbp, 8 * GIB, null, DISK)).toMatchObject({ slots: 0, held: 'memory-unmeasured' });
     expect(assessProfileCapacity(mbp, 8 * GIB, ok, null)).toMatchObject({ slots: 0, held: 'disk-unmeasured' });
     expect(assessProfileCapacity(mbp, 8 * GIB, ok, 1e9)).toMatchObject({ slots: 0, held: 'disk-pressure' });
+  });
+  it('overrides the RAM-scaled default: an 8 GiB host gets 1 slot unless its profile says otherwise', () => {
+    expect(assessNodeCapacity(8 * GIB, ok, DISK).slots).toBe(1);
+    expect(profileAdmission(mbp)).toEqual({ maxSlots: 2, minFreeMemoryPercent: 15, maxSwapGb: 2 });
+    expect(profileAdmission(undefined)).toEqual({});
+    expect(profileAdmission({ ...mbp, minFreeDiskGb: 50, maxLoadPerCore: 1, maxSwapoutsPerMin: 10 }))
+      .toMatchObject({ minFreeDiskGb: 50, maxLoadPerCore: 1, maxSwapoutsPerMin: 10 });
+    const lookup = profileAdmissionLookup(nodeProfiles);
+    expect(lookup('mbp8').maxSlots).toBe(2);
+    expect(lookup('unknown-node')).toEqual({});
+  });
+  it('names the profile node and the gate in the reason', () => {
+    expect(assessProfileCapacity(mbp, 8 * GIB, { ...ok, swapGb: 3 }, DISK).reason).toBe('mbp8: swap 3 GB used (ceiling 2 GB), refusing');
   });
   it('strips local model caps but keeps CLI lanes', () => {
     expect(profileCaps(mbp, ['codex', 'claude', 'omlx:qwen', 'local', 'ollama', 'gh', 'v:3.30.34'])).toEqual(['codex', 'claude', 'gh', 'v:3.30.34']);

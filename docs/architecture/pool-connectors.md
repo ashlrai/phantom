@@ -208,7 +208,9 @@ reader **or the same reader on another node**.
 Each node refreshes its own row (logins are checked by visible signed-in state, not by
 reading session files). Agents with their own machines (Dot, Instinct, Duet, Grok Bot)
 contribute rows over the agent bus. The scheduler places a session read on the
-least-loaded node that holds the login, and never on a node over its load gate.
+least-loaded node that holds the login, and never on a node over its load gate:
+the per-node admission in `src/core/drive/nodes/admission.ts` (whole-host memory,
+swap, disk and load, scaled by RAM; see [NODES.md](../NODES.md)).
 
 **Cross-check:** when two readers or two nodes report the same window inside 15 minutes,
 a disagreement over 5 points (or $5) marks the pool `estimated`, keeps the higher used

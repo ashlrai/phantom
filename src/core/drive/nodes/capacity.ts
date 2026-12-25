@@ -2,86 +2,139 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, statfsSync } from 'node:fs';
 import { availableParallelism, cpus, freemem, homedir, loadavg, platform, totalmem, uptime } from 'node:os';
 import { parseLinuxMemory } from '../../resources/telemetry-parsers.js';
-import { assessHostHeadroom, readPlatformHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
+import { readPlatformHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
+import { ADVERTISED_PACK, admissionPolicy, admitNode, nodeRamSlots, packRamBytes, type AdmissionPolicy, type HostPressure } from './admission.js';
+import { nodeSampleHostId } from './capacity-sample.js';
 import { hostSlots, type HostSlotLease, type HostSlots } from './host-slots.js';
+import { nodeProfile, profileAdmission } from './profiles.js';
 
 import type { HostStats } from './state.js';
 
-const GIB = 1024 ** 3;
 export interface NodeCapacity {
   slots: number;
   ramBytes: number;
   held: 'memory-unmeasured' | 'memory-pressure' | 'disk-unmeasured' | 'disk-pressure' |
     'cpu-unmeasured' | 'cpu-pressure' | 'host-slots-unmeasured' | 'host-slots-exhausted' | null;
+  /** Plain-words admission verdict ("muse: swap 8.4 GB used (ceiling 4 GB), refusing").
+   * Local only: the beat sample (capacity-sample.ts) never carries it. */
+  reason?: string;
 }
 
 type PackResourceHint = 'memory-bound' | 'cpu-bound';
+type CpuReading = { parallelism: number; load: number[] };
 export interface CapacityOptions {
   pack?: string;
   resourceHint?: PackResourceHint;
-  readCpu?: () => { parallelism: number; load: number[] } | null;
-  /** Injected memory-headroom reader; defaults to the platform reader (macOS
-   * kernel telemetry, Linux /proc, Windows CIM; other platforms read nothing
-   * and hold). */
+  /** Injected load reader; absent or null skips the load gate (Windows has no load average). */
+  readCpu?: () => CpuReading | null;
+  /** Injected memory-headroom reader; defaults to the allocatable share
+   * (`allocatableMemoryHeadroom`: memory_pressure on macOS, MemAvailable on
+   * Linux, Windows CIM); other platforms read nothing and hold. */
   readMemory?: () => HostHeadroom | null;
   /** Injected free-disk reader in bytes; defaults to statfs of the home directory. */
   readDisk?: () => number | null;
+  /** Injected cumulative swap-out counter; defaults to vm_stat / /proc/vmstat. */
+  readSwapouts?: () => number | null;
+  /** Swap-out pages per minute since the previous sample; absent skips the gate. */
+  swapoutsPerMin?: number | null;
+  /** Node id named in the reason and used to find a fleet-profile override. */
+  node?: string;
+  /** Per-node limits over the RAM-scaled defaults (admission.ts). */
+  policy?: Partial<AdmissionPolicy>;
   registry?: HostSlots;
   lease?: HostSlotLease;
+  now?: () => number;
 }
 /** API/probe packs retain memory-only admission. Local inference also needs measured CPU headroom. */
 const PACK_RESOURCE_HINTS: Readonly<Record<string, PackResourceHint>> = {
   'codex-file': 'memory-bound', 'shell-check': 'memory-bound', 'omlx-ping': 'memory-bound', 'omlx-chat': 'cpu-bound',
 };
 
-const MIB = 1024 ** 2;
+export { nodeRamSlots, packRamBytes };
+
+/** The host-slot lease budget: the node's admission slot cap, shared by every worker identity on the host. */
+export function nodeSlotBudget(ramBytes: number, policy: Partial<AdmissionPolicy> = {}): number {
+  return admissionPolicy(ramBytes, policy).maxSlots;
+}
+
+const validCpu = (cpu: CpuReading | null): cpu is CpuReading => !!cpu && Number.isSafeInteger(cpu.parallelism) &&
+  cpu.parallelism >= 1 && Array.isArray(cpu.load) && cpu.load.length === 3 && [0, 1, 2].every(i => Number.isFinite(cpu.load[i]) && cpu.load[i]! >= 0);
+
+/** One-minute load and core count; null on Windows, where os.loadavg() is a [0,0,0] stub. */
+export const readHostCpu = (): CpuReading | null => platform() === 'win32' ? null : { parallelism: availableParallelism(), load: loadavg() };
 
 /**
- * Per-slot RAM budget by job pack. Only this divisor is pack-aware: the host reserve
- * (max(4 GiB, 30%)), the 64-slot cap, pressure and disk guards apply to every pack.
- * Unknown packs (including future local-model packs, whose footprint belongs to the
- * model planner in local-runtime/omlx) keep the conservative 4 GiB budget.
+ * One node's compute offer: admission.ts `admitNode` over whole-host memory,
+ * kernel pressure, swap, swap-out rate, disk and load, with RAM-scaled limits
+ * and any per-node override, then the pack checks (a pack whose RAM budget
+ * does not fit holds memory; cpu-bound packs also need one free core).
  */
-const PACK_RAM_BYTES: Readonly<Record<string, number>> = {
-  'codex-file': GIB, // `codex exec`: thin CLI around API calls, ~0.5-1 GiB real
-  'shell-check': 384 * MIB, // pure local probes
-  'omlx-ping': 384 * MIB,
-};
-const DEFAULT_PACK_RAM_BYTES = 4 * GIB;
-/** Slots are advertised before a job is pulled, so they use the dominant workload: API-bound CLI jobs. */
-const ADVERTISED_PACK = 'codex-file';
-
-export function packRamBytes(pack: string = ADVERTISED_PACK): number {
-  return Object.hasOwn(PACK_RAM_BYTES, pack) ? PACK_RAM_BYTES[pack]! : DEFAULT_PACK_RAM_BYTES;
-}
-
-export function nodeRamSlots(bytes: number, pack: string = ADVERTISED_PACK): number {
-  if (!Number.isSafeInteger(bytes) || bytes <= 0) return 0;
-  return Math.max(0, Math.min(64, Math.floor((bytes - Math.max(4 * GIB, bytes * 0.3)) / packRamBytes(pack))));
-}
-
 export function assessNodeCapacity(ramBytes: number, memory: HostHeadroom | null, freeDiskBytes: number | null, light = false, options: CapacityOptions = {}): NodeCapacity {
-  let held: NodeCapacity['held'] = null;
-  const headroom = assessHostHeadroom(memory);
   const pack = options.pack ?? ADVERTISED_PACK;
-  if (!headroom.reading) held = 'memory-unmeasured';
+  const node = options.node ?? 'this computer';
+  let cpu: CpuReading | null = null;
+  try { cpu = options.readCpu?.() ?? null; } catch { /* unknown skips the load gate, cpu-bound packs hold */ }
+  const measuredCpu = validCpu(cpu) ? cpu : null;
+  const admission = admitNode(node, {
+    ramBytes,
+    freeMemoryPercent: memory ? memory.freePercent : null,
+    pressureLevel: memory ? memory.pressureLevel ?? null : null,
+    swapUsedGb: memory ? memory.swapGb : null,
+    ...(options.swapoutsPerMin === undefined ? {} : { swapoutsPerMin: options.swapoutsPerMin }),
+    freeDiskBytes,
+    ...(measuredCpu ? { load1: measuredCpu.load[0]!, cores: measuredCpu.parallelism } : {}),
+  }, admissionPolicy(ramBytes, options.policy));
+  const hold = (held: NonNullable<NodeCapacity['held']>, words: string): NodeCapacity =>
+    ({ ramBytes, slots: 0, held, reason: `${node}: ${words}, refusing` });
+  if (admission.held) return { ramBytes, slots: 0, held: admission.held, reason: admission.reason };
   // The floor is pack-aware so a pack without a measured budget keeps the
-  // conservative 4 GiB estimate (PACK_RAM_BYTES). `slots` stays in the
-  // advertised codex-file currency — the host-slot lease registry has one
-  // budget — so a pack assessment reports remaining advertised capacity.
-  else if (!nodeRamSlots(ramBytes, pack) || !headroom.allowed) held = 'memory-pressure';
-  else if (freeDiskBytes === null || !Number.isFinite(freeDiskBytes) || freeDiskBytes < 0) held = 'disk-unmeasured';
-  else if (freeDiskBytes < 20_000_000_000) held = 'disk-pressure';
+  // conservative 4 GiB estimate. `slots` stays in the advertised codex-file
+  // currency — the host-slot lease registry has one budget.
+  if (!nodeRamSlots(ramBytes, pack)) return hold('memory-pressure', `${Math.round(ramBytes / 1024 ** 3)} GB of RAM is too little for a ${pack} job`);
   const hint = options.resourceHint ?? (Object.hasOwn(PACK_RESOURCE_HINTS, pack) ? PACK_RESOURCE_HINTS[pack] : 'memory-bound');
-  if (!held && hint === 'cpu-bound') {
-    let cpu = null;
-    try { cpu = options.readCpu?.() ?? null; } catch { /* unknown holds */ }
-    if (!cpu || !Number.isSafeInteger(cpu.parallelism) || cpu.parallelism < 1 || !Array.isArray(cpu.load) ||
-        cpu.load.length !== 3 || [0, 1, 2].some(i => !Number.isFinite(cpu.load[i]) || cpu.load[i]! < 0)) held = 'cpu-unmeasured';
-    else if (cpu.load[0]! + 1 > cpu.parallelism) held = 'cpu-pressure';
+  if (hint === 'cpu-bound') {
+    if (!measuredCpu) return hold('cpu-unmeasured', 'CPU load not measured');
+    if (measuredCpu.load[0]! + 1 > measuredCpu.parallelism) return hold('cpu-pressure', 'no free core for a local model');
   }
-  // Only the fixed light recipe runner uses this profile; all pressure/disk floors still apply.
-  return { ramBytes, slots: held ? 0 : light ? Math.min(2, nodeRamSlots(ramBytes) * 2) : nodeRamSlots(ramBytes), held };
+  if (!admission.admit) return { ramBytes, slots: 0, held: null, reason: admission.reason };
+  // Only the fixed light recipe runner uses this profile; every gate above still applies.
+  const slots = light ? Math.min(2, admission.slots) : admission.slots;
+  return { ramBytes, slots, held: null, reason: admission.reason };
+}
+
+let lastSwapouts: { total: number; atMs: number } | null = null;
+/** Swap-out pages per minute since this process's previous reading; null on
+ * the first reading, after a counter reset, or past memguard's 15-minute
+ * window (an old delta is not a rate). */
+export function swapoutRate(total: number | null, atMs: number): number | null {
+  const prev = lastSwapouts;
+  if (total === null || !Number.isSafeInteger(total) || total < 0) return null;
+  lastSwapouts = { total, atMs };
+  const elapsed = prev ? atMs - prev.atMs : NaN;
+  if (!prev || !(elapsed > 0) || elapsed > 15 * 60_000 || total < prev.total) return null;
+  return (total - prev.total) * 60_000 / elapsed;
+}
+
+function readSwapoutsTotal(): number | null {
+  try {
+    // vm_stat's cumulative "Swapouts:" counter, or Linux /proc/vmstat pswpout.
+    const n = platform() === 'darwin' ? Number(readStatsCommand('/usr/bin/vm_stat', []).match(/^Swapouts:\s+(\d+)\./m)?.[1])
+      : platform() === 'linux' ? Number(readStatsFile('/proc/vmstat')?.match(/^pswpout\s+(\d+)\s*$/m)?.[1]) : NaN;
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  } catch { /* unknown */ }
+  return null;
+}
+
+/** This computer's whole-host readings for admission (admission.ts), without
+ * touching the host-slot registry: the read-only `phm nodes` row uses it. */
+export function readHostPressure(): HostPressure {
+  let memory: HostHeadroom | null = null;
+  try { memory = allocatableMemoryHeadroom(); } catch { /* unknown holds */ }
+  let disk: number | null = null;
+  try { const stat = statfsSync(homedir()); disk = stat.bavail * stat.bsize; } catch { /* unknown holds */ }
+  const cpu = readHostCpu();
+  return { ramBytes: totalmem(), freeMemoryPercent: memory?.freePercent ?? null, pressureLevel: memory?.pressureLevel ?? null,
+    swapUsedGb: memory?.swapGb ?? null, freeDiskBytes: disk, ...(validCpu(cpu) ? { load1: cpu.load[0]!, cores: cpu.parallelism } : {}) };
 }
 
 /** Additive to DISKGUARD: never substitutes for the runner's existing disk checks. */
@@ -89,10 +142,17 @@ export function readNodeCapacity(light = false, options: CapacityOptions = {}): 
   const readDisk = options.readDisk ?? (() => { const disk = statfsSync(homedir()); return disk.bavail * disk.bsize; });
   let freeDisk: number | null = null;
   try { freeDisk = readDisk(); } catch { /* unknown holds */ }
-  const readCpu = () => platform() === 'win32' ? null : { parallelism: availableParallelism(), load: loadavg() };
-  const readMemory = options.readMemory ?? readPlatformHostHeadroom;
-  return shareNodeCapacity(assessNodeCapacity(totalmem(), readMemory(), freeDisk,
-    light, { readCpu, ...options }), options);
+  const readMemory = options.readMemory ?? (() => allocatableMemoryHeadroom());
+  let memory: HostHeadroom | null = null;
+  try { memory = readMemory(); } catch { /* unknown holds */ }
+  const node = options.node ?? nodeSampleHostId();
+  const policy = options.policy ?? profileAdmission(nodeProfile(node));
+  let swapoutsPerMin = options.swapoutsPerMin;
+  if (swapoutsPerMin === undefined) {
+    try { swapoutsPerMin = swapoutRate((options.readSwapouts ?? readSwapoutsTotal)(), (options.now ?? Date.now)()); } catch { swapoutsPerMin = null; }
+  }
+  const resolved = { readCpu: readHostCpu, ...options, node, policy, swapoutsPerMin };
+  return shareNodeCapacity(assessNodeCapacity(totalmem(), memory, freeDisk, light, resolved), resolved);
 }
 
 /** Observation is advisory; every attempt must acquire an atomic lease before pulling. */
@@ -100,10 +160,12 @@ export function shareNodeCapacity(capacity: NodeCapacity, options: CapacityOptio
   if (capacity.held) return capacity;
   try {
     const registry = options.registry ?? hostSlots();
-    const available = registry.available(nodeRamSlots(capacity.ramBytes), options.lease);
+    const budget = nodeSlotBudget(capacity.ramBytes, options.policy);
+    const available = registry.available(budget, options.lease);
     const slots = Math.min(capacity.slots, available);
-    return { ...capacity, slots, held: slots ? null : 'host-slots-exhausted' };
-  } catch { return { ...capacity, slots: 0, held: 'host-slots-unmeasured' }; }
+    const node = options.node ?? 'this computer';
+    return slots ? { ...capacity, slots } : { ...capacity, slots: 0, held: 'host-slots-exhausted', reason: `${node}: all ${budget} slots busy, refusing` };
+  } catch { return { ...capacity, slots: 0, held: 'host-slots-unmeasured', reason: `${options.node ?? 'this computer'}: host slots not measured, refusing` }; }
 }
 
 /** Reader seams for host-stat sampling; tests inject fakes. */
