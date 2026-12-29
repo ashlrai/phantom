@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-28T19:59:28.287Z",
+  "asOf": "2026-12-29T17:13:49.644Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
@@ -18,7 +18,7 @@
       "forks": 7,
       "commits": 15845,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-27T16:08:30Z"
+      "pushedAt": "2026-12-28T19:59:31Z"
     },
     {
       "repo": "phantom-secrets",
@@ -28,7 +28,7 @@
       "forks": 6,
       "commits": 1822,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-28T14:24:34Z"
+      "pushedAt": "2026-12-28T23:25:15Z"
     },
     {
       "repo": "locus",
@@ -78,7 +78,7 @@
       "forks": 5,
       "commits": 2175,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-28T14:24:29Z"
+      "pushedAt": "2026-12-28T20:40:42Z"
     },
     {
       "repo": "ashlr-core-efficiency",
