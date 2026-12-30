@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-29T17:13:49.644Z",
+  "asOf": "2026-12-30T16:58:42.162Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
-    "stars": 61,
+    "stars": 62,
     "commits": 27669,
     "forks": 36
   },
@@ -18,17 +18,17 @@
       "forks": 7,
       "commits": 15845,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-28T19:59:31Z"
+      "pushedAt": "2026-12-29T17:13:53Z"
     },
     {
       "repo": "phantom-secrets",
       "url": "https://github.com/ashlrai/phantom-secrets",
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
-      "stars": 20,
+      "stars": 21,
       "forks": 6,
       "commits": 1822,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-28T23:25:15Z"
+      "pushedAt": "2026-12-29T20:50:06Z"
     },
     {
       "repo": "locus",
@@ -78,7 +78,7 @@
       "forks": 5,
       "commits": 2175,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-28T20:40:42Z"
+      "pushedAt": "2026-12-29T17:47:41Z"
     },
     {
       "repo": "ashlr-core-efficiency",
@@ -98,7 +98,7 @@
       "forks": 1,
       "commits": 160,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-23T14:17:45Z"
+      "pushedAt": "2026-12-30T14:16:43Z"
     },
     {
       "repo": "homebrew-phantom",
